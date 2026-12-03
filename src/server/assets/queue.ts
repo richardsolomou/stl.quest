@@ -162,6 +162,17 @@ export class AssetGenerationQueue {
     this.backfillDone ??= this.feedBackfill().finally(() => (this.backfillDone = undefined))
   }
 
+  /**
+   * Queues again every print that still waits for its assets. A pass that skips a print while storage changes, or
+   * that loses its lease, leaves the print pending for a later pass, and without this it waits for the next restart.
+   * Storage failures stay with `recoverStorageFailures`, which first checks that storage is healthy.
+   */
+  async resumePending() {
+    await this.initialized
+    if (this.stopping) return
+    this.backfillDone ??= this.feedCandidates().finally(() => (this.backfillDone = undefined))
+  }
+
   async idle() {
     await this.initialized
     await this.backfillDone
@@ -200,6 +211,10 @@ export class AssetGenerationQueue {
   // Backfill runs whenever the workspace runtime starts, so each start retries storage failures with a fresh budget.
   private async feedBackfill() {
     await this.repository.requeueStorageFailedAssetGeneration()
+    await this.feedCandidates()
+  }
+
+  private async feedCandidates() {
     let afterId: string | undefined
     while (!this.stopping) {
       const requestIds = await this.repository.assetGenerationCandidates(afterId, 100)
@@ -222,7 +237,11 @@ export class AssetGenerationQueue {
   }
 
   private async schedule(requestId: string) {
-    if (!this.workLocker) return await this.scheduleClaimed(requestId)
+    if (!this.workLocker) {
+      // A pass in the worker queue frees the print's slot when it ends, so a pass that starts no work frees it here.
+      if (!(await this.scheduleClaimed(requestId))) this.queued.delete(requestId)
+      return
+    }
     const lease = await acquireWorkLease(this.workLocker, `assets:${requestId}`, false)
     if (!lease) {
       this.queued.delete(requestId)
@@ -238,9 +257,9 @@ export class AssetGenerationQueue {
 
   private async scheduleClaimed(requestId: string, signal?: AbortSignal) {
     signal?.throwIfAborted()
-    if (!(await this.currentStorage())) return
+    if (!(await this.currentStorage())) return false
     const request = await this.repository.getRequest(requestId)
-    if (!request?.filePath) return
+    if (!request?.filePath) return false
     const size = await this.assets.stat(request.filePath).catch((error) => {
       logger.warn(
         { err: error, event: 'asset_source_size_lookup_failed', request_id: requestId },
@@ -256,9 +275,10 @@ export class AssetGenerationQueue {
           logger.error({ err: error, event: 'asset_generation_queue_failed', request_id: requestId }, 'visual asset queue job failed'),
         )
         .finally(() => this.queued.delete(requestId))
-      return
+      return true
     }
     await this.queue.add(() => this.processWithinBudget(requestId, size, signal), { priority })
+    return true
   }
 
   private async processWithinBudget(requestId: string, size: { size: number } | undefined, signal?: AbortSignal) {

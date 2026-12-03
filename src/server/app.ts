@@ -933,8 +933,10 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
     lockId: `asset-storage-recovery:${workspace.id}`,
     // Storage that was unavailable at startup gets the startup recovery again, which also backfills the queue.
     sweep: async () => {
-      if (storageReady) await assetQueue.recoverStorageFailures(STORAGE_FAILURE_RECOVERY_BATCH)
-      else if (await recoverStorage()) await startStorageMigrations()
+      if (storageReady) {
+        await assetQueue.recoverStorageFailures(STORAGE_FAILURE_RECOVERY_BATCH)
+        if (!(await storageMigration.active())) await assetQueue.resumePending()
+      } else if (await recoverStorage()) await startStorageMigrations()
     },
     intervalMs: STORAGE_FAILURE_RECOVERY_INTERVAL_MS,
     workLocker,
