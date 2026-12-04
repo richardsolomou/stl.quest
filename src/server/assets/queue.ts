@@ -219,7 +219,8 @@ export class AssetGenerationQueue {
     while (!this.stopping) {
       const requestIds = await this.repository.assetGenerationCandidates(afterId, 100)
       if (!requestIds.length) return
-      for (const requestId of requestIds) this.add(requestId)
+      // A print waiting out its retry delay is queued again by that retry.
+      for (const requestId of requestIds) if (!this.retryTimers.has(requestId)) this.add(requestId)
       afterId = requestIds.at(-1)
       await Promise.all([this.preflight.onSizeLessThan(100), this.queue.onSizeLessThan(100)])
     }

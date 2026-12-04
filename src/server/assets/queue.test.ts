@@ -784,6 +784,20 @@ describe('asset generation queue', () => {
     expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([id])
   })
 
+  it('leaves a print waiting out its retry delay to that retry when it resumes pending prints', async () => {
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { retryDelayMs: { initial: 60_000, max: 60_000 } })
+    const id = await requestWithFile()
+    const read = vi.spyOn(assets, 'read').mockRejectedValueOnce(storageBusy())
+    await queue.enqueue(id)
+    await queue.idle()
+    expect(read).toHaveBeenCalledTimes(1)
+    await queue.resumePending()
+    await queue.idle()
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(await repository.requestsNeedingAssets()).toContain(id)
+    await queue.shutdown()
+  })
+
   it('stops retrying once the queue shuts down', async () => {
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { retryDelayMs: { initial: 1_000, max: 1_000 } })
     const id = await requestWithFile()
