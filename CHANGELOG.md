@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.17.1
+
+### Patch Changes
+
+- b15838c: Pick up a model's estimate and preview again within ten minutes when an earlier pass skipped it, so that a print no longer stays on "working out the estimate" until the server restarts.
+
 ## 2.17.0
 
 ### Minor Changes
