@@ -96,7 +96,8 @@
         "Previews keep their `pr-<number>.stl.quest` host behind the shared preview basic auth, a seeded account, and `scripts/previewDeploy.ts` as the deploy script, which sets their environment.",
         "Previews build only when a maintainer adds the `preview` label, which `preview.yml` takes off again; `preview-deploy.yml` deploys only a run that built an image, skips the Dependabot approval (`dependabot-environment: ''`), and makes a fork's preview wait for the `pr-preview` environment.",
         "`preview-deploy.yml` deletes a closed preview on `pull_request` `closed`, as the recipe's version 3 does, and the prune runs daily so a fork's closed preview goes within a day.",
-        "The preview workflows pass only the secrets the reusable workflows read instead of `secrets: inherit`; the Cloudflare DNS token is the `STLQUEST_PREVIEW_DNS_API_TOKEN` secret.",
+        "The preview workflows pass only the secrets the reusable workflows read instead of `secrets: inherit`.",
+        "The preview workflows leave out `cloudflare-zone-id` and `CLOUDFLARE_API_TOKEN`: the proxied `*.stl.quest` wildcard already routes every preview host to the Dokploy server.",
         "`vite.config.ts` keeps the `X-Robots-Tag` route rule for `/api/**` on the Nitro plugin."
       ]
     },
