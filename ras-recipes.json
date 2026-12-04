@@ -94,6 +94,9 @@
         "The build stage copies only the sources, catalogs, migrations, and scripts the build reads instead of `COPY . .`, so documentation changes keep the install and build layers cached.",
         "`src/server/shutdown.ts` reads the `AppState` that `app.ts` keeps under `Symbol.for('stlquest.app')` and closes its instance once the start promise settles, because the composition root is asynchronous; it replaces the signal handlers that exited before requests in flight finished, and logs a failure through pino.",
         "Previews keep their `pr-<number>.stl.quest` host behind the shared preview basic auth, a seeded account, and `scripts/previewDeploy.ts` as the deploy script, which sets their environment.",
+        "Previews build only when a maintainer adds the `preview` label, which `preview.yml` takes off again; `preview-deploy.yml` deploys only a run that built an image, skips the Dependabot approval (`dependabot-environment: ''`), and makes a fork's preview wait for the `pr-preview` environment.",
+        "`preview-deploy.yml` deletes a closed preview on `pull_request` `closed`, as the recipe's version 3 does, and the prune runs daily so a fork's closed preview goes within a day.",
+        "The preview workflows pass only the secrets the reusable workflows read instead of `secrets: inherit`; the Cloudflare DNS token is the `PREVIEW_DNS_API_TOKEN` secret.",
         "`vite.config.ts` keeps the `X-Robots-Tag` route rule for `/api/**` on the Nitro plugin."
       ]
     },

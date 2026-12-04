@@ -4,8 +4,12 @@ on:
   workflow_run:
     workflows: [PR preview build]
     types: [requested, in_progress, completed]
-  pull_request_target:
+  # GitHub blocks `pull_request_target` on public repositories by default. A fork's closed preview waits for the prune.
+  pull_request:
     types: [closed]
+
+permissions:
+  contents: read
 
 concurrency:
   group: preview-${{ github.event.workflow_run.pull_requests[0].number || github.event.pull_request.number }}
@@ -13,7 +17,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  preview:
+  # A label that isn't `preview` still runs the build workflow, which builds nothing; deploy only what it built.
+  image:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      built: ${{ steps.image.outputs.built }}
+    steps:
+      - name: Check whether an image was built
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          built=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" --jq '
+            [.jobs[] | select(.name == "build" or (.name | startswith("build /")))] |
+            if length == 0 then error("missing preview build job")
+            else any(.[]; .conclusion != "skipped") end')
+          echo "built=$built" >> "$GITHUB_OUTPUT"
+
+  # A branch of this repository builds a preview only when a maintainer labels it. A fork's pull request runs its own copy of
+  # the build workflow, which could build on every push, so its preview also waits for a maintainer here.
+  approve:
+    needs: image
+    if: needs.image.outputs.built == 'true' && github.event.workflow_run.head_repository.full_name != github.repository
+    runs-on: ubuntu-latest
+    environment: pr-preview
+    steps:
+      - run: true
+
+  deploy:
+    needs: [image, approve]
+    if: always() && (needs.approve.result == 'success' || needs.approve.result == 'skipped') && (github.event_name == 'pull_request' || (github.event.workflow_run.pull_requests[0] && (github.event.workflow_run.status != 'completed' || needs.image.outputs.built == 'true')))
     permissions:
       actions: read
       contents: read
@@ -27,10 +66,18 @@ jobs:
       local-image: stlquest
       application-prefix: stlquest
       domain: stl.quest
+      cloudflare-zone-id: ${{ vars.CLOUDFLARE_ZONE_ID }}
       port: 3000
       marker: <!-- stlquest-preview -->
       note: Sign in at `/sign-in` with `preview@stl.quest` / `preview-preview-preview`. The URL is behind the shared preview basic-auth credentials. Preview data is disposable and resets on every deployment.
       deploy-script: scripts/previewDeploy.ts
       playwright-config: playwright.preview.config.ts
       runner: ubuntu-24.04-arm
-    secrets: inherit
+      # The `preview` label is the maintainer's approval, Dependabot's pull requests included.
+      dependabot-environment: ''
+    secrets:
+      DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
+      DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+      DOKPLOY_ENVIRONMENT_ID: ${{ secrets.DOKPLOY_ENVIRONMENT_ID }}
+      PREVIEW_APP_SECRETS: ${{ secrets.PREVIEW_APP_SECRETS }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.PREVIEW_DNS_API_TOKEN }}
