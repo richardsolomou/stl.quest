@@ -410,6 +410,40 @@ describe('asset generation queue', () => {
     expect(read).not.toHaveBeenCalled()
   })
 
+  it('resumes a print that a pass skipped while storage changed', async () => {
+    const id = await requestWithFile()
+    let storageCurrent = false
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { currentStorage: async () => storageCurrent })
+
+    await queue.enqueue(id)
+    await queue.idle()
+    expect((await repository.getRequest(id))!.hasThumbnail).toBe(false)
+
+    storageCurrent = true
+    await queue.resumePending()
+    await queue.idle()
+
+    expect((await repository.getRequest(id))!.hasThumbnail).toBe(true)
+    expect((await repository.assetGenerationJobs(id)).find((job) => job.stage === 'geometry')?.status).not.toBe('pending')
+  })
+
+  it('leaves storage failures to storage recovery when it resumes pending prints', async () => {
+    const id = await storageFailedRequest()
+    await queue.resumePending()
+    await queue.idle()
+    expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([id])
+  })
+
+  it('does not resume pending prints after shutdown', async () => {
+    const id = await requestWithFile()
+    const read = vi.spyOn(assets, 'read')
+    await queue.shutdown()
+    await queue.resumePending()
+    await queue.idle()
+    expect(read).not.toHaveBeenCalled()
+    expect(await repository.requestsNeedingAssets()).toContain(id)
+  })
+
   it('serializes jobs that each consume the source byte budget', async () => {
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, {
       concurrency: 2,
@@ -748,6 +782,20 @@ describe('asset generation queue', () => {
     await queue.shutdown()
     await queue.recoverStorageFailures(10)
     expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([id])
+  })
+
+  it('leaves a print waiting out its retry delay to that retry when it resumes pending prints', async () => {
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { retryDelayMs: { initial: 60_000, max: 60_000 } })
+    const id = await requestWithFile()
+    const read = vi.spyOn(assets, 'read').mockRejectedValueOnce(storageBusy())
+    await queue.enqueue(id)
+    await queue.idle()
+    expect(read).toHaveBeenCalledTimes(1)
+    await queue.resumePending()
+    await queue.idle()
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(await repository.requestsNeedingAssets()).toContain(id)
+    await queue.shutdown()
   })
 
   it('stops retrying once the queue shuts down', async () => {
