@@ -456,8 +456,8 @@ importers:
         specifier: ^7.0.2008
         version: 7.0.2008
       ras-stack:
-        specifier: ^6.0.2
-        version: 6.0.2
+        specifier: ^6.0.4
+        version: 6.0.4
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@26.6.6)
@@ -4053,8 +4053,8 @@ packages:
   raf-schd@4.0.3:
     resolution: {integrity: sha512-tQkJl2GRWh83ui2DiPTJz9wEiMN20syf+5oKfB03yYP7ioZcJwsIK8FjrtLwH1m7C7e+Tt2yYBlrOpdT+dyeIQ==}
 
-  ras-stack@6.0.2:
-    resolution: {integrity: sha512-+Yq9Tu7bdx8Ul9tTJnurdgdBUmkM1LNw3fTDdFwArgYzLl6gpBi2kSSd7/hKn+FTp27x6X/jg1ubYM+TtQYpug==}
+  ras-stack@6.0.4:
+    resolution: {integrity: sha512-j74LBkQ3ApvWdiCzMlGgm/CMsq3fWzsxFrC1FkuxnGgpIhXbOpCjfZjIdi9aXUpkk7sXPp6cf7bCrl3vObN2hQ==}
     engines: {node: '>=24 <25'}
     hasBin: true
 
@@ -7626,7 +7626,7 @@ snapshots:
 
   raf-schd@4.0.3: {}
 
-  ras-stack@6.0.2: {}
+  ras-stack@6.0.4: {}
 
   react-day-picker@10.0.2(@types/react@19.3.0)(react@19.3.1):
     dependencies:
