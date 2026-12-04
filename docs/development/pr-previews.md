@@ -1,10 +1,10 @@
 # Pull request previews
 
-Each pull request from a branch in this repository gets its own temporary STL Quest installation on a self-hosted [Dokploy](https://dokploy.com) server. Its local deployment script is only the product hook for Stripe, managed storage, and preview seeding. The shared workflow builds a container image, publishes it alongside production images as `ghcr.io/richardsolomou/stl.quest:preview-pr-<number>-sha-<commit>`, and creates or updates a Dokploy application named `stlquest-pr-<number>`.
+A pull request gets its own temporary STL Quest installation on a self-hosted [Dokploy](https://dokploy.com) server when a maintainer adds the `preview` label (`gh pr edit <number> --add-label preview`). Pushes build nothing. The build takes the label off again, so adding it again deploys the newest commit. A fork's preview also waits for approval in the `pr-preview` environment, and keeps its label, so remove it before adding it again. Its local deployment script is only the product hook for Stripe, managed storage, and preview seeding. The shared workflow builds a container image, publishes it alongside production images as `ghcr.io/richardsolomou/stl.quest:preview-pr-<number>-sha-<commit>`, and creates or updates a Dokploy application named `stlquest-pr-<number>`.
 
 The immutable preview tag identifies both the pull request and commit. Dokploy stores that exact image reference on the application, showing which commit is live, and the deployment workflow writes the reference to its job summary before deploying it.
 
-Closing or merging the pull request removes its Dokploy application, immutable preview images, stored models, and Stripe test customers, subscriptions, and webhook endpoint. A weekly cleanup also removes previews and images left behind by failed cleanup runs.
+Closing or merging the pull request removes its Dokploy application, DNS record, immutable preview images, stored models, and Stripe test customers, subscriptions, and webhook endpoint. A fork's closed pull request has no secrets for that, so a daily cleanup removes its preview, along with anything a failed cleanup left behind.
 
 Preview data is temporary. Every deployment replaces the container, creates a fresh SQLite database and model folder, adds an administrator, and uploads sample resin and filament requests. Do not enter personal information, private models, or production credentials.
 
@@ -28,11 +28,11 @@ Add one optional `PREVIEW_APP_SECRETS` GitHub Actions secret containing a JSON o
 
 ## Repository configuration
 
-Follow the [shared preview setup](https://github.com/richardsolomou/ras-stack/blob/main/docs/repository-tooling.md#dokploy-previews) for the Dokploy environment, Actions secrets, registry authentication, and approval boundary. This application's preview host is `pr-<number>.stl.quest`; route the wildcard domain to the preview server and retain HTTPS certificate configuration for that domain.
+Follow the [shared preview setup](https://github.com/richardsolomou/ras-stack/blob/main/docs/repository-tooling.md#dokploy-previews) for the Dokploy environment, Actions secrets, registry authentication, and approval boundary. This application's preview host is `pr-<number>.stl.quest`. Each deploy points a proxied Cloudflare record for that host at the Dokploy server, through the `CLOUDFLARE_ZONE_ID` variable and the `STLQUEST_PREVIEW_DNS_API_TOKEN` secret, a token with DNS Edit on the `stl.quest` zone only.
 
 Preview images use the existing `ghcr.io/richardsolomou/stl.quest` package. If that package is private, set the registry secrets so Dokploy can pull it.
 
-To redeploy, push another commit or rerun the workflow. To remove a preview manually, delete its `stlquest-pr-<number>` application in Dokploy or run the same local product hook used by the shared workflow:
+To redeploy, add the `preview` label again. To remove a preview manually, delete its `stlquest-pr-<number>` application in Dokploy or run the same local product hook used by the shared workflow:
 
 ```sh
 DOKPLOY_URL=… DOKPLOY_API_KEY=… DOKPLOY_ENVIRONMENT_ID=… PREVIEW_APPLICATION_PREFIX=stlquest PREVIEW_DOMAIN=stl.quest PREVIEW_PORT=3000 PR_NUMBER=123 pnpm exec tsx scripts/previewDeploy.ts delete
