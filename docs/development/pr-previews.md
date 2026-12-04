@@ -4,7 +4,7 @@ A pull request gets its own temporary STL Quest installation on a self-hosted [D
 
 The immutable preview tag identifies both the pull request and commit. Dokploy stores that exact image reference on the application, showing which commit is live, and the deployment workflow writes the reference to its job summary before deploying it.
 
-Closing or merging the pull request removes its Dokploy application, DNS record, immutable preview images, stored models, and Stripe test customers, subscriptions, and webhook endpoint. A fork's closed pull request has no secrets for that, so a daily cleanup removes its preview, along with anything a failed cleanup left behind.
+Closing or merging the pull request removes its Dokploy application, immutable preview images, stored models, and Stripe test customers, subscriptions, and webhook endpoint. A fork's closed pull request has no secrets for that, so a daily cleanup removes its preview, along with anything a failed cleanup left behind.
 
 Preview data is temporary. Every deployment replaces the container, creates a fresh SQLite database and model folder, adds an administrator, and uploads sample resin and filament requests. Do not enter personal information, private models, or production credentials.
 
@@ -28,7 +28,7 @@ Add one optional `PREVIEW_APP_SECRETS` GitHub Actions secret containing a JSON o
 
 ## Repository configuration
 
-Follow the [shared preview setup](https://github.com/richardsolomou/ras-stack/blob/main/docs/repository-tooling.md#dokploy-previews) for the Dokploy environment, Actions secrets, registry authentication, and approval boundary. This application's preview host is `pr-<number>.stl.quest`. Each deploy points a proxied Cloudflare record for that host at the Dokploy server, through the `CLOUDFLARE_ZONE_ID` variable and the `STLQUEST_PREVIEW_DNS_API_TOKEN` secret, a token with DNS Edit on the `stl.quest` zone only.
+Follow the [shared preview setup](https://github.com/richardsolomou/ras-stack/blob/main/docs/repository-tooling.md#dokploy-previews) for the Dokploy environment, Actions secrets, registry authentication, and approval boundary. This application's preview host is `pr-<number>.stl.quest`. The proxied `*.stl.quest` wildcard record in Cloudflare already points every preview host at the Dokploy server, so previews need no Cloudflare token or per-preview record.
 
 Preview images use the existing `ghcr.io/richardsolomou/stl.quest` package. If that package is private, set the registry secrets so Dokploy can pull it.
 
