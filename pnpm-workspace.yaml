@@ -13,7 +13,7 @@ peerDependencyRules:
     ioredis: '6'
 
 overrides:
-  'minimatch@>=7 <11.0.7': 11.0.9
+  'minimatch@>=7 <11.0.10': 11.0.10
   'seroval@<1.6.11': 1.6.11
   fast-uri: 3.1.8
   ip-address: 10.7.3
@@ -24,6 +24,7 @@ overrides:
   undici: 7.30.0
   'brace-expansion@>=4.0.0 <5.0.12': 5.0.12
   'ws@>=8.0.0 <8.23.0': 8.23.0
+  'cross-spawn@>=7.0.0 <7.1.2': 7.1.2
 minimumReleaseAgeExclude:
   - 'posthog-*'
   - '@posthog/*'
@@ -32,7 +33,3 @@ auditConfig:
   ignoreGhsas:
     # The build rejects picomatch in shipped JavaScript. Remove once a patched release is available.
     - GHSA-fc5q-39xc-vjpf
-    # cross-spawn: both are Windows-only, and cross-spawn runs only at install and build time here. Override cross-spawn
-    # to 7.1.x and remove these once it passes minimumReleaseAge.
-    - GHSA-ghv9-86vm-4v8m
-    - GHSA-m6qr-m48x-3xhh
