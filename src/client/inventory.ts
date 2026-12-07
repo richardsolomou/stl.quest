@@ -70,10 +70,15 @@ export function useInventory<Kind extends InventoryKind>(kind: Kind) {
   })
   return {
     mutation,
-    save: async (item: InventoryItems[Kind], shippingTakenOut?: ShippingTakenOut) =>
-      void (await mutation.mutateAsync({ item, shippingTakenOut })),
-    setArchived: async (id: string, archived: boolean) => void (await mutation.mutateAsync({ id, archived })),
-    remove: async (id: string) => void (await deletion.mutateAsync(id)),
+    save: async (item: InventoryItems[Kind], shippingTakenOut?: ShippingTakenOut) => {
+      await mutation.mutateAsync({ item, shippingTakenOut })
+    },
+    setArchived: async (id: string, archived: boolean) => {
+      await mutation.mutateAsync({ id, archived })
+    },
+    remove: async (id: string) => {
+      await deletion.mutateAsync(id)
+    },
   }
 }
 
