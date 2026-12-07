@@ -302,8 +302,9 @@ async function createApp() {
 
     const localStaging = distributedRuntime ? undefined : new UploadStaging()
     const staging = distributedRuntime?.staging ?? localStaging!
-    const tusUploads = distributedRuntime?.uploads ?? new TusUploadStore(dataDirectory)
-    const uploadDatastore = distributedRuntime?.datastore ?? (tusUploads as TusUploadStore).datastore
+    const localTusUploads = distributedRuntime ? undefined : new TusUploadStore(dataDirectory)
+    const tusUploads = distributedRuntime?.uploads ?? localTusUploads!
+    const uploadDatastore = distributedRuntime?.datastore ?? localTusUploads!.datastore
     const uploadLocker = distributedRuntime?.locker
     await staging.initialize()
     await repository.setDeploymentSetting(DISTRIBUTED_RUNTIME_MODE_SETTING, distributedConfig ? 'distributed' : 'local')

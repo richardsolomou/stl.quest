@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { AuthType, createClient, type FileStat, type WebDAVClient, type WebDAVClientError } from 'webdav'
+import { AuthType, createClient, type FileStat, type ReadableLike, type WebDAVClient, type WebDAVClientError } from 'webdav'
 import type { AssetStore, StorageConfig } from '../core/types'
 import { assertRelativeStoragePath } from '../core/storagePath'
 import { assertStreamSize, streamChunks } from './streamChunks'
@@ -131,12 +131,12 @@ export class WebDAVAssetStore extends AssetStoreKeys implements AssetStore {
     const release = await this.reads.acquire()
     try {
       const stat = await this.fileStat(relativePath)
-      const stream = this.client.createReadStream(this.remotePath(relativePath))
+      const stream = nodeReadable(this.client.createReadStream(this.remotePath(relativePath)))
       stream.once('close', release)
       stream.once('end', release)
       stream.once('error', release)
       return {
-        stream: Readable.toWeb(stream as Readable) as ReadableStream,
+        stream: Readable.toWeb(stream) as ReadableStream,
         size: stat.size,
       }
     } catch (error) {
@@ -292,7 +292,7 @@ export class WebDAVAssetStore extends AssetStoreKeys implements AssetStore {
     if (!destination) {
       await this.uploadStream(
         destinationPath,
-        Readable.toWeb(this.client.createReadStream(this.remotePath(sourcePath)) as Readable) as ReadableStream,
+        Readable.toWeb(nodeReadable(this.client.createReadStream(this.remotePath(sourcePath)))) as ReadableStream,
         source.size,
         false,
       )
@@ -364,6 +364,13 @@ export class WebDAVAssetStore extends AssetStoreKeys implements AssetStore {
       data: chunk,
     })
   }
+}
+
+// The Node build of webdav returns a PassThrough, but types it as the platform-neutral ReadableLike.
+function nodeReadable(stream: ReadableLike): Readable {
+  if (stream instanceof Readable) return stream
+  stream.destroy()
+  throw new TypeError('WebDAV client returned a stream that is not a Node.js Readable')
 }
 
 function isNotFound(error: unknown) {
