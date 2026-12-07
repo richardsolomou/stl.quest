@@ -4,7 +4,9 @@ import type { DrizzleRepository } from '../db/repository'
 import { filesystemCapacity } from '../adapters/filesystemCapacity'
 import { errorMessage } from '../core/error'
 
-export async function diagnostics(repository: DrizzleRepository, storage: StorageConfig, assets: AssetStore) {
+type DiagnosticsRepository = Pick<DrizzleRepository, 'databaseInfo'>
+
+export async function diagnostics(repository: DiagnosticsRepository, storage: StorageConfig, assets: AssetStore) {
   const system = await systemDiagnostics(repository)
   let storageCapacity: Awaited<ReturnType<typeof filesystemCapacity>> | undefined
   try {
@@ -16,7 +18,7 @@ export async function diagnostics(repository: DrizzleRepository, storage: Storag
   }
 }
 
-export async function systemDiagnostics(repository: DrizzleRepository) {
+export async function systemDiagnostics(repository: DiagnosticsRepository) {
   const database = await repository.databaseInfo()
   const dataCapacity =
     database.location.kind === 'local' && database.location.path !== ':memory:'

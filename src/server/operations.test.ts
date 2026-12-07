@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { DrizzleRepository } from '../db/repository'
 import type { AssetStore } from '../core/types'
 import { assertUploadCapacity, filesystemCapacity } from '../adapters/filesystemCapacity'
 import { diagnostics, systemDiagnostics } from './operations'
@@ -31,7 +30,7 @@ describe('operational disk safeguards', () => {
         integrity: 'ok',
         lastCheckedAt: 1,
       }),
-    } as DrizzleRepository
+    } satisfies Parameters<typeof systemDiagnostics>[0]
 
     await expect(systemDiagnostics(repository)).resolves.toMatchObject({ dataCapacity: undefined })
     expect(statfs).not.toHaveBeenCalled()
@@ -47,7 +46,7 @@ describe('operational disk safeguards', () => {
         integrity: 'ok',
         lastCheckedAt: 1,
       }),
-    } as DrizzleRepository
+    } satisfies Parameters<typeof systemDiagnostics>[0]
     const assets = { writable: async () => Promise.reject(new Error('permission denied')) } as AssetStore
 
     await expect(diagnostics(repository, { adapter: 'local', root: '/prints' }, assets)).resolves.toMatchObject({
