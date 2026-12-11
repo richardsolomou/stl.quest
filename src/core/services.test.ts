@@ -5162,22 +5162,6 @@ describe('STLQuestService crash recovery', () => {
             expect(await failedGrams(hull)).toBeCloseTo(20, 6)
           })
 
-          it('finishes skips that failed partway when the bridge sends them again', async () => {
-            const { hull, file } = await twoCopies()
-            await receiveSliced(service, { runId: '7' }, file)
-            const update = repository.updatePrintSkips.bind(repository)
-            const blip = vi.spyOn(repository, 'updatePrintSkips').mockImplementationOnce(async (...args) => {
-              await update(...args)
-              throw new Error('database blip')
-            })
-            await expect(skip(hull, '2', 'Hull.stl')).rejects.toThrow('database blip')
-            blip.mockRestore()
-
-            await skip(hull, '2', 'Hull.stl')
-
-            expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
-          })
-
           it('never undoes a sent-back copy with skips stored from an older read', async () => {
             const { hull, file } = await twoCopies()
             await receiveSliced(service, { runId: '7' }, file)

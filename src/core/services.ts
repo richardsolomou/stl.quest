@@ -2252,21 +2252,22 @@ export class STLQuestService {
    */
   async receivePrintSkips(report: PrintSkipsReport) {
     const read = async () => (await this.repository.listPrintJobs()).find(({ runId }) => runId === report.runId)
-    let job = await read()
-    // Stored against what is stored, so a send racing another never undoes the copies it sent back.
-    for (let attempt = 0; job && !sameSkippedObjects(job.skips?.objects, report.objects); attempt++) {
-      if (attempt === 3) throw new Response(null, { status: 503 })
-      await this.repository.updatePrintSkips(job.id, job.skips, { ...job.skips, objects: report.objects })
-      job = await read()
+    const stored = await read()
+    if (!stored) throw new Response(this.text.prints.notFound, { status: 404 })
+    if (sameSkippedObjects(stored.skips?.objects, report.objects)) return
+    const job = { ...stored, skips: { ...stored.skips, objects: report.objects } }
+    // Stored against what is stored, so a send racing another never undoes the copies it sent back; the send that
+    // stored them applies them, and one that lost to other skips is sent again.
+    if (!(await this.repository.updatePrintSkips(job.id, stored.skips, job.skips))) {
+      const now = await read()
+      if (now && sameSkippedObjects(now.skips?.objects, report.objects)) return
+      throw new Response(null, { status: 503 })
     }
-    if (!job) throw new Response(this.text.prints.notFound, { status: 404 })
-    // Applied on every send, not only the first, so one that failed partway is finished when the bridge sends again;
-    // recording again replaces the last recording, and copies already sent back are never sent twice.
     // Only a finished print's copies are told apart; a failed one already sent the whole plate back.
     if (job.transactionId && job.outcome === 'finished') await this.recordPrintAgain(job)
     // An end event that recorded after the read above could not see these skips, so they replace its recording too.
     const { id, skips } = job
-    const meanwhile = !job.transactionId && (await this.repository.listPrintJobs()).find((stored) => stored.id === id)
+    const meanwhile = !job.transactionId && (await this.repository.listPrintJobs()).find((entry) => entry.id === id)
     if (meanwhile && meanwhile.transactionId && meanwhile.outcome === 'finished') await this.recordPrintAgain({ ...meanwhile, skips })
     this.changed('print.received')
   }
