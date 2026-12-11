@@ -5925,7 +5925,6 @@ describe('STLQuestService crash recovery', () => {
 
       vi.setSystemTime(130 * DAY)
       expect(await service.pendingOrders(admin)).toEqual([])
-      expect(await service.prunePendingOrders()).toBe(1)
     })
 
     it('receives an email again once its order expired', async () => {
@@ -5960,6 +5959,43 @@ describe('STLQuestService crash recovery', () => {
 
       await expect(service.confirmPendingOrder(order.id, restock, admin)).rejects.toMatchObject({ status: 404 })
       expect(await onHand(grey.id)).toBe(2_000)
+    })
+
+    it('restocks once when two people confirm the same order at the same time', async () => {
+      const order = await received()
+      const resolve = vi.spyOn(repository, 'resolvePendingOrder')
+
+      const results = await Promise.allSettled([
+        service.confirmPendingOrder(order.id, restock, admin),
+        service.confirmPendingOrder(order.id, restock, admin),
+      ])
+
+      expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected'])
+      expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { status: 404 } })
+      // Both passed the first look and reached the commit, where only one of them matched the order.
+      expect(resolve).toHaveBeenCalledTimes(2)
+      expect(await onHand(grey.id)).toBe(2_000)
+      expect(await service.pendingOrders(admin)).toEqual([])
+    })
+
+    it("stores nothing when a confirmed or discarded order's email arrives again before its 30 days are up", async () => {
+      await service.confirmPendingOrder((await received()).id, restock, admin)
+      await service.receivePendingOrder(parsed, '<order-2@example.com>')
+      await service.discardPendingOrder((await service.pendingOrders(admin))[0].id, admin)
+      vi.setSystemTime(129 * DAY)
+
+      expect(await service.receivePendingOrder(parsed, '<order-1@example.com>')).toBe(false)
+      expect(await service.receivePendingOrder(parsed, '<order-2@example.com>')).toBe(false)
+      expect(await service.pendingOrders(admin)).toEqual([])
+      expect(await onHand(grey.id)).toBe(2_000)
+    })
+
+    it("receives a confirmed order's email anew once its 30 days are up", async () => {
+      await service.confirmPendingOrder((await received()).id, restock, admin)
+      vi.setSystemTime(130 * DAY)
+
+      expect(await service.receivePendingOrder(parsed, '<order-1@example.com>')).toBe(true)
+      expect(await service.pendingOrders(admin)).toEqual([{ ...parsed, id: expect.any(String), receivedAt: 130 * DAY }])
     })
 
     it('keeps an order whose restock was refused', async () => {

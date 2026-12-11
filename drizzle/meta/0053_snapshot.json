@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "711f98e1-56f6-46e9-b2c3-9463def27817",
+  "id": "786e9a79-8278-4e6d-aa60-64020333ee3c",
   "prevId": "3821617a-3de5-477c-83ad-b70069634cec",
   "tables": {
     "asset_generation_jobs": {
@@ -1825,6 +1825,13 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "resolved_at": {
+          "name": "resolved_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         }
       },

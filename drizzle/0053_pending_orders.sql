@@ -6,6 +6,7 @@ CREATE TABLE `pending_orders` (
 	`currency` text,
 	`lines_json` text NOT NULL,
 	`received_at` integer NOT NULL,
+	`resolved_at` integer,
 	PRIMARY KEY(`workspace_id`, `id`),
 	FOREIGN KEY (`workspace_id`) REFERENCES `organization`(`id`) ON UPDATE no action ON DELETE cascade
 );

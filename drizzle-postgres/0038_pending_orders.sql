@@ -6,6 +6,7 @@ CREATE TABLE "pending_orders" (
 	"currency" text,
 	"lines_json" text NOT NULL,
 	"received_at" bigint NOT NULL,
+	"resolved_at" bigint,
 	CONSTRAINT "pending_orders_workspace_id_id_pk" PRIMARY KEY("workspace_id","id")
 );
 --> statement-breakpoint

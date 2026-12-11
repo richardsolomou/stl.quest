@@ -562,9 +562,15 @@ interface RepositoryShape {
   listPendingOrders(since: number): PendingOrder[]
   /** Stores an order to confirm; false, storing nothing, when the workspace already has one from the same message. */
   receivePendingOrder(order: ReceivedOrder): boolean
-  /** Removes and returns an order received after `since`, so only one caller can confirm or discard it. */
-  takePendingOrder(id: string, since: number): ReceivedOrder | undefined
-  /** Deletes the orders received at or before `before`, returning how many. */
+  /** An order received after `since` that nobody confirmed or discarded yet. */
+  pendingOrder(id: string, since: number): PendingOrder | undefined
+  /**
+   * Resolves an order received after `since` and records `events` in the same transaction, so a restock and the order
+   * it confirms commit together; false, writing nothing, when the order is gone or another caller resolved it first. A
+   * resolved order loses its lines but keeps its message ID until it expires, so the same email is not received again.
+   */
+  resolvePendingOrder(id: string, since: number, now: number, events?: UsageEvent[]): boolean
+  /** Deletes the orders received at or before `before`, resolved or not, returning how many. */
   prunePendingOrders(before: number): number
   getSetting<T>(key: string): T | undefined
   listAssetMigrations(): string[]

@@ -1,5 +1,5 @@
 {
-  "id": "12140d54-4daa-45e7-8a06-671a4103b413",
+  "id": "e3804754-0137-46d0-a300-ae153224ba9e",
   "prevId": "e1130036-e145-4004-9268-1276342b5adc",
   "version": "7",
   "dialect": "postgresql",
@@ -1872,6 +1872,12 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "resolved_at": {
+          "name": "resolved_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

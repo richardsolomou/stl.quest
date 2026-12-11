@@ -1388,9 +1388,10 @@ export class STLQuestService {
   /**
    * Records what an order confirmation brought as one undoable restock: catalogue colours join the library first, and
    * prices change only where the order gave them. A filament Spoolman manages, or that would be managed once added, is
-   * refused, since its stock is Spoolman's; its spools are queued for the Spoolman bridge to add there instead.
+   * refused, since its stock is Spoolman's; its spools are queued for the Spoolman bridge to add there instead. An
+   * order that arrived by email is resolved in the same transaction as its restock, so neither commits without the other.
    */
-  async restockFromOrder(input: OrderRestockInput, identity: Identity, source: 'pasted' | 'forwarded' = 'pasted') {
+  async restockFromOrder(input: OrderRestockInput, identity: Identity, pendingOrderId?: string) {
     await this.requireUsageTracking(identity)
     const current = await this.consumables()
     const added = input.added.filter((item) => !current.some(({ id }) => id === item.id))
@@ -1420,13 +1421,13 @@ export class STLQuestService {
     const restock = async () => {
       const library = changesLibrary ? await this.changeInventory('consumables', identity, changeLibrary) : current
       const priced = await this.landed(library)
-      return await this.appendUsage(
-        input.restocks.flatMap(({ consumableId, amount }) => {
-          const consumable = priced.find(({ id }) => id === consumableId)
-          return consumable ? [{ stage: 'stock' as const, kind: 'restock' as const, ...consumed(consumable), amount }] : []
-        }),
-        identity,
-      )
+      const drafts = input.restocks.flatMap(({ consumableId, amount }) => {
+        const consumable = priced.find(({ id }) => id === consumableId)
+        return consumable ? [{ stage: 'stock' as const, kind: 'restock' as const, ...consumed(consumable), amount }] : []
+      })
+      return pendingOrderId === undefined
+        ? await this.appendUsage(drafts, identity)
+        : await this.resolvePendingOrder(pendingOrderId, drafts, identity)
     }
     const recorded = await restock().catch(async (error: unknown) => {
       if (spoolman.length) {
@@ -1437,7 +1438,7 @@ export class STLQuestService {
     })
     this.capture(identity.id, 'order_restock_recorded', {
       vendor: input.vendor,
-      source,
+      source: pendingOrderId === undefined ? 'pasted' : 'forwarded',
       restock_count: input.restocks.length,
       added_count: added.length,
       price_count: prices.size,
@@ -1454,7 +1455,8 @@ export class STLQuestService {
 
   /**
    * Keeps an order read from a forwarded confirmation email for someone to confirm; the same message again stores
-   * nothing. Expired orders go first, so an email forwarded again after its order expired arrives anew.
+   * nothing, even once its order was confirmed or discarded. Expired orders go first, so an email forwarded again after
+   * its 30 days arrives anew.
    */
   async receivePendingOrder(order: ParsedOrder, messageId: string) {
     const now = Date.now()
@@ -1467,39 +1469,31 @@ export class STLQuestService {
   }
 
   /**
-   * Restocks what a pending order brought, as a pasted one would, and removes it. The order is taken first so that
-   * only one confirmation runs, and it is put back if the restock is refused.
+   * Restocks what a pending order brought, as a pasted one would, and resolves it in the same transaction as the
+   * restock: of two confirmations only one restocks, and a refused restock leaves the order waiting.
    */
   async confirmPendingOrder(id: string, input: OrderRestockInput, identity: Identity) {
     await this.requireUsageTracking(identity)
-    const order = await this.takePendingOrder(id)
-    const recorded = await this.restockFromOrder({ ...input, vendor: order.vendor }, identity, 'forwarded').catch(
-      async (error: unknown) => {
-        await this.repository.receivePendingOrder(order)
-        throw error
-      },
-    )
-    this.changed('orders.pendingChanged')
-    return recorded
+    // Checked before anything is written, so a stale order changes neither the library nor the Spoolman queue.
+    const order = await this.repository.pendingOrder(id, pendingOrderCutoff(Date.now()))
+    if (!order) throw new Response(this.text.usage.pendingOrderNotFound, { status: 404 })
+    return await this.restockFromOrder({ ...input, vendor: order.vendor }, identity, id)
   }
 
   async discardPendingOrder(id: string, identity: Identity) {
     await this.requireUsageTracking(identity)
-    await this.takePendingOrder(id)
+    await this.resolvePendingOrder(id, [])
+  }
+
+  /** Resolves a pending order and records its restock in one transaction; 404 when it is gone or already resolved. */
+  private async resolvePendingOrder(id: string, drafts: UsageDraft[], identity?: Identity) {
+    const { transactionId, events } = await this.stampUsage(drafts, identity)
+    const now = Date.now()
+    if (!(await this.repository.resolvePendingOrder(id, pendingOrderCutoff(now), now, events)))
+      throw new Response(this.text.usage.pendingOrderNotFound, { status: 404 })
     this.changed('orders.pendingChanged')
-  }
-
-  /** Deletes the workspace's orders that waited past their 30 days. */
-  async prunePendingOrders(now = Date.now()) {
-    const pruned = await this.repository.prunePendingOrders(pendingOrderCutoff(now))
-    if (pruned) this.changed('orders.pendingChanged')
-    return pruned
-  }
-
-  private async takePendingOrder(id: string) {
-    const order = await this.repository.takePendingOrder(id, pendingOrderCutoff(Date.now()))
-    if (!order) throw new Response(this.text.usage.pendingOrderNotFound, { status: 404 })
-    return order
+    if (events.length) this.changed('usage.recorded')
+    return { transactionId: events.length ? transactionId : undefined, events }
   }
 
   /** One spool to add per spool ordered, each of the Spoolman filament its library filament restocks. */

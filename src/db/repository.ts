@@ -4178,10 +4178,19 @@ export class DrizzleRepository implements Repository {
     const rows = await this.database
       .select()
       .from(pendingOrders)
-      .where(and(eq(pendingOrders.workspaceId, await this.workspace()), gt(pendingOrders.receivedAt, since)))
+      .where(this.pendingOrderWhere(await this.workspace(), since))
       .orderBy(desc(pendingOrders.receivedAt), asc(pendingOrders.id))
       .all()
     return rows.map((row) => mapPendingOrder(row))
+  }
+
+  async pendingOrder(id: string, since: number): Promise<PendingOrder | undefined> {
+    const row = await this.database
+      .select()
+      .from(pendingOrders)
+      .where(this.pendingOrderWhere(await this.workspace(), since, id))
+      .get()
+    return row && mapPendingOrder(row)
   }
 
   async receivePendingOrder({ lines, currency, ...order }: ReceivedOrder) {
@@ -4193,13 +4202,19 @@ export class DrizzleRepository implements Repository {
     return received.changes > 0
   }
 
-  async takePendingOrder(id: string, since: number): Promise<ReceivedOrder | undefined> {
-    const row = await this.database
-      .delete(pendingOrders)
-      .where(and(eq(pendingOrders.workspaceId, await this.workspace()), eq(pendingOrders.id, id), gt(pendingOrders.receivedAt, since)))
-      .returning()
-      .get()
-    return row && { ...mapPendingOrder(row), messageId: row.messageId }
+  async resolvePendingOrder(id: string, since: number, now: number, events: UsageEvent[] = []) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      // Only the first of two confirmations matches a row still unresolved; the other writes nothing.
+      const resolved = await tx
+        .update(pendingOrders)
+        .set({ resolvedAt: now, currency: null, linesJson: '[]' })
+        .where(this.pendingOrderWhere(workspaceId, since, id))
+        .run()
+      if (resolved.changes === 0) return false
+      await this.insertUsageEvents(tx, workspaceId, events)
+      return true
+    })
   }
 
   async prunePendingOrders(before: number) {
@@ -4208,6 +4223,16 @@ export class DrizzleRepository implements Repository {
       .where(and(eq(pendingOrders.workspaceId, await this.workspace()), lte(pendingOrders.receivedAt, before)))
       .run()
     return pruned.changes
+  }
+
+  /** Orders received after `since` that nobody confirmed or discarded yet. */
+  private pendingOrderWhere(workspaceId: string, since: number, id?: string) {
+    return and(
+      eq(pendingOrders.workspaceId, workspaceId),
+      id === undefined ? undefined : eq(pendingOrders.id, id),
+      gt(pendingOrders.receivedAt, since),
+      isNull(pendingOrders.resolvedAt),
+    )
   }
 
   async deleteInvite(id: string) {

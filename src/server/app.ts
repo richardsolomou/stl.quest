@@ -70,6 +70,7 @@ import { createRealtime, type RealtimeViewerLookup } from './realtime'
 import { channelPolicy } from './realtimeChannels'
 import { withWorkLease, type WorkLocker, type WorkLockOptions } from './workLock'
 import { startLeasedSweep } from './leasedSweep'
+import { prunePendingOrders } from './pendingOrderPrune'
 import { WorkspaceRuntimeRegistry } from './workspaceRuntimeRegistry'
 import { buildManagedAssetStore, clearManagedStoragePrefix, QuotaAssetStore, QuotaUploadStaging } from './managedStorage'
 import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
@@ -673,11 +674,13 @@ async function createApp() {
       return runtime(defaultWorkspace)
     }
     let closed = false
+    let pendingOrderPrune: ReturnType<typeof startLeasedSweep> | undefined
     const close = async () => {
       if (closed) return
       closed = true
       logger.info({ event: 'application_stopping', active_workspaces: runtimeRegistry.size }, 'application stopping')
       try {
+        await pendingOrderPrune?.stop()
         await runtimeRegistry.close()
       } finally {
         if (!(await notificationDeliveries.drain(NOTIFICATION_SHUTDOWN_TIMEOUT_MS))) {
@@ -697,6 +700,18 @@ async function createApp() {
       },
       'application started',
     )
+    // Started last, so a failed startup leaves no sweep running against a closed database. It sweeps every workspace,
+    // since a workspace's runtime exists only once someone opens it after a restart.
+    pendingOrderPrune = startLeasedSweep({
+      lockId: 'pending-order-prune',
+      sweep: async () =>
+        await prunePendingOrders(repository!, Date.now(), (workspaceId) =>
+          publishWorkspaceEvent(realtime.publish, workspaceId, 'orders.pendingChanged'),
+        ),
+      intervalMs: PENDING_ORDER_PRUNE_INTERVAL_MS,
+      workLocker: distributedRuntime?.workLocker,
+      onError: (error) => logger.warn({ err: error, event: 'pending_order_prune_failed' }, 'pruning expired orders failed'),
+    })
 
     return {
       repository,
@@ -931,15 +946,6 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
     workLocker,
     onError: (error) => logger.warn({ err: error, event: 'auto_archive_failed', workspace_id: workspace.id }, 'automatic archiving failed'),
   })
-  // Orders nobody confirmed go once their 30 days are up, whether or not anyone opens the workspace again.
-  const pendingOrderPrune = startLeasedSweep({
-    lockId: `pending-order-prune:${workspace.id}`,
-    sweep: async () => await service.prunePendingOrders(),
-    intervalMs: PENDING_ORDER_PRUNE_INTERVAL_MS,
-    workLocker,
-    onError: (error) =>
-      logger.warn({ err: error, event: 'pending_order_prune_failed', workspace_id: workspace.id }, 'pruning expired orders failed'),
-  })
   const storageFailureRecovery = startLeasedSweep({
     lockId: `asset-storage-recovery:${workspace.id}`,
     // Storage that was unavailable at startup gets the startup recovery again, which also backfills the queue.
@@ -982,7 +988,7 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
     close: async () => {
       if (closed) return
       closed = true
-      await Promise.all([autoArchive.stop(), pendingOrderPrune.stop(), storageFailureRecovery.stop()])
+      await Promise.all([autoArchive.stop(), storageFailureRecovery.stop()])
       await plateFiles.close()
       await assetQueue.shutdown()
     },

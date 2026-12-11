@@ -338,6 +338,36 @@ describe('app initialization', () => {
     await expect(fs.promises.stat(workspacePrints)).resolves.toMatchObject({ isDirectory: expect.any(Function) })
   })
 
+  it('prunes expired forwarded orders hourly in workspaces nobody opened since the restart', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-pending-orders-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { DrizzleRepository } = await import('../db/repository')
+    const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    await seed.database.insert(organization).values({ id: 'farm', name: 'Farm', slug: 'farm', createdAt: new Date() }).run()
+    const order = (id: string, receivedAt: number) => ({ id, messageId: id, vendor: 'bambu-lab' as const, lines: [], receivedAt })
+    const farm = await seed.scoped('farm')
+    await farm.receivePendingOrder(order('expired', 0))
+    await farm.receivePendingOrder(order('fresh', Date.now()))
+    await seed.close()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const { app } = await import('./app')
+      const instance = await app()
+      const pending = async () => (await (await instance.repository.scoped('farm')).listPendingOrders(-1)).map(({ id }) => id)
+
+      await vi.waitFor(async () => expect(await pending()).toEqual(['fresh']))
+      await (await instance.repository.scoped('farm')).receivePendingOrder(order('expired-later', 1))
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+
+      await vi.waitFor(async () => expect(await pending()).toEqual(['fresh']))
+      // The workspace's runtime never started, so its storage folder was never made.
+      await expect(fs.promises.stat(path.join(process.env.PRINTS_DIR, 'farm'))).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('reloads only the workspace whose storage migration completes', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-migration-invalidation-'))
     process.env.DATA_DIR = path.join(temporary, 'data')

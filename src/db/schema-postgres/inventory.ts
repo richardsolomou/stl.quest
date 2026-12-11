@@ -204,8 +204,10 @@ export const spoolmanRestocks = pgTable(
 )
 
 /**
- * Orders read from forwarded confirmation emails, waiting for someone to confirm or discard them. Only the parsed
- * order is kept, never the email; the message ID receives each email once, and an order expires after 30 days.
+ * Orders read from forwarded confirmation emails, waiting for someone to confirm or discard them. Only the parsed lines
+ * are kept, never the email or its sender; whatever feeds them must keep text that is not a product out of the lines.
+ * A confirmed or discarded order is resolved: its lines are cleared, but the row stays until its 30 days are up so the
+ * message ID still receives each email only once.
  */
 export const pendingOrders = pgTable(
   'pending_orders',
@@ -219,6 +221,7 @@ export const pendingOrders = pgTable(
     currency: text(),
     linesJson: text('lines_json').notNull(),
     receivedAt: bigint('received_at', { mode: 'number' }).notNull(),
+    resolvedAt: bigint('resolved_at', { mode: 'number' }),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.id] }),
