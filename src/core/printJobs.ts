@@ -332,16 +332,13 @@ export function wantsSlicedFile(job: PrintJob, plates: Plate[], now: number) {
 /** A sliced plate as a print keeps it, with what was printed by then for a print that `stopped`. */
 export function printSlicedPlate(plate: SlicedPlate, assignments: (string | undefined)[], stopped: boolean): PrintSlicedPlate {
   const slots = plate.filaments.map(({ slot }) => slot)
-  const source =
-    stopped && plate.printed
-      ? plate.printed
-      : { objects: plate.objects.map(({ grams }) => grams), overhead: plate.overhead, seconds: plate.objects.map(({ seconds }) => seconds) }
+  const source = stopped && plate.printed ? plate.printed : plate
   return {
     filaments: plate.filaments.map(({ type, color }) => ({ ...(type && { type }), ...(color && { color }) })),
-    objects: plate.objects.map((_, index) => ({
+    objects: source.objects.map(({ grams, seconds }, index) => ({
       ...(assignments[index] && { requestId: assignments[index] }),
-      amounts: slots.map((slot) => source.objects[index][slot] ?? 0),
-      seconds: source.seconds[index],
+      amounts: slots.map((slot) => grams[slot] ?? 0),
+      seconds,
     })),
     overhead: slots.map((slot) => source.overhead[slot] ?? 0),
     ...(stopped ? { cut: Boolean(plate.printed) } : plate.minutes !== undefined && { minutes: plate.minutes }),

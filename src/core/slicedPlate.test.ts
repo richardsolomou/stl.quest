@@ -322,7 +322,7 @@ describe('readSlicedFile object time', () => {
   it('keeps the time each object had printed by a progress', () => {
     const gcode = `${header}M83\nG1 F600\nM73 P0\n${object('1', 'G1 X10 E1')}${object('2', 'G1 X20 E1')}M73 P50\n${object('2', 'G1 X50 E1')}M73 P100\n`
     const read = readSlicedFile(strToU8(gcode), 'plate.gcode', 10)[0]
-    expect([read.objects.map(({ seconds }) => seconds), read.printed?.seconds]).toEqual([
+    expect([read.objects, read.printed?.objects].map((objects) => objects?.map(({ seconds }) => seconds))).toEqual([
       [expect.closeTo(1, 9), expect.closeTo(4, 9)],
       [expect.closeTo(1, 9), expect.closeTo(1, 9)],
     ])
@@ -336,7 +336,7 @@ describe('readSlicedFile up to a progress', () => {
   ]
   const stoppedAt = (progress?: number, markers = true) =>
     readSlicedFile(layeredPlateFile(objects, { markers }), 'plate.gcode.3mf', progress)[0]
-  const printedMm = (progress: number) => stoppedAt(progress).printed!.objects.map((grams) => grams[0] / filamentGrams(1, PLA))
+  const printedMm = (progress: number) => stoppedAt(progress).printed!.objects.map(({ grams }) => grams[0] / filamentGrams(1, PLA))
 
   it('charges an object shorter than where the print stopped in full', () => {
     expect(printedMm(50)[0]).toBeCloseTo(200, 6)

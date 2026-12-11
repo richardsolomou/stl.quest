@@ -400,11 +400,10 @@ describe('printSlicedPlate', () => {
     filaments: [{ slot: 1, type: 'PLA', color: '#000000', density: 1.24, diameter: 1.75 }],
     printed: {
       objects: [
-        [0, 20],
-        [0, 3],
+        { grams: [0, 20], seconds: 600 },
+        { grams: [0, 3], seconds: 90 },
       ],
       overhead: [0, 2],
-      seconds: [600, 90],
     },
   }
 
