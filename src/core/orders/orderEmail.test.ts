@@ -5,6 +5,10 @@ import {
   BAMBU_LAB_EU_HTML,
   BAMBU_LAB_EU_QUOTED_PRINTABLE,
   BAMBU_LAB_EU_TEXT,
+  ELEGOO_DE_TEXT,
+  ELEGOO_EU_TEXT,
+  FORMLABS_EU_TEXT,
+  FORMLABS_UK_TEXT,
 } from './fixtures'
 import { parseOrderEmail, type OrderParser } from './orderEmail'
 import { moneyIn, orderEmailLines } from './orderText'
@@ -84,6 +88,64 @@ describe('parseOrderEmail', () => {
       parse: () => ({ lines: [{ product: 'Resin', quantity: 1 }] }),
     }
     expect(parseOrderEmail('Other shop', [other])?.lines).toEqual([{ product: 'Resin', quantity: 1 }])
+  })
+})
+
+describe('parseOrderEmail on Shopify order confirmations', () => {
+  it('reads each resin of a Formlabs order by its volume, leaving out the resin tank', () => {
+    expect(parseOrderEmail(FORMLABS_EU_TEXT)).toEqual({
+      vendor: 'formlabs',
+      currency: 'EUR',
+      lines: [
+        { product: 'Grey Resin V5', kind: 'resin', millilitres: 1_000, quantity: 2, linePrice: 239.58 },
+        { product: 'Clear Resin V4.1 (Form 3)', kind: 'resin', millilitres: 1_000, quantity: 1, linePrice: 181.5 },
+      ],
+    })
+  })
+
+  it('takes the currency of a Formlabs order in pounds', () => {
+    expect(parseOrderEmail(FORMLABS_UK_TEXT)).toEqual({
+      vendor: 'formlabs',
+      currency: 'GBP',
+      lines: [{ product: 'Grey Resin V5', kind: 'resin', millilitres: 1_000, quantity: 1, linePrice: 94.8 }],
+    })
+  })
+
+  it('reads Elegoo filament by its colour name and resin by its mass, with decimal commas', () => {
+    expect(parseOrderEmail(ELEGOO_EU_TEXT)).toEqual({
+      vendor: 'elegoo',
+      currency: 'EUR',
+      lines: [
+        { product: 'PLA Basic Refill', kind: 'filament', colour: { name: 'Cyan' }, form: 'refill', quantity: 2, linePrice: 24.98 },
+        { product: 'PLA Basic Refill', kind: 'filament', colour: { name: 'Grey' }, form: 'spool', quantity: 1, linePrice: 14.49 },
+        { product: 'ABS-Like Resin V3.0', kind: 'resin', colour: { name: 'Grey' }, grams: 1_000, quantity: 1, linePrice: 18.99 },
+      ],
+    })
+  })
+
+  it('reads a German Elegoo order', () => {
+    expect(parseOrderEmail(ELEGOO_DE_TEXT)?.lines).toEqual([
+      { product: 'PLA Basic Nachfüllpack', kind: 'filament', colour: { name: 'Grau' }, form: 'refill', quantity: 1, linePrice: 12.49 },
+      { product: 'ABS-ähnliches Harz V3.0', kind: 'resin', colour: { name: 'Grau' }, grams: 1_000, quantity: 2, linePrice: 37.98 },
+    ])
+  })
+
+  it('reads a title and its variant printed on one line', () => {
+    expect(parseOrderEmail('Formlabs.com Store\nGrey Resin V5 - 5 L - Form 4 × 1\n€499.00\nTotal\n€499.00 EUR')?.lines).toEqual([
+      { product: 'Grey Resin V5', kind: 'resin', millilitres: 5_000, quantity: 1, linePrice: 499 },
+    ])
+  })
+
+  it('reads a unit price as the price of one', () => {
+    expect(parseOrderEmail('ELEGOO EU\n2x PLA Matte - Slate Grey €11,99 each\nTotal\n€23,98 EUR')?.lines).toEqual([
+      { product: 'PLA Matte', kind: 'filament', colour: { name: 'Slate Grey' }, quantity: 2, linePrice: 23.98 },
+    ])
+  })
+
+  it('leaves out printers, build platforms, and other parts', () => {
+    expect(
+      parseOrderEmail('Formlabs.com Store\nForm 4 Build Platform × 1\n€99.00\nForm 4 × 1\n€4,499.00\nTotal\n€4,598.00 EUR'),
+    ).toBeUndefined()
   })
 })
 

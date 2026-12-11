@@ -131,3 +131,118 @@ Content-Transfer-Encoding: quoted-printable
 <span class=3D"order-list__item-variant">Gray (10103) / Refill / 1 kg</span></td>=
 <td>=E2=82=AC33.98</td></tr></table>
 `
+
+/*
+ * Synthetic order confirmations: no real Formlabs or Elegoo email was available, so these follow Shopify's default
+ * order-confirmation layout, which both shops use, with product titles and variants taken from each shop's own
+ * catalogue. Order numbers are made up.
+ */
+
+/** A Formlabs EU order: two resins of different revisions, and a resin tank that is no consumable. Synthetic. */
+export const FORMLABS_EU_TEXT = `Subject: Order FL-TEST-0001 confirmed
+
+Formlabs.com Store
+Order FL-TEST-0001
+
+Thank you for your order!
+Expected ship date: 15 January
+
+Order summary
+
+Grey Resin V5 × 2
+1 L - Form 4
+€239.58
+
+Clear Resin V4.1 (Form 3) × 1
+1 L - Form 3
+€181.50
+
+Form 4 Resin Tank × 1
+€143.99
+
+Subtotal
+€565.07
+Shipping
+€0.00
+Total
+€565.07 EUR
+`
+
+/** A Formlabs UK order, priced in pounds. Synthetic. */
+export const FORMLABS_UK_TEXT = `Subject: Order FL-TEST-0002 confirmed
+
+Formlabs.com Store
+Order FL-TEST-0002
+
+Thank you for your order!
+Expected ship date: 15 January
+
+Order summary
+
+Grey Resin V5 × 1
+1 L - Form 4
+£94.80
+
+Subtotal
+£94.80
+Shipping
+£0.00
+Total
+£94.80 GBP
+`
+
+/** An Elegoo EU order: filament refills and spools named by colour alone, and resin sold by mass. Synthetic. */
+export const ELEGOO_EU_TEXT = `Subject: Order #TEST-0001 confirmed
+
+ELEGOO EU
+Order #TEST-0001
+
+Thank you for your purchase!
+
+Order summary
+
+PLA Basic Refill × 2
+Refill / Cyan
+€24,98
+
+PLA Basic Refill × 1
+Filament with spool / Grey
+€14,49
+
+ABS-Like Resin V3.0 × 1
+1KG / #Grey
+€18,99
+
+Subtotal
+€58,46
+Shipping
+€0,00
+Total
+€58,46 EUR
+`
+
+/** The German Elegoo shop's order, with German product and colour names. Synthetic. */
+export const ELEGOO_DE_TEXT = `Subject: Bestellung #TEST-0002 bestätigt
+
+ELEGOO DE
+Bestellung #TEST-0002
+
+Vielen Dank für deine Bestellung!
+
+Bestellübersicht
+
+PLA Basic Nachfüllpack × 1
+Nachfüllpack / Grau
+€12,49
+
+ABS-ähnliches Harz V3.0 × 2
+1KG / #Grau
+€37,98
+
+Zwischensumme
+€50,47
+Versand
+€0,00
+Gesamt
+€50,47 EUR
+`

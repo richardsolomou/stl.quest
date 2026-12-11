@@ -1,5 +1,5 @@
 import type { OrderLine, OrderParser } from './orderEmail'
-import { moneyIn } from './orderText'
+import { EACH, formIn, gramsIn, moneyIn, quantityIn, stripMoney, stripQuantity, TOTALS } from './orderText'
 
 /**
  * Bambu Lab store order confirmations list each filament as its product title ("PLA Basic × 2"), then its variant
@@ -45,8 +45,6 @@ export const bambuLabOrder: OrderParser = {
   },
 }
 
-const EACH = /\b(each|pro stück|chacun|l'unité|unit price|stückpreis|prix unitaire)\b/i
-
 /**
  * The lines after a filament's colour that still describe it: they end at the next filament, the order's totals, or
  * another product's title, which is a title line with a quantity or one after the filament's price.
@@ -91,46 +89,8 @@ function isTitle(line: string) {
   return /\p{L}{2,}/u.test(words) && !colourSegment(line) && !TOTALS.test(line)
 }
 
-const TOTALS =
-  /^(sub-?total|zwischensumme|sous-total|total|gesamt|summe|shipping|versand|livraison|expédition|tax(es)?|steuer|mwst|tva|vat|discount|rabatt|remise|réduction|payment|zahlung|paiement)\b/i
-
-function quantityIn(line: string) {
-  const match =
-    /×\s*(\d{1,3})\b/.exec(line) ??
-    /(?:^|\s)x\s?(\d{1,3})(?:\s|$)/i.exec(line) ??
-    /\b(?:qty|quantity|menge|anzahl|quantité|qté)\s*[:.]?\s*(\d{1,3})\b/i.exec(line) ??
-    /^(\d{1,3})\s*[×x]\s/i.exec(line)
-  const quantity = match ? Number(match[1]) : undefined
-  return quantity && quantity > 0 ? quantity : undefined
-}
-
-function gramsIn(text: string) {
-  const match = /(\d+(?:[.,]\d+)?)\s*(kg|g)\b/i.exec(text)
-  if (!match) return undefined
-  const value = Number(match[1].replace(',', '.'))
-  return Math.round(match[2].toLowerCase() === 'kg' ? value * 1_000 : value) || undefined
-}
-
-function formIn(text: string): OrderLine['form'] {
-  if (/refill|nachfüll|recharge|\b(without|ohne|sans)\s+(spool|spule|bobine)/i.test(text)) return 'refill'
-  if (/spool|spule|bobine/i.test(text)) return 'spool'
-  return undefined
-}
-
 function productName(title: string) {
   return stripQuantity(stripMoney(title))
     .replace(/^bambu\s?lab\s+/i, '')
     .trim()
-}
-
-function stripMoney(text: string) {
-  return text.replace(/-?\s*(?:[€£$¥]|CHF|EUR|USD|GBP)\s?\d[\d.,' ]*|\d[\d.,' ]*\s?(?:[€£$¥]|CHF|EUR|USD|GBP)/g, ' ')
-}
-
-function stripQuantity(text: string) {
-  return text
-    .replace(/\s*×\s*\d{1,3}\b/g, ' ')
-    .replace(/(?:^|\s)x\s?\d{1,3}(?=\s|$)/gi, ' ')
-    .replace(/\b(?:qty|quantity|menge|anzahl|quantité|qté)\s*[:.]?\s*\d{1,3}\b/gi, ' ')
-    .replace(/\s+/g, ' ')
 }

@@ -20,6 +20,7 @@ import {
 } from '../../../core/orders/orderRestock'
 import { parseOrderEmail, type OrderLine, type ParsedOrder } from '../../../core/orders/orderEmail'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, type PriceCalculatorCurrency } from '../../../core/priceCalculator'
+import { resinPresetName, type ResinPreset } from '../../../core/resinPresets'
 import { MAX_RESTOCK_SPOOLS } from '../../../core/spoolmanRestocks'
 import { storeCurrency } from '../../../core/stores'
 import { restockFromOrder, undoUsage } from '../../../server/fns'
@@ -132,17 +133,19 @@ function OrderReview({
   const levels = useQuery(stockQuery(workspaceSlug)).data?.stock
   const stores = useQuery(storesQuery(workspaceSlug)).data?.stores ?? []
   const catalogue = useQuery(catalogueQuery('filaments')).data
+  const resins = useQuery(catalogueQuery('resins')).data
   const managed = useMemo(() => new Set(levels?.flatMap((level) => (level.spoolman ? [level.consumableId] : []))), [levels])
   const rows = useMemo<Row[] | undefined>(
     () =>
       catalogue &&
+      resins &&
       levels &&
       order.lines.map((line, index) => ({
         key: `line-${index}`,
         line,
-        match: matchOrderLine(order.vendor, line, consumables, catalogue, managed),
+        match: matchOrderLine(order.vendor, line, consumables, catalogue, managed, resins),
       })),
-    [catalogue, levels, order, consumables, managed],
+    [catalogue, resins, levels, order, consumables, managed],
   )
   const priced = order.currency === currency
   const [targets, setTargets] = useState<Record<string, string>>({})
@@ -155,7 +158,8 @@ function OrderReview({
     if (chosen === ADD) return row.match.kind === 'catalogue' ? [{ line: row.line, add: row.match }] : []
     return [{ line: row.line, consumableId: chosen }]
   })
-  const input = catalogue && orderRestock(order, choices, { consumables, stores, catalogue, currency, updatePrices, newId: createId })
+  const input =
+    catalogue && orderRestock(order, choices, { consumables, stores, catalogue, resins, currency, updatePrices, newId: createId })
   // A consumable from a store in the order's currency takes its price even when the workspace's differs.
   const takesPrices =
     priced ||
@@ -215,7 +219,7 @@ function OrderReview({
         </>
       }
     >
-      {!rows || !catalogue ? (
+      {!rows || !catalogue || !resins ? (
         <Spinner />
       ) : (
         <>
@@ -226,6 +230,7 @@ function OrderReview({
                 key={row.key}
                 row={row}
                 catalogue={catalogue}
+                resins={resins}
                 consumables={consumables}
                 currency={order.currency}
                 priced={priced}
@@ -263,6 +268,7 @@ function defaultTarget({ line, match }: Row, priced: boolean) {
 function OrderLineRow({
   row,
   catalogue,
+  resins,
   consumables,
   currency,
   priced,
@@ -271,6 +277,7 @@ function OrderLineRow({
 }: {
   row: Row
   catalogue: readonly FilamentPreset[]
+  resins: readonly ResinPreset[]
   consumables: Consumable[]
   currency?: PriceCalculatorCurrency
   priced: boolean
@@ -281,23 +288,28 @@ function OrderLineRow({
   const copy = t.settings.consumables.order
   const id = useId()
   const { line, match } = row
-  const filaments = consumablesOfKind(consumables, 'filament')
+  const library = consumablesOfKind(consumables, line.kind === 'resin' ? 'resin' : 'filament')
+  const swatch = (item?: Consumable) => (item?.kind === 'filament' ? item.colour?.hex : undefined)
   const addable = match.kind === 'catalogue' && priced && line.linePrice !== undefined
-  const addName = match.kind === 'catalogue' ? catalogueName(catalogue, match.presetId, match.colour) : undefined
-  const managed = match.kind === 'spoolman' ? filaments.find((filament) => filament.id === match.consumableId) : undefined
+  const addName = match.kind === 'catalogue' ? catalogueName(catalogue, resins, match.presetId, match.colour) : undefined
+  const managed = match.kind === 'spoolman' ? library.find((item) => item.id === match.consumableId) : undefined
   const options = [
-    ...(addable && addName ? [{ value: ADD, label: copy.add(addName), hex: match.colour.hex }] : []),
+    ...(addable && addName ? [{ value: ADD, label: copy.add(addName), hex: match.colour?.hex }] : []),
     ...(match.kind === 'spoolman'
-      ? [{ value: SPOOLMAN, label: copy.spoolmanAdd(Math.min(line.quantity, MAX_RESTOCK_SPOOLS)), hex: managed?.colour?.hex }]
-      : filaments.map((filament) => ({ value: filament.id, label: filament.name, hex: filament.colour?.hex }))),
+      ? [{ value: SPOOLMAN, label: copy.spoolmanAdd(Math.min(line.quantity, MAX_RESTOCK_SPOOLS)), hex: swatch(managed) }]
+      : library.map((item) => ({ value: item.id, label: item.name, hex: swatch(item) }))),
     { value: SKIP, label: copy.skip, hex: undefined },
   ]
   const chosen = options.find((option) => option.value === value)
-  const hex = chosen?.hex ?? (match.kind === 'catalogue' ? match.colour.hex : undefined)
+  const hex = chosen?.hex ?? (match.kind === 'catalogue' ? match.colour?.hex : undefined)
   const title = [line.product, line.colour?.name].filter(Boolean).join(' · ')
   const details = [
     line.form && copy.form[line.form],
-    line.grams ? `${line.quantity} × ${formatQuantity(line.grams, 'g', locale)}` : `× ${line.quantity}`,
+    line.millilitres
+      ? `${line.quantity} × ${formatQuantity(line.millilitres, 'ml', locale)}`
+      : line.grams
+        ? `${line.quantity} × ${formatQuantity(line.grams, 'g', locale)}`
+        : `× ${line.quantity}`,
     line.linePrice !== undefined && currency && formatMoney(line.linePrice, currency, locale),
   ].filter(Boolean)
   return (
@@ -349,7 +361,11 @@ function OrderLineRow({
   )
 }
 
-function catalogueName(catalogue: readonly FilamentPreset[], presetId: string, colour: FilamentColour) {
+function catalogueName(catalogue: readonly FilamentPreset[], resins: readonly ResinPreset[], presetId: string, colour?: FilamentColour) {
+  if (!colour) {
+    const resin = resins.find(({ id }) => id === presetId)
+    return resin && resinPresetName(resin)
+  }
   const preset = catalogue.find(({ id }) => id === presetId)
   return preset ? filamentConsumableName(preset, colour) : colour.name
 }
