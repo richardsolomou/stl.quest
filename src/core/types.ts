@@ -14,6 +14,7 @@ import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from './spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from './spoolmanRestocks'
+import type { PendingOrder, ReceivedOrder } from './orders/pendingOrders'
 import type { SlicerId } from './slicers'
 import type { Consumable } from './consumables'
 import type { Store } from './stores'
@@ -557,6 +558,20 @@ interface RepositoryShape {
   /** Queues a spool Spoolman refused again; false when it did not fail. */
   retrySpoolmanRestock(id: string, now: number): boolean
   deleteSpoolmanRestock(id: string): boolean
+  /** Orders received after `since` that wait to be confirmed, newest first. */
+  listPendingOrders(since: number): PendingOrder[]
+  /** Stores an order to confirm; false, storing nothing, when the workspace already has one from the same message. */
+  receivePendingOrder(order: ReceivedOrder): boolean
+  /** An order received after `since` that nobody confirmed or discarded yet. */
+  pendingOrder(id: string, since: number): PendingOrder | undefined
+  /**
+   * Resolves an order received after `since` and records `events` in the same transaction, so a restock and the order
+   * it confirms commit together; false, writing nothing, when the order is gone or another caller resolved it first. A
+   * resolved order loses its lines but keeps its message ID until it expires, so the same email is not received again.
+   */
+  resolvePendingOrder(id: string, since: number, now: number, events?: UsageEvent[]): boolean
+  /** Deletes the orders received at or before `before`, resolved or not, returning how many. */
+  prunePendingOrders(before: number): number
   getSetting<T>(key: string): T | undefined
   listAssetMigrations(): string[]
   recordAssetMigration(id: string): void
@@ -838,6 +853,7 @@ export type AppEvent =
   | 'print.received'
   | 'spoolman.received'
   | 'spoolman.restocksChanged'
+  | 'orders.pendingChanged'
 
 export interface EventBus {
   publish(event: AppEvent): void

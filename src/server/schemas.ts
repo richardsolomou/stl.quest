@@ -154,18 +154,19 @@ const filamentConsumableSchema = z.object({
     .refine((slicer) => isSlicerFor(slicer, 'filament'), 'not a filament slicer')
     .optional(),
 })
+const resinConsumableSchema = z.object({
+  ...consumableBaseSchema,
+  kind: z.literal('resin'),
+  resinPresetId: z.string().trim().min(1).max(200).optional(),
+  pricePerLitre: z.number().positive().max(100_000),
+  densityGramsPerMl: z.number().positive().max(100),
+  slicer: z
+    .enum(SLICER_IDS)
+    .refine((slicer) => isSlicerFor(slicer, 'resin'), 'not a resin slicer')
+    .optional(),
+})
 const consumableSchema = z.discriminatedUnion('kind', [
-  z.object({
-    ...consumableBaseSchema,
-    kind: z.literal('resin'),
-    resinPresetId: z.string().trim().min(1).max(200).optional(),
-    pricePerLitre: z.number().positive().max(100_000),
-    densityGramsPerMl: z.number().positive().max(100),
-    slicer: z
-      .enum(SLICER_IDS)
-      .refine((slicer) => isSlicerFor(slicer, 'resin'), 'not a resin slicer')
-      .optional(),
-  }),
+  resinConsumableSchema,
   filamentConsumableSchema,
   z.object({
     ...consumableBaseSchema,
@@ -533,7 +534,7 @@ export const restockFromOrderSchema = z
   .object({
     vendor: z.enum(ORDER_VENDORS),
     added: z
-      .array(filamentConsumableSchema)
+      .array(z.discriminatedUnion('kind', [filamentConsumableSchema, resinConsumableSchema]))
       .max(MAX_CONSUMABLES)
       .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'IDs must be unique'),
     prices: z.array(z.object({ consumableId: settingsItemId, price: z.number().positive().max(100_000) })).max(MAX_CONSUMABLES),
@@ -556,6 +557,8 @@ export const restockFromOrderSchema = z
     (input) => input.restocks.length > 0 || Boolean(input.spoolman?.length),
     'restock something',
   ) satisfies z.ZodType<OrderRestockInput>
+/** Confirming an order that arrived by email: which one, and what someone chose to restock from it. */
+export const confirmPendingOrderSchema = z.object({ id, restock: restockFromOrderSchema })
 export const undoUsageSchema = z.object({ transactionId: id })
 export const usageFiltersSchema = z.object({
   requestId: id.optional(),
@@ -593,7 +596,15 @@ const plateRecordBase = {
 export const recordPlateSchema = z.union([
   z.object({
     ...plateRecordBase,
-    objects: z.array(z.object({ requestId: id.optional(), amounts: z.array(plateAmount).max(MAX_PLATE_FILAMENTS) })).max(MAX_PLATE_OBJECTS),
+    objects: z
+      .array(
+        z.object({
+          requestId: id.optional(),
+          amounts: z.array(plateAmount).max(MAX_PLATE_FILAMENTS),
+          seconds: z.number().nonnegative().max(1_000_000_000).optional(),
+        }),
+      )
+      .max(MAX_PLATE_OBJECTS),
     overhead: z.array(plateAmount).max(MAX_PLATE_FILAMENTS),
   }),
   z.object({

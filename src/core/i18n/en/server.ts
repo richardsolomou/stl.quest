@@ -118,6 +118,7 @@ export const server = {
     nothingToUndo: 'nothing to undo',
     trackingOff: 'usage and stock tracking is off for this workspace',
     managedBySpoolman: 'Spoolman manages the stock of this filament',
+    pendingOrderNotFound: 'no such order is waiting to be confirmed',
   },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',

@@ -5,8 +5,8 @@ import { measuredRecord, slicedObjectLabel } from './plateRecord'
 const plate: SlicedPlate = {
   index: 1,
   objects: [
-    { id: '264', name: 'Hull.stl_A', grams: [0, 80, 0] },
-    { id: '332', grams: [0, 4, 1] },
+    { id: '264', name: 'Hull.stl_A', grams: [0, 80, 0], seconds: 3600 },
+    { id: '332', grams: [0, 4, 1], seconds: 120 },
   ],
   overhead: [0, 2, 0.5],
   filaments: [
@@ -19,7 +19,14 @@ describe('measuredRecord', () => {
   const record = measuredRecord('plate', plate, ['hull', undefined], [{ consumableId: 'brown' }, { name: 'Black PETG' }], 90)
 
   it('takes each object’s amounts for the filaments the plate uses only', () => {
-    expect(record.objects).toEqual([{ requestId: 'hull', amounts: [80, 0] }, { amounts: [4, 1] }])
+    expect(record.objects.map(({ requestId, amounts }) => ({ requestId, amounts }))).toEqual([
+      { requestId: 'hull', amounts: [80, 0] },
+      { requestId: undefined, amounts: [4, 1] },
+    ])
+  })
+
+  it('takes each object’s estimated time', () => {
+    expect(record.objects.map(({ seconds }) => seconds)).toEqual([3600, 120])
   })
 
   it('takes the overhead of those filaments', () => {

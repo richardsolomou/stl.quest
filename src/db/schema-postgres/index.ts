@@ -14,7 +14,17 @@ import {
   workspaceOnboarding,
 } from './auth'
 import { assetGenerationJobs } from './analysis'
-import { consumables, equipment, printers, stores, spoolmanConnections, spoolmanLinks, spoolmanRestocks, spoolmanSpools } from './inventory'
+import {
+  consumables,
+  equipment,
+  pendingOrders,
+  printers,
+  stores,
+  spoolmanConnections,
+  spoolmanLinks,
+  spoolmanRestocks,
+  spoolmanSpools,
+} from './inventory'
 import {
   managedStorageAccounts,
   managedStorageEntitlements,
@@ -57,6 +67,7 @@ export const schema = {
   plateItems,
   plates,
   printGroupItems,
+  pendingOrders,
   printGroups,
   printJobs,
   printers,

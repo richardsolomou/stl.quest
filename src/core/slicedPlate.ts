@@ -4,6 +4,9 @@ import { Unzip, UnzipInflate, unzipSync } from 'fflate'
  * What a sliced plate used, read from the slicer's own export: each labelled object's filament weighed from the
  * extrusion inside its `start printing object` blocks, and everything extruded outside them (purge, prime tower,
  * flushing) kept apart as overhead. Bambu Studio and OrcaSlicer label objects this way in `.gcode.3mf` and plain G-code.
+ * Each object's time is estimated from the same blocks: every move's length at its commanded feed rate, plus dwells, with
+ * no acceleration, so it only weighs objects against each other and never stands in for the plate's own time. Time
+ * outside every object goes to the objects like the purge of the slot it was spent on.
  */
 
 export type SlicedFilament = {
@@ -26,6 +29,11 @@ export type SlicedObject = {
   name?: string
   /** Per filament slot. */
   grams: number[]
+  /**
+   * Estimated from its moves' lengths and feed rates, without acceleration, plus its share of each slot's time outside
+   * every object, shared like that slot's purge; only good for weighing objects against each other.
+   */
+  seconds: number
 }
 
 export type SlicedPlate = {
@@ -42,11 +50,11 @@ export type SlicedPlate = {
   minutes?: number
   /**
    * For a print that stopped at a progress, what each object (in `objects` order) and the overhead had used by then,
-   * per slot: everything extruded before the G-code's `M73 P` progress markers passed it. The slicer prints layer by
+   * per slot, and how long each had taken: everything before the G-code's `M73 P` progress markers passed it. The slicer prints layer by
    * layer, so an object shorter than where the print stopped is whole and a taller one is cut at that height. Absent
    * when the G-code has no progress markers.
    */
-  printed?: { objects: number[][]; overhead: number[] }
+  printed?: { objects: Pick<SlicedObject, 'grams' | 'seconds'>[]; overhead: number[] }
 }
 
 export class SlicedFileError extends Error {}
@@ -203,6 +211,35 @@ function finite(value: string | undefined) {
   return value !== undefined && value !== '' && Number.isFinite(number) ? number : undefined
 }
 
+/** Millimetres of filament per object and slot, outside every object, and the seconds of each, as read so far. */
+type ReaderSnapshot = {
+  objects: Map<string, number[]>
+  overhead: number[]
+  seconds: Map<string, number>
+  overheadSeconds: number[]
+}
+
+/**
+ * Each object with its share of every slot's time outside the objects, shared like that slot's purge: by the object's
+ * grams on the slot, or by its grams across every slot when no object used the slot. Time no object can take is left out,
+ * and so is all of it when no object's own moves were timed, so the plate still falls back to material.
+ */
+function withOverheadTime(objects: Pick<SlicedObject, 'grams' | 'seconds'>[], overheadSeconds: number[]) {
+  const total = (values: number[]) => values.reduce((sum, value) => sum + Math.max(0, value), 0)
+  if (!(total(objects.map((object) => object.seconds)) > 0)) return objects.map(({ grams, seconds }) => ({ grams, seconds }))
+  const weights = objects.map(({ grams }) => total(grams))
+  const seconds = objects.map((object) => object.seconds)
+  overheadSeconds.forEach((time, slot) => {
+    // A progress snapshot copies the sparse list, so a slot with no time yet reads as undefined.
+    if (!(time > 0)) return
+    const onSlot = objects.map(({ grams }) => Math.max(0, grams[slot] ?? 0))
+    const shares = total(onSlot) > 0 ? onSlot : weights
+    const sum = total(shares)
+    if (sum > 0) shares.forEach((share, position) => (seconds[position] += (time * share) / sum))
+  })
+  return objects.map(({ grams }, position) => ({ grams, seconds: seconds[position] }))
+}
+
 /** Sums one plate's extrusion in millimetres of filament per object and slot as its lines arrive, a chunk at a time. */
 class GcodeReader {
   private rest = ''
@@ -212,6 +249,12 @@ class GcodeReader {
   private label: string | undefined
   private readonly objects = new Map<string, number[]>()
   private readonly overhead: number[] = []
+  private readonly overheadSeconds: number[] = []
+  private readonly seconds = new Map<string, number>()
+  private relativeMoves = false
+  private position = { x: 0, y: 0, z: 0 }
+  /** mm/min, modal; moves before the first `F` take no time. */
+  private feed = 0
   private densities: number[] = []
   private diameters: number[] = []
   private types: string[] = []
@@ -219,7 +262,7 @@ class GcodeReader {
   private totalGrams?: number
   private estimatedMinutes?: number
   private progressMarked = false
-  private printed?: { objects: Map<string, number[]>; overhead: number[] }
+  private printed?: ReaderSnapshot
 
   constructor(private readonly stoppedAt?: number) {}
 
@@ -251,12 +294,23 @@ class GcodeReader {
     const filaments = info?.filaments.length
       ? info.filaments.map(({ slot, type, color, usedGrams }) => this.filament(slot, type, color, usedGrams))
       : [...used].sort((left, right) => left - right).map((slot) => this.filament(slot, this.types[slot], this.colors[slot]))
+    const current: ReaderSnapshot = {
+      objects: this.objects,
+      overhead: this.overhead,
+      seconds: this.seconds,
+      overheadSeconds: this.overheadSeconds,
+    }
+    const timed = ({ objects, seconds, overheadSeconds }: ReaderSnapshot) =>
+      withOverheadTime(
+        ids.map((id) => ({ grams: grams(objects.get(id) ?? []), seconds: seconds.get(id) ?? 0 })),
+        overheadSeconds,
+      )
     return {
       index,
-      objects: ids.map((id) => ({
-        id,
-        ...(named && { name: named.find((object) => object.id === id)?.name }),
-        grams: grams(this.objects.get(id) ?? []),
+      objects: timed(current).map((object, position) => ({
+        id: ids[position],
+        ...(named && { name: named.find(({ id }) => id === ids[position])?.name }),
+        ...object,
       })),
       overhead: grams(this.overhead),
       filaments,
@@ -264,10 +318,7 @@ class GcodeReader {
       ...optional('minutes', info?.predictionSeconds !== undefined ? info.predictionSeconds / 60 : this.estimatedMinutes),
       ...(this.stoppedAt !== undefined &&
         this.progressMarked && {
-          printed: {
-            objects: ids.map((id) => grams((this.printed?.objects ?? this.objects).get(id) ?? [])),
-            overhead: grams(this.printed?.overhead ?? this.overhead),
-          },
+          printed: { objects: timed(this.printed ?? current), overhead: grams((this.printed ?? current).overhead) },
         }),
     }
   }
@@ -295,24 +346,61 @@ class GcodeReader {
     const command = code.split(/\s/, 1)[0].toUpperCase()
     if (command === 'M82') this.relative = false
     else if (command === 'M83') this.relative = true
+    else if (command === 'G90') this.relativeMoves = false
+    else if (command === 'G91') this.relativeMoves = true
     else if (command === 'M73') {
       const progress = /\sP(\d+(?:\.\d+)?)/i.exec(code)
       if (progress) this.progress(Number(progress[1]))
     } else if (command === 'G92') {
-      const e = extrusion(code)
+      const { E: e, X: x, Y: y, Z: z } = parameters(code)
       if (e !== undefined) this.lastE = e
+      this.position = { x: x ?? this.position.x, y: y ?? this.position.y, z: z ?? this.position.z }
+    } else if (/^G0*4$/.test(command)) {
+      const { P: milliseconds, S: seconds } = parameters(code)
+      // Marlin takes S over P when a dwell gives both.
+      this.time(seconds ?? (milliseconds ?? 0) / 1000)
     } else if (/^T\d+$/.test(command)) {
       const tool = Number(command.slice(1))
       // Bambu firmware takes T255, T65279, and T65535 as commands rather than tools, so only a loaded slot switches.
       if (tool < (this.densities.length || MAX_SLOTS)) this.slot = tool
     } else if (/^G0*[0-3]$/.test(command)) {
-      const e = extrusion(code)
+      const values = parameters(code)
+      const e = values.E
+      const length = e === undefined ? 0 : this.relative ? e : e - this.lastE
+      if (values.F !== undefined && values.F > 0) this.feed = values.F
+      const distance = this.move(Number(command.slice(1)), values)
+      if (this.feed > 0) this.time(((distance || Math.abs(length)) * 60) / this.feed)
       if (e === undefined) return
-      const length = this.relative ? e : e - this.lastE
       if (!this.relative) this.lastE = e
       const lengths = this.label === undefined ? this.overhead : this.objectLengths(this.label)
       lengths[this.slot] = (lengths[this.slot] ?? 0) + length
     }
+  }
+
+  /** Moves the head to a `G0`–`G3` move's target and gives the path's length in mm: straight, or along an arc. */
+  private move(kind: number, values: Partial<Record<string, number>>) {
+    const from = this.position
+    const target = (axis: 'x' | 'y' | 'z') => {
+      const value = values[axis.toUpperCase()]
+      if (value === undefined) return from[axis]
+      return this.relativeMoves ? from[axis] + value : value
+    }
+    const to = { x: target('x'), y: target('y'), z: target('z') }
+    this.position = to
+    const rise = to.z - from.z
+    if (kind < 2) return Math.hypot(to.x - from.x, to.y - from.y, rise)
+    return Math.hypot(arcLength(from, to, kind === 2, values), rise)
+  }
+
+  /** Adds time to the object being printed, or outside every object to the overhead of the selected slot. */
+  private time(seconds: number) {
+    if (!Number.isFinite(seconds) || seconds <= 0) return
+    if (this.label === undefined) {
+      this.overheadSeconds[this.slot] = (this.overheadSeconds[this.slot] ?? 0) + seconds
+      return
+    }
+    if (!this.seconds.has(this.label) && this.seconds.size === MAX_LABELLED_OBJECTS) throw new SlicedFileError('too many objects')
+    this.seconds.set(this.label, (this.seconds.get(this.label) ?? 0) + seconds)
   }
 
   /** The printer shows a marker's percent until the next one, so a print stopped at a percent got as far as the first marker past it. */
@@ -322,6 +410,8 @@ class GcodeReader {
     this.printed = {
       objects: new Map([...this.objects].map(([id, lengths]) => [id, [...lengths]])),
       overhead: [...this.overhead],
+      seconds: new Map(this.seconds),
+      overheadSeconds: [...this.overheadSeconds],
     }
   }
 
@@ -356,9 +446,43 @@ class GcodeReader {
   }
 }
 
-function extrusion(code: string) {
-  const match = /\sE(-?\d*\.?\d+)/i.exec(code)
-  return match ? Number(match[1]) : undefined
+/** A command's numeric parameters by upper-case letter, the first of each kept. */
+function parameters(code: string) {
+  const values: Partial<Record<string, number>> = {}
+  for (const [, letter, value] of code.matchAll(/\s([A-Z])(-?\d*\.?\d+)/gi)) {
+    const key = letter.toUpperCase()
+    if (values[key] === undefined) values[key] = Number(value)
+  }
+  return values
+}
+
+/**
+ * The length in the XY plane of a `G2` (clockwise) or `G3` arc from `from` to `to`, around the centre its `I`/`J`
+ * offsets name, or of radius `R` (negative for the long way round). A full circle ends where it starts.
+ */
+function arcLength(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  clockwise: boolean,
+  values: Partial<Record<string, number>>,
+) {
+  const chord = Math.hypot(to.x - from.x, to.y - from.y)
+  if (values.I !== undefined || values.J !== undefined) {
+    const centre = { x: from.x + (values.I ?? 0), y: from.y + (values.J ?? 0) }
+    const radius = Math.hypot(from.x - centre.x, from.y - centre.y)
+    const start = Math.atan2(from.y - centre.y, from.x - centre.x)
+    const end = Math.atan2(to.y - centre.y, to.x - centre.x)
+    let sweep = clockwise ? start - end : end - start
+    sweep = ((sweep % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)
+    if (chord < 1e-9) sweep = 2 * Math.PI
+    return radius * sweep
+  }
+  if (values.R !== undefined && values.R !== 0) {
+    const radius = Math.abs(values.R)
+    const angle = 2 * Math.asin(Math.min(1, chord / (2 * radius)))
+    return radius * (values.R < 0 ? 2 * Math.PI - angle : angle)
+  }
+  return chord
 }
 
 function durationMinutes(text: string) {

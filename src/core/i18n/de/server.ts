@@ -122,6 +122,7 @@ export const server: typeof en = {
     nothingToUndo: 'nichts rückgängig zu machen',
     trackingOff: 'Verbrauchs- und Bestandserfassung ist für diesen Arbeitsbereich aus',
     managedBySpoolman: 'Den Bestand dieses Filaments verwaltet Spoolman',
+    pendingOrderNotFound: 'keine solche Bestellung wartet auf Bestätigung',
   },
   spoolman: {
     notConnected: 'dieses Spoolman-Token ist mit keinem Arbeitsbereich verbunden',

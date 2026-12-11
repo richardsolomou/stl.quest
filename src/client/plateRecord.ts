@@ -20,6 +20,7 @@ export function measuredRecord(
     objects: sliced.objects.map((object, index) => ({
       ...(assignments[index] && { requestId: assignments[index] }),
       amounts: slots.map((slot) => object.grams[slot] ?? 0),
+      seconds: object.seconds,
     })),
     overhead: slots.map((slot) => sliced.overhead[slot] ?? 0),
   }

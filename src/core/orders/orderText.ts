@@ -189,3 +189,57 @@ export function normalizedWords(text: string) {
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean)
 }
+
+/** Words that mark a stated price as the price of one unit rather than of the whole line. */
+export const EACH = /\b(each|pro stück|chacun|l'unité|unit price|stückpreis|prix unitaire)\b/i
+
+/** A line that starts an order's totals, where its product lines end. */
+export const TOTALS =
+  /^(sub-?total|zwischensumme|sous-total|total|gesamt|summe|shipping|versand|livraison|expédition|tax(es)?|steuer|mwst|tva|vat|discount|rabatt|remise|réduction|payment|zahlung|paiement)\b/i
+
+/** How many of a product a line orders, such as "× 2", "x2", "Qty: 2", or a leading "2x". */
+export function quantityIn(line: string) {
+  const match =
+    /×\s*(\d{1,3})\b/.exec(line) ??
+    /(?:^|\s)x\s?(\d{1,3})(?:\s|$)/i.exec(line) ??
+    /\b(?:qty|quantity|menge|anzahl|quantité|qté)\s*[:.]?\s*(\d{1,3})\b/i.exec(line) ??
+    /^(\d{1,3})\s*[×x]\s/i.exec(line)
+  const quantity = match ? Number(match[1]) : undefined
+  return quantity && quantity > 0 ? quantity : undefined
+}
+
+/** The mass a text states, in grams. */
+export function gramsIn(text: string) {
+  const match = /(\d+(?:[.,]\d+)?)\s*(kg|g)\b/i.exec(text)
+  if (!match) return undefined
+  const value = Number(match[1].replace(',', '.'))
+  return Math.round(match[2].toLowerCase() === 'kg' ? value * 1_000 : value) || undefined
+}
+
+/** The volume a text states, in millilitres. */
+export function millilitresIn(text: string) {
+  const match = /(\d+(?:[.,]\d+)?)\s*(ml|l|lit(?:er|re)s?)\b/i.exec(text)
+  if (!match) return undefined
+  const value = Number(match[1].replace(',', '.'))
+  return Math.round(match[2].toLowerCase() === 'ml' ? value : value * 1_000) || undefined
+}
+
+/** Whether a filament comes as a refill, without a reusable spool, or on a spool. */
+export function formIn(text: string): 'refill' | 'spool' | undefined {
+  if (/refill|nachfüll|recharge|\b(without|ohne|sans)\s+(spool|spule|bobine)/i.test(text)) return 'refill'
+  if (/spool|spule|bobine/i.test(text)) return 'spool'
+  return undefined
+}
+
+export function stripMoney(text: string) {
+  return text.replace(/-?\s*(?:[€£$¥]|CHF|EUR|USD|GBP)\s?\d[\d.,' ]*|\d[\d.,' ]*\s?(?:[€£$¥]|CHF|EUR|USD|GBP)/g, ' ')
+}
+
+export function stripQuantity(text: string) {
+  return text
+    .replace(/^\d{1,3}\s*[×x]\s/i, ' ')
+    .replace(/\s*×\s*\d{1,3}\b/g, ' ')
+    .replace(/(?:^|\s)x\s?\d{1,3}(?=\s|$)/gi, ' ')
+    .replace(/\b(?:qty|quantity|menge|anzahl|quantité|qté)\s*[:.]?\s*\d{1,3}\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+}

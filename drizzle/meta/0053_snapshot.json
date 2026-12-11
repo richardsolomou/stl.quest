@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "3fc31a5d-2217-48e7-a9a8-bf3cc2a1f46d",
+  "id": "786e9a79-8278-4e6d-aa60-64020333ee3c",
   "prevId": "3821617a-3de5-477c-83ad-b70069634cec",
   "tables": {
     "asset_generation_jobs": {
@@ -1775,6 +1775,111 @@
         }
       }
     },
+    "pending_orders": {
+      "name": "pending_orders",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "vendor": {
+          "name": "vendor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "lines_json": {
+          "name": "lines_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "resolved_at": {
+          "name": "resolved_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "pending_orders_message": {
+          "name": "pending_orders_message",
+          "columns": [
+            "workspace_id",
+            "message_id"
+          ],
+          "isUnique": true
+        },
+        "pending_orders_received": {
+          "name": "pending_orders_received",
+          "columns": [
+            "workspace_id",
+            "received_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "pending_orders_workspace_id_organization_id_fk": {
+          "name": "pending_orders_workspace_id_organization_id_fk",
+          "tableFrom": "pending_orders",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "pending_orders_workspace_id_id_pk": {
+          "columns": [
+            "workspace_id",
+            "id"
+          ],
+          "name": "pending_orders_workspace_id_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "printers": {
       "name": "printers",
       "columns": {
@@ -3319,13 +3424,6 @@
         },
         "sliced_plate": {
           "name": "sliced_plate",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "skips": {
-          "name": "skips",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

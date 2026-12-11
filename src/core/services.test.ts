@@ -6163,6 +6163,7 @@ describe('STLQuestService crash recovery', () => {
 
         expect(capture).toHaveBeenCalledWith(admin.id, 'order_restock_recorded', {
           vendor: 'bambu-lab',
+          source: 'pasted',
           restock_count: 0,
           added_count: 0,
           price_count: 0,
@@ -6297,10 +6298,216 @@ describe('STLQuestService crash recovery', () => {
 
       expect(capture).toHaveBeenCalledWith(admin.id, 'order_restock_recorded', {
         vendor: 'bambu-lab',
+        source: 'pasted',
         restock_count: 2,
         added_count: 1,
         price_count: 1,
       })
+    })
+
+    it('adds and restocks a catalogue resin from a Formlabs order, naming the shop for telemetry', async () => {
+      const resin: Consumable = {
+        id: 'grey-v5',
+        kind: 'resin',
+        name: 'Formlabs Grey V5',
+        resinPresetId: 'resin-formlabs-grey-v5',
+        pricePerLitre: 119.79,
+        densityGramsPerMl: 1.11,
+      }
+
+      await service.restockFromOrder(
+        { vendor: 'formlabs', added: [resin], prices: [], restocks: [{ consumableId: resin.id, amount: 2_000 }] },
+        admin,
+      )
+
+      expect(await onHand(resin.id)).toBe(2_000)
+      expect(capture).toHaveBeenCalledWith(admin.id, 'order_restock_recorded', {
+        vendor: 'formlabs',
+        source: 'pasted',
+        restock_count: 1,
+        added_count: 1,
+        price_count: 0,
+      })
+    })
+  })
+
+  describe('orders that arrive by email', () => {
+    const DAY = 86_400_000
+    const grey: Consumable = {
+      id: 'basic-grey',
+      kind: 'filament',
+      name: 'Bambu Lab PLA Basic · Gray',
+      filamentPresetId: 'filament-bambu-lab-pla',
+      colour: { name: 'Gray', hex: '#8E9089' },
+      pricePerKg: 20,
+    }
+    const parsed = {
+      vendor: 'bambu-lab' as const,
+      currency: 'GBP' as const,
+      lines: [{ product: 'PLA Basic', colour: { name: 'Gray', code: '10103' }, quantity: 2, grams: 1_000, linePrice: 33.98 }],
+    }
+    const restock = { vendor: 'bambu-lab' as const, added: [], prices: [], restocks: [{ consumableId: grey.id, amount: 2_000 }] }
+    const onHand = async (id: string) => (await service.stockLevels(admin)).find((level) => level.consumableId === id)?.onHand
+    let publish: Mock<EventBus['publish']>
+
+    beforeEach(async () => {
+      vi.useFakeTimers({ now: 100 * DAY, toFake: ['Date'] })
+      publish = vi.fn()
+      service = new STLQuestService(repository, assets, staging, { publish }, telemetry, { remove: removeTusUpload })
+      await stock('consumables', [grey])
+      await repository.setSetting(USAGE_TRACKING_SETTING, true)
+      capture.mockClear()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    async function received() {
+      await service.receivePendingOrder(parsed, '<order-1@example.com>')
+      return (await service.pendingOrders(admin))[0]
+    }
+
+    it('keeps what the email listed for someone to confirm', async () => {
+      expect(await service.receivePendingOrder(parsed, '<order-1@example.com>')).toBe(true)
+
+      expect(await service.pendingOrders(admin)).toEqual([{ ...parsed, id: expect.any(String), receivedAt: 100 * DAY }])
+      expect(publish).toHaveBeenCalledWith('orders.pendingChanged')
+    })
+
+    it('counts a received order for telemetry by its shop and lines only', async () => {
+      await service.receivePendingOrder(parsed, '<order-1@example.com>')
+
+      expect(capture).toHaveBeenCalledWith('server', 'pending_order_received', { vendor: 'bambu-lab', line_count: 1 })
+    })
+
+    it('stores the same message once', async () => {
+      await service.receivePendingOrder(parsed, '<order-1@example.com>')
+      capture.mockClear()
+
+      expect(await service.receivePendingOrder(parsed, '<order-1@example.com>')).toBe(false)
+      expect(await service.pendingOrders(admin)).toHaveLength(1)
+      expect(capture).not.toHaveBeenCalled()
+    })
+
+    it('lets an order go 30 days after it arrived', async () => {
+      await service.receivePendingOrder(parsed, '<order-1@example.com>')
+      vi.setSystemTime(129 * DAY)
+      expect(await service.pendingOrders(admin)).toHaveLength(1)
+
+      vi.setSystemTime(130 * DAY)
+      expect(await service.pendingOrders(admin)).toEqual([])
+    })
+
+    it('receives an email again once its order expired', async () => {
+      await service.receivePendingOrder(parsed, '<order-1@example.com>')
+      vi.setSystemTime(131 * DAY)
+
+      expect(await service.receivePendingOrder(parsed, '<order-1@example.com>')).toBe(true)
+      expect((await service.pendingOrders(admin)).map(({ receivedAt }) => receivedAt)).toEqual([131 * DAY])
+    })
+
+    it('refuses to confirm an expired order', async () => {
+      const order = await received()
+      vi.setSystemTime(130 * DAY)
+
+      await expect(service.confirmPendingOrder(order.id, restock, admin)).rejects.toMatchObject({ status: 404 })
+      expect(await onHand(grey.id)).toBe(0)
+    })
+
+    it('restocks a confirmed order as a pasted one, then removes it', async () => {
+      const order = await received()
+
+      await service.confirmPendingOrder(order.id, restock, admin)
+
+      expect(await onHand(grey.id)).toBe(2_000)
+      expect(await service.pendingOrders(admin)).toEqual([])
+      expect(capture).toHaveBeenCalledWith(admin.id, 'order_restock_recorded', expect.objectContaining({ source: 'forwarded' }))
+    })
+
+    it('confirms an order only once', async () => {
+      const order = await received()
+      await service.confirmPendingOrder(order.id, restock, admin)
+
+      await expect(service.confirmPendingOrder(order.id, restock, admin)).rejects.toMatchObject({ status: 404 })
+      expect(await onHand(grey.id)).toBe(2_000)
+    })
+
+    it('restocks once when two people confirm the same order at the same time', async () => {
+      const order = await received()
+      const resolve = vi.spyOn(repository, 'resolvePendingOrder')
+
+      const results = await Promise.allSettled([
+        service.confirmPendingOrder(order.id, restock, admin),
+        service.confirmPendingOrder(order.id, restock, admin),
+      ])
+
+      expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected'])
+      expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { status: 404 } })
+      // Both passed the first look and reached the commit, where only one of them matched the order.
+      expect(resolve).toHaveBeenCalledTimes(2)
+      expect(await onHand(grey.id)).toBe(2_000)
+      expect(await service.pendingOrders(admin)).toEqual([])
+    })
+
+    it("stores nothing when a confirmed or discarded order's email arrives again before its 30 days are up", async () => {
+      await service.confirmPendingOrder((await received()).id, restock, admin)
+      await service.receivePendingOrder(parsed, '<order-2@example.com>')
+      await service.discardPendingOrder((await service.pendingOrders(admin))[0].id, admin)
+      vi.setSystemTime(129 * DAY)
+
+      expect(await service.receivePendingOrder(parsed, '<order-1@example.com>')).toBe(false)
+      expect(await service.receivePendingOrder(parsed, '<order-2@example.com>')).toBe(false)
+      expect(await service.pendingOrders(admin)).toEqual([])
+      expect(await onHand(grey.id)).toBe(2_000)
+    })
+
+    it("receives a confirmed order's email anew once its 30 days are up", async () => {
+      await service.confirmPendingOrder((await received()).id, restock, admin)
+      vi.setSystemTime(130 * DAY)
+
+      expect(await service.receivePendingOrder(parsed, '<order-1@example.com>')).toBe(true)
+      expect(await service.pendingOrders(admin)).toEqual([{ ...parsed, id: expect.any(String), receivedAt: 130 * DAY }])
+    })
+
+    it('keeps an order whose restock was refused', async () => {
+      const order = await received()
+
+      await expect(
+        service.confirmPendingOrder(order.id, { ...restock, restocks: [{ consumableId: 'missing', amount: 1 }] }, admin),
+      ).rejects.toMatchObject({ status: 400 })
+      expect(await service.pendingOrders(admin)).toEqual([order])
+    })
+
+    it('discards an order without restocking', async () => {
+      const order = await received()
+
+      await service.discardPendingOrder(order.id, admin)
+
+      expect(await service.pendingOrders(admin)).toEqual([])
+      expect(await onHand(grey.id)).toBe(0)
+      await expect(service.discardPendingOrder(order.id, admin)).rejects.toMatchObject({ status: 404 })
+    })
+
+    it('lets only admins see, confirm, or discard orders', async () => {
+      const order = await received()
+
+      await expect(service.pendingOrders(requester)).rejects.toMatchObject({ status: 403 })
+      await expect(service.confirmPendingOrder(order.id, restock, requester)).rejects.toMatchObject({ status: 403 })
+      await expect(service.discardPendingOrder(order.id, requester)).rejects.toMatchObject({ status: 403 })
+      expect(await service.pendingOrders(admin)).toEqual([order])
+    })
+
+    it('keeps another workspace from seeing, confirming, or discarding an order', async () => {
+      const order = await received()
+      const other = await repository.scoped((await repository.createWorkspace({ id: admin.id }, 'Second farm')).id)
+      await other.setSetting(USAGE_TRACKING_SETTING, true)
+      const otherService = new STLQuestService(other, assets, staging, eventBus(), telemetry, { remove: removeTusUpload })
+
+      expect(await otherService.pendingOrders(admin)).toEqual([])
+      await expect(otherService.confirmPendingOrder(order.id, restock, admin)).rejects.toMatchObject({ status: 404 })
+      await expect(otherService.discardPendingOrder(order.id, admin)).rejects.toMatchObject({ status: 404 })
+      expect(await service.pendingOrders(admin)).toEqual([order])
     })
   })
 

@@ -10,8 +10,9 @@ import { workflow, type StatusId } from './workflow'
  * A plate is what went on one run of a printer. The slicer knows the run's totals, and a labelled slicer file knows what
  * each object on it used, so recording a plate splits the run across its prints: by the slicer's own per-object amounts
  * when the file has them, otherwise by each print's model volume, then its material estimate, then evenly by copies.
- * Print time follows each print's share of the material. What the plate's prints did not use (objects that are not in
- * STL Quest) is recorded without a print, so stock and spend still count it but no print is charged for it.
+ * Print time follows each object's estimated time from the slicer file when every object has one, otherwise each print's
+ * share of the material. What the plate's prints did not use (objects that are not in STL Quest) is recorded without a
+ * print, so stock and spend still count it but no print is charged for it.
  *
  * A plate started from the board is a run: its copies move to Printing together, then through Finishing as one, and
  * copies it holds only leave with it. Copies the run does not hold, even of the same print, move on their own.
@@ -83,8 +84,11 @@ export type Plate = {
 /** A library material, or one outside the library named and priced on the spot (per kg of filament or litre of resin). */
 export type PlateMaterialChoice = { consumableId: string } | { name: string; price?: number }
 
-/** A slicer file's amounts: each object's material per filament slot, assigned to a print or to none. */
-export type PlateMeasured = { objects: { requestId?: string; amounts: number[] }[]; overhead: number[] }
+/**
+ * A slicer file's amounts: each object's material per filament slot, assigned to a print or to none, and its estimated
+ * print time when the file was read for it.
+ */
+export type PlateMeasured = { objects: { requestId?: string; amounts: number[]; seconds?: number }[]; overhead: number[] }
 /**
  * A plate's total per filament slot, typed from the slicer summary or reported by the printer, with the share of it that
  * went to things not in STL Quest.
@@ -255,7 +259,10 @@ export function splitWeights(prints: PlatePrint[]): { method: PlateSplitMethod; 
   return { method: 'even', weights: prints.map(({ copies }) => copies) }
 }
 
-/** Splits the plate's material per filament slot and its time across the prints, keeping other stuff's share apart. */
+/**
+ * Splits the plate's material per filament slot and its time across the prints, keeping other stuff's share apart. The
+ * time goes by each object's estimated seconds when a slicer file gave every object some, else by material.
+ */
 export function splitPlate(input: PlateMeasured | PlateTotals, minutes: number, prints: PlatePrint[], slots: number): PlateSplit {
   const zero = () => Array.from({ length: slots }, () => 0)
   const amounts = prints.map(zero)
@@ -294,19 +301,21 @@ export function splitPlate(input: PlateMeasured | PlateTotals, minutes: number, 
       other[slot] = total - attributed
     }
   }
-  const material = amounts.reduce((total, print) => total + sum(print), sum(other))
+  const seconds = objectSeconds(input, index, prints.length)
+  const weights = seconds ?? [...amounts.map(sum), sum(other)]
+  const weight = sum(weights)
   const copies = sum(prints.map((print) => print.copies))
-  const minutesOf = (share: number, copyShare: number) =>
-    material > 0 ? (minutes * share) / material : copies > 0 ? minutes * copyShare : 0
+  const minutesOf = (position: number, copyShare: number) =>
+    weight > 0 ? (minutes * weights[position]) / weight : copies > 0 ? minutes * copyShare : 0
   return {
     method,
     prints: prints.map((print, position) => ({
       requestId: print.requestId,
       copies: print.copies,
       amounts: amounts[position],
-      minutes: minutesOf(sum(amounts[position]), print.copies / copies),
+      minutes: minutesOf(position, print.copies / copies),
     })),
-    other: { amounts: other, minutes: minutesOf(sum(other), 0) },
+    other: { amounts: other, minutes: minutesOf(prints.length, 0) },
     overhead,
   }
 }
@@ -332,6 +341,21 @@ export function splitWithSkips(split: PlateSplit, skipped: { requestId: string; 
       return [{ ...print, copies: print.copies - skip.copies, ...part(1 - share) }, failed]
     }),
   }
+}
+
+/**
+ * Each print's estimated seconds on the plate and, last, those of objects not in STL Quest, when every object of a
+ * slicer file has a time and they add up to some; otherwise undefined.
+ */
+function objectSeconds(input: PlateMeasured | PlateTotals, index: Map<string, number>, prints: number) {
+  if (!isMeasured(input)) return undefined
+  const shares = Array.from({ length: prints + 1 }, () => 0)
+  for (const { requestId, seconds } of input.objects) {
+    if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return undefined
+    shares[(requestId === undefined ? undefined : index.get(requestId)) ?? prints] += seconds
+  }
+  const total = sum(shares)
+  return total > 0 && Number.isFinite(total) ? shares : undefined
 }
 
 /**

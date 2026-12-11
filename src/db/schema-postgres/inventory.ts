@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { bigint, check, doublePrecision, foreignKey, index, integer, pgTable, primaryKey, text } from 'drizzle-orm/pg-core'
+import { bigint, check, doublePrecision, foreignKey, index, integer, pgTable, primaryKey, text, uniqueIndex } from 'drizzle-orm/pg-core'
 import { organization } from './auth'
 
 /**
@@ -200,6 +200,33 @@ export const spoolmanRestocks = pgTable(
     primaryKey({ columns: [table.workspaceId, table.id] }),
     index('spoolman_restocks_status').on(table.workspaceId, table.status, table.createdAt),
     check('spoolman_restocks_status_check', sql`${table.status} IN ('queued', 'created', 'failed')`),
+  ],
+)
+
+/**
+ * Orders read from forwarded confirmation emails, waiting for someone to confirm or discard them. Only the parsed lines
+ * are kept, never the email or its sender; whatever feeds them must keep text that is not a product out of the lines.
+ * A confirmed or discarded order is resolved: its lines are cleared, but the row stays until its 30 days are up so the
+ * message ID still receives each email only once.
+ */
+export const pendingOrders = pgTable(
+  'pending_orders',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    id: text().notNull(),
+    messageId: text('message_id').notNull(),
+    vendor: text().notNull(),
+    currency: text(),
+    linesJson: text('lines_json').notNull(),
+    receivedAt: bigint('received_at', { mode: 'number' }).notNull(),
+    resolvedAt: bigint('resolved_at', { mode: 'number' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id] }),
+    uniqueIndex('pending_orders_message').on(table.workspaceId, table.messageId),
+    index('pending_orders_received').on(table.workspaceId, table.receivedAt),
   ],
 )
 

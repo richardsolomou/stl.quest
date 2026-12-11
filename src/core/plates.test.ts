@@ -213,6 +213,43 @@ describe('splitPlate from slicer amounts', () => {
     expect(splitPlate(measured, 100, prints, 1).prints.map(({ minutes }) => minutes)).toEqual([80, 10])
   })
 
+  describe('with each object’s time', () => {
+    // Hull takes the most material but the turret, tall and thin, the most time.
+    const timed = { ...measured, objects: measured.objects.map((object, index) => ({ ...object, seconds: [300, 100, 500, 100][index] })) }
+
+    it('splits print time by each print’s objects’ time', () => {
+      expect(splitPlate(timed, 100, prints, 1).prints.map(({ minutes }) => minutes)).toEqual([40, 50])
+    })
+
+    it('keeps the time of objects not in STL Quest unattributed', () => {
+      expect(splitPlate(timed, 100, prints, 1).other.minutes).toBe(10)
+    })
+
+    it('splits the run’s minutes exactly, whatever the estimate adds up to', () => {
+      const split = splitPlate(timed, 73, prints, 1)
+      expect(split.prints.reduce((total, { minutes }) => total + minutes, split.other.minutes)).toBeCloseTo(73, 9)
+    })
+
+    it('still splits material by weight', () => {
+      expect(splitPlate(timed, 100, prints, 1).prints[0].amounts).toEqual([88])
+    })
+
+    it('counts an object of a print not on the plate as not in STL Quest', () => {
+      const stray = { ...timed, objects: [...timed.objects, { requestId: 'elsewhere', amounts: [0], seconds: 1000 }] }
+      expect(splitPlate(stray, 200, prints, 1).other.minutes).toBe(110)
+    })
+
+    it('falls back to material when an object has no time', () => {
+      const partial = { ...timed, objects: [...timed.objects.slice(0, 3), measured.objects[3]] }
+      expect(splitPlate(partial, 100, prints, 1).prints.map(({ minutes }) => minutes)).toEqual([80, 10])
+    })
+
+    it('falls back to material when no object took any time', () => {
+      const zero = { ...measured, objects: measured.objects.map((object) => ({ ...object, seconds: 0 })) }
+      expect(splitPlate(zero, 100, prints, 1).prints.map(({ minutes }) => minutes)).toEqual([80, 10])
+    })
+  })
+
   it('keeps the time of what is not in STL Quest unattributed', () => {
     expect(splitPlate(measured, 100, prints, 1).other.minutes).toBe(10)
   })
