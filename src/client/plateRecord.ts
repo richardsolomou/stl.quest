@@ -23,7 +23,6 @@ export function measuredRecord(
       seconds: object.seconds,
     })),
     overhead: slots.map((slot) => sliced.overhead[slot] ?? 0),
-    overheadSeconds: slots.map((slot) => sliced.overheadSeconds[slot] ?? 0),
   }
 }
 

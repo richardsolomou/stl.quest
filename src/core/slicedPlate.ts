@@ -4,9 +4,9 @@ import { Unzip, UnzipInflate, unzipSync } from 'fflate'
  * What a sliced plate used, read from the slicer's own export: each labelled object's filament weighed from the
  * extrusion inside its `start printing object` blocks, and everything extruded outside them (purge, prime tower,
  * flushing) kept apart as overhead. Bambu Studio and OrcaSlicer label objects this way in `.gcode.3mf` and plain G-code.
- * Each object's time is estimated from the same blocks, and the time outside them per slot: every move's length at its
- * commanded feed rate, plus dwells, with no acceleration, so it only weighs parts of the plate against each other and
- * never stands in for the plate's own time.
+ * Each object's time is estimated from the same blocks: every move's length at its commanded feed rate, plus dwells, with
+ * no acceleration, so it only weighs objects against each other and never stands in for the plate's own time. Time
+ * outside every object goes to the objects like the purge of the slot it was spent on.
  */
 
 export type SlicedFilament = {
@@ -29,7 +29,10 @@ export type SlicedObject = {
   name?: string
   /** Per filament slot. */
   grams: number[]
-  /** Estimated from its moves' lengths and feed rates, without acceleration; only good for weighing objects against each other. */
+  /**
+   * Estimated from its moves' lengths and feed rates, without acceleration, plus its share of each slot's time outside
+   * every object, shared like that slot's purge; only good for weighing objects against each other.
+   */
   seconds: number
 }
 
@@ -39,8 +42,6 @@ export type SlicedPlate = {
   objects: SlicedObject[]
   /** Grams per slot extruded outside every object; the final retraction can leave it a hair below zero. */
   overhead: number[]
-  /** Estimated seconds per slot spent outside every object, timed like each object's `seconds`. */
-  overheadSeconds: number[]
   /** Only the filaments the plate uses. */
   filaments: SlicedFilament[]
   /** The slicer's own plate total. */
@@ -53,7 +54,7 @@ export type SlicedPlate = {
    * layer, so an object shorter than where the print stopped is whole and a taller one is cut at that height. Absent
    * when the G-code has no progress markers.
    */
-  printed?: { objects: Pick<SlicedObject, 'grams' | 'seconds'>[]; overhead: number[]; overheadSeconds: number[] }
+  printed?: { objects: Pick<SlicedObject, 'grams' | 'seconds'>[]; overhead: number[] }
 }
 
 export class SlicedFileError extends Error {}
@@ -210,6 +211,31 @@ function finite(value: string | undefined) {
   return value !== undefined && value !== '' && Number.isFinite(number) ? number : undefined
 }
 
+/** Millimetres of filament per object and slot, outside every object, and the seconds of each, as read so far. */
+type ReaderSnapshot = {
+  objects: Map<string, number[]>
+  overhead: number[]
+  seconds: Map<string, number>
+  overheadSeconds: number[]
+}
+
+/**
+ * Each object with its share of every slot's time outside the objects, shared like that slot's purge: by the object's
+ * grams on the slot, or by its grams across every slot when no object used the slot. Time no object can take is left out.
+ */
+function withOverheadTime(objects: Pick<SlicedObject, 'grams' | 'seconds'>[], overheadSeconds: number[]) {
+  const total = (values: number[]) => values.reduce((sum, value) => sum + Math.max(0, value), 0)
+  const weights = objects.map(({ grams }) => total(grams))
+  const seconds = objects.map((object) => object.seconds)
+  overheadSeconds.forEach((time, slot) => {
+    const onSlot = objects.map(({ grams }) => Math.max(0, grams[slot] ?? 0))
+    const shares = total(onSlot) > 0 ? onSlot : weights
+    const sum = total(shares)
+    if (sum > 0) shares.forEach((share, position) => (seconds[position] += (time * share) / sum))
+  })
+  return objects.map(({ grams }, position) => ({ grams, seconds: seconds[position] }))
+}
+
 /** Sums one plate's extrusion in millimetres of filament per object and slot as its lines arrive, a chunk at a time. */
 class GcodeReader {
   private rest = ''
@@ -232,7 +258,7 @@ class GcodeReader {
   private totalGrams?: number
   private estimatedMinutes?: number
   private progressMarked = false
-  private printed?: { objects: Map<string, number[]>; overhead: number[]; seconds: Map<string, number>; overheadSeconds: number[] }
+  private printed?: ReaderSnapshot
 
   constructor(private readonly stoppedAt?: number) {}
 
@@ -255,7 +281,6 @@ class GcodeReader {
     let slots = 1
     for (const slot of used) slots = Math.max(slots, slot + 1)
     const grams = (lengths: number[]) => Array.from({ length: slots }, (_, slot) => (lengths[slot] ?? 0) * this.gramsPerMm(slot))
-    const perSlot = (seconds: number[]) => Array.from({ length: slots }, (_, slot) => seconds[slot] ?? 0)
     const named = info?.objects.filter(({ skipped }) => !skipped)
     const skipped = new Set(info?.objects.filter((object) => object.skipped).map(({ id }) => id))
     const ids = [
@@ -265,29 +290,31 @@ class GcodeReader {
     const filaments = info?.filaments.length
       ? info.filaments.map(({ slot, type, color, usedGrams }) => this.filament(slot, type, color, usedGrams))
       : [...used].sort((left, right) => left - right).map((slot) => this.filament(slot, this.types[slot], this.colors[slot]))
+    const current: ReaderSnapshot = {
+      objects: this.objects,
+      overhead: this.overhead,
+      seconds: this.seconds,
+      overheadSeconds: this.overheadSeconds,
+    }
+    const timed = ({ objects, seconds, overheadSeconds }: ReaderSnapshot) =>
+      withOverheadTime(
+        ids.map((id) => ({ grams: grams(objects.get(id) ?? []), seconds: seconds.get(id) ?? 0 })),
+        overheadSeconds,
+      )
     return {
       index,
-      objects: ids.map((id) => ({
-        id,
-        ...(named && { name: named.find((object) => object.id === id)?.name }),
-        grams: grams(this.objects.get(id) ?? []),
-        seconds: this.seconds.get(id) ?? 0,
+      objects: timed(current).map((object, position) => ({
+        id: ids[position],
+        ...(named && { name: named.find(({ id }) => id === ids[position])?.name }),
+        ...object,
       })),
       overhead: grams(this.overhead),
-      overheadSeconds: perSlot(this.overheadSeconds),
       filaments,
       ...optional('slicerGrams', info?.weight ?? this.totalGrams),
       ...optional('minutes', info?.predictionSeconds !== undefined ? info.predictionSeconds / 60 : this.estimatedMinutes),
       ...(this.stoppedAt !== undefined &&
         this.progressMarked && {
-          printed: {
-            objects: ids.map((id) => ({
-              grams: grams((this.printed?.objects ?? this.objects).get(id) ?? []),
-              seconds: (this.printed?.seconds ?? this.seconds).get(id) ?? 0,
-            })),
-            overhead: grams(this.printed?.overhead ?? this.overhead),
-            overheadSeconds: perSlot(this.printed?.overheadSeconds ?? this.overheadSeconds),
-          },
+          printed: { objects: timed(this.printed ?? current), overhead: grams((this.printed ?? current).overhead) },
         }),
     }
   }

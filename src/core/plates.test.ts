@@ -246,41 +246,6 @@ describe('splitPlate from slicer amounts', () => {
       const zero = { ...measured, objects: measured.objects.map((object) => ({ ...object, seconds: 0 })) }
       expect(splitPlate(zero, 100, prints, 1).prints.map(({ minutes }) => minutes)).toEqual([80, 10])
     })
-
-    it('charges a slot’s time outside every object to the prints that use the slot, like its purge', () => {
-      // A four-colour sign flushes for 2 h between its colours; a one-colour bracket on its own slot causes none of it.
-      const plate = {
-        objects: [
-          { requestId: 'sign', amounts: [5, 5, 5, 5, 0], seconds: 3600 },
-          { requestId: 'bracket', amounts: [0, 0, 0, 0, 20], seconds: 3600 },
-        ],
-        overhead: [25, 25, 25, 25, 0],
-        overheadSeconds: [1800, 1800, 1800, 1800, 0],
-      }
-      const pair = [
-        { requestId: 'sign', copies: 1 },
-        { requestId: 'bracket', copies: 1 },
-      ]
-      expect(splitPlate(plate, 240, pair, 5).prints.map(({ minutes }) => minutes)).toEqual([180, 60])
-    })
-
-    it('splits by the objects’ time alone when no object used material for time outside them to follow', () => {
-      // A stopped print with nothing measured keeps no material, so its purge time has no shares to go by.
-      const unweighed = { objects: timed.objects.map((object) => ({ ...object, amounts: [0] })), overhead: [0], overheadSeconds: [400] }
-      expect(splitPlate(unweighed, 100, prints, 1).prints.map(({ minutes }) => minutes)).toEqual([40, 50])
-    })
-
-    it('falls back to material when only time outside the objects was timed', () => {
-      const untimed = {
-        objects: [
-          { requestId: 'hull', amounts: [90, 0], seconds: 0 },
-          { requestId: 'turret', amounts: [0, 10], seconds: 0 },
-        ],
-        overhead: [0, 0],
-        overheadSeconds: [0, 60],
-      }
-      expect(splitPlate(untimed, 100, prints, 2).prints.map(({ minutes }) => minutes)).toEqual([90, 10])
-    })
   })
 
   it('keeps the time of what is not in STL Quest unattributed', () => {

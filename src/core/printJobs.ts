@@ -57,8 +57,6 @@ export type PrintSlicedPlate = {
   /** `seconds` is the object's estimated print time, by then for a stopped print; absent in files kept before it was read. */
   objects: { requestId?: string; amounts: number[]; seconds?: number }[]
   overhead: number[]
-  /** Estimated seconds per filament spent outside every object; absent in files kept before it was read. */
-  overheadSeconds?: number[]
   /** The slicer's print time, for a finished print the printer reported no duration for. */
   minutes?: number
   /**
@@ -343,7 +341,6 @@ export function printSlicedPlate(plate: SlicedPlate, assignments: (string | unde
       seconds,
     })),
     overhead: slots.map((slot) => source.overhead[slot] ?? 0),
-    overheadSeconds: slots.map((slot) => source.overheadSeconds[slot] ?? 0),
     ...(stopped ? { cut: Boolean(plate.printed) } : plate.minutes !== undefined && { minutes: plate.minutes }),
   }
 }
@@ -391,7 +388,6 @@ export function slicedPrintInput<Material>(
       overhead: overhead.map((amount, index) =>
         measuredTotal > 0 && byMaterial && fileAmounts[index] === 0 ? measuredAmounts[index] : amount * scale[index],
       ),
-      ...(sliced.overheadSeconds && { overheadSeconds: merged(sliced.overheadSeconds) }),
     },
   }
 }

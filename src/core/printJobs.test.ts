@@ -397,7 +397,6 @@ describe('printSlicedPlate', () => {
       { id: '2', name: 'Other.stl', grams: [0, 10], seconds: 300 },
     ],
     overhead: [0, 4],
-    overheadSeconds: [10, 120],
     filaments: [{ slot: 1, type: 'PLA', color: '#000000', density: 1.24, diameter: 1.75 }],
     printed: {
       objects: [
@@ -405,7 +404,6 @@ describe('printSlicedPlate', () => {
         { grams: [0, 3], seconds: 90 },
       ],
       overhead: [0, 2],
-      overheadSeconds: [10, 50],
     },
   }
 
@@ -423,13 +421,8 @@ describe('printSlicedPlate', () => {
         { amounts: [3], seconds: 90 },
       ],
       overhead: [2],
-      overheadSeconds: [50],
       cut: true,
     })
-  })
-
-  it('keeps the time outside every object for the filaments the plate uses', () => {
-    expect(printSlicedPlate(sliced, [], false).overheadSeconds).toEqual([120])
   })
 
   it('keeps a stopped print’s whole time when its file could not show where it stopped', () => {
@@ -539,13 +532,7 @@ describe('slicedPrintInput', () => {
   })
 
   it('leaves out the time a file kept before it was read for has none of', () => {
-    const { input } = slicedPrintInput(sliced, ['pla', 'petg'], [])
-    expect([input.objects.every((object) => !('seconds' in object)), 'overheadSeconds' in input]).toEqual([true, false])
-  })
-
-  it('adds a merged material’s time outside every object together, unscaled', () => {
-    const { input } = slicedPrintInput({ ...sliced, overheadSeconds: [90, 30] }, ['pla', 'pla'], [{ material: 'pla', amount: 36 }])
-    expect(input.overheadSeconds).toEqual([120])
+    expect(slicedPrintInput(sliced, ['pla', 'petg'], []).input.objects.every((object) => !('seconds' in object))).toBe(true)
   })
 })
 

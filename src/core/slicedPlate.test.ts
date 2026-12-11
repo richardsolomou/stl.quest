@@ -9,6 +9,8 @@ import {
   slicedPlateGcode,
   slicedPlateSliceInfo,
 } from '../../e2e/fixtures/slicedPlate'
+import { splitPlate } from './plates'
+import { printSlicedPlate, slicedPrintInput } from './printJobs'
 import { readSlicedFile, SlicedFileError } from './slicedPlate'
 
 const PLA = { type: 'PLA', color: '#6F5034', density: 1.24, diameter: 1.75 }
@@ -287,7 +289,7 @@ describe('readSlicedFile object time', () => {
   })
 
   it('follows relative positioning', () => {
-    expect(seconds(`G1 X5 F600\nG91\n${object('1', 'G1 X10 E1\nG1 X10 E1')}G90\n${object('2', 'G1 X5 E1')}`)).toEqual([
+    expect(seconds(`G92 X5\nG1 F600\nG91\n${object('1', 'G1 X10 E1\nG1 X10 E1')}G90\n${object('2', 'G1 X5 E1')}`)).toEqual([
       expect.closeTo(2, 9),
       expect.closeTo(2, 9),
     ])
@@ -295,16 +297,25 @@ describe('readSlicedFile object time', () => {
 
   it('measures arcs along their curve', () => {
     // A full circle of radius 5 around (5, 0), then a quarter circle of radius 10 around the origin, at 10 mm/s.
-    expect(seconds(`G1 X0 Y0 F600\n${object('1', 'G2 X0 Y0 I5 J0 E1')}G1 X10 Y0\n${object('2', 'G3 X0 Y10 I-10 J0 E1')}`)).toEqual([
+    expect(seconds(`G1 X0 Y0 F600\n${object('1', 'G2 X0 Y0 I5 J0 E1')}G92 X10 Y0\n${object('2', 'G3 X0 Y10 I-10 J0 E1')}`)).toEqual([
       expect.closeTo(Math.PI, 9),
       expect.closeTo(Math.PI / 2, 9),
     ])
   })
 
-  it('keeps the time outside every object apart, per slot', () => {
-    // 10 s of travel on slot 0, then a 10 s wipe and an 11 s move home on slot 1.
-    const read = gcodePlate(`${header}M83\nG1 X100 F600\nT1\nG4 S10\n${object('1', 'G1 X110 E1')}G1 X0\n`)
-    expect([read.objects[0].seconds, ...read.overheadSeconds]).toEqual([expect.closeTo(1, 9), expect.closeTo(10, 9), expect.closeTo(21, 9)])
+  it('gives the time outside every object to the objects on its slot, like the slot’s purge', () => {
+    // Object 1 flushes for 10 s and 20 s between its two filaments; object 2, alone on a third, causes none of it.
+    const threeSlots = '; filament_density: 1.24,1.24,1.24\n; filament_diameter: 1.75,1.75,1.75\n'
+    const gcode = `G1 F600\nG4 S10\n${object('1', 'G1 X10 E1')}T1\nG4 S20\n${object('1', 'G1 X20 E1')}T2\n${object('2', 'G1 X30 E1')}`
+    expect(gcodePlate(`${threeSlots}M83\n${gcode}`).objects.map((read) => read.seconds)).toEqual([
+      expect.closeTo(32, 9),
+      expect.closeTo(1, 9),
+    ])
+  })
+
+  it('shares time on a slot no object used by each object’s grams', () => {
+    const gcode = `G1 F600\n${object('1', 'G1 X10 E2')}${object('2', 'G1 X20 E1')}T1\nG4 S12\n`
+    expect(seconds(gcode)).toEqual([expect.closeTo(9, 9), expect.closeTo(5, 9)])
   })
 
   it('takes no time from moves before the first feed rate', () => {
@@ -330,10 +341,40 @@ describe('readSlicedFile object time', () => {
     ])
   })
 
-  it('keeps the time outside every object by a progress', () => {
+  it('gives each object the time outside every object up to a progress', () => {
     const gcode = `${header}M83\nG1 F600\nM73 P0\n${object('1', 'G1 X10 E1')}G4 S2\nM73 P50\nG4 S5\n${object('1', 'G1 X20 E1')}M73 P100\n`
     const read = readSlicedFile(strToU8(gcode), 'plate.gcode', 10)[0]
-    expect([read.overheadSeconds, read.printed?.overheadSeconds]).toEqual([[7], [2]])
+    expect([read.objects[0].seconds, read.printed?.objects[0].seconds]).toEqual([expect.closeTo(9, 9), expect.closeTo(3, 9)])
+  })
+
+  describe('through a print’s recording', () => {
+    // A sign flushes for 4 s between its two filaments; a bracket on a third causes none of it, and each prints for 2 s.
+    const threeSlots = '; filament_density: 1.24,1.24,1.24\n; filament_diameter: 1.75,1.75,1.75\n'
+    const gcode = `${threeSlots}M83\nG1 F600\nM73 P0\n${object('1', 'G1 X10 E1')}T1\nG4 S4\n${object('1', 'G1 X20 E1')}T2\n${object('2', 'G1 X40 E1')}M73 P100\n`
+    const prints = [
+      { requestId: 'sign', copies: 1 },
+      { requestId: 'bracket', copies: 1 },
+    ]
+    const minutes = (stopped: boolean, materials: string[], measured: { material: string; amount: number }[]) => {
+      const sliced = printSlicedPlate(
+        readSlicedFile(strToU8(gcode), 'plate.gcode', stopped ? 100 : undefined)[0],
+        ['sign', 'bracket'],
+        stopped,
+      )
+      const { input, materials: merged } = slicedPrintInput(sliced, materials, measured)
+      return splitPlate(input, 240, prints, merged.length).prints.map((print) => print.minutes)
+    }
+
+    it('charges the sign’s flushing to the sign when all three filaments are one material', () => {
+      expect(minutes(false, ['pla', 'pla', 'pla'], [{ material: 'pla', amount: 5 }])).toEqual([
+        expect.closeTo(180, 9),
+        expect.closeTo(60, 9),
+      ])
+    })
+
+    it('charges the sign’s flushing to the sign when a stopped print measured nothing', () => {
+      expect(minutes(true, ['pla', 'petg', 'abs'], [])).toEqual([expect.closeTo(180, 9), expect.closeTo(60, 9)])
+    })
   })
 })
 

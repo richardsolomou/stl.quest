@@ -86,13 +86,9 @@ export type PlateMaterialChoice = { consumableId: string } | { name: string; pri
 
 /**
  * A slicer file's amounts: each object's material per filament slot, assigned to a print or to none, and its estimated
- * print time when the file was read for it, with the time spent outside every object per slot.
+ * print time when the file was read for it.
  */
-export type PlateMeasured = {
-  objects: { requestId?: string; amounts: number[]; seconds?: number }[]
-  overhead: number[]
-  overheadSeconds?: number[]
-}
+export type PlateMeasured = { objects: { requestId?: string; amounts: number[]; seconds?: number }[]; overhead: number[] }
 /**
  * A plate's total per filament slot, typed from the slicer summary or reported by the printer, with the share of it that
  * went to things not in STL Quest.
@@ -264,8 +260,7 @@ export function splitWeights(prints: PlatePrint[]): { method: PlateSplitMethod; 
 
 /**
  * Splits the plate's material per filament slot and its time across the prints, keeping other stuff's share apart. The
- * time goes by each object's estimated seconds when a slicer file gave every object some, with each slot's time outside
- * the objects shared like its purge, else by material.
+ * time goes by each object's estimated seconds when a slicer file gave every object some, else by material.
  */
 export function splitPlate(input: PlateMeasured | PlateTotals, minutes: number, prints: PlatePrint[], slots: number): PlateSplit {
   const zero = () => Array.from({ length: slots }, () => 0)
@@ -274,8 +269,6 @@ export function splitPlate(input: PlateMeasured | PlateTotals, minutes: number, 
   const index = new Map(prints.map(({ requestId }, position) => [requestId, position]))
   let method: PlateSplitMethod = 'measured'
   let overhead = 0
-  /** Each slot's time outside the objects, shared like its purge: per print and, last, other stuff. */
-  const overheadSeconds = Array.from({ length: prints.length + 1 }, () => 0)
   if (isMeasured(input)) {
     for (let slot = 0; slot < slots; slot++) {
       for (const object of input.objects) {
@@ -290,13 +283,10 @@ export function splitPlate(input: PlateMeasured | PlateTotals, minutes: number, 
       // A slot used only for purging takes the shares the prints have across every slot.
       const shares = used > 0 ? [...amounts.map((print) => print[slot]), other[slot]] : [...amounts.map(sum), sum(other)]
       const total = sum(shares)
-      const seconds = Math.max(0, input.overheadSeconds?.[slot] ?? 0)
       shares.forEach((share, position) => {
-        const fraction = total > 0 ? share / total : position === shares.length - 1 ? 1 : 0
-        if (position < amounts.length) amounts[position][slot] += spread * fraction
-        else other[slot] += spread * fraction
-        // With no material to follow, the time is left out and the plate's minutes go by the rest.
-        if (total > 0) overheadSeconds[position] += seconds * fraction
+        const part = total > 0 ? (spread * share) / total : position === shares.length - 1 ? spread : 0
+        if (position < amounts.length) amounts[position][slot] += part
+        else other[slot] += part
       })
     }
   } else {
@@ -310,7 +300,7 @@ export function splitPlate(input: PlateMeasured | PlateTotals, minutes: number, 
       other[slot] = total - attributed
     }
   }
-  const seconds = objectSeconds(input, index, overheadSeconds)
+  const seconds = objectSeconds(input, index, prints.length)
   const weights = seconds ?? [...amounts.map(sum), sum(other)]
   const weight = sum(weights)
   const copies = sum(prints.map((print) => print.copies))
@@ -330,21 +320,18 @@ export function splitPlate(input: PlateMeasured | PlateTotals, minutes: number, 
 }
 
 /**
- * Each print's estimated seconds on the plate and, last, those of objects not in STL Quest, overhead shares included,
- * when every object of a slicer file has a time and the objects' add up to some; otherwise undefined.
+ * Each print's estimated seconds on the plate and, last, those of objects not in STL Quest, when every object of a
+ * slicer file has a time and they add up to some; otherwise undefined.
  */
-function objectSeconds(input: PlateMeasured | PlateTotals, index: Map<string, number>, overhead: number[]) {
+function objectSeconds(input: PlateMeasured | PlateTotals, index: Map<string, number>, prints: number) {
   if (!isMeasured(input)) return undefined
-  const shares = overhead.map(() => 0)
-  const last = shares.length - 1
+  const shares = Array.from({ length: prints + 1 }, () => 0)
   for (const { requestId, seconds } of input.objects) {
     if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return undefined
-    shares[(requestId === undefined ? undefined : index.get(requestId)) ?? last] += seconds
+    shares[(requestId === undefined ? undefined : index.get(requestId)) ?? prints] += seconds
   }
-  const timed = sum(shares)
-  if (!(timed > 0) || !Number.isFinite(timed)) return undefined
-  const total = sum(overhead) + timed
-  return Number.isFinite(total) ? shares.map((share, position) => share + overhead[position]) : undefined
+  const total = sum(shares)
+  return total > 0 && Number.isFinite(total) ? shares : undefined
 }
 
 /**
