@@ -51,21 +51,27 @@ const NOISE = new Set([
 ])
 
 /**
- * A product title's words, without the brand, the packaging, sizes, or a note in brackets such as "(Form 3)", in a
- * fixed order so word order never matters. Numbers stay, with decimals whole, so Tough 1500 is not Tough 2000 and V4.1
- * is not V4.
+ * A product name's words, without the brand, the packaging, sizes, or a note in brackets such as "(Form 3)". Numbers
+ * stay, with decimals whole, so Tough 1500 is not Tough 2000 and V4.1 is not V4.
  */
-function productWords(text: string) {
-  return normalizedWords(
-    text
-      .replace(/\([^)]*\)/g, ' ')
-      .replace(/\d+(?:[.,]\d+)?\s*(?:kg|g|mm|ml|l)\b/gi, ' ')
-      .replace(/(\d)[.,](\d)/g, '$1$2'),
+function nameWords(text: string) {
+  return wholeWords(text.replace(/\([^)]*\)/g, ' ').replace(/\d+(?:[.,]\d+)?\s*(?:kg|g|mm|ml|l)\b/gi, ' ')).filter(
+    (word) => !NOISE.has(word),
   )
-    .filter((word) => !NOISE.has(word))
+}
+
+/** A text's words with each decimal one word, so V4.1 is `v41` and never V4. */
+const wholeWords = (text: string) => normalizedWords(text.replace(/(\d)[.,](\d)/g, '$1$2'))
+
+/** A product title's words in a fixed order, so word order never matters. */
+const productWords = (text: string) => nameWords(text).toSorted().join(' ')
+
+/** The revisions a name states, such as `v41` for V4.1. */
+const revisions = (words: string[]) =>
+  words
+    .filter((word) => /^v\d+$/.test(word))
     .toSorted()
     .join(' ')
-}
 
 const sameWords = (left: string | undefined, right: string | undefined) =>
   left !== undefined && right !== undefined && normalizedWords(left).join(' ') === normalizedWords(right).join(' ')
@@ -75,7 +81,7 @@ const sameWords = (left: string | undefined, right: string | undefined) =>
  * both, whatever language the shop printed its name in. Without a known code, a catalogue product matches when its
  * words are the title's in any order ("PETG HF" is HF PETG), and a colour by any of its names; a resin's catalogue name
  * holds its colour and revision ("Grey V5"). Without a catalogue product, the only library consumable of the line's
- * kind whose name holds every word of the title and colour matches.
+ * kind whose name holds every word of the title and colour, and no other revision, matches.
  */
 export function matchOrderLine(
   vendor: OrderVendor,
@@ -88,10 +94,12 @@ export function matchOrderLine(
   const found = (consumableId: string): OrderLineMatch =>
     managedBySpoolman.has(consumableId) ? { kind: 'spoolman', consumableId } : { kind: 'library', consumableId }
   const named = (library: Consumable[]): OrderLineMatch => {
-    const wanted = normalizedWords(`${line.product} ${line.colour?.name ?? ''}`).filter((word) => !NOISE.has(word))
+    const wanted = nameWords(`${line.product} ${line.colour?.name ?? ''}`)
     const matches = library.filter((item) => {
-      const name = new Set(normalizedWords(item.name))
-      return wanted.every((word) => name.has(word))
+      const name = wholeWords(item.name)
+      // A name of another revision never matches, so a V4 order restocks no V4.1 resin.
+      if (revisions(wanted) && revisions(name) && revisions(wanted) !== revisions(name)) return false
+      return wanted.every((word) => name.includes(word))
     })
     return matches.length === 1 ? found(matches[0].id) : { kind: 'unmatched' }
   }

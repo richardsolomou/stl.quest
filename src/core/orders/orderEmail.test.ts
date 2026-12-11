@@ -142,6 +142,33 @@ describe('parseOrderEmail on Shopify order confirmations', () => {
     ])
   })
 
+  it('reads a filament weight from the title when the variant states none', () => {
+    expect(parseOrderEmail('ELEGOO EU\nPLA Basic 2KG × 1\nGrey\n€24,00\nTotal\n€24,00 EUR')?.lines).toEqual([
+      { product: 'PLA Basic 2KG', kind: 'filament', colour: { name: 'Grey' }, grams: 2_000, quantity: 1, linePrice: 24 },
+    ])
+  })
+
+  it('takes the variant’s filament weight over the title’s', () => {
+    expect(parseOrderEmail('ELEGOO EU\nPLA Basic 2KG × 1\nGrey / 1KG\n€12,00\nTotal\n€12,00 EUR')?.lines?.[0].grams).toBe(1_000)
+  })
+
+  it('reads filament named only by its material', () => {
+    expect(
+      parseOrderEmail('ELEGOO EU\nPAHT-CF × 1\nBlack / 1KG\n€39,99\nPA6-GF × 1\nNatural / 1KG\n€35,99\nTotal\n€75,98 EUR')?.lines,
+    ).toEqual([
+      { product: 'PAHT-CF', kind: 'filament', colour: { name: 'Black' }, grams: 1_000, quantity: 1, linePrice: 39.99 },
+      { product: 'PA6-GF', kind: 'filament', colour: { name: 'Natural' }, grams: 1_000, quantity: 1, linePrice: 35.99 },
+    ])
+  })
+
+  it('leaves out accessories whose names only start like a material', () => {
+    expect(
+      parseOrderEmail(
+        'ELEGOO EU\nPEI Spring Steel Sheet × 1\n€29,99\nPack of Nozzles × 1\n€9,99\nPart Cooling Fan × 1\n€5,99\nTotal\n€45,97 EUR',
+      ),
+    ).toBeUndefined()
+  })
+
   it('leaves out printers, build platforms, and other parts', () => {
     expect(
       parseOrderEmail('Formlabs.com Store\nForm 4 Build Platform × 1\n€99.00\nForm 4 × 1\n€4,499.00\nTotal\n€4,598.00 EUR'),

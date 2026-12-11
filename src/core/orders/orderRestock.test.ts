@@ -397,6 +397,40 @@ describe('resin and Elegoo orders', () => {
     })
   })
 
+  it('never matches a library resin of another revision by its name', () => {
+    const match = (product: string, name: string) =>
+      matchOrderLine('formlabs', resinLine({ product }), [resin({ id: 'clear', name, resinPresetId: undefined })], presets, none, [])
+    expect(match('Clear Resin V4', 'Formlabs Clear V4.1')).toEqual({ kind: 'unmatched' })
+    expect(match('Clear Resin V5', 'Formlabs Clear V4.1')).toEqual({ kind: 'unmatched' })
+    expect(match('Clear Resin V4.1', 'Formlabs Clear V4')).toEqual({ kind: 'unmatched' })
+    expect(match('Clear Resin V4.1 (Form 3)', 'Formlabs Clear V4.1')).toEqual({ kind: 'library', consumableId: 'clear' })
+  })
+
+  it('matches a library name that holds the colour in brackets', () => {
+    const own = filament({ id: 'grau', name: 'Elegoo PLA (Grau)', filamentPresetId: undefined, colour: undefined })
+    expect(matchOrderLine('elegoo', lines(ELEGOO_DE_TEXT)[0], [own], presets, none, resins)).toEqual({
+      kind: 'library',
+      consumableId: 'grau',
+    })
+  })
+
+  it('restocks the weight an Elegoo title states, at its price per kilogram', () => {
+    const [orderLine] = lines('ELEGOO EU\nPLA Basic 2KG × 1\nGrey\n€24,00\nTotal\n€24,00 EUR')
+    const grey = { name: 'Grey', hex: '#8F949B' }
+    expect(matchOrderLine('elegoo', orderLine, [], presets, none, resins)).toEqual({
+      kind: 'catalogue',
+      presetId: 'filament-elegoo-pla',
+      colour: grey,
+    })
+    const result = orderRestock(
+      { vendor: 'elegoo', currency: 'EUR' },
+      [{ line: orderLine, add: { presetId: 'filament-elegoo-pla', colour: grey } }],
+      { consumables: [], stores: [], catalogue: presets, resins, currency: 'EUR', updatePrices: false, newId: () => 'new-id' },
+    )
+    expect(result.added).toMatchObject([{ id: 'new-id', pricePerKg: 12 }])
+    expect(result.restocks).toEqual([{ consumableId: 'new-id', amount: 2_000 }])
+  })
+
   it('restocks a resin by the litres a line holds and prices it per litre', () => {
     const context = {
       consumables: [resin()],

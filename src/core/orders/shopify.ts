@@ -2,7 +2,10 @@ import type { OrderLine, OrderParser, OrderVendor } from './orderEmail'
 import { EACH, formIn, gramsIn, millilitresIn, moneyIn, quantityIn, stripMoney, stripQuantity, TOTALS } from './orderText'
 
 const RESIN = /\b(resin|harz|résine|resina)\b/i
-const FILAMENT = /\b(filament|pla\+?|petg|abs|asa|tpu|pa|pc|pet|pva|hips|nylon)\b/i
+// The filament materials the catalogue sells, alone or with a grade and a fibre fill ("PA6-GF", "PAHT-CF", "PLA+"), as a
+// whole word, so a "PEI" sheet, a "Pack" of nozzles, or a "Part" cooling fan is not filament.
+const FILAMENT =
+  /(?<![\p{L}\d])(?:filament|nylon|(?:pla|petg|pctg|pet|abs|asa|tpu|tpe|hips|pva|pvb|pc|pp|ppa|pps|pa(?:ht)?\d{0,2})\+?(?:-(?:cf|gf)\d*)?)(?![\p{L}\d])/iu
 
 /**
  * Shopify's default order confirmation, which Formlabs and Elegoo both send, lists each product as its title and
@@ -65,6 +68,7 @@ function consumableIn(product: string, variant: string): Omit<OrderLine, 'produc
   const form = formIn(variant) ?? formIn(product)
   if (!form && !FILAMENT.test(product)) return undefined
   const colour = options.find((option) => /\p{L}/u.test(option) && !formIn(option) && !gramsIn(option))
-  const grams = gramsIn(variant)
+  // A weight in the title ("PLA Basic 2KG") counts when the variant states none.
+  const grams = gramsIn(variant) ?? gramsIn(product)
   return { kind: 'filament', ...(colour && { colour: { name: colour } }), ...(form && { form }), ...(grams && { grams }) }
 }
