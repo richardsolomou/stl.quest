@@ -313,6 +313,11 @@ describe('readSlicedFile object time', () => {
     ])
   })
 
+  it('adds no time outside the objects when none of their own moves were timed', () => {
+    // No feed rate before the objects, then a 60 s dwell on the second one's slot.
+    expect(seconds(`${object('1', 'G1 X10 E9')}T1\n${object('2', 'G1 X20 E1')}G4 S60\n`)).toEqual([0, 0])
+  })
+
   it('shares time on a slot no object used by each object’s grams', () => {
     const gcode = `G1 F600\n${object('1', 'G1 X10 E2')}${object('2', 'G1 X20 E1')}T1\nG4 S12\n`
     expect(seconds(gcode)).toEqual([expect.closeTo(9, 9), expect.closeTo(5, 9)])

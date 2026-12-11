@@ -221,10 +221,12 @@ type ReaderSnapshot = {
 
 /**
  * Each object with its share of every slot's time outside the objects, shared like that slot's purge: by the object's
- * grams on the slot, or by its grams across every slot when no object used the slot. Time no object can take is left out.
+ * grams on the slot, or by its grams across every slot when no object used the slot. Time no object can take is left out,
+ * and so is all of it when no object's own moves were timed, so the plate still falls back to material.
  */
 function withOverheadTime(objects: Pick<SlicedObject, 'grams' | 'seconds'>[], overheadSeconds: number[]) {
   const total = (values: number[]) => values.reduce((sum, value) => sum + Math.max(0, value), 0)
+  if (!(total(objects.map((object) => object.seconds)) > 0)) return objects.map(({ grams, seconds }) => ({ grams, seconds }))
   const weights = objects.map(({ grams }) => total(grams))
   const seconds = objects.map((object) => object.seconds)
   overheadSeconds.forEach((time, slot) => {
