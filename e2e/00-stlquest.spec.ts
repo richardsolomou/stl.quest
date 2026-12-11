@@ -2309,13 +2309,39 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await expect(jadeRow.getByRole('combobox')).toContainText('Add to your list')
   await screenshot(page, 'order-restock-review')
   await page.getByRole('dialog', { name: 'Restock from an order' }).getByRole('button', { name: 'Restock 1' }).click()
-  await expect(page.getByText('Restocked 1 filament')).toBeVisible()
+  await expect(page.getByText('Restocked 1 material')).toBeVisible()
   // A German store's email names the colour in German, and its code still finds the filament.
   await restockFromOrder(page, 'Jade-Weiß (10100) / Filament mit Spule / 1 kg')
   await expect(jadeRow).toContainText('PLA Basic · Jade-Weiß')
   await expect(jadeRow.getByRole('combobox')).toContainText('Bambu Lab PLA Basic · Jade White')
   await screenshot(page, 'order-restock-german')
   await page.keyboard.press('Escape')
+  // A Formlabs order lists resin by its volume, offers its exact catalogue revision, and leaves out the resin tank.
+  await restockFromOrder(page, '', [
+    'Formlabs.com Store',
+    'Grey Resin V5 × 2',
+    '1 L - Form 4',
+    '€239.58',
+    'Form 4 Resin Tank × 1',
+    '€143.99',
+    'Total',
+    '€383.57 EUR',
+  ])
+  const resinRow = page.locator('[data-order-lines] li')
+  await expect(resinRow).toHaveCount(1)
+  await expect(resinRow).toContainText('2 × 1 L')
+  await expect(resinRow.getByRole('combobox')).toContainText('Add to your list')
+  await screenshot(page, 'order-restock-resin')
+  // Confirming adds the catalogue resin to the library, priced per litre from the order, with the litres it bought.
+  await page.getByRole('dialog', { name: 'Restock from an order' }).getByRole('button', { name: 'Restock 1' }).click()
+  await expect(page.getByText('Restocked 1 material')).toBeVisible()
+  await page.getByRole('button', { name: 'Edit Formlabs Grey V5' }).click()
+  const greyResin = page.getByRole('dialog', { name: 'Formlabs Grey V5' })
+  const greyStock = greyResin.getByText('2 L on hand')
+  await expect(greyStock).toBeVisible()
+  await greyStock.scrollIntoViewIfNeeded()
+  await screenshot(page, 'order-restock-resin-restocked')
+  await greyResin.getByRole('button', { name: 'Done' }).click()
   const jadeSpool = await page.request.post('/api/spoolman/spools', {
     headers: { authorization: `Bearer ${spoolmanToken}` },
     data: {
@@ -2618,14 +2644,19 @@ function requestCardTag(card: Locator, tagPath: string) {
   return card.locator(`[data-tag-dot^="${tagPath}"]`)
 }
 
-/** Opens the order restock dialog and reads a made-up Bambu Lab order for one spool of PLA Basic in Jade White, in the variant's language. */
-async function restockFromOrder(page: Page, variant = 'Jade White (10100) / Filament with spool / 1 kg') {
+/**
+ * Opens the order restock dialog and reads a made-up order: by default a Bambu Lab order for one spool of PLA Basic in
+ * Jade White, in the variant's language.
+ */
+async function restockFromOrder(
+  page: Page,
+  variant = 'Jade White (10100) / Filament with spool / 1 kg',
+  pasted = ['Bambu Lab EU Store', 'Order summary', 'PLA Basic × 1', variant, '€19.99', 'Total', '€19.99 EUR'],
+) {
   await page.goto('/settings/consumables')
   await page.getByRole('button', { name: 'Restock from an order' }).click()
   const dialog = page.getByRole('dialog', { name: 'Restock from an order' })
-  await dialog
-    .getByLabel('Order confirmation email')
-    .fill(['Bambu Lab EU Store', 'Order summary', 'PLA Basic × 1', variant, '€19.99', 'Total', '€19.99 EUR'].join('\n'))
+  await dialog.getByLabel('Order confirmation email').fill(pasted.join('\n'))
   await dialog.getByRole('button', { name: 'Read order' }).click()
   await expect(dialog.locator('[data-order-lines]')).toBeVisible()
 }

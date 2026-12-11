@@ -5857,6 +5857,31 @@ describe('STLQuestService crash recovery', () => {
         price_count: 1,
       })
     })
+
+    it('adds and restocks a catalogue resin from a Formlabs order, naming the shop for telemetry', async () => {
+      const resin: Consumable = {
+        id: 'grey-v5',
+        kind: 'resin',
+        name: 'Formlabs Grey V5',
+        resinPresetId: 'resin-formlabs-grey-v5',
+        pricePerLitre: 119.79,
+        densityGramsPerMl: 1.11,
+      }
+
+      await service.restockFromOrder(
+        { vendor: 'formlabs', added: [resin], prices: [], restocks: [{ consumableId: resin.id, amount: 2_000 }] },
+        admin,
+      )
+
+      expect(await onHand(resin.id)).toBe(2_000)
+      expect(capture).toHaveBeenCalledWith(admin.id, 'order_restock_recorded', {
+        vendor: 'formlabs',
+        source: 'pasted',
+        restock_count: 1,
+        added_count: 1,
+        price_count: 0,
+      })
+    })
   })
 
   describe('orders that arrive by email', () => {

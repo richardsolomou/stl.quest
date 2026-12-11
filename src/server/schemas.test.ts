@@ -92,6 +92,11 @@ describe('restock from order schema', () => {
     expect(restockFromOrderSchema.safeParse({ ...order, added: [ipa] }).success).toBe(false)
   })
 
+  it('accepts a catalogue resin added from a Formlabs order', () => {
+    const resin = { id: 'grey', kind: 'resin', name: 'Formlabs Grey V5', pricePerLitre: 119.79, densityGramsPerMl: 1.11 }
+    expect(restockFromOrderSchema.safeParse({ ...order, vendor: 'formlabs', added: [resin] }).success).toBe(true)
+  })
+
   it('rejects an order with nothing to restock', () => {
     expect(restockFromOrderSchema.safeParse({ ...order, restocks: [] }).success).toBe(false)
   })

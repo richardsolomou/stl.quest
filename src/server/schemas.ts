@@ -145,18 +145,19 @@ const filamentConsumableSchema = z.object({
     .refine((slicer) => isSlicerFor(slicer, 'filament'), 'not a filament slicer')
     .optional(),
 })
+const resinConsumableSchema = z.object({
+  ...consumableBaseSchema,
+  kind: z.literal('resin'),
+  resinPresetId: z.string().trim().min(1).max(200).optional(),
+  pricePerLitre: z.number().positive().max(100_000),
+  densityGramsPerMl: z.number().positive().max(100),
+  slicer: z
+    .enum(SLICER_IDS)
+    .refine((slicer) => isSlicerFor(slicer, 'resin'), 'not a resin slicer')
+    .optional(),
+})
 const consumableSchema = z.discriminatedUnion('kind', [
-  z.object({
-    ...consumableBaseSchema,
-    kind: z.literal('resin'),
-    resinPresetId: z.string().trim().min(1).max(200).optional(),
-    pricePerLitre: z.number().positive().max(100_000),
-    densityGramsPerMl: z.number().positive().max(100),
-    slicer: z
-      .enum(SLICER_IDS)
-      .refine((slicer) => isSlicerFor(slicer, 'resin'), 'not a resin slicer')
-      .optional(),
-  }),
+  resinConsumableSchema,
   filamentConsumableSchema,
   z.object({
     ...consumableBaseSchema,
@@ -524,7 +525,7 @@ export const restockFromOrderSchema = z
   .object({
     vendor: z.enum(ORDER_VENDORS),
     added: z
-      .array(filamentConsumableSchema)
+      .array(z.discriminatedUnion('kind', [filamentConsumableSchema, resinConsumableSchema]))
       .max(MAX_CONSUMABLES)
       .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'IDs must be unique'),
     prices: z.array(z.object({ consumableId: settingsItemId, price: z.number().positive().max(100_000) })).max(MAX_CONSUMABLES),
