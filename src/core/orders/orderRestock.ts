@@ -52,13 +52,17 @@ const NOISE = new Set([
 
 /**
  * A product name's words, without the brand, the packaging, sizes, or a note in brackets such as "(Form 3)". Numbers
- * stay, with decimals whole, so Tough 1500 is not Tough 2000 and V4.1 is not V4.
+ * stay, with decimals whole, so Tough 1500 is not Tough 2000 and V4.1 is not V4. A revision in brackets stays too, so
+ * "Clear Resin (V4)" is still V4.
  */
 function nameWords(text: string) {
-  return wholeWords(text.replace(/\([^)]*\)/g, ' ').replace(/\d+(?:[.,]\d+)?\s*(?:kg|g|mm|ml|l)\b/gi, ' ')).filter(
+  return wholeWords(text.replace(/\([^)]*\)/g, bracketRevisions).replace(/\d+(?:[.,]\d+)?\s*(?:kg|g|mm|ml|l)\b/gi, ' ')).filter(
     (word) => !NOISE.has(word),
   )
 }
+
+/** The revisions a note in brackets states, such as V4 in "(V4)", and none of its other words. */
+const bracketRevisions = (note: string) => ` ${note.match(/\bv\d+(?:[.,]\d+)?\b/gi)?.join(' ') ?? ''} `
 
 /** A text's words with each decimal one word, so V4.1 is `v41` and never V4. */
 const wholeWords = (text: string) => normalizedWords(text.replace(/(\d)[.,](\d)/g, '$1$2'))

@@ -404,6 +404,8 @@ describe('resin and Elegoo orders', () => {
     expect(match('Clear Resin V5', 'Formlabs Clear V4.1')).toEqual({ kind: 'unmatched' })
     expect(match('Clear Resin V4.1', 'Formlabs Clear V4')).toEqual({ kind: 'unmatched' })
     expect(match('Clear Resin V4.1 (Form 3)', 'Formlabs Clear V4.1')).toEqual({ kind: 'library', consumableId: 'clear' })
+    expect(match('Clear Resin (V4)', 'Formlabs Clear V4.1')).toEqual({ kind: 'unmatched' })
+    expect(match('Clear Resin (V4.1)', 'Formlabs Clear V4.1')).toEqual({ kind: 'library', consumableId: 'clear' })
   })
 
   it('matches a library name that holds the colour in brackets', () => {
