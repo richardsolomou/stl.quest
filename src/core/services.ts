@@ -84,6 +84,7 @@ import {
   slicedFileNote,
   slicedPrintInput,
   SLICED_FILE_WAIT_MS,
+  skipsOutwaitedFile,
   wantsSlicedFile,
   type PrintJob,
   type PrintReport,
@@ -2033,6 +2034,7 @@ export class STLQuestService {
     identity?: Identity,
     when?: (current: Plate) => boolean,
     run?: PrintRun,
+    printJobId?: string,
   ) {
     const { split, drafts } = await this.plateRunUsage(plate, printType, input, minutes, materials, run)
     const { transactionId, events } = await this.stampUsage(drafts, identity)
@@ -2067,6 +2069,7 @@ export class STLQuestService {
         ),
       }),
       when,
+      printJobId,
     )
     return { split, recorded }
   }
@@ -2184,12 +2187,12 @@ export class STLQuestService {
         undefined,
         (current) => (replacing ? current.recording?.transactionId === replacing : !current.recording),
         run,
+        // Stored with the recording, before copies move, so a send that fails to move them records again in its place.
+        job.id,
       )
       if (!recorded) return undefined
       this.changed('usage.recorded')
       const { transactionId } = recorded.recording!
-      // Stored before copies move, so a send that fails to move them records again in place of this recording.
-      await this.repository.updatePrintJob(job.id, { transactionId })
       await this.returnSkippedCopies(job.id, plate.id, run.skipped)
       return transactionId
     }
@@ -2322,14 +2325,35 @@ export class STLQuestService {
     }
   }
 
-  /** The ended prints of plate runs whose sliced file the bridge should fetch from Bambuddy's archive and send. */
+  /**
+   * The ended prints of plate runs whose sliced file the bridge should fetch from Bambuddy's archive and send. Asked on
+   * every poll, so it first gives skips whose file never came their tags.
+   */
   async slicedFilesWanted() {
+    await this.applyOutwaitedSkips()
     const plates = await this.repository.listPlates()
     const now = Date.now()
     return (await this.repository.listPrintJobs())
       .filter((job) => wantsSlicedFile(job, plates, now))
       .slice(0, MAX_SLICED_FILES_WANTED)
       .map(({ runId, archiveId }) => ({ runId: runId!, ...(archiveId && { archiveId }) }))
+  }
+
+  /**
+   * Records prints again by their skips' tags once the wait for their sliced file is over, a few each poll. One that
+   * fails is tried again on the next, since its file is still missing.
+   */
+  private async applyOutwaitedSkips() {
+    const due = (await this.repository.listPrintJobs()).filter((job) => skipsOutwaitedFile(job, Date.now()))
+    for (const { id } of due.slice(0, MAX_SLICED_FILES_WANTED))
+      await this.printReports(async () => {
+        const job = (await this.repository.listPrintJobs()).find((candidate) => candidate.id === id)
+        if (!job || !skipsOutwaitedFile(job, Date.now())) return
+        // Recorded before the file is given up on, so a recording that fails is found again.
+        await this.recordPrintAgain({ ...job, slicedPlate: 'unavailable' })
+        await this.repository.updatePrintJob(job.id, { slicedPlate: 'unavailable' })
+        this.changed('print.received')
+      }).catch(() => undefined)
   }
 
   /**
@@ -2358,7 +2382,7 @@ export class STLQuestService {
       if (typeof sliced === 'string') {
         await this.repository.updatePrintJob(job.id, { slicedPlate: 'unreadable' })
         // Skips that waited for the file count by their tags instead.
-        if (job.skips && job.outcome === 'finished') await this.recordPrintAgain({ ...job, slicedPlate: 'unreadable' })
+        if (job.skips && job.outcome === 'finished' && job.transactionId) await this.recordPrintAgain({ ...job, slicedPlate: 'unreadable' })
         throw new Response(sliced, { status: 422 })
       }
       const requests = new Map((await this.repository.listRequests()).map((request) => [request.id, request]))
@@ -2394,7 +2418,8 @@ export class STLQuestService {
     if (!wantsSlicedFile(job, await this.repository.listPlates(), Date.now())) return
     await this.repository.updatePrintJob(job.id, { slicedPlate: 'unavailable' })
     // Skips that waited for the file count by their tags instead.
-    if (job.skips && job.outcome === 'finished') await this.recordPrintAgain({ ...job, slicedPlate: 'unavailable' })
+    // Only a print that recorded its plate takes skips in; one STL Quest chose not to record stays unrecorded.
+    if (job.skips && job.outcome === 'finished' && job.transactionId) await this.recordPrintAgain({ ...job, slicedPlate: 'unavailable' })
   }
 
   /** The plate of a sliced file that printed, or why there is none to read. */

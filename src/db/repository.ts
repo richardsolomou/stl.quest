@@ -3115,6 +3115,7 @@ export class DrizzleRepository implements Repository {
       printing: UsageEvent[],
     ) => { recording: PlateRecording; items: PlateItem[]; events: UsageEvent[]; superseded: string[] },
     when?: (plate: Plate) => boolean,
+    printJobId?: string,
   ) {
     const workspaceId = await this.workspace()
     return await this.database.transaction(async (tx) => {
@@ -3156,6 +3157,12 @@ export class DrizzleRepository implements Repository {
           .update(plateItems)
           .set({ amount: item.amount ?? null, minutes: item.minutes ?? null })
           .where(and(eq(plateItems.workspaceId, workspaceId), eq(plateItems.plateId, id), eq(plateItems.requestId, item.requestId)))
+          .run()
+      if (printJobId)
+        await tx
+          .update(printJobs)
+          .set({ transactionId: recording.transactionId })
+          .where(and(eq(printJobs.workspaceId, workspaceId), eq(printJobs.id, printJobId)))
           .run()
       return (await this.platesWith(tx, workspaceId, id))[0]
     })

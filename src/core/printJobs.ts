@@ -374,6 +374,20 @@ export function wantsSlicedFile(job: PrintJob, plates: Plate[], now: number) {
   return Boolean(plate) && (!plate!.recording || plate!.recording.transactionId === job.transactionId)
 }
 
+/**
+ * Whether a finished print's skips waited for a sliced file that never came: the wait is over, so they count by their
+ * tags on the next recording. Only a print that recorded its plate takes skips in.
+ */
+export function skipsOutwaitedFile(job: PrintJob, now: number) {
+  return (
+    job.outcome === 'finished' &&
+    Boolean(job.transactionId && job.runId && job.skips?.objects.length) &&
+    !job.slicedPlate &&
+    job.endedAt !== undefined &&
+    now - job.endedAt > SLICED_FILE_WAIT_MS
+  )
+}
+
 /** A sliced plate as a print keeps it, with what was printed by then for a print that `stopped`. */
 export function printSlicedPlate(plate: SlicedPlate, assignments: (string | undefined)[], stopped: boolean): PrintSlicedPlate {
   const slots = plate.filaments.map(({ slot }) => slot)

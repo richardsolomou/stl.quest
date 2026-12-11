@@ -734,7 +734,7 @@ describe('syncSkippedObjects', () => {
     expect(read.get('5')).toBe(false)
   })
 
-  it('logs and moves on when STL Quest refuses the skips, as one from before skips does with a 400', async () => {
+  it('logs and moves on when STL Quest refuses the skips', async () => {
     const fetcher = reader({ answer: 400 })
     const read = new Map<string, SkippedObject[] | false>()
     const log = vi.fn()
@@ -757,6 +757,38 @@ describe('syncSkippedObjects', () => {
 
     expect(posted(fetcher).map(([, body]) => body.run_id)).toEqual(['5', '6'])
     expect(read.get('5')).toEqual([{ id: '2', name: 'SQ-2 Turret.stl' }])
+  })
+
+  it('sends the skips again next poll when STL Quest answers what the bridge does not expect, without holding back other runs', async () => {
+    const fetcher = reader({ answer: 409 })
+    const read = new Map<string, SkippedObject[] | false>()
+    const log = vi.fn()
+    const runs = [run(5, 1, '2026-11-20T10:00:00'), run(6, 2, '2026-11-20T10:00:00')]
+
+    await syncSkippedObjects(bambuddy, runs, read, fetcher, now, log)
+
+    expect(posted(fetcher).map(([, body]) => body.run_id)).toEqual(['5', '6'])
+    expect(read.get('5')).toEqual([{ id: '2', name: 'SQ-2 Turret.stl' }])
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("could not send run 5's skipped objects, sending them again next poll"))
+  })
+
+  it('reads a printer’s objects again next poll when Bambuddy answers in a shape it cannot read, without holding back other printers', async () => {
+    const fetcher = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+      if (href(url).includes('/printers/1/')) return json({ objects: 'none', is_printing: false })
+      if (href(url).includes('/print/objects'))
+        return json({ objects: [{ id: 2, name: 'SQ-2 Turret.stl', skipped: true }], total: 1, is_printing: false })
+      return new Response(null, { status: 204 })
+    })
+    const read = new Map<string, SkippedObject[] | false>()
+    const log = vi.fn()
+
+    await syncSkippedObjects(bambuddy, [run(5, 1, '2026-11-20T10:00:00'), run(6, 2, '2026-11-20T10:00:00')], read, fetcher, now, log)
+
+    expect([read.has('5'), read.get('6')]).toEqual([false, false])
+    expect(
+      fetcher.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(init?.body as string).run_id),
+    ).toEqual(['6'])
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("could not read run 5's skipped objects, trying again next poll"))
   })
 
   it('stops sending the skips an hour after the run ended', async () => {

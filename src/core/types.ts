@@ -626,7 +626,8 @@ interface RepositoryShape {
   /**
    * Replaces the plate's recorded usage in one transaction: undoes what it recorded before, then lets `record` read the
    * prints' printing usage as it stands and append new events, marking the events it replaces undone by it. Undefined
-   * when there is no such plate or `when` does not hold for it as it stands under the lock.
+   * when there is no such plate or `when` does not hold for it as it stands under the lock. With `printJobId`, that
+   * print stores the new recording in the same transaction, so it never holds one the plate has replaced.
    */
   recordPlate(
     id: string,
@@ -636,6 +637,7 @@ interface RepositoryShape {
       printing: UsageEvent[],
     ) => { recording: PlateRecording; items: PlateItem[]; events: UsageEvent[]; superseded: string[] },
     when?: (plate: Plate) => boolean,
+    printJobId?: string,
   ): Plate | undefined
   setRequestCharge(id: string, charged: PrintCharge | null): void
   countUsers(): number

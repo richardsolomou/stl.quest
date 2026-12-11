@@ -441,7 +441,8 @@ export async function sendSkippedObjects(config: Config, runId: string, objects:
  * Reads, once per run, the objects skipped on each printer's newest run that finished lately, from its printer's
  * objects list, and sends them until STL Quest has the run, which checks they are that run's own. `read` keeps each
  * run's skipped objects, the same ones on every resend, or false once there is nothing more to send. A printer
- * printing again, or one Bambuddy cannot read, leaves its run's skips unknown.
+ * printing again, or one Bambuddy cannot read, leaves its run's skips unknown. A read or send that fails is logged and
+ * tried again next poll, while the run is recent, so it never holds back the poll.
  */
 export async function syncSkippedObjects(
   config: Config,
@@ -457,17 +458,22 @@ export async function syncSkippedObjects(
   for (const [printerId, last] of lastRuns(runs)) {
     const runId = String(last.id)
     if (read.has(runId) || last.status !== 'completed' || !lately(last)) continue
-    const response = await fetcher(`${bambuddy.url}/api/v1/printers/${printerId}/print/objects`, {
-      headers: { 'X-API-Key': bambuddy.apiKey },
-      signal: AbortSignal.timeout(30_000),
-    })
-    if (response.status === 401 || response.status === 403)
-      throw new Error('Bambuddy refused the API key; it needs Read Status to read skipped objects')
-    const skipped = response.ok ? skippedObjects((await response.json()) as BambuddyObjects) : undefined
-    if (!response.ok) await response.body?.cancel()
-    read.set(runId, skipped?.length ? skipped : false)
-    if (!response.ok) log(`not sending the skipped objects of run ${runId}: Bambuddy answered ${response.status} for printer ${printerId}`)
-    else if (!skipped) log(`not sending the skipped objects of run ${runId}: printer ${printerId} has moved on`)
+    try {
+      const response = await fetcher(`${bambuddy.url}/api/v1/printers/${printerId}/print/objects`, {
+        headers: { 'X-API-Key': bambuddy.apiKey },
+        signal: AbortSignal.timeout(30_000),
+      })
+      if (response.status === 401 || response.status === 403)
+        throw new Error('Bambuddy refused the API key; it needs Read Status to read skipped objects')
+      const skipped = response.ok ? skippedObjects((await response.json()) as BambuddyObjects) : undefined
+      if (!response.ok) await response.body?.cancel()
+      read.set(runId, skipped?.length ? skipped : false)
+      if (!response.ok)
+        log(`not sending the skipped objects of run ${runId}: Bambuddy answered ${response.status} for printer ${printerId}`)
+      else if (!skipped) log(`not sending the skipped objects of run ${runId}: printer ${printerId} has moved on`)
+    } catch (error) {
+      log(`could not read run ${runId}'s skipped objects, trying again next poll: ${messageOf(error)}`)
+    }
   }
   for (const [runId, objects] of read) {
     if (!objects) continue
@@ -476,7 +482,13 @@ export async function syncSkippedObjects(
       read.set(runId, false)
       continue
     }
-    const result = await sendSkippedObjects(config, runId, objects, fetcher)
+    let result: Awaited<ReturnType<typeof sendSkippedObjects>>
+    try {
+      result = await sendSkippedObjects(config, runId, objects, fetcher)
+    } catch (error) {
+      log(`could not send run ${runId}'s skipped objects, sending them again next poll: ${messageOf(error)}`)
+      continue
+    }
     if (result === 'later') {
       log(`STL Quest has not taken run ${runId}'s skipped objects yet; sending them again next poll`)
       continue
@@ -488,6 +500,9 @@ export async function syncSkippedObjects(
   const recent = new Set(runs.map(({ id }) => String(id)))
   for (const runId of read.keys()) if (!recent.has(runId)) read.delete(runId)
 }
+
+/** An error's message, for a log line. */
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** The most a sliced file may be for STL Quest to take it, as `MAX_SLICED_FILE_BYTES` in STL Quest says. */
 export const MAX_SLICED_FILE_BYTES = 64 * 1024 * 1024

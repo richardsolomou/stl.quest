@@ -11,6 +11,7 @@ import { messagesFor } from './i18n'
 import { organization, requests, requestStatuses, user } from '../db/schema'
 import type { EventBus, Identity, Notifier, PrinterProfile, Telemetry } from './types'
 import { STLQuestService } from './services'
+import { SLICED_FILE_WAIT_MS } from './printJobs'
 import { consumablePrice, consumablesOfKind, MAX_CONSUMABLES, type Consumable } from './consumables'
 import type { Store } from './stores'
 import { MAX_EQUIPMENT, type EquipmentItem } from './equipment'
@@ -5022,7 +5023,7 @@ describe('STLQuestService crash recovery', () => {
           const skip = async (requestId: string, id: string, name: string) =>
             await service.receivePrintSkips({ runId: '7', objects: [{ id, name: await tag(requestId, name) }] })
 
-          async function twoCopies({ stepFirst = false } = {}) {
+          async function twoCopies({ stepFirst = false, otherStuff = false } = {}) {
             const hull = await repository.createRequest({
               name: 'Hull',
               fileName: 'hull.stl',
@@ -5032,7 +5033,7 @@ describe('STLQuestService crash recovery', () => {
             })
             await repository.updateRequest(hull, { estimatedMaterialOverride: 12, estimatedPrintMinutesOverride: 90 })
             const { id } = await service.createPlate(
-              { printerId: x2d.id, otherStuff: false, items: [{ requestId: hull, status: 'todo', copies: 2 }] },
+              { printerId: x2d.id, otherStuff, items: [{ requestId: hull, status: 'todo', copies: 2 }] },
               admin,
             )
             if (stepFirst)
@@ -5212,6 +5213,52 @@ describe('STLQuestService crash recovery', () => {
             expect(await settled(plateId)).toEqual({ pending: undefined, current: true })
           })
 
+          it('sends a copy back when skips come again after a failure once their recording was stored', async () => {
+            const { hull, plateId, file } = await twoCopies()
+            await receiveSliced(service, { runId: '7' }, file)
+            const recordPlate = repository.recordPlate.bind(repository)
+            vi.spyOn(repository, 'recordPlate').mockImplementationOnce(async (...args) => {
+              await recordPlate(...args)
+              throw new Error('connection lost')
+            })
+            await expect(skip(hull, '2', 'Hull.stl')).rejects.toThrow('connection lost')
+            expect(await settled(plateId)).toEqual({ pending: true, current: true })
+
+            await skip(hull, '2', 'Hull.stl')
+
+            expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
+            expect(await failedGrams(hull)).toBeCloseTo(20, 6)
+            expect(await settled(plateId)).toEqual({ pending: undefined, current: true })
+          })
+
+          it('records nothing for skips on a plate it chose not to record when the sliced file never comes', async () => {
+            const { hull, plateId } = await twoCopies({ otherStuff: true })
+            await skip(hull, '2', 'Hull.stl')
+
+            await service.slicedFileUnavailable('7')
+
+            expect((await plateOf(plateId)).recording).toBeUndefined()
+            expect(await counts(hull)).toMatchObject({ in_progress: 2, up_next: 0 })
+          })
+
+          it('counts skips by their tags once the wait for the sliced file is over', async () => {
+            vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] })
+            try {
+              const { hull } = await twoCopies()
+              await skip(hull, '2', 'Hull.stl')
+              expect(await counts(hull)).toMatchObject({ in_progress: 2 })
+              vi.setSystemTime(Date.now() + SLICED_FILE_WAIT_MS + 60_000)
+
+              expect(await service.slicedFilesWanted()).toEqual([])
+
+              expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
+              expect(await failedGrams(hull)).toBeCloseTo(20, 6)
+              expect((await repository.listPrintJobs())[0].slicedPlate).toBe('unavailable')
+            } finally {
+              vi.useRealTimers()
+            }
+          })
+
           it('applies skips with spools that came while the skips were read', async () => {
             const { hull, plateId, file } = await twoCopies()
             await receiveSliced(service, { runId: '7' }, file)
@@ -5235,11 +5282,11 @@ describe('STLQuestService crash recovery', () => {
             await receiveSliced(service, { runId: '7' }, file)
             let reported!: Promise<void>
             // Between storing its new recording and sending the copy back.
-            const updatePrintJob = repository.updatePrintJob.bind(repository)
-            vi.spyOn(repository, 'updatePrintJob').mockImplementationOnce(async (...args) => {
-              await updatePrintJob(...args)
+            const recordPlate = repository.recordPlate.bind(repository)
+            vi.spyOn(repository, 'recordPlate').mockImplementationOnce(async (...args) => {
+              const recorded = await recordPlate(...args)
               reported = service.receivePrintUsage({ runId: '7', spools: pla })
-              await new Promise((resolve) => setTimeout(resolve, 20))
+              return recorded
             })
 
             await skip(hull, '2', 'Hull.stl')
