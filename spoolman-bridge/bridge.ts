@@ -259,16 +259,20 @@ function chargedSpool(charge: BambuddyUsage, spools: BambuddySpool[]): ChargedSp
   return { material, ...(color && { color: `#${color}` }) }
 }
 
+/** A run charged to a spool the bridge cannot name, which it never sends, as STL Quest could not tell its filament. */
+export const HELD = 'held'
+
 /**
  * What each run charged to each spool: a Spoolman spool by its ID, and one of Bambuddy's own, from `spools`, by its
  * material and colour, with spools of one material and colour together. Bambuddy's usage history names no run, so a
- * charge goes to the run on the same printer, of the same print, that ended nearest it.
+ * charge goes to the run on the same printer, of the same print, that ended nearest it. A run charged to one of
+ * Bambuddy's own spools that it no longer has is `HELD`.
  */
 export function runSpools(runs: BambuddyRun[], usage: BambuddyUsage[], spools: BambuddySpool[] = []) {
   const charged = new Map<string, Map<string, SpoolUsage>>()
+  const held = new Set<string>()
   for (const charge of usage) {
-    const spool = chargedSpool(charge, spools)
-    if (!spool || !(charge.weight_used > 0)) continue
+    if (!(charge.weight_used > 0)) continue
     const at = utc(charge.created_at)
     const ended = runs
       .filter(
@@ -281,24 +285,44 @@ export function runSpools(runs: BambuddyRun[], usage: BambuddyUsage[], spools: B
       .filter(({ gap }) => gap <= CHARGE_WINDOW_MS)
       .sort((left, right) => left.gap - right.gap)[0]?.candidate
     if (!ended) continue
+    const spool = chargedSpool(charge, spools)
+    if (!spool) {
+      held.add(String(ended.id))
+      continue
+    }
     const runCharges = charged.get(String(ended.id)) ?? new Map<string, SpoolUsage>()
-    const key = JSON.stringify(spool)
-    runCharges.set(key, { ...spool, grams: (runCharges.get(key)?.grams ?? 0) + charge.weight_used })
+    // STL Quest tells Bambuddy's own spools apart by material, in any case, and colour.
+    const key = 'spool_id' in spool ? String(spool.spool_id) : `${spool.material.toLowerCase()}/${spool.color ?? ''}`
+    const earlier = runCharges.get(key)
+    runCharges.set(key, { ...(earlier ?? spool), grams: (earlier?.grams ?? 0) + charge.weight_used })
     charged.set(String(ended.id), runCharges)
   }
-  return new Map(
-    [...charged].map(([runId, runCharges]) => [
+  return new Map<string, SpoolUsage[] | typeof HELD>([
+    ...[...charged].map(([runId, runCharges]): [string, SpoolUsage[]] => [
       runId,
       [...runCharges.values()].map((spool) => ({ ...spool, grams: Math.round(spool.grams * 10) / 10 })),
     ]),
-  )
+    ...[...held].map((runId): [string, typeof HELD] => [runId, HELD]),
+  ])
 }
 
-/** Sends what a run charged to each spool; false when STL Quest has not received the run's print yet. */
-export async function sendPrintUsage(config: Config, runId: string, spools: SpoolUsage[], fetcher: typeof fetch = fetch) {
-  const response = await stlQuest(config, config.usageUrl, { run_id: runId, spools }, fetcher)
-  return response.status !== 404
+/**
+ * Sends what a run charged to each spool: `waiting` when STL Quest has not received the run's print yet, and `refused`
+ * when it cannot take what it was sent, as one from before Bambuddy's own spools refuses them.
+ */
+export async function sendPrintUsage(
+  config: Config,
+  runId: string,
+  spools: SpoolUsage[],
+  fetcher: typeof fetch = fetch,
+): Promise<'received' | 'waiting' | 'refused'> {
+  const response = await stlQuest(config, config.usageUrl, { run_id: runId, spools }, fetcher, { passed: [400, 404] })
+  await response.body?.cancel()
+  return response.status === 404 ? 'waiting' : response.status === 400 ? 'refused' : 'received'
 }
+
+const describeSpools = (spools: SpoolUsage[]) =>
+  `${Math.round(spools.reduce((total, spool) => total + spool.grams, 0) * 10) / 10} g from ${spools.length} spool${spools.length === 1 ? '' : 's'}`
 
 async function readBambuddy<Body>(bambuddy: NonNullable<Config['bambuddy']>, path: string, fetcher: typeof fetch) {
   const response = await fetcher(`${bambuddy.url}${path}`, {
@@ -337,14 +361,33 @@ export async function syncPrints(
     : []
   let posts = 0
   for (const [runId, spools] of runSpools(runs, usage, ownSpools)) {
-    const sending = JSON.stringify(spools)
+    const sending = spools === HELD ? HELD : JSON.stringify(spools)
     if (sent.get(runId) === sending || now - utc(runs.find(({ id }) => String(id) === runId)!.completed_at!) > GIVE_UP_MS) continue
+    if (spools === HELD) {
+      sent.set(runId, HELD)
+      log(`holding run ${runId}: Bambuddy charged it to a spool it no longer has, so STL Quest cannot tell which filament it used`)
+      continue
+    }
     if (posts++ === MAX_RUNS_PER_POLL) break
-    if (await sendPrintUsage(config, runId, spools, fetcher)) {
-      sent.set(runId, sending)
-      const grams = Math.round(spools.reduce((total, spool) => total + spool.grams, 0) * 10) / 10
-      log(`sent run ${runId} to STL Quest: ${grams} g from ${spools.length} spool${spools.length === 1 ? '' : 's'}`)
-    } else log(`STL Quest has not received run ${runId} yet; sending it again next poll`)
+    const answer = await sendPrintUsage(config, runId, spools, fetcher)
+    if (answer === 'waiting') {
+      log(`STL Quest has not received run ${runId} yet; sending it again next poll`)
+      continue
+    }
+    sent.set(runId, sending)
+    if (answer === 'received') {
+      log(`sent run ${runId} to STL Quest: ${describeSpools(spools)}`)
+      continue
+    }
+    // An STL Quest from before Bambuddy's own spools refuses them, but still takes Spoolman's.
+    const spoolman = spools.filter((spool) => 'spool_id' in spool)
+    const update = spoolman.length < spools.length ? '; update STL Quest to charge Bambuddy’s own spools' : ''
+    const fallback = update && spoolman.length ? await sendPrintUsage(config, runId, spoolman, fetcher) : 'refused'
+    if (fallback === 'refused') log(`STL Quest refused run ${runId}, so it is skipped${update}`)
+    else if (fallback === 'waiting') {
+      sent.delete(runId)
+      log(`STL Quest has not received run ${runId} yet; sending it again next poll`)
+    } else log(`sent run ${runId} to STL Quest without Bambuddy’s own spools: ${describeSpools(spoolman)}${update}`)
   }
   const recent = new Set(runs.map(({ id }) => String(id)))
   for (const runId of sent.keys()) if (!recent.has(runId)) sent.delete(runId)
