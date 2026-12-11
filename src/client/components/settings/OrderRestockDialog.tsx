@@ -19,11 +19,12 @@ import {
   type OrderRestockChoice,
 } from '../../../core/orders/orderRestock'
 import { parseOrderEmail, type OrderLine, type ParsedOrder } from '../../../core/orders/orderEmail'
+import type { PendingOrder } from '../../../core/orders/pendingOrders'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, type PriceCalculatorCurrency } from '../../../core/priceCalculator'
 import { resinPresetName, type ResinPreset } from '../../../core/resinPresets'
 import { MAX_RESTOCK_SPOOLS } from '../../../core/spoolmanRestocks'
 import { storeCurrency } from '../../../core/stores'
-import { restockFromOrder, undoUsage } from '../../../server/fns'
+import { confirmPendingOrder, restockFromOrder, undoUsage } from '../../../server/fns'
 import { createId } from '../../id'
 import { useI18n } from '../../i18n'
 import { catalogueQuery, priceCalculatorSettingsQuery, stockQuery, storesQuery } from '../../queries'
@@ -40,26 +41,31 @@ const SPOOLMAN = 'spoolman'
 type Row = { key: string; line: OrderLine; match: OrderLineMatch }
 
 /**
- * Restocks from a pasted order confirmation. The email is read here and dropped once read, so it never leaves the
- * browser; each line it lists is matched to the library for someone to confirm or change before anything is stored.
+ * Restocks from a pasted order confirmation, or from an order that arrived by email and waits to be confirmed. A
+ * pasted email is read here and dropped once read, so it never leaves the browser; each line an order lists is matched
+ * to the library for someone to confirm or change before anything is stored.
  */
 export function OrderRestockDialog({
   workspaceSlug,
   consumables,
+  pending,
   onClose,
 }: {
   workspaceSlug: string
   consumables: Consumable[]
+  /** An order already read, which confirming restocks and removes; there is nothing to paste. */
+  pending?: PendingOrder
   onClose: () => void
 }) {
   const copy = useI18n().t.settings.consumables.order
-  const [order, setOrder] = useState<ParsedOrder>()
+  const [order, setOrder] = useState<ParsedOrder | undefined>(pending)
   return order ? (
     <OrderReview
       workspaceSlug={workspaceSlug}
       consumables={consumables}
       order={order}
-      onBack={() => setOrder(undefined)}
+      pendingId={pending?.id}
+      onBack={pending ? undefined : () => setOrder(undefined)}
       onClose={onClose}
     />
   ) : (
@@ -117,13 +123,15 @@ function OrderReview({
   workspaceSlug,
   consumables,
   order,
+  pendingId,
   onBack,
   onClose,
 }: {
   workspaceSlug: string
   consumables: Consumable[]
   order: ParsedOrder
-  onBack: () => void
+  pendingId?: string
+  onBack?: () => void
   onClose: () => void
 }) {
   const copy = useI18n().t.settings.consumables.order
@@ -175,11 +183,15 @@ function OrderReview({
       )
     })
   const callRestock = useServerFn(restockFromOrder)
+  const callConfirm = useServerFn(confirmPendingOrder)
   const callUndo = useServerFn(undoUsage)
   const restock = useMutation({
-    mutationFn: () => callRestock({ data: { workspaceSlug, ...input! } }),
+    mutationFn: () =>
+      pendingId
+        ? callConfirm({ data: { workspaceSlug, id: pendingId, restock: input! } })
+        : callRestock({ data: { workspaceSlug, ...input! } }),
     onSuccess: async ({ transactionId, spoolmanSpools }) => {
-      await invalidateQueries(queryClient, 'stock', 'usage', 'consumables', 'spoolman')
+      await invalidateQueries(queryClient, 'stock', 'usage', 'consumables', 'spoolman', 'pending-orders')
       const count = input!.restocks.length
       const notes = [
         count > 0 && spoolmanSpools > 0 && copy.spoolmanQueued(spoolmanSpools),
@@ -207,9 +219,11 @@ function OrderReview({
       className="sm:max-w-[640px]"
       footer={
         <>
-          <Button type="button" variant="ghost" className="sm:mr-auto" onClick={onBack}>
-            {copy.pasteAnother}
-          </Button>
+          {onBack && (
+            <Button type="button" variant="ghost" className="sm:mr-auto" onClick={onBack}>
+              {copy.pasteAnother}
+            </Button>
+          )}
           <Button type="button" variant="outline" onClick={onClose}>
             {copy.cancel}
           </Button>
