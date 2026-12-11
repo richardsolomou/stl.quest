@@ -87,8 +87,11 @@ export const MAX_PRINT_SKIPPED_OBJECTS = MAX_PLATE_OBJECTS
  */
 export type PrintSkipsReport = { runId: string; objects: PrintSkippedObject[] }
 
-/** A print's skipped objects, and the copies of each request that already went back to Up next for them. */
-export type PrintSkips = { objects: PrintSkippedObject[]; returned?: { requestId: string; copies: number }[] }
+/**
+ * A print's skipped objects, the copies of each request that already went back to Up next for them, and whether they
+ * are still to be applied: stored as pending, they count once a recording of the print takes them in.
+ */
+export type PrintSkips = { objects: PrintSkippedObject[]; returned?: { requestId: string; copies: number }[]; pending?: true }
 
 /** Copies of a request skipped on a print, and the share of its part of the plate they were. */
 export type SkippedPrint = { requestId: string; copies: number; share: number }
