@@ -322,7 +322,7 @@ describe('readSlicedFile object time', () => {
   it('keeps the time each object had printed by a progress', () => {
     const gcode = `${header}M83\nG1 F600\nM73 P0\n${object('1', 'G1 X10 E1')}${object('2', 'G1 X20 E1')}M73 P50\n${object('2', 'G1 X50 E1')}M73 P100\n`
     const read = readSlicedFile(strToU8(gcode), 'plate.gcode', 10)[0]
-    expect([read.objects, read.printed?.objects].map((objects) => objects?.map(({ seconds }) => seconds))).toEqual([
+    expect([read.objects, read.printed?.objects].map((objects) => objects?.map((sliced) => sliced.seconds))).toEqual([
       [expect.closeTo(1, 9), expect.closeTo(4, 9)],
       [expect.closeTo(1, 9), expect.closeTo(1, 9)],
     ])
