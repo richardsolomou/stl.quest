@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.18.0
+
+### Minor Changes
+
+- cb4e656: Restock resin and filament from pasted Formlabs and Elegoo order emails, so that their orders fill your stock and prices the way Bambu Lab orders already do.
+
 ## 2.17.2
 
 ### Patch Changes
