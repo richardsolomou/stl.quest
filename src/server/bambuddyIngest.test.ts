@@ -130,6 +130,50 @@ describe('Bambuddy ingest', () => {
     })
   })
 
+  it('takes in Bambuddy’s own spools by material and colour beside Spoolman’s', async () => {
+    const receive = await ingest()
+    await receive(post(JSON.stringify(finished)))
+
+    const response = await receive(
+      usage({
+        run_id: '3',
+        spools: [
+          { spool_id: 4, grams: 12.5 },
+          { material: ' PETG ', color: '#00AE42', grams: 3 },
+          { material: 'PLA', grams: 1 },
+        ],
+      }),
+    )
+
+    expect({ status: response.status, usage: (await storedPrints())[0].filamentUsage }).toEqual({
+      status: 204,
+      usage: [
+        { spoolId: 4, grams: 12.5 },
+        { material: 'PETG', color: '#00ae42', grams: 3 },
+        { material: 'PLA', grams: 1 },
+      ],
+    })
+  })
+
+  it.each([
+    ['a colour that is not #RRGGBB', [{ material: 'PLA', color: 'green', grams: 1 }]],
+    ['one of Bambuddy’s own spools without a material', [{ color: '#00ae42', grams: 1 }]],
+    [
+      'the same colour and material twice',
+      [
+        { material: 'PLA', color: '#00ae42', grams: 1 },
+        { material: 'pla', color: '#00AE42', grams: 2 },
+      ],
+    ],
+  ])('refuses %s', async (_, spools) => {
+    const receive = await ingest()
+    await receive(post(JSON.stringify(finished)))
+
+    const response = await receive(usage({ run_id: '3', spools }))
+
+    expect(response.status).toBe(400)
+  })
+
   it('asks the bridge to send spools again for a print not received yet', async () => {
     const response = await (await ingest())(usage({ run_id: '9', spools: [{ spool_id: 4, grams: 1 }] }))
 

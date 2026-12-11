@@ -32,7 +32,7 @@ jobs:
       - name: Check the bridge starts
         run: |
           docker build --load -t spoolman-bridge:check spoolman-bridge
-          docker run --rm spoolman-bridge:check 2>&1 | grep -q 'SPOOLMAN_URL is required'
+          docker run --rm spoolman-bridge:check 2>&1 | grep -q 'SPOOLMAN_URL or BAMBUDDY_URL is required'
       - uses: docker/login-action@v4.8.0
         # Only main publishes, so a manual run on another branch never moves the `latest` users pull.
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

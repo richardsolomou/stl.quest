@@ -21,7 +21,7 @@ import { MAX_PRINT_GROUP_NAME_LENGTH } from '../core/printGroups'
 import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import { MAX_SPOOLMAN_SPOOLS, type SpoolmanChange } from '../core/spoolman'
-import { MAX_PRINT_SPOOLS, type BambuddyEvent, type PrintUsageReport } from '../core/printJobs'
+import { MAX_PRINT_SPOOLS, printSpoolKey, type BambuddyEvent, type PrintSpoolUsage, type PrintUsageReport } from '../core/printJobs'
 import { MAX_RESTOCK_SPOOLS, type SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import { workflow } from '../core/workflow'
 import { MAX_CONSUMABLES, SUPPLY_UNITS } from '../core/consumables'
@@ -754,20 +754,34 @@ export const bambuddySlicedFileSchema = z
     plate: z.coerce.number().int().min(1).max(1_000).optional(),
   })
   .transform(({ run_id, plate }) => ({ runId: run_id, ...(plate !== undefined && { plate }) }))
-/** What the bridge read from Bambuddy that a print used per Spoolman spool. */
+const spoolGrams = z.number().min(0).max(100_000)
+/** A Spoolman spool by its ID, or one of Bambuddy's own spools by its material and colour. */
+const printSpoolSchema = z.union([
+  z
+    .object({ spool_id: spoolmanKey, grams: spoolGrams })
+    .transform(({ spool_id, grams }): PrintSpoolUsage => ({ spoolId: spool_id, grams })),
+  z
+    .object({
+      material: z.string().trim().min(1).max(64),
+      color: z
+        .string()
+        .regex(/^#[0-9a-f]{6}$/i)
+        .optional(),
+      grams: spoolGrams,
+    })
+    .transform(({ material, color, grams }): PrintSpoolUsage => ({ material, ...(color && { color: color.toLowerCase() }), grams })),
+])
+/** What the bridge read from Bambuddy that a print used per spool, Spoolman's or Bambuddy's own. */
 export const bambuddyUsageSchema = z
   .object({
     run_id: z.string().trim().min(1).max(64),
     spools: z
-      .array(z.object({ spool_id: spoolmanKey, grams: z.number().min(0).max(100_000) }))
+      .array(printSpoolSchema)
       .min(1)
       .max(MAX_PRINT_SPOOLS)
-      .refine((spools) => new Set(spools.map(({ spool_id }) => spool_id)).size === spools.length, 'each spool once'),
+      .refine((spools) => new Set(spools.map(printSpoolKey)).size === spools.length, 'each spool once'),
   })
-  .transform(({ run_id, spools }) => ({
-    runId: run_id,
-    spools: spools.map(({ spool_id, grams }) => ({ spoolId: spool_id, grams })),
-  })) satisfies z.ZodType<PrintUsageReport>
+  .transform(({ run_id, spools }) => ({ runId: run_id, spools })) satisfies z.ZodType<PrintUsageReport>
 export const linkSpoolmanFilamentSchema = z.object({
   filamentId: spoolmanKey,
   choice: z.union([z.literal('auto'), z.literal('none'), settingsItemId]),

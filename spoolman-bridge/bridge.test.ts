@@ -14,12 +14,19 @@ import {
   syncRestocks,
   websocketUrl,
   type BambuddyRun,
+  type BambuddySpool,
   type BambuddyUsage,
   type Config,
 } from './bridge'
 
 const environment = { SPOOLMAN_URL: 'http://spoolman:7912/', STLQUEST_URL: 'https://stl.quest/', STLQUEST_TOKEN: 'stlq_spoolman_token' }
-const config: Config = readConfig(environment)
+const config = readConfig(environment) as Config & { spoolmanUrl: string }
+const bambuddyAlone = {
+  STLQUEST_URL: 'https://stl.quest/',
+  STLQUEST_TOKEN: 'stlq_spoolman_token',
+  BAMBUDDY_URL: 'http://bambuddy:8000',
+  BAMBUDDY_API_KEY: 'bb_key',
+}
 
 describe('readConfig', () => {
   it('sends to the ingest endpoint under STL Quest’s address', () => {
@@ -56,6 +63,21 @@ describe('readConfig', () => {
 
   it('requires an API key for Bambuddy', () => {
     expect(() => readConfig({ ...environment, BAMBUDDY_URL: 'http://bambuddy:8000' })).toThrow(/BAMBUDDY_API_KEY/)
+  })
+
+  it('runs with Bambuddy alone', () => {
+    const alone = readConfig(bambuddyAlone)
+
+    expect({ spoolmanUrl: alone.spoolmanUrl, bambuddy: alone.bambuddy?.url }).toEqual({
+      spoolmanUrl: undefined,
+      bambuddy: 'http://bambuddy:8000',
+    })
+  })
+
+  it('requires Spoolman or Bambuddy', () => {
+    expect(() => readConfig({ STLQUEST_URL: 'https://stl.quest/', STLQUEST_TOKEN: 'stlq_spoolman_token' })).toThrow(
+      'SPOOLMAN_URL or BAMBUDDY_URL is required',
+    )
   })
 
   it('requires the token', () => {
@@ -267,8 +289,55 @@ describe('runSpools', () => {
     expect(runSpools([run()], [usage({ created_at: '2026-11-20T11:00:00' })]).size).toBe(0)
   })
 
-  it('leaves out charges to spools Bambuddy keeps itself', () => {
-    expect(runSpools([run()], [usage({ spoolman_spool_id: null })]).size).toBe(0)
+  describe('Bambuddy’s own spools', () => {
+    const spools: BambuddySpool[] = [
+      { id: 8, material: 'PETG', rgba: '00AE42FF' },
+      { id: 9, material: 'PETG', rgba: '00ae42ff' },
+      { id: 10, material: 'PLA', rgba: 'not a colour' },
+    ]
+    const own = (fields: Partial<BambuddyUsage> = {}) => usage({ spoolman_spool_id: null, spool_id: 8, ...fields })
+
+    it('gives a run each spool by its material and colour', () => {
+      expect(runSpools([run()], [own(), usage()], spools).get('5')).toEqual([
+        { material: 'PETG', color: '#00ae42', grams: 12.5 },
+        { spool_id: 3, grams: 12.5 },
+      ])
+    })
+
+    it('adds up spools of one material and colour', () => {
+      expect(runSpools([run()], [own(), own({ spool_id: 9, weight_used: 1 })], spools).get('5')).toEqual([
+        { material: 'PETG', color: '#00ae42', grams: 13.5 },
+      ])
+    })
+
+    it('adds up spools whose material differs only in case, as STL Quest tells spools apart', () => {
+      const cased: BambuddySpool[] = [...spools, { id: 11, material: 'petg', rgba: '00AE42FF' }]
+
+      expect(runSpools([run()], [own(), own({ spool_id: 11, weight_used: 1 })], cased).get('5')).toEqual([
+        { material: 'PETG', color: '#00ae42', grams: 13.5 },
+      ])
+    })
+
+    it('sends a spool without a colour it cannot read', () => {
+      expect(runSpools([run()], [own({ spool_id: 10 })], spools).get('5')).toEqual([{ material: 'PLA', grams: 12.5 }])
+    })
+
+    it('holds a run charged to a spool Bambuddy no longer has, as STL Quest cannot tell its filament', () => {
+      expect(runSpools([run()], [usage(), own({ spool_id: null })], spools).get('5')).toBe('held')
+      expect(runSpools([run()], [own({ spool_id: 99 })], spools).get('5')).toBe('held')
+    })
+
+    it('holds only the run a charge to a spool Bambuddy no longer has went to', () => {
+      const runs = [run(), run({ id: 6, completed_at: '2026-11-20T12:00:00' })]
+      const charged = runSpools(runs, [own({ spool_id: null }), own({ created_at: '2026-11-20T12:00:02' })], spools)
+
+      expect(charged.get('5')).toBe('held')
+      expect(charged.get('6')).toEqual([{ material: 'PETG', color: '#00ae42', grams: 12.5 }])
+    })
+
+    it('leaves out a charge of no grams to a spool Bambuddy no longer has', () => {
+      expect(runSpools([run()], [own({ spool_id: null, weight_used: 0 })], spools).size).toBe(0)
+    })
   })
 })
 
@@ -282,10 +351,34 @@ describe('syncPrints', () => {
           items: [{ id: 5, printer_id: 1, print_name: 'Hull', status: 'completed', completed_at: '2026-11-20T10:00:00' }],
           total: 1,
         })
-      if (target.includes('/api/v1/inventory/usage'))
+      if (target.includes('/api/v1/inventory/usage?spoolman=true'))
         return json([{ spoolman_spool_id: 3, printer_id: 1, print_name: 'Hull', weight_used: 12.5, created_at: '2026-11-20T10:00:04' }])
+      if (target.includes('/api/v1/inventory/usage')) return json([])
       return new Response(null, { status: answer })
     })
+  /**
+   * A Bambuddy that charged run 5 to one Spoolman spool and one of its own, which `bambuddy.deleted` says it has
+   * deleted since, and an STL Quest that answers what `stlQuest` gives for what it is sent.
+   */
+  const both = ({ deleted = false, stlQuest = (_sent: { spools: object[] }): number => 204 } = {}) =>
+    vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = href(url)
+      if (target.includes('/api/v1/print-log/'))
+        return json({ items: [{ id: 5, printer_id: 1, print_name: 'Hull', status: 'completed', completed_at: '2026-11-20T10:00:00' }] })
+      if (target.includes('/api/v1/inventory/usage?spoolman=true'))
+        return json([{ spoolman_spool_id: 3, printer_id: 1, print_name: 'Hull', weight_used: 12.5, created_at: '2026-11-20T10:00:04' }])
+      if (target.includes('/api/v1/inventory/usage'))
+        return json([
+          { spool_id: deleted ? null : 8, printer_id: 1, print_name: 'Hull', weight_used: 4, created_at: '2026-11-20T10:00:04' },
+        ])
+      if (target.includes('/api/v1/inventory/spools?include_archived=true'))
+        return json(deleted ? [] : [{ id: 8, material: 'PLA', color_name: 'Black', rgba: '000000FF', brand: 'Bambu Lab' }])
+      return new Response(null, { status: stlQuest(JSON.parse(init?.body as string) as { spools: object[] }) })
+    })
+  /** An STL Quest from before Bambuddy's own spools, which refuses a spool without a Spoolman ID. */
+  const older = ({ spools }: { spools: object[] }) => (spools.every((spool) => 'spool_id' in spool) ? 204 : 400)
+  const posted = (reader: ReturnType<typeof both>) =>
+    reader.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(init?.body as string) as unknown)
 
   it('reads Bambuddy with its API key', async () => {
     const reader = fetcher(204)
@@ -349,6 +442,135 @@ describe('syncPrints', () => {
     expect(calls(reader).filter((call) => call.startsWith('POST'))).toEqual([])
   })
 
+  it('sends Spoolman’s spools and Bambuddy’s own together', async () => {
+    const reader = both()
+
+    await syncPrints(bambuddy, new Map(), reader, Date.parse('2026-11-20T10:01:00Z'))
+
+    expect(posted(reader)).toEqual([
+      {
+        run_id: '5',
+        spools: [
+          { spool_id: 3, grams: 12.5 },
+          { material: 'PLA', color: '#000000', grams: 4 },
+        ],
+      },
+    ])
+  })
+
+  it('sends Spoolman’s spools and Bambuddy’s own once', async () => {
+    const sent = new Map<string, string>()
+    const reader = both()
+
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:01:00Z'))
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:02:00Z'))
+
+    expect(posted(reader)).toHaveLength(1)
+  })
+
+  it('reads only Bambuddy’s own spools without Spoolman', async () => {
+    const reader = both()
+
+    await syncPrints(readConfig(bambuddyAlone), new Map(), reader, Date.parse('2026-11-20T10:01:00Z'))
+
+    expect(posted(reader)).toEqual([{ run_id: '5', spools: [{ material: 'PLA', color: '#000000', grams: 4 }] }])
+  })
+
+  it('holds a run charged to a spool Bambuddy no longer has, and says so once', async () => {
+    const sent = new Map<string, string>()
+    const log = vi.fn()
+    const reader = both({ deleted: true })
+
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:01:00Z'), log)
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:02:00Z'), log)
+
+    expect(posted(reader)).toEqual([])
+    expect(log.mock.calls).toEqual([
+      ['holding run 5: Bambuddy charged it to a spool it no longer has, so STL Quest cannot tell which filament it used'],
+    ])
+  })
+
+  it('does not send a run again once Bambuddy deletes a spool it charged', async () => {
+    const sent = new Map<string, string>()
+    const first = both()
+    const after = both({ deleted: true })
+
+    await syncPrints(bambuddy, sent, first, Date.parse('2026-11-20T10:01:00Z'))
+    await syncPrints(bambuddy, sent, after, Date.parse('2026-11-20T10:02:00Z'))
+
+    expect(posted(first)).toHaveLength(1)
+    expect(posted(after)).toEqual([])
+  })
+
+  it('sends only Spoolman’s spools to an STL Quest that refuses Bambuddy’s own, once', async () => {
+    const sent = new Map<string, string>()
+    const log = vi.fn()
+    const reader = both({ stlQuest: older })
+
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:01:00Z'), log)
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:02:00Z'), log)
+
+    expect(posted(reader)).toEqual([
+      {
+        run_id: '5',
+        spools: [
+          { spool_id: 3, grams: 12.5 },
+          { material: 'PLA', color: '#000000', grams: 4 },
+        ],
+      },
+      { run_id: '5', spools: [{ spool_id: 3, grams: 12.5 }] },
+    ])
+    expect(log).toHaveBeenCalledWith(
+      'sent run 5 to STL Quest without Bambuddy’s own spools: 12.5 g from 1 spool; update STL Quest to charge Bambuddy’s own spools',
+    )
+  })
+
+  it('sends a run again when the Spoolman-only resend to an older STL Quest fails', async () => {
+    const sent = new Map<string, string>()
+    let failing = true
+    const reader = both({ stlQuest: (body) => (older(body) === 400 ? 400 : failing ? 503 : 204) })
+
+    await expect(syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:01:00Z'))).rejects.toThrow('STL Quest answered 503')
+    failing = false
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:02:00Z'))
+
+    expect(posted(reader)).toHaveLength(4)
+  })
+
+  it('skips a run with only Bambuddy’s own spools that STL Quest refuses, and carries on', async () => {
+    const sent = new Map<string, string>()
+    const log = vi.fn()
+    const reader = both({ stlQuest: older })
+
+    await syncPrints(readConfig(bambuddyAlone), sent, reader, Date.parse('2026-11-20T10:01:00Z'), log)
+    await syncPrints(readConfig(bambuddyAlone), sent, reader, Date.parse('2026-11-20T10:02:00Z'), log)
+
+    expect(posted(reader)).toHaveLength(1)
+    expect(log.mock.calls).toEqual([['STL Quest refused run 5, so it is skipped; update STL Quest to charge Bambuddy’s own spools']])
+  })
+
+  it('skips a run STL Quest refuses even without Bambuddy’s own spools', async () => {
+    const sent = new Map<string, string>()
+    const log = vi.fn()
+    const reader = both({ stlQuest: () => 400 })
+
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:01:00Z'), log)
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:02:00Z'), log)
+
+    expect(posted(reader)).toHaveLength(2)
+    expect(log.mock.calls).toEqual([['STL Quest refused run 5, so it is skipped; update STL Quest to charge Bambuddy’s own spools']])
+  })
+
+  it('sends a run again whose print an older STL Quest has not received yet', async () => {
+    const sent = new Map<string, string>()
+    const reader = both({ stlQuest: (body) => (older(body) === 400 ? 400 : 404) })
+
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:01:00Z'))
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:02:00Z'))
+
+    expect(posted(reader)).toHaveLength(4)
+  })
+
   it('sends at most a few runs a poll', async () => {
     const runs = Array.from({ length: 15 }, (_, index) => ({
       id: index + 1,
@@ -360,7 +582,7 @@ describe('syncPrints', () => {
     const reader = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
       const target = href(url)
       if (target.includes('/api/v1/print-log/')) return json({ items: runs, total: runs.length })
-      if (target.includes('/api/v1/inventory/usage'))
+      if (target.includes('/api/v1/inventory/usage?spoolman=true'))
         return json(
           runs.map(({ printer_id }) => ({
             spoolman_spool_id: 3,
@@ -370,6 +592,7 @@ describe('syncPrints', () => {
             created_at: '2026-11-20T10:00:04',
           })),
         )
+      if (target.includes('/api/v1/inventory/usage')) return json([])
       return new Response(null, { status: 204 })
     })
 
@@ -386,6 +609,16 @@ describe('sendPrintUsage', () => {
     await sendPrintUsage(config, '5', [{ spool_id: 3, grams: 12.5 }], fetcher)
 
     expect(fetcher.mock.calls[0][1]?.body).toBe(JSON.stringify({ run_id: '5', spools: [{ spool_id: 3, grams: 12.5 }] }))
+  })
+
+  it.each([
+    [200, 'received'],
+    [404, 'waiting'],
+    [400, 'refused'],
+  ])('reads an answer of %i as %s', async (status, answer) => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response('{}', { status }))
+
+    expect(await sendPrintUsage(config, '5', [{ material: 'PLA', grams: 4 }], fetcher)).toBe(answer)
   })
 })
 

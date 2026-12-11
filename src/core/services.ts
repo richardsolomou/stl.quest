@@ -72,6 +72,7 @@ import {
   printFilaments,
   printJobLink,
   printSlicedPlate,
+  printSpoolFilament,
   printSpoolMaterials,
   sameSpoolUsage,
   slicedFileNote,
@@ -79,6 +80,7 @@ import {
   wantsSlicedFile,
   type PrintJob,
   type PrintReport,
+  type PrintSpoolContext,
   type PrintUsageReport,
 } from './printJobs'
 import { SlicedFileError, type SlicedPlate } from './slicedPlate'
@@ -156,6 +158,11 @@ export type NewLinkedRequestInput = Pick<
   'name' | 'quantity' | 'notes' | 'sourceUrl' | 'sourceImageUrl' | 'printerId' | 'requestedPrintType' | 'automaticPrinterAssignment'
 > & { sourceUrl: string; cover?: Uint8Array }
 type CopyMoveInput = Pick<CopyMove, 'id' | 'from' | 'to' | 'count' | 'tagIds' | 'order'>
+
+/** Each catalogue preset's material, which tells a library filament's type better than its name. */
+const FILAMENT_PRESET_TYPES: ReadonlyMap<string, string> = new Map(
+  Object.entries(SPOOLMAN_CATALOGUE.presets).map(([id, preset]) => [id, preset[1]]),
+)
 
 export class STLQuestService {
   constructor(
@@ -2145,7 +2152,7 @@ export class STLQuestService {
 
   /**
    * Records what a print measured on its plate, as the plate's recording when it finished and as failed usage when it
-   * did not. Grams go to the filaments of the Spoolman spools it reported, else by its trays' materials. With
+   * did not. Grams go to the filaments of the spools it reported, else by its trays' materials. With
    * `replacing`, what the print recorded before, it replaces that while it is still live, and otherwise records only
    * on a plate with no recording.
    */
@@ -2154,9 +2161,7 @@ export class STLQuestService {
     const bySpool =
       printType === 'filament' && job.filamentUsage?.length
         ? printSpoolMaterials(job.filamentUsage, {
-            spools: await this.repository.listSpoolmanSpools(),
-            matches: (await this.spoolmanMatches(consumables)).matches,
-            library: consumablesOfKind(consumables, 'filament'),
+            ...(await this.printSpoolContext(consumables)),
             fallback: consumablesOfKind(consumables, 'filament')[0],
           })
         : undefined
@@ -2209,9 +2214,9 @@ export class STLQuestService {
   }
 
   /**
-   * Takes in what a Bambuddy print used per Spoolman spool, which the bridge sends once Bambuddy has charged its spools.
-   * A print already recorded from its own end event is recorded again by spool; a plate recorded from a slicer file or
-   * typed totals keeps that recording. A print not received yet is refused, so the bridge sends again later.
+   * Takes in what a Bambuddy print used per spool, Spoolman's or its own, which the bridge sends once Bambuddy has
+   * charged its spools. A print already recorded from its own end event is recorded again by spool; a plate recorded
+   * from a slicer file or typed totals keeps that recording. A print not received yet is refused, so the bridge sends again later.
    */
   async receivePrintUsage(report: PrintUsageReport) {
     const job = (await this.repository.listPrintJobs()).find(({ runId }) => runId === report.runId)
@@ -2225,16 +2230,23 @@ export class STLQuestService {
     if (recordedMeanwhile)
       recorded = await this.recordPrintAgain({ ...job, transactionId: recordedMeanwhile, filamentUsage: report.spools })
     this.changed('print.received')
-    const { matches } = await this.spoolmanMatches(await this.consumables())
-    const spools = await this.repository.listSpoolmanSpools()
+    const context = await this.printSpoolContext(await this.consumables())
     this.capture('server', 'print_spools_received', {
       spool_count: report.spools.length,
-      matched_count: report.spools.filter(({ spoolId }) => {
-        const filamentId = spools.find(({ id }) => id === spoolId)?.filamentId
-        return filamentId !== undefined && matches.has(filamentId)
-      }).length,
+      builtin_count: report.spools.filter((spool) => !('spoolId' in spool)).length,
+      matched_count: report.spools.filter((spool) => printSpoolFilament(spool, context)).length,
       recorded,
     })
+  }
+
+  /** What tells which library filament each of a print's spools counts towards. */
+  private async printSpoolContext(consumables: Consumable[]): Promise<PrintSpoolContext<Consumable>> {
+    return {
+      spools: await this.repository.listSpoolmanSpools(),
+      matches: (await this.spoolmanMatches(consumables)).matches,
+      library: consumablesOfKind(consumables, 'filament'),
+      presetTypes: FILAMENT_PRESET_TYPES,
+    }
   }
 
   /** The ended prints of plate runs whose sliced file the bridge should fetch from Bambuddy's archive and send. */
@@ -2327,8 +2339,7 @@ export class STLQuestService {
     consumables: Consumable[],
     measured: { material: Consumable }[],
   ) {
-    const presetTypes = new Map(Object.entries(SPOOLMAN_CATALOGUE.presets).map(([id, preset]) => [id, preset[1]]))
-    const of = (library: Consumable[]) => library.find(({ id }) => id === suggestedFilament(library, filament, presetTypes))
+    const of = (library: Consumable[]) => library.find(({ id }) => id === suggestedFilament(library, filament, FILAMENT_PRESET_TYPES))
     const filaments = consumablesOfKind(consumables, 'filament')
     return of(measured.map(({ material }) => material)) ?? of(filaments) ?? measured[0]?.material ?? filaments[0]
   }

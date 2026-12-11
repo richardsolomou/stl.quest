@@ -56,30 +56,44 @@ A repeated end event records nothing twice. The workspace keeps the newest 2,000
 
 ### Filaments
 
-Bambuddy lists the grams each AMS tray or external spool used, such as `AMS-A T1 PLA: 30.0g | AMS-A T2 PETG: 10.0g`. Each tray's grams go to the first filament in **Consumables** whose catalogue product is that material, else its "+" kind (PLA+ spools from eSUN and SUNLU report plain PLA), else to the first filament, and each filament's grams are split across the plate's prints by volume. The trays are what Bambuddy measured, so they are the whole print: `filament_grams` is the slicer's estimate and adds nothing on top. Without trays, Bambuddy lists the slicer file's slots instead (`PLA: 30.0g`), and grams those slots leave out go to the first filament. The breakdown names only a material, so two colours of the same material count against the first filament of that material.
+Bambuddy lists the grams each AMS tray or external spool used, such as `AMS-A T1 PLA: 30.0g | AMS-A T2 PETG: 10.0g`. Each tray's grams go to the first filament in **Consumables** whose catalogue product is that material, else its "+" kind (PLA+ spools from eSUN and SUNLU report plain PLA), else to the first filament, and each filament's grams are split across the plate's prints by volume. The trays are what Bambuddy measured, so they are the whole print: `filament_grams` is the slicer's estimate and adds nothing on top. Without trays, Bambuddy lists the slicer file's slots instead (`PLA: 30.0g`), and grams those slots leave out go to the first filament. The breakdown names only a material, so two colours of the same material count against the first filament of that material, unless the bridge sends each print's spools (see [Grams per spool](#grams-per-spool)).
 
 ## Grams per spool
 
-Bambuddy's webhook names only each tray's material, so two colours of one material count against the same filament. When Bambuddy charges your [Spoolman](spoolman.md) spools, the Spoolman bridge can read which spool each print used and send that instead, which takes the place of the trays:
+Bambuddy's webhook names only each tray's material, so two colours of one material count against the same filament. The [Spoolman](spoolman.md) bridge can read which spool each print used and send that instead, which takes the place of the trays. It reads the spools Bambuddy charges in its built-in inventory, and your Spoolman spools when Bambuddy charges those. Without Spoolman, the bridge runs with Bambuddy alone:
 
 1. In Bambuddy, open **Settings → API Keys** and create a key with only **Read Status** allowed.
-2. Give the bridge Bambuddy's address and the key:
+2. Give the bridge Bambuddy's address and the key, beside `SPOOLMAN_URL` or in its place:
 
    ```yaml
-   environment:
-     BAMBUDDY_URL: http://bambuddy:8000
-     BAMBUDDY_API_KEY: bb_…
+   services:
+     stlquest-spoolman-bridge:
+       image: ghcr.io/richardsolomou/stl.quest-spoolman-bridge:latest
+       restart: unless-stopped
+       environment:
+         BAMBUDDY_URL: http://bambuddy:8000
+         BAMBUDDY_API_KEY: bb_…
+         STLQUEST_URL: https://stl.quest
+         STLQUEST_TOKEN: stlq_spoolman_…
    ```
 
-Every `BAMBUDDY_POLL_SECONDS` (60 by default) the bridge reads Bambuddy's print log (`GET /api/v1/print-log/`) and its Spoolman usage history (`GET /api/v1/inventory/usage?spoolman=true`). That history names a spool, a printer, a print, and grams, but no run, so the bridge gives each charge to the run on the same printer, of the same print, that ended within ten minutes of it. It sends each run's spools to `POST /api/bambuddy/usage`, with the same token and the run ID Bambuddy's end event carried:
+   The token is the workspace's ingest token from **Settings → Spoolman**. Without `SPOOLMAN_URL` the bridge sends no Spoolman spools and adds no restocks; it only reads Bambuddy.
+
+Every `BAMBUDDY_POLL_SECONDS` (60 by default) the bridge reads Bambuddy's print log (`GET /api/v1/print-log/`), its usage history for its built-in spools (`GET /api/v1/inventory/usage`), and, with `SPOOLMAN_URL` set, its usage history for Spoolman spools (`GET /api/v1/inventory/usage?spoolman=true`). When built-in spools were charged, it also reads Bambuddy's spools (`GET /api/v1/inventory/spools?include_archived=true`) for each one's material and colour. The history names a spool, a printer, a print, and grams, but no run, so the bridge gives each charge to the run on the same printer, of the same print, that ended within ten minutes of it. It sends each run's spools to `POST /api/bambuddy/usage`, with the same token and the run ID Bambuddy's end event carried: a Spoolman spool by its ID, and a built-in one by its material and `#RRGGBB` colour, with built-in spools of one material and colour added together:
 
 ```json
-{ "run_id": "512", "spools": [{ "spool_id": 12, "grams": 30.4 }] }
+{
+  "run_id": "512",
+  "spools": [
+    { "spool_id": 12, "grams": 30.4 },
+    { "material": "PETG", "color": "#00ae42", "grams": 4.1 }
+  ]
+}
 ```
 
-STL Quest charges each spool's grams to the filament its Spoolman filament counts towards (**Settings → Spoolman → Filaments**), and any spool Spoolman never sent to the first filament. A finished print whose plate it recorded is recorded again from the spools; a plate recorded from a slicer file or typed totals keeps that. A failed or cancelled print's failed usage is recorded again from them, without moving its copies a second time. A print STL Quest has not received yet answers `404`, so the bridge sends it again on its next poll, for up to an hour after the run ended. The bridge sends at most ten runs a poll and skips runs that ended over an hour ago, including when it starts, so runs that ended while it was stopped for longer are not recorded by spool. That endpoint has its own limit of 60 requests a minute per token, so the bridge can never use up the allowance Bambuddy's notifications need.
+STL Quest charges each Spoolman spool's grams to the filament its Spoolman filament counts towards (**Settings → Spoolman → Filaments**), and any spool Spoolman never sent to the first filament. It charges each built-in spool's grams to the filament in **Consumables** of the same colour and material, else the same colour, else the same material, else the first filament, as it picks filaments for a sliced file's slots. Bambuddy's spool prices are not read: STL Quest prices the grams at its own filament's price. A finished print whose plate it recorded is recorded again from the spools; a plate recorded from a slicer file or typed totals keeps that. A failed or cancelled print's failed usage is recorded again from them, without moving its copies a second time. A print STL Quest has not received yet answers `404`, so the bridge sends it again on its next poll, for up to an hour after the run ended. The bridge sends at most ten runs a poll and skips runs that ended over an hour ago, including when it starts, so runs that ended while it was stopped for longer are not recorded by spool. A run charged to a built-in spool Bambuddy has since deleted is held: Bambuddy no longer says its material or colour, so the bridge never sends it, logs it once, and the print keeps the recording it has. An STL Quest from before built-in spools answers `400` to them; the bridge then sends the run's Spoolman spools alone, or skips a run with none, and logs that STL Quest needs updating to charge Bambuddy's own spools. That endpoint has its own limit of 60 requests a minute per token, so the bridge can never use up the allowance Bambuddy's notifications need.
 
-The key and Bambuddy's address stay in the bridge; STL Quest never holds them, and the bridge only reads from Bambuddy. Bambuddy's built-in inventory keeps its own spools, which STL Quest cannot match, so their prints keep going by their trays' materials.
+The key and Bambuddy's address stay in the bridge; STL Quest never holds them, and the bridge only reads from Bambuddy.
 
 ## Sliced files
 
