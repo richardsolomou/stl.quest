@@ -230,6 +230,8 @@ function withOverheadTime(objects: Pick<SlicedObject, 'grams' | 'seconds'>[], ov
   const weights = objects.map(({ grams }) => total(grams))
   const seconds = objects.map((object) => object.seconds)
   overheadSeconds.forEach((time, slot) => {
+    // A progress snapshot copies the sparse list, so a slot with no time yet reads as undefined.
+    if (!(time > 0)) return
     const onSlot = objects.map(({ grams }) => Math.max(0, grams[slot] ?? 0))
     const shares = total(onSlot) > 0 ? onSlot : weights
     const sum = total(shares)

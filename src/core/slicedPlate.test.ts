@@ -352,6 +352,12 @@ describe('readSlicedFile object time', () => {
     expect([read.objects[0].seconds, read.printed?.objects[0].seconds]).toEqual([expect.closeTo(9, 9), expect.closeTo(3, 9)])
   })
 
+  it('times each object by a progress when only a later slot had time outside the objects', () => {
+    const gcode = `${header}M83\nG1 F600\nM73 P0\n${object('1', 'G1 X10 E1')}T1\nG4 S4\n${object('2', 'G1 X40 E1')}M73 P50\n`
+    const read = readSlicedFile(strToU8(gcode), 'plate.gcode', 30)[0]
+    expect(read.printed?.objects.map((sliced) => sliced.seconds)).toEqual([expect.closeTo(1, 9), expect.closeTo(7, 9)])
+  })
+
   describe('through a print’s recording', () => {
     // A sign flushes for 4 s between its two filaments; a bracket on a third causes none of it, and each prints for 2 s.
     const threeSlots = '; filament_density: 1.24,1.24,1.24\n; filament_diameter: 1.75,1.75,1.75\n'
