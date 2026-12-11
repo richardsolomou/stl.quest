@@ -5066,6 +5066,66 @@ describe('STLQuestService crash recovery', () => {
           ])
         })
 
+        it('charges one of Bambuddy’s own spools to the filament of its colour and material', async () => {
+          const green: Consumable = {
+            id: 'green-petg',
+            kind: 'filament',
+            name: 'PETG Green',
+            pricePerKg: 25,
+            colour: { name: 'Green', hex: '#00AE42' },
+          }
+          await stock('consumables', [green])
+          const requestId = await queued()
+          await start(requestId)
+          await service.receivePrint({ ...finished, runId: '7' })
+
+          await service.receivePrintUsage({
+            runId: '7',
+            spools: [
+              { spoolId: 1, grams: 30 },
+              { material: 'PETG', color: '#00ae42', grams: 8 },
+            ],
+          })
+
+          expect(await used(requestId)).toEqual([
+            [green.id, 8],
+            [filament.id, 30],
+          ])
+        })
+
+        it('charges one of Bambuddy’s own spools that matches no filament to the first filament', async () => {
+          const requestId = await queued()
+          await start(requestId)
+          await service.receivePrint({ ...finished, runId: '7' })
+
+          await service.receivePrintUsage({ runId: '7', spools: [{ material: 'TPU', color: '#123456', grams: 4 }] })
+
+          expect(await used(requestId)).toEqual([[filament.id, 4]])
+        })
+
+        it('captures Bambuddy’s own spools with counts only', async () => {
+          const requestId = await queued()
+          await start(requestId)
+          await service.receivePrint({ ...finished, runId: '7' })
+          capture.mockClear()
+
+          await service.receivePrintUsage({
+            runId: '7',
+            spools: [
+              { spoolId: 1, grams: 30 },
+              { material: 'PETG', color: '#00ae42', grams: 8 },
+              { material: 'TPU', grams: 2 },
+            ],
+          })
+
+          expect(capture).toHaveBeenCalledWith('server', 'print_spools_received', {
+            spool_count: 3,
+            builtin_count: 2,
+            matched_count: 2,
+            recorded: true,
+          })
+        })
+
         it('charges a spool Spoolman never sent to the first filament', async () => {
           const requestId = await queued()
           await start(requestId)
@@ -5296,7 +5356,12 @@ describe('STLQuestService crash recovery', () => {
 
           await service.receivePrintUsage({ runId: '7', spools: [{ spoolId: 1, grams: 30 }] })
 
-          expect(capture).toHaveBeenCalledWith('server', 'print_spools_received', { spool_count: 1, matched_count: 1, recorded: true })
+          expect(capture).toHaveBeenCalledWith('server', 'print_spools_received', {
+            spool_count: 1,
+            builtin_count: 0,
+            matched_count: 1,
+            recorded: true,
+          })
         })
       })
     })

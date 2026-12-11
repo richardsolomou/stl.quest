@@ -28,18 +28,18 @@ Spoolman sends; STL Quest never reaches into your network and never holds an add
 
 ### Bridge settings
 
-| Variable                | Default | Meaning                                                                                                                    |
-| ----------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `SPOOLMAN_URL`          | —       | Spoolman's address.                                                                                                        |
-| `STLQUEST_URL`          | —       | STL Quest's address. Must be `https` unless it is `localhost` or `STLQUEST_ALLOW_HTTP` is `true`.                          |
-| `STLQUEST_TOKEN`        | —       | The token from **Settings → Spoolman**.                                                                                    |
-| `STLQUEST_ALLOW_HTTP`   | `false` | Allows plain HTTP to a self-hosted STL Quest on a network you trust.                                                       |
-| `DEBOUNCE_SECONDS`      | `3`     | How long to wait after a change before sending, so a burst of changes sends once.                                          |
-| `RESYNC_SECONDS`        | `900`   | How often to read Spoolman again in case an event was missed.                                                              |
-| `RESTOCK_SECONDS`       | `60`    | How often to collect spools STL Quest queued to add to Spoolman.                                                           |
-| `BAMBUDDY_URL`          | —       | Optional. Bambuddy's address, to read what each print charged to which spool; see [Bambuddy](bambuddy.md#grams-per-spool). |
-| `BAMBUDDY_API_KEY`      | —       | Bambuddy API key with only **Read Status** allowed. Required with `BAMBUDDY_URL`.                                          |
-| `BAMBUDDY_POLL_SECONDS` | `60`    | How often to read Bambuddy's print log and usage history.                                                                  |
+| Variable                | Default | Meaning                                                                                                                                           |
+| ----------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SPOOLMAN_URL`          | —       | Spoolman's address. Optional with `BAMBUDDY_URL`, for a bridge that only reads Bambuddy.                                                          |
+| `STLQUEST_URL`          | —       | STL Quest's address. Must be `https` unless it is `localhost` or `STLQUEST_ALLOW_HTTP` is `true`.                                                 |
+| `STLQUEST_TOKEN`        | —       | The token from **Settings → Spoolman**.                                                                                                           |
+| `STLQUEST_ALLOW_HTTP`   | `false` | Allows plain HTTP to a self-hosted STL Quest on a network you trust.                                                                              |
+| `DEBOUNCE_SECONDS`      | `3`     | How long to wait after a change before sending, so a burst of changes sends once.                                                                 |
+| `RESYNC_SECONDS`        | `900`   | How often to read Spoolman again in case an event was missed.                                                                                     |
+| `RESTOCK_SECONDS`       | `60`    | How often to collect spools STL Quest queued to add to Spoolman.                                                                                  |
+| `BAMBUDDY_URL`          | —       | Bambuddy's address, to read what each print charged to which spool; see [Bambuddy](bambuddy.md#grams-per-spool). Required without `SPOOLMAN_URL`. |
+| `BAMBUDDY_API_KEY`      | —       | Bambuddy API key with only **Read Status** allowed. Required with `BAMBUDDY_URL`.                                                                 |
+| `BAMBUDDY_POLL_SECONDS` | `60`    | How often to read Bambuddy's print log and usage history.                                                                                         |
 
 The bridge listens to Spoolman's `/api/v1/` websocket, which reports spool, filament, and vendor changes. After each burst of changes and every `RESYNC_SECONDS` it reads every spool, archived ones included, and sends them all when anything changed; on start and after reconnecting it always sends. It needs only outbound access to STL Quest.
 

@@ -1,5 +1,5 @@
-import type { FilamentConsumable } from './consumables'
-import { heldByPlates, printingPlate, type Plate, type PlateMeasured } from './plates'
+import type { Consumable, FilamentConsumable } from './consumables'
+import { heldByPlates, printingPlate, suggestedFilament, type Plate, type PlateMeasured } from './plates'
 import { taggedRequestNumber } from './request'
 import type { SlicedPlate } from './slicedPlate'
 import { sameText } from './spoolman'
@@ -37,13 +37,16 @@ export type PrintReport = {
   runId?: string
 }
 
-/** Grams Bambuddy charged one Spoolman spool for a print. */
-export type PrintSpoolUsage = { spoolId: number; grams: number }
+/**
+ * Grams Bambuddy charged one spool for a print: a Spoolman spool by its ID, or one of Bambuddy's own spools by its
+ * material and `#RRGGBB` colour, since STL Quest never receives those.
+ */
+export type PrintSpoolUsage = { spoolId: number; grams: number } | { material: string; color?: string; grams: number }
 /** The most spools one print reports; a printer holds a few AMS units of four trays. */
 export const MAX_PRINT_SPOOLS = 32
 
 /**
- * What a print used per Spoolman spool, which the Spoolman bridge reads from Bambuddy's usage history and sends with
+ * What a print used per spool, which the Spoolman bridge reads from Bambuddy's usage history and sends with
  * the run ID Bambuddy's end event carried, since the webhook itself only describes it in words.
  */
 export type PrintUsageReport = { runId: string; spools: PrintSpoolUsage[] }
@@ -283,35 +286,55 @@ export function continuedPrintJob(jobs: PrintJob[], report: PrintReport) {
     .sort((left, right) => right.receivedAt - left.receivedAt)[0]
 }
 
+/** Which spool a report names: a Spoolman spool's ID, else one of Bambuddy's own spools' material and colour. */
+export function printSpoolKey(usage: PrintSpoolUsage) {
+  return 'spoolId' in usage ? String(usage.spoolId) : `${usage.material.toLowerCase()}/${usage.color?.toLowerCase() ?? ''}`
+}
+
 /** Whether two reports of a print's spools say the same, in any order. */
 export function sameSpoolUsage(left: PrintSpoolUsage[] | undefined, right: PrintSpoolUsage[]) {
   const key = (usage: PrintSpoolUsage[]) =>
     usage
-      .map(({ spoolId, grams }) => `${spoolId}:${grams}`)
+      .map((spool) => `${printSpoolKey(spool)}:${spool.grams}`)
       .toSorted()
       .join(',')
   return left !== undefined && key(left) === key(right)
 }
 
+export type PrintSpoolContext<Material extends Consumable> = {
+  spools: { id: number; filamentId: number }[]
+  matches: Map<number, { consumableId: string }>
+  library: Material[]
+  /** Each catalogue preset's material, which tells a filament's type better than its name. */
+  presetTypes?: ReadonlyMap<string, string>
+}
+
 /**
- * The library filaments a print's spools charge, each with its grams: a spool counts towards the filament its Spoolman
- * filament matches, else `fallback`, and spools of the same filament add up. A spool with neither is left out.
+ * The library filament a print's spool counts towards: a Spoolman spool's by the filament its Spoolman filament
+ * matches, and one of Bambuddy's own by its colour and material, as a slicer's filament finds its own.
  */
-export function printSpoolMaterials<Material extends { id: string }>(
+export function printSpoolFilament<Material extends Consumable>(usage: PrintSpoolUsage, context: PrintSpoolContext<Material>) {
+  if (!('spoolId' in usage)) {
+    const id = suggestedFilament(context.library, { type: usage.material, color: usage.color }, context.presetTypes)
+    return context.library.find((material) => material.id === id)
+  }
+  const filamentId = context.spools.find(({ id }) => id === usage.spoolId)?.filamentId
+  const consumableId = filamentId === undefined ? undefined : context.matches.get(filamentId)?.consumableId
+  return context.library.find(({ id }) => id === consumableId)
+}
+
+/**
+ * The library filaments a print's spools charge, each with its grams: a spool counts towards its filament, else
+ * `fallback`, and spools of the same filament add up. A spool with neither is left out.
+ */
+export function printSpoolMaterials<Material extends Consumable>(
   usage: PrintSpoolUsage[],
-  context: {
-    spools: { id: number; filamentId: number }[]
-    matches: Map<number, { consumableId: string }>
-    library: Material[]
-    fallback?: Material
-  },
+  context: PrintSpoolContext<Material> & { fallback?: Material },
 ) {
   const totals = new Map<Material, number>()
-  for (const { spoolId, grams } of usage) {
-    const filamentId = context.spools.find(({ id }) => id === spoolId)?.filamentId
-    const consumableId = filamentId === undefined ? undefined : context.matches.get(filamentId)?.consumableId
-    const material = context.library.find(({ id }) => id === consumableId) ?? context.fallback
-    if (material && grams > 0) totals.set(material, (totals.get(material) ?? 0) + grams)
+  for (const spool of usage) {
+    const material = printSpoolFilament(spool, context) ?? context.fallback
+    if (material && spool.grams > 0) totals.set(material, (totals.get(material) ?? 0) + spool.grams)
   }
   return { materials: [...totals.keys()], totals: [...totals.values()] }
 }

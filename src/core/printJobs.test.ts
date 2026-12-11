@@ -323,8 +323,27 @@ describe('continuedPrintJob', () => {
 })
 
 describe('printSpoolMaterials', () => {
-  const black = { id: 'black' }
-  const white = { id: 'white' }
+  const black: FilamentConsumable = {
+    id: 'black',
+    kind: 'filament',
+    name: 'PLA Black',
+    pricePerKg: 20,
+    colour: { name: 'Black', hex: '#000000' },
+  }
+  const white: FilamentConsumable = {
+    id: 'white',
+    kind: 'filament',
+    name: 'PLA White',
+    pricePerKg: 20,
+    colour: { name: 'White', hex: '#FFFFFF' },
+  }
+  const whitePetg: FilamentConsumable = {
+    id: 'white-petg',
+    kind: 'filament',
+    name: 'PETG White',
+    pricePerKg: 25,
+    colour: { name: 'White', hex: '#FFFFFF' },
+  }
   const context = {
     spools: [
       { id: 1, filamentId: 10 },
@@ -336,7 +355,7 @@ describe('printSpoolMaterials', () => {
       [10, { consumableId: 'black' }],
       [20, { consumableId: 'white' }],
     ]),
-    library: [black, white],
+    library: [black, white, whitePetg],
   }
 
   it('charges each spool to the library filament its Spoolman filament counts towards', () => {
@@ -362,6 +381,38 @@ describe('printSpoolMaterials', () => {
   it('leaves out a spool STL Quest has not received when there is no fallback', () => {
     expect(printSpoolMaterials([{ spoolId: 99, grams: 2 }], context).materials).toEqual([])
   })
+
+  it('charges one of Bambuddy’s own spools to the filament of its colour and material', () => {
+    expect(printSpoolMaterials([{ material: 'PETG', color: '#ffffff', grams: 6 }], { ...context, fallback: black })).toEqual({
+      materials: [whitePetg],
+      totals: [6],
+    })
+  })
+
+  it('charges one of Bambuddy’s own spools to the filament of its colour when none is of its material too', () => {
+    expect(printSpoolMaterials([{ material: 'ASA', color: '#000000', grams: 3 }], { ...context, fallback: white }).materials).toEqual([
+      black,
+    ])
+  })
+
+  it('charges one of Bambuddy’s own spools that matches no filament to the fallback', () => {
+    expect(printSpoolMaterials([{ material: 'TPU', grams: 2 }], { ...context, fallback: white })).toEqual({
+      materials: [white],
+      totals: [2],
+    })
+  })
+
+  it('adds a Spoolman spool and one of Bambuddy’s own to the filament both count towards', () => {
+    expect(
+      printSpoolMaterials(
+        [
+          { spoolId: 3, grams: 4 },
+          { material: 'PLA', color: '#FFFFFF', grams: 1 },
+        ],
+        context,
+      ),
+    ).toEqual({ materials: [white], totals: [5] })
+  })
 })
 
 describe('sameSpoolUsage', () => {
@@ -386,6 +437,20 @@ describe('sameSpoolUsage', () => {
 
   it('treats a print without a report as different', () => {
     expect(sameSpoolUsage(undefined, [])).toBe(false)
+  })
+
+  it('tells Bambuddy’s own spools apart by colour', () => {
+    expect(sameSpoolUsage([{ material: 'PLA', color: '#000000', grams: 2 }], [{ material: 'PLA', color: '#ffffff', grams: 2 }])).toBe(false)
+  })
+
+  it('matches Bambuddy’s own spools in any order', () => {
+    const spools = [
+      { spoolId: 1, grams: 2 },
+      { material: 'PLA', color: '#000000', grams: 3 },
+      { material: 'PETG', grams: 4 },
+    ]
+
+    expect(sameSpoolUsage(spools, spools.toReversed())).toBe(true)
   })
 })
 
