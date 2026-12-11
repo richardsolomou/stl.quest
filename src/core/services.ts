@@ -87,6 +87,7 @@ import {
   wantsSlicedFile,
   type PrintJob,
   type PrintReport,
+  type PrintSkips,
   type PrintSkipsReport,
   type PrintSpoolContext,
   type PrintUsageReport,
@@ -165,6 +166,8 @@ export type NewLinkedRequestInput = Pick<
   'name' | 'quantity' | 'notes' | 'sourceUrl' | 'sourceImageUrl' | 'printerId' | 'requestedPrintType' | 'automaticPrinterAssignment'
 > & { sourceUrl: string; cover?: Uint8Array }
 type CopyMoveInput = Pick<CopyMove, 'id' | 'from' | 'to' | 'count' | 'tagIds' | 'order'>
+/** What a finished print's run printed: its plate's prints with any copies sent back, those skipped, and those sent back. */
+type PrintRun = { items: PlateItem[]; skipped: SkippedPrint[]; returned?: PrintSkips['returned'] }
 
 /** Each catalogue preset's material, which tells a library filament's type better than its name. */
 const FILAMENT_PRESET_TYPES: ReadonlyMap<string, string> = new Map(
@@ -2011,7 +2014,7 @@ export class STLQuestService {
     source: PlateRecording['source'],
     identity?: Identity,
     when?: (current: Plate) => boolean,
-    run?: { items: PlateItem[]; skipped: SkippedPrint[] },
+    run?: PrintRun,
   ) {
     const { split, drafts } = await this.plateRunUsage(plate, printType, input, minutes, materials, run)
     const { transactionId, events } = await this.stampUsage(drafts, identity)
@@ -2040,7 +2043,10 @@ export class STLQuestService {
             minutes: printMinutes,
           })),
         events,
-        superseded: current.items.flatMap(({ requestId, copies }) => supersededByPlate(printing, requestId, copies, transactionId)),
+        // The copies sent back still count as the run's, so the printing steps it covered stay covered.
+        superseded: (run ? runItems(current.items, run.returned) : current.items).flatMap(({ requestId, copies }) =>
+          supersededByPlate(printing, requestId, copies, transactionId),
+        ),
       }),
       when,
     )
@@ -2204,7 +2210,7 @@ export class STLQuestService {
    * The prints a finished print's run printed, with the copies of each skipped on the printer: none while its skips are
    * unknown, or wait for a sliced file the bridge is still to send.
    */
-  private async printRun(job: PrintJob, plate: Plate): Promise<{ items: PlateItem[]; skipped: SkippedPrint[] }> {
+  private async printRun(job: PrintJob, plate: Plate): Promise<PrintRun> {
     const objects = job.skips?.objects
     if (job.outcome !== 'finished' || !objects?.length) return { items: plate.items, skipped: [] }
     // What went back is the stored print's to say, since the caller may hold it from before.
@@ -2212,7 +2218,7 @@ export class STLQuestService {
     const items = runItems(plate.items, returned)
     const fileExpected = Boolean(job.runId) && job.endedAt !== undefined && Date.now() - job.endedAt <= SLICED_FILE_WAIT_MS
     const skipped = skippedPrints(objects, job.slicedPlate, fileExpected, items, await this.repository.listRequests())
-    return { items, skipped: skipped ?? [] }
+    return { items, skipped: skipped ?? [], returned }
   }
 
   /**
@@ -2228,12 +2234,11 @@ export class STLQuestService {
     const { moves, returned } = skippedCopyMoves(plate, skipped, stored.skips.returned ?? [], (id) => requests.get(id)?.counts)
     if (!moves.length) return
     const movedAt = Date.now()
-    const moved = await this.repository.returnSkippedCopies(
+    const moved = await this.repository.updatePrintSkips(
       jobId,
-      plateId,
       stored.skips,
       { ...stored.skips, returned },
-      moves.map((move) => ({ ...move, filePath: requests.get(move.id)?.filePath, movedAt })),
+      { plateId, moves: moves.map((move) => ({ ...move, filePath: requests.get(move.id)?.filePath, movedAt })) },
     )
     if (!moved) return
     this.changed('plate.changed')
@@ -2246,15 +2251,22 @@ export class STLQuestService {
    * received yet is refused, so the bridge sends again later.
    */
   async receivePrintSkips(report: PrintSkipsReport) {
-    const job = (await this.repository.listPrintJobs()).find(({ runId }) => runId === report.runId)
+    const read = async () => (await this.repository.listPrintJobs()).find(({ runId }) => runId === report.runId)
+    let job = await read()
+    // Stored against what is stored, so a send racing another never undoes the copies it sent back.
+    for (let attempt = 0; job && !sameSkippedObjects(job.skips?.objects, report.objects); attempt++) {
+      if (attempt === 3) throw new Response(null, { status: 503 })
+      await this.repository.updatePrintSkips(job.id, job.skips, { ...job.skips, objects: report.objects })
+      job = await read()
+    }
     if (!job) throw new Response(this.text.prints.notFound, { status: 404 })
-    if (sameSkippedObjects(job.skips?.objects, report.objects)) return
-    const skips = { ...job.skips, objects: report.objects }
-    await this.repository.updatePrintJob(job.id, { skips })
+    // Applied on every send, not only the first, so one that failed partway is finished when the bridge sends again;
+    // recording again replaces the last recording, and copies already sent back are never sent twice.
     // Only a finished print's copies are told apart; a failed one already sent the whole plate back.
-    if (job.transactionId && job.outcome === 'finished') await this.recordPrintAgain({ ...job, skips })
+    if (job.transactionId && job.outcome === 'finished') await this.recordPrintAgain(job)
     // An end event that recorded after the read above could not see these skips, so they replace its recording too.
-    const meanwhile = !job.transactionId && (await this.repository.listPrintJobs()).find(({ id }) => id === job.id)
+    const { id, skips } = job
+    const meanwhile = !job.transactionId && (await this.repository.listPrintJobs()).find((stored) => stored.id === id)
     if (meanwhile && meanwhile.transactionId && meanwhile.outcome === 'finished') await this.recordPrintAgain({ ...meanwhile, skips })
     this.changed('print.received')
   }

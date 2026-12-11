@@ -5032,7 +5032,7 @@ describe('STLQuestService crash recovery', () => {
           const skip = async (requestId: string, id: string, name: string) =>
             await service.receivePrintSkips({ runId: '7', objects: [{ id, name: await tag(requestId, name) }] })
 
-          async function twoCopies() {
+          async function twoCopies({ stepFirst = false } = {}) {
             const hull = await repository.createRequest({
               name: 'Hull',
               fileName: 'hull.stl',
@@ -5045,6 +5045,11 @@ describe('STLQuestService crash recovery', () => {
               { printerId: x2d.id, otherStuff: false, items: [{ requestId: hull, status: 'todo', copies: 2 }] },
               admin,
             )
+            if (stepFirst)
+              await service.recordStepUsage(
+                { requestId: hull, stage: 'printing', copies: 2, printerId: x2d.id, consumableId: filament.id },
+                admin,
+              )
             await service.receivePrint({ ...finished, runId: '7' })
             const file = slicedPlateFile({
               filaments: [PLA],
@@ -5155,6 +5160,59 @@ describe('STLQuestService crash recovery', () => {
 
             expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
             expect(await failedGrams(hull)).toBeCloseTo(20, 6)
+          })
+
+          it('finishes skips that failed partway when the bridge sends them again', async () => {
+            const { hull, file } = await twoCopies()
+            await receiveSliced(service, { runId: '7' }, file)
+            const update = repository.updatePrintSkips.bind(repository)
+            const blip = vi.spyOn(repository, 'updatePrintSkips').mockImplementationOnce(async (...args) => {
+              await update(...args)
+              throw new Error('database blip')
+            })
+            await expect(skip(hull, '2', 'Hull.stl')).rejects.toThrow('database blip')
+            blip.mockRestore()
+
+            await skip(hull, '2', 'Hull.stl')
+
+            expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
+          })
+
+          it('never undoes a sent-back copy with skips stored from an older read', async () => {
+            const { hull, file } = await twoCopies()
+            await receiveSliced(service, { runId: '7' }, file)
+            const before = (await repository.listPrintJobs())[0]
+            await skip(hull, '2', 'Hull.stl')
+
+            expect(await repository.updatePrintSkips(before.id, before.skips, { objects: [{ id: '2' }] })).toBe(false)
+            expect((await repository.listPrintJobs())[0].skips?.returned).toEqual([{ requestId: hull, copies: 1 }])
+          })
+
+          it('moves no copy once the plate has left the stage the return was planned in', async () => {
+            const { hull, plateId, file } = await twoCopies()
+            await receiveSliced(service, { runId: '7' }, file)
+            const job = (await repository.listPrintJobs())[0]
+            await service.movePlate(plateId, 'post_processing', admin)
+
+            const moved = await repository.updatePrintSkips(
+              job.id,
+              job.skips,
+              { objects: [{ id: '2' }], returned: [{ requestId: hull, copies: 1 }] },
+              { plateId, moves: [{ id: hull, from: 'in_progress', to: 'up_next', count: 1 }] },
+            )
+
+            expect(moved).toBe(false)
+            expect(await counts(hull)).toMatchObject({ post_processing: 2, up_next: 0 })
+          })
+
+          it('keeps a printing step the plate covered covered after a copy goes back', async () => {
+            const { hull, file } = await twoCopies({ stepFirst: true })
+            await receiveSliced(service, { runId: '7' }, file)
+            await skip(hull, '2', 'Hull.stl')
+
+            await service.receivePrintUsage({ runId: '7', spools: [{ material: 'PLA', color: '#000000', grams: 40 }] })
+
+            expect(await grams(hull)).toBeCloseTo(40, 6)
           })
 
           it('leaves skipped copies where they are when the plate moves on', async () => {

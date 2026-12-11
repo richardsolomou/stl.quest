@@ -326,8 +326,10 @@ export function splitWithSkips(split: PlateSplit, skipped: { requestId: string; 
         amounts: print.amounts.map((amount) => amount * fraction),
         minutes: print.minutes * fraction,
       })
+      // A print with every copy skipped failed all it used, also the parts of a cut copy that printed.
+      if (skip.copies >= print.copies) return [{ ...print, failed: true }]
       const failed = { requestId: print.requestId, copies: skip.copies, ...part(share), failed: true }
-      return skip.copies >= print.copies ? [failed] : [{ ...print, copies: print.copies - skip.copies, ...part(1 - share) }, failed]
+      return [{ ...print, copies: print.copies - skip.copies, ...part(1 - share) }, failed]
     }),
   }
 }

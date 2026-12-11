@@ -427,7 +427,8 @@ export async function syncSkippedObjects(
     const skipped = response.ok ? skippedObjects((await response.json()) as BambuddyObjects) : undefined
     if (!response.ok) await response.body?.cancel()
     read.set(runId, skipped?.length ? skipped : false)
-    if (!skipped) log(`not sending the skipped objects of run ${runId}: printer ${printerId} has moved on`)
+    if (!response.ok) log(`not sending the skipped objects of run ${runId}: Bambuddy answered ${response.status} for printer ${printerId}`)
+    else if (!skipped) log(`not sending the skipped objects of run ${runId}: printer ${printerId} has moved on`)
   }
   for (const [runId, objects] of read) {
     if (!objects) continue

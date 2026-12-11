@@ -689,6 +689,15 @@ describe('skippedPrints', () => {
     expect(skippedPrints([{ id: '11' }], cut, true, items, requests)).toEqual([{ requestId: 'turret', copies: 1, share: 10 / 45 }])
   })
 
+  it('fails a copy for each skipped part of a cut print, as the file does not say which copy a part is of', () => {
+    const cut: PrintSlicedPlate = {
+      ...sliced,
+      objects: ['11', '12', '13', '14'].map((id) => ({ id, name: 'SQ-1 Hull.stl', requestId: 'hull', amounts: [10] })),
+    }
+
+    expect(skippedPrints([{ id: '11' }, { id: '13' }], cut, true, items, requests)).toEqual([{ requestId: 'hull', copies: 2, share: 0.5 }])
+  })
+
   it('leaves out skipped objects of nothing in STL Quest', () => {
     expect(skippedPrints([{ id: '14', name: 'Clip.stl' }], sliced, true, items, requests)).toEqual([])
   })

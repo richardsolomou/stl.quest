@@ -491,7 +491,9 @@ export function skippedPrints(
     return [...new Set(skipped.flatMap(({ requestId }) => (requestId && copiesOf(requestId) > 0 ? [requestId] : [])))].map((requestId) => {
       const own = sliced.objects.filter((object) => object.requestId === requestId)
       const mine = skipped.filter((object) => object.requestId === requestId)
-      const copies = Math.min(copiesOf(requestId), Math.ceil((mine.length * copiesOf(requestId)) / own.length))
+      // The file does not say which copy a cut part belongs to, so each skipped object fails a copy of its own: exact
+      // for whole models, and a cut one may print again rather than reach Ready missing a part.
+      const copies = Math.min(copiesOf(requestId), mine.length)
       const whole = amount(own)
       return { requestId, copies, share: whole > 0 ? amount(mine) / whole : copies / copiesOf(requestId) }
     })

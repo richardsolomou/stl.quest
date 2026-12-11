@@ -775,6 +775,16 @@ describe('splitWithSkips', () => {
     })
   })
 
+  it('fails all a print used when its every copy is skipped, also the printed parts of a cut copy', () => {
+    expect(splitWithSkips(split, [{ requestId: 'turret', copies: 1, share: 0.25 }]).prints[1]).toEqual({
+      requestId: 'turret',
+      copies: 1,
+      amounts: [10],
+      minutes: 20,
+      failed: true,
+    })
+  })
+
   it('keeps the printed copies’ part of a print with a copy skipped', () => {
     expect(splitWithSkips(split, [{ requestId: 'hull', copies: 1, share: 0.25 }]).prints.slice(0, 2)).toEqual([
       { requestId: 'hull', copies: 1, amounts: [30], minutes: 60 },

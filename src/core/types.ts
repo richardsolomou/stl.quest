@@ -602,11 +602,17 @@ interface RepositoryShape {
   /** Moves a running plate's copies and sets the stage it runs in, none once the run is over. */
   movePlate(id: string, moves: CopyMove[], stage: PlateRunStage | undefined, at: number): void
   /**
-   * Sends a plate's skipped copies back with `moves`, takes them off its items (an item left with none goes), and stores
-   * the print's skips as `skips`, in one transaction under the workspace lock; does nothing and returns false when the
-   * print's stored skips are no longer `expected`, so the same skips never move copies twice.
+   * Stores a print's skips as `skips` and, given `returned`, sends the plate's skipped copies back with its moves and
+   * takes them off its items (an item left with none goes), in one transaction under the workspace lock. Does nothing
+   * and returns false when the print's stored skips are no longer `expected`, or the plate has left the stage the moves
+   * start from, so the same skips never move copies twice nor a copy another plate holds.
    */
-  returnSkippedCopies(jobId: string, plateId: string, expected: PrintSkips | undefined, skips: PrintSkips, moves: CopyMove[]): boolean
+  updatePrintSkips(
+    jobId: string,
+    expected: PrintSkips | undefined,
+    skips: PrintSkips,
+    returned?: { plateId: string; moves: CopyMove[] },
+  ): boolean
   /** Ends every running plate, returning how many there were. */
   endPlateRuns(at: number): number
   /** The newest prints first, at most `MAX_PRINT_JOBS`. */

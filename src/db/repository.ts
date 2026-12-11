@@ -2984,7 +2984,12 @@ export class DrizzleRepository implements Repository {
     })
   }
 
-  async returnSkippedCopies(jobId: string, plateId: string, expected: PrintSkips | undefined, skips: PrintSkips, moves: CopyMove[]) {
+  async updatePrintSkips(
+    jobId: string,
+    expected: PrintSkips | undefined,
+    skips: PrintSkips,
+    returned?: { plateId: string; moves: CopyMove[] },
+  ) {
     const workspaceId = await this.workspace()
     return await this.database.transaction(async (tx) => {
       await this.lockWorkspace(tx, workspaceId)
@@ -2994,6 +2999,16 @@ export class DrizzleRepository implements Repository {
         .where(and(eq(printJobs.workspaceId, workspaceId), eq(printJobs.id, jobId)))
         .all()
       if (!stored || stored.skips !== (expected ? JSON.stringify(expected) : null)) return false
+      const { plateId, moves } = returned ?? { plateId: '', moves: [] }
+      if (moves.length) {
+        // The copies leave the stage the plate stood in when they were planned, or none move.
+        const [plate] = await tx
+          .select({ stage: plates.statusId })
+          .from(plates)
+          .where(and(eq(plates.workspaceId, workspaceId), eq(plates.id, plateId)))
+          .all()
+        if (!plate?.stage || moves.some(({ from }) => from !== plate.stage)) return false
+      }
       await this.assertNoActiveOperation(tx, moves)
       await this.moveCards(tx, moves, 'invalid move')
       for (const { id: requestId, count: copies } of moves) {
