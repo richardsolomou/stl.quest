@@ -258,6 +258,77 @@ describe('readSlicedFile', () => {
   })
 })
 
+describe('readSlicedFile object time', () => {
+  const object = (id: string, body: string) =>
+    `; start printing object, unique label id: ${id}\n${body}\n; stop printing object, unique label id: ${id}\n`
+  const seconds = (gcode: string) => gcodePlate(`${header}M83\n${gcode}`).objects.map((read) => read.seconds)
+
+  it("sums each object's moves at their feed rate", () => {
+    // 10 mm/s: 10 mm then 10 mm for the first object, and 30 mm at 20 mm/s for the second.
+    expect(seconds(`G1 F600\n${object('1', 'G1 X10 E1\nG1 Y10 E1')}${object('2', 'G1 X40 Y10 E1 F1200')}`)).toEqual([
+      expect.closeTo(2, 9),
+      expect.closeTo(1.5, 9),
+    ])
+  })
+
+  it('keeps the feed rate from one move to the next, across objects', () => {
+    expect(seconds(`G0 X0 F3000\n${object('1', 'G1 X50 E1')}${object('2', 'G1 X0 E1')}`)).toEqual([
+      expect.closeTo(1, 9),
+      expect.closeTo(1, 9),
+    ])
+  })
+
+  it('times a retraction or unretraction by the filament it moves', () => {
+    expect(seconds(object('1', 'G1 E-0.8 F2400\nG1 E0.8'))).toEqual([expect.closeTo(0.04, 9)])
+  })
+
+  it('adds dwells in milliseconds or seconds', () => {
+    expect(seconds(object('1', 'G1 E1\nG4 P500\nG4 S2'))).toEqual([expect.closeTo(2.5, 9)])
+  })
+
+  it('follows relative positioning', () => {
+    expect(seconds(`G1 X5 F600\nG91\n${object('1', 'G1 X10 E1\nG1 X10 E1')}G90\n${object('2', 'G1 X5 E1')}`)).toEqual([
+      expect.closeTo(2, 9),
+      expect.closeTo(2, 9),
+    ])
+  })
+
+  it('measures arcs along their curve', () => {
+    // A full circle of radius 5 around (5, 0), then a quarter circle of radius 10 around the origin, at 10 mm/s.
+    expect(seconds(`G1 X0 Y0 F600\n${object('1', 'G2 X0 Y0 I5 J0 E1')}G1 X10 Y0\n${object('2', 'G3 X0 Y10 I-10 J0 E1')}`)).toEqual([
+      expect.closeTo(Math.PI, 9),
+      expect.closeTo(Math.PI / 2, 9),
+    ])
+  })
+
+  it('keeps no time outside every object', () => {
+    expect(seconds(`G1 X100 F600\nG4 S10\n${object('1', 'G1 X110 E1')}G1 X0\n`)).toEqual([expect.closeTo(1, 9)])
+  })
+
+  it('takes no time from moves before the first feed rate', () => {
+    expect(seconds(object('1', 'G1 X10 E1\nG1 X20 E1 F600'))).toEqual([expect.closeTo(1, 9)])
+  })
+
+  it('leaves extrusion unchanged by the moves it times', () => {
+    const read = gcodePlate(`${header}M83\nG1 F600\n${object('1', 'G1 X10 E2\nG1 X20\nG2 X20 Y0 I5 J0 E3\nG4 S1')}`)
+    expect(read.objects[0].grams[0] / filamentGrams(1, PLA)).toBeCloseTo(5, 6)
+  })
+
+  it('gives an object of the slice info that the G-code never labels no time', () => {
+    const read = plate({ objects: [{ id: '1', name: 'A.stl', extrusionMm: 10 }] })
+    expect(read.objects[0].seconds).toBe(0)
+  })
+
+  it('keeps the time each object had printed by a progress', () => {
+    const gcode = `${header}M83\nG1 F600\nM73 P0\n${object('1', 'G1 X10 E1')}${object('2', 'G1 X20 E1')}M73 P50\n${object('2', 'G1 X50 E1')}M73 P100\n`
+    const read = readSlicedFile(strToU8(gcode), 'plate.gcode', 10)[0]
+    expect([read.objects.map(({ seconds }) => seconds), read.printed?.seconds]).toEqual([
+      [expect.closeTo(1, 9), expect.closeTo(4, 9)],
+      [expect.closeTo(1, 9), expect.closeTo(1, 9)],
+    ])
+  })
+})
+
 describe('readSlicedFile up to a progress', () => {
   const objects = [
     { id: '1', name: 'Short.stl', layers: 20, mmPerLayer: 10 },
