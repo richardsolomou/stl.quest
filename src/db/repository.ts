@@ -2996,15 +2996,15 @@ export class DrizzleRepository implements Repository {
       if (!stored || stored.skips !== (expected ? JSON.stringify(expected) : null)) return false
       await this.assertNoActiveOperation(tx, moves)
       await this.moveCards(tx, moves, 'invalid move')
-      for (const { id: requestId, count } of moves) {
+      for (const { id: requestId, count: copies } of moves) {
         const item = and(eq(plateItems.workspaceId, workspaceId), eq(plateItems.plateId, plateId), eq(plateItems.requestId, requestId))
         await tx
           .delete(plateItems)
-          .where(and(item, lte(plateItems.copies, count)))
+          .where(and(item, lte(plateItems.copies, copies)))
           .run()
         await tx
           .update(plateItems)
-          .set({ copies: sql`${plateItems.copies} - ${count}` })
+          .set({ copies: sql`${plateItems.copies} - ${copies}` })
           .where(item)
           .run()
       }

@@ -373,18 +373,29 @@ export function skippedObjects(state: BambuddyObjects): SkippedObject[] | undefi
  */
 export function lastRuns(runs: BambuddyRun[]) {
   const last = new Map<number, BambuddyRun>()
-  for (const run of runs) {
-    if (!run.completed_at || run.printer_id === null || run.printer_id === undefined) continue
-    const before = last.get(run.printer_id)
-    if (!before || utc(run.completed_at) > utc(before.completed_at!)) last.set(run.printer_id, run)
+  for (const entry of runs) {
+    if (!entry.completed_at || entry.printer_id === null || entry.printer_id === undefined) continue
+    const before = last.get(entry.printer_id)
+    if (!before || utc(entry.completed_at) > utc(before.completed_at!)) last.set(entry.printer_id, entry)
   }
   return last
 }
 
-/** Sends the objects skipped on a run; false when STL Quest has not received the run's print yet. */
+/**
+ * Sends the objects skipped on a run: `sent`, `later` when STL Quest has not received the run's print yet or failed
+ * (an STL Quest from before skips also answers 404, until the run is too old to wait for), or STL Quest's reason for
+ * refusing them, so one run never holds back the rest of the poll.
+ */
 export async function sendSkippedObjects(config: Config, runId: string, objects: SkippedObject[], fetcher: typeof fetch = fetch) {
-  const response = await stlQuest(config, config.skippedUrl, { run_id: runId, objects }, fetcher)
-  return response.status !== 404
+  const response = await stlQuest(config, config.skippedUrl, { run_id: runId, objects }, fetcher, {
+    passed: [404, ...SERVER_ERRORS, ...REFUSALS],
+  })
+  if (response.ok) return 'sent'
+  if (response.status === 404 || response.status >= 500) {
+    await response.body?.cancel()
+    return 'later'
+  }
+  return { refused: await refusalOf(response) }
 }
 
 /**
@@ -403,10 +414,10 @@ export async function syncSkippedObjects(
 ) {
   const { bambuddy } = config
   if (!bambuddy) return
-  const lately = (run: BambuddyRun) => now - utc(run.completed_at!) <= GIVE_UP_MS
-  for (const [printerId, run] of lastRuns(runs)) {
-    const runId = String(run.id)
-    if (read.has(runId) || run.status !== 'completed' || !lately(run)) continue
+  const lately = ({ completed_at }: BambuddyRun) => now - utc(completed_at!) <= GIVE_UP_MS
+  for (const [printerId, last] of lastRuns(runs)) {
+    const runId = String(last.id)
+    if (read.has(runId) || last.status !== 'completed' || !lately(last)) continue
     const response = await fetcher(`${bambuddy.url}/api/v1/printers/${printerId}/print/objects`, {
       headers: { 'X-API-Key': bambuddy.apiKey },
       signal: AbortSignal.timeout(30_000),
@@ -420,15 +431,19 @@ export async function syncSkippedObjects(
   }
   for (const [runId, objects] of read) {
     if (!objects) continue
-    const run = runs.find(({ id }) => String(id) === runId)
-    if (!run || !lately(run)) {
+    const ended = runs.find(({ id }) => String(id) === runId)
+    if (!ended || !lately(ended)) {
       read.set(runId, false)
       continue
     }
-    if (await sendSkippedObjects(config, runId, objects, fetcher)) {
-      read.set(runId, false)
-      log(`sent run ${runId}'s ${objects.length} skipped object${objects.length === 1 ? '' : 's'} to STL Quest`)
-    } else log(`STL Quest has not received run ${runId} yet; sending its skipped objects again next poll`)
+    const result = await sendSkippedObjects(config, runId, objects, fetcher)
+    if (result === 'later') {
+      log(`STL Quest has not taken run ${runId}'s skipped objects yet; sending them again next poll`)
+      continue
+    }
+    read.set(runId, false)
+    if (result === 'sent') log(`sent run ${runId}'s ${objects.length} skipped object${objects.length === 1 ? '' : 's'} to STL Quest`)
+    else log(`STL Quest refused run ${runId}'s skipped objects: ${result.refused}`)
   }
   const recent = new Set(runs.map(({ id }) => String(id)))
   for (const runId of read.keys()) if (!recent.has(runId)) read.delete(runId)
@@ -437,6 +452,8 @@ export async function syncSkippedObjects(
 /** The most a sliced file may be for STL Quest to take it, as `MAX_SLICED_FILE_BYTES` in STL Quest says. */
 export const MAX_SLICED_FILE_BYTES = 64 * 1024 * 1024
 const SERVER_ERRORS = Array.from({ length: 100 }, (_, index) => 500 + index)
+/** STL Quest refusing a body it cannot take, which sending it again never changes. */
+const REFUSALS = [400, 413, 415, 422]
 /** Sliced files sent a poll at most; each can be tens of MB. */
 const MAX_SLICED_PER_POLL = 3
 /** Downloading a large file from Bambuddy and sending it on can take a while on a slow uplink. */

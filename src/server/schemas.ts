@@ -795,11 +795,11 @@ export const bambuddySkipsSchema = z
       .array(z.object({ id: skippedObjectId, name: z.string().trim().max(512).optional() }))
       .min(1)
       .max(MAX_PRINT_SKIPPED_OBJECTS)
-      .refine((objects) => new Set(objects.map(({ id }) => String(id))).size === objects.length, 'each object once'),
+      .refine((objects) => new Set(objects.map((object) => String(object.id))).size === objects.length, 'each object once'),
   })
   .transform(({ run_id, objects }) => ({
     runId: run_id,
-    objects: objects.map(({ id, name }): PrintSkippedObject => ({ id: String(id), ...(name && { name }) })),
+    objects: objects.map((object): PrintSkippedObject => ({ id: String(object.id), ...(object.name && { name: object.name }) })),
   })) satisfies z.ZodType<PrintSkipsReport>
 export const linkSpoolmanFilamentSchema = z.object({
   filamentId: spoolmanKey,

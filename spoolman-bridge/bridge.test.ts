@@ -600,6 +600,43 @@ describe('syncSkippedObjects', () => {
 
     expect(read.get('5')).toBe(false)
   })
+
+  it('logs and moves on when STL Quest refuses the skips, as one from before skips does with a 400', async () => {
+    const fetcher = reader({ answer: 400 })
+    const read = new Map<string, SkippedObject[] | false>()
+    const log = vi.fn()
+    const runs = [run(5, 1, '2026-11-20T10:00:00'), run(6, 2, '2026-11-20T10:00:00')]
+
+    await syncSkippedObjects(bambuddy, runs, read, fetcher, now, log)
+    await syncSkippedObjects(bambuddy, runs, read, fetcher, now + 60_000, log)
+
+    expect(posted(fetcher).map(([, body]) => body.run_id)).toEqual(['5', '6'])
+    expect(read.get('5')).toBe(false)
+    expect(log).toHaveBeenCalledWith("STL Quest refused run 5's skipped objects: STL Quest answered 400")
+  })
+
+  it('sends the skips again next poll when STL Quest fails, without holding back other runs', async () => {
+    const fetcher = reader({ answer: 503 })
+    const read = new Map<string, SkippedObject[] | false>()
+    const runs = [run(5, 1, '2026-11-20T10:00:00'), run(6, 2, '2026-11-20T10:00:00')]
+
+    await syncSkippedObjects(bambuddy, runs, read, fetcher, now)
+
+    expect(posted(fetcher).map(([, body]) => body.run_id)).toEqual(['5', '6'])
+    expect(read.get('5')).toEqual([{ id: '2', name: 'SQ-2 Turret.stl' }])
+  })
+
+  it('stops sending the skips an hour after the run ended', async () => {
+    const fetcher = reader({ answer: 404 })
+    const read = new Map<string, SkippedObject[] | false>()
+    const runs = [run(5, 1, '2026-11-20T10:00:00')]
+    await syncSkippedObjects(bambuddy, runs, read, fetcher, now)
+
+    await syncSkippedObjects(bambuddy, runs, read, fetcher, now + 60 * 60_000)
+
+    expect(posted(fetcher)).toHaveLength(1)
+    expect(read.get('5')).toBe(false)
+  })
 })
 
 describe('sendSlicedFiles', () => {

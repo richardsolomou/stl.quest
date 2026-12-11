@@ -108,7 +108,7 @@ A plate recorded by hand, from an uploaded file or typed totals, keeps that reco
 
 ## Skipped objects
 
-Bambuddy can skip an object on a running print, but keeps skips only in the printer's live state, which names no run and resets when the next print starts. So each poll the bridge reads the objects list (`GET /api/v1/printers/{id}/print/objects`, the same **Read Status** key) once for the run that ended last on each printer, if that run finished within the hour. It sends the skipped ones' `identify_id` and name to `POST /api/bambuddy/skipped` with the run ID, and sends the same list again on its next poll while STL Quest answers `404`. When the printer is already printing again, or Bambuddy cannot read it, the run's skips stay unknown and the bridge sends nothing.
+Bambuddy can skip an object on a running print, but keeps skips only in the printer's live state, which names no run and resets when the next print starts. So each poll the bridge reads the objects list (`GET /api/v1/printers/{id}/print/objects`, the same **Read Status** key) once for the run that ended last on each printer, if that run finished within the hour. It sends the skipped ones' `identify_id` and name to `POST /api/bambuddy/skipped` with the run ID, and sends the same list again on its next poll while STL Quest answers `404` or fails, for up to an hour after the run ended. A refusal, such as the `400` or `404` of an STL Quest from before skipped objects, is logged and holds back no other run. When the printer is already printing again, or Bambuddy cannot read it, the run's skips stay unknown and the bridge sends nothing.
 
 STL Quest checks the list is that run's own before it uses it, since only STL Quest holds the run's sliced file:
 
