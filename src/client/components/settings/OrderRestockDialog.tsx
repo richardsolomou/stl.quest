@@ -19,10 +19,12 @@ import {
   type OrderRestockChoice,
 } from '../../../core/orders/orderRestock'
 import { parseOrderEmail, type OrderLine, type ParsedOrder } from '../../../core/orders/orderEmail'
+import type { PendingOrder } from '../../../core/orders/pendingOrders'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, type PriceCalculatorCurrency } from '../../../core/priceCalculator'
+import { resinPresetName, type ResinPreset } from '../../../core/resinPresets'
 import { MAX_RESTOCK_SPOOLS } from '../../../core/spoolmanRestocks'
 import { storeCurrency } from '../../../core/stores'
-import { restockFromOrder, undoUsage } from '../../../server/fns'
+import { confirmPendingOrder, restockFromOrder, undoUsage } from '../../../server/fns'
 import { createId } from '../../id'
 import { useI18n } from '../../i18n'
 import { catalogueQuery, priceCalculatorSettingsQuery, stockQuery, storesQuery } from '../../queries'
@@ -39,26 +41,31 @@ const SPOOLMAN = 'spoolman'
 type Row = { key: string; line: OrderLine; match: OrderLineMatch }
 
 /**
- * Restocks from a pasted order confirmation. The email is read here and dropped once read, so it never leaves the
- * browser; each line it lists is matched to the library for someone to confirm or change before anything is stored.
+ * Restocks from a pasted order confirmation, or from an order that arrived by email and waits to be confirmed. A
+ * pasted email is read here and dropped once read, so it never leaves the browser; each line an order lists is matched
+ * to the library for someone to confirm or change before anything is stored.
  */
 export function OrderRestockDialog({
   workspaceSlug,
   consumables,
+  pending,
   onClose,
 }: {
   workspaceSlug: string
   consumables: Consumable[]
+  /** An order already read, which confirming restocks and removes; there is nothing to paste. */
+  pending?: PendingOrder
   onClose: () => void
 }) {
   const copy = useI18n().t.settings.consumables.order
-  const [order, setOrder] = useState<ParsedOrder>()
+  const [order, setOrder] = useState<ParsedOrder | undefined>(pending)
   return order ? (
     <OrderReview
       workspaceSlug={workspaceSlug}
       consumables={consumables}
       order={order}
-      onBack={() => setOrder(undefined)}
+      pendingId={pending?.id}
+      onBack={pending ? undefined : () => setOrder(undefined)}
       onClose={onClose}
     />
   ) : (
@@ -116,13 +123,15 @@ function OrderReview({
   workspaceSlug,
   consumables,
   order,
+  pendingId,
   onBack,
   onClose,
 }: {
   workspaceSlug: string
   consumables: Consumable[]
   order: ParsedOrder
-  onBack: () => void
+  pendingId?: string
+  onBack?: () => void
   onClose: () => void
 }) {
   const copy = useI18n().t.settings.consumables.order
@@ -132,17 +141,19 @@ function OrderReview({
   const levels = useQuery(stockQuery(workspaceSlug)).data?.stock
   const stores = useQuery(storesQuery(workspaceSlug)).data?.stores ?? []
   const catalogue = useQuery(catalogueQuery('filaments')).data
+  const resins = useQuery(catalogueQuery('resins')).data
   const managed = useMemo(() => new Set(levels?.flatMap((level) => (level.spoolman ? [level.consumableId] : []))), [levels])
   const rows = useMemo<Row[] | undefined>(
     () =>
       catalogue &&
+      resins &&
       levels &&
       order.lines.map((line, index) => ({
         key: `line-${index}`,
         line,
-        match: matchOrderLine(order.vendor, line, consumables, catalogue, managed),
+        match: matchOrderLine(order.vendor, line, consumables, catalogue, managed, resins),
       })),
-    [catalogue, levels, order, consumables, managed],
+    [catalogue, resins, levels, order, consumables, managed],
   )
   const priced = order.currency === currency
   const [targets, setTargets] = useState<Record<string, string>>({})
@@ -155,7 +166,8 @@ function OrderReview({
     if (chosen === ADD) return row.match.kind === 'catalogue' ? [{ line: row.line, add: row.match }] : []
     return [{ line: row.line, consumableId: chosen }]
   })
-  const input = catalogue && orderRestock(order, choices, { consumables, stores, catalogue, currency, updatePrices, newId: createId })
+  const input =
+    catalogue && orderRestock(order, choices, { consumables, stores, catalogue, resins, currency, updatePrices, newId: createId })
   // A consumable from a store in the order's currency takes its price even when the workspace's differs.
   const takesPrices =
     priced ||
@@ -171,11 +183,15 @@ function OrderReview({
       )
     })
   const callRestock = useServerFn(restockFromOrder)
+  const callConfirm = useServerFn(confirmPendingOrder)
   const callUndo = useServerFn(undoUsage)
   const restock = useMutation({
-    mutationFn: () => callRestock({ data: { workspaceSlug, ...input! } }),
+    mutationFn: () =>
+      pendingId
+        ? callConfirm({ data: { workspaceSlug, id: pendingId, restock: input! } })
+        : callRestock({ data: { workspaceSlug, ...input! } }),
     onSuccess: async ({ transactionId, spoolmanSpools }) => {
-      await invalidateQueries(queryClient, 'stock', 'usage', 'consumables', 'spoolman')
+      await invalidateQueries(queryClient, 'stock', 'usage', 'consumables', 'spoolman', 'pending-orders')
       const count = input!.restocks.length
       const notes = [
         count > 0 && spoolmanSpools > 0 && copy.spoolmanQueued(spoolmanSpools),
@@ -203,9 +219,11 @@ function OrderReview({
       className="sm:max-w-[640px]"
       footer={
         <>
-          <Button type="button" variant="ghost" className="sm:mr-auto" onClick={onBack}>
-            {copy.pasteAnother}
-          </Button>
+          {onBack && (
+            <Button type="button" variant="ghost" className="sm:mr-auto" onClick={onBack}>
+              {copy.pasteAnother}
+            </Button>
+          )}
           <Button type="button" variant="outline" onClick={onClose}>
             {copy.cancel}
           </Button>
@@ -215,7 +233,7 @@ function OrderReview({
         </>
       }
     >
-      {!rows || !catalogue ? (
+      {!rows || !catalogue || !resins ? (
         <Spinner />
       ) : (
         <>
@@ -226,6 +244,7 @@ function OrderReview({
                 key={row.key}
                 row={row}
                 catalogue={catalogue}
+                resins={resins}
                 consumables={consumables}
                 currency={order.currency}
                 priced={priced}
@@ -263,6 +282,7 @@ function defaultTarget({ line, match }: Row, priced: boolean) {
 function OrderLineRow({
   row,
   catalogue,
+  resins,
   consumables,
   currency,
   priced,
@@ -271,6 +291,7 @@ function OrderLineRow({
 }: {
   row: Row
   catalogue: readonly FilamentPreset[]
+  resins: readonly ResinPreset[]
   consumables: Consumable[]
   currency?: PriceCalculatorCurrency
   priced: boolean
@@ -281,23 +302,28 @@ function OrderLineRow({
   const copy = t.settings.consumables.order
   const id = useId()
   const { line, match } = row
-  const filaments = consumablesOfKind(consumables, 'filament')
+  const library = consumablesOfKind(consumables, line.kind === 'resin' ? 'resin' : 'filament')
+  const swatch = (item?: Consumable) => (item?.kind === 'filament' ? item.colour?.hex : undefined)
   const addable = match.kind === 'catalogue' && priced && line.linePrice !== undefined
-  const addName = match.kind === 'catalogue' ? catalogueName(catalogue, match.presetId, match.colour) : undefined
-  const managed = match.kind === 'spoolman' ? filaments.find((filament) => filament.id === match.consumableId) : undefined
+  const addName = match.kind === 'catalogue' ? catalogueName(catalogue, resins, match.presetId, match.colour) : undefined
+  const managed = match.kind === 'spoolman' ? library.find((item) => item.id === match.consumableId) : undefined
   const options = [
-    ...(addable && addName ? [{ value: ADD, label: copy.add(addName), hex: match.colour.hex }] : []),
+    ...(addable && addName ? [{ value: ADD, label: copy.add(addName), hex: match.colour?.hex }] : []),
     ...(match.kind === 'spoolman'
-      ? [{ value: SPOOLMAN, label: copy.spoolmanAdd(Math.min(line.quantity, MAX_RESTOCK_SPOOLS)), hex: managed?.colour?.hex }]
-      : filaments.map((filament) => ({ value: filament.id, label: filament.name, hex: filament.colour?.hex }))),
+      ? [{ value: SPOOLMAN, label: copy.spoolmanAdd(Math.min(line.quantity, MAX_RESTOCK_SPOOLS)), hex: swatch(managed) }]
+      : library.map((item) => ({ value: item.id, label: item.name, hex: swatch(item) }))),
     { value: SKIP, label: copy.skip, hex: undefined },
   ]
   const chosen = options.find((option) => option.value === value)
-  const hex = chosen?.hex ?? (match.kind === 'catalogue' ? match.colour.hex : undefined)
+  const hex = chosen?.hex ?? (match.kind === 'catalogue' ? match.colour?.hex : undefined)
   const title = [line.product, line.colour?.name].filter(Boolean).join(' · ')
   const details = [
     line.form && copy.form[line.form],
-    line.grams ? `${line.quantity} × ${formatQuantity(line.grams, 'g', locale)}` : `× ${line.quantity}`,
+    line.millilitres
+      ? `${line.quantity} × ${formatQuantity(line.millilitres, 'ml', locale)}`
+      : line.grams
+        ? `${line.quantity} × ${formatQuantity(line.grams, 'g', locale)}`
+        : `× ${line.quantity}`,
     line.linePrice !== undefined && currency && formatMoney(line.linePrice, currency, locale),
   ].filter(Boolean)
   return (
@@ -349,7 +375,11 @@ function OrderLineRow({
   )
 }
 
-function catalogueName(catalogue: readonly FilamentPreset[], presetId: string, colour: FilamentColour) {
+function catalogueName(catalogue: readonly FilamentPreset[], resins: readonly ResinPreset[], presetId: string, colour?: FilamentColour) {
+  if (!colour) {
+    const resin = resins.find(({ id }) => id === presetId)
+    return resin && resinPresetName(resin)
+  }
   const preset = catalogue.find(({ id }) => id === presetId)
   return preset ? filamentConsumableName(preset, colour) : colour.name
 }

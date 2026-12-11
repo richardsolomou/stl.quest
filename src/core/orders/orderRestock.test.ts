@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import type { Consumable, FilamentConsumable } from '../consumables'
+import type { Consumable, FilamentConsumable, ResinConsumable } from '../consumables'
 import type { FilamentPreset } from '../filamentPresets'
+import type { ResinPreset } from '../resinPresets'
 import type { Store } from '../stores'
 import generated from '../../../catalogs/filaments/catalog.generated.json'
-import { BAMBU_LAB_EU_FRENCH_TEXT, BAMBU_LAB_EU_GERMAN_TEXT, BAMBU_LAB_EU_HTML, BAMBU_LAB_EU_TEXT } from './fixtures'
+import generatedResins from '../../../catalogs/resins/catalog.generated.json'
+import {
+  BAMBU_LAB_EU_FRENCH_TEXT,
+  BAMBU_LAB_EU_GERMAN_TEXT,
+  BAMBU_LAB_EU_HTML,
+  BAMBU_LAB_EU_TEXT,
+  ELEGOO_DE_TEXT,
+  ELEGOO_EU_TEXT,
+  FORMLABS_EU_TEXT,
+} from './fixtures'
 import { parseOrderEmail, type OrderLine } from './orderEmail'
 import { matchOrderLine, orderLineAmount, orderLinePrice, orderRestock, type OrderRestockChoice } from './orderRestock'
 
@@ -310,5 +320,169 @@ describe('the filament catalogue', () => {
       { kind: 'catalogue', presetId: 'filament-bambu-lab-glow-pla', colour: { name: 'Orange', hex: '#FF9D5B' } },
       { kind: 'catalogue', presetId: 'filament-bambu-lab-sparkle-pla', colour: { name: 'Classic Gold', hex: '#CEA629' } },
     ])
+  })
+})
+
+describe('resin and Elegoo orders', () => {
+  const presets = generated.presets as FilamentPreset[]
+  const resins = generatedResins.presets as ResinPreset[]
+  const resin = (overrides: Partial<ResinConsumable> = {}): ResinConsumable => ({
+    id: 'grey-v5',
+    kind: 'resin',
+    name: 'Formlabs Grey V5',
+    resinPresetId: 'resin-formlabs-grey-v5',
+    pricePerLitre: 110,
+    densityGramsPerMl: 1.11,
+    ...overrides,
+  })
+  const resinLine = (overrides: Partial<OrderLine> = {}): OrderLine => ({
+    product: 'Grey Resin V5',
+    kind: 'resin',
+    millilitres: 1_000,
+    quantity: 2,
+    linePrice: 239.58,
+    ...overrides,
+  })
+  const lines = (email: string) => parseOrderEmail(email)?.lines ?? []
+
+  it('names each Formlabs resin of the sample order by its exact revision', () => {
+    expect(lines(FORMLABS_EU_TEXT).map((orderLine) => matchOrderLine('formlabs', orderLine, [], presets, none, resins))).toEqual([
+      { kind: 'catalogue', presetId: 'resin-formlabs-grey-v5' },
+      { kind: 'catalogue', presetId: 'resin-formlabs-clear-v4-1' },
+    ])
+  })
+
+  it('tells resins apart by the numbers in their names', () => {
+    expect(matchOrderLine('formlabs', resinLine({ product: 'Tough 1500 Resin V2' }), [], presets, none, resins)).toEqual({
+      kind: 'catalogue',
+      presetId: 'resin-formlabs-tough-1500-v2',
+    })
+  })
+
+  it('matches the library resin of the catalogue revision', () => {
+    const older = resin({ id: 'grey-v4', resinPresetId: 'resin-formlabs-grey-v4-1' })
+    expect(matchOrderLine('formlabs', resinLine(), [older, resin()], presets, none, resins)).toEqual({
+      kind: 'library',
+      consumableId: 'grey-v5',
+    })
+  })
+
+  it('offers the catalogue revision when the library holds only another', () => {
+    const older = resin({ id: 'grey-v4', resinPresetId: 'resin-formlabs-grey-v4-1' })
+    expect(matchOrderLine('formlabs', resinLine(), [older], presets, none, resins)).toEqual({
+      kind: 'catalogue',
+      presetId: 'resin-formlabs-grey-v5',
+    })
+  })
+
+  it('matches Elegoo filament by colour name, and resin the catalogue lacks by the library’s name for it', () => {
+    const own = resin({ id: 'abs-like', name: 'Elegoo ABS-Like Resin V3.0 Grey', resinPresetId: undefined })
+    expect(lines(ELEGOO_EU_TEXT).map((orderLine) => matchOrderLine('elegoo', orderLine, [own], presets, none, resins))).toEqual([
+      { kind: 'unmatched' },
+      { kind: 'catalogue', presetId: 'filament-elegoo-pla', colour: { name: 'Grey', hex: '#8F949B' } },
+      { kind: 'library', consumableId: 'abs-like' },
+    ])
+  })
+
+  it('never matches a resin line to a filament', () => {
+    const own = filament({ id: 'abs-like', name: 'ABS-Like Resin V3.0 Grey', filamentPresetId: undefined, colour: undefined })
+    expect(matchOrderLine('elegoo', lines(ELEGOO_EU_TEXT)[2], [own], presets, none, resins)).toEqual({ kind: 'unmatched' })
+  })
+
+  it('reads the German Elegoo product names', () => {
+    const own = filament({ id: 'grau', name: 'Elegoo PLA Grau', filamentPresetId: undefined, colour: undefined })
+    expect(matchOrderLine('elegoo', lines(ELEGOO_DE_TEXT)[0], [own], presets, none, resins)).toEqual({
+      kind: 'library',
+      consumableId: 'grau',
+    })
+  })
+
+  it('never matches a library resin of another revision by its name', () => {
+    const match = (product: string, name: string) =>
+      matchOrderLine('formlabs', resinLine({ product }), [resin({ id: 'clear', name, resinPresetId: undefined })], presets, none, [])
+    expect(match('Clear Resin V4', 'Formlabs Clear V4.1')).toEqual({ kind: 'unmatched' })
+    expect(match('Clear Resin V5', 'Formlabs Clear V4.1')).toEqual({ kind: 'unmatched' })
+    expect(match('Clear Resin V4.1', 'Formlabs Clear V4')).toEqual({ kind: 'unmatched' })
+    expect(match('Clear Resin V4.1 (Form 3)', 'Formlabs Clear V4.1')).toEqual({ kind: 'library', consumableId: 'clear' })
+    expect(match('Clear Resin (V4)', 'Formlabs Clear V4.1')).toEqual({ kind: 'unmatched' })
+    expect(match('Clear Resin (V4.1)', 'Formlabs Clear V4.1')).toEqual({ kind: 'library', consumableId: 'clear' })
+  })
+
+  it('matches a library name that holds the colour in brackets', () => {
+    const own = filament({ id: 'grau', name: 'Elegoo PLA (Grau)', filamentPresetId: undefined, colour: undefined })
+    expect(matchOrderLine('elegoo', lines(ELEGOO_DE_TEXT)[0], [own], presets, none, resins)).toEqual({
+      kind: 'library',
+      consumableId: 'grau',
+    })
+  })
+
+  it('restocks the weight an Elegoo title states, at its price per kilogram', () => {
+    const [orderLine] = lines('ELEGOO EU\nPLA Basic 2KG × 1\nGrey\n€24,00\nTotal\n€24,00 EUR')
+    const grey = { name: 'Grey', hex: '#8F949B' }
+    expect(matchOrderLine('elegoo', orderLine, [], presets, none, resins)).toEqual({
+      kind: 'catalogue',
+      presetId: 'filament-elegoo-pla',
+      colour: grey,
+    })
+    const result = orderRestock(
+      { vendor: 'elegoo', currency: 'EUR' },
+      [{ line: orderLine, add: { presetId: 'filament-elegoo-pla', colour: grey } }],
+      { consumables: [], stores: [], catalogue: presets, resins, currency: 'EUR', updatePrices: false, newId: () => 'new-id' },
+    )
+    expect(result.added).toMatchObject([{ id: 'new-id', pricePerKg: 12 }])
+    expect(result.restocks).toEqual([{ consumableId: 'new-id', amount: 2_000 }])
+  })
+
+  it('restocks a resin by the litres a line holds and prices it per litre', () => {
+    const context = {
+      consumables: [resin()],
+      stores: [],
+      catalogue: presets,
+      resins,
+      currency: 'EUR' as const,
+      updatePrices: true,
+      newId: () => 'new-id',
+    }
+    expect(orderRestock({ vendor: 'formlabs', currency: 'EUR' }, [{ line: resinLine(), consumableId: 'grey-v5' }], context)).toEqual({
+      vendor: 'formlabs',
+      added: [],
+      prices: [{ consumableId: 'grey-v5', price: 119.79 }],
+      restocks: [{ consumableId: 'grey-v5', amount: 2_000 }],
+    })
+  })
+
+  it('restocks a resin sold by mass by the volume its density gives', () => {
+    const abs = resin({ id: 'abs', densityGramsPerMl: 1.1 })
+    const byMass = resinLine({ millilitres: undefined, grams: 1_000, quantity: 1, linePrice: 18.99 })
+    expect(orderLineAmount(byMass, abs)).toBe(909)
+    expect(orderLinePrice(byMass, abs)).toBe(20.89)
+  })
+
+  it('adds a catalogue resin priced per litre', () => {
+    const context = {
+      consumables: [],
+      stores: [],
+      catalogue: presets,
+      resins,
+      currency: 'EUR' as const,
+      updatePrices: false,
+      newId: () => 'new-id',
+    }
+    const result = orderRestock(
+      { vendor: 'formlabs', currency: 'EUR' },
+      [{ line: resinLine(), add: { presetId: 'resin-formlabs-grey-v5' } }],
+      context,
+    )
+    expect(result.added).toEqual([
+      {
+        id: 'new-id',
+        kind: 'resin',
+        name: 'Formlabs Grey V5',
+        resinPresetId: 'resin-formlabs-grey-v5',
+        pricePerLitre: 119.79,
+        densityGramsPerMl: 1.11,
+      },
+    ])
+    expect(result.restocks).toEqual([{ consumableId: 'new-id', amount: 2_000 }])
   })
 })

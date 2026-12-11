@@ -19,6 +19,7 @@ import {
   account,
   assetGenerationJobs,
   organization,
+  pendingOrders,
   printGroups,
   requests,
   requestStatuses,
@@ -118,6 +119,84 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const restock = (id: string) => ({ id, filamentId: 10, status: 'queued' as const, createdAt: 1, updatedAt: 1 })
     await repository.queueSpoolmanRestocks([restock('r1')], 2)
     expect(await repository.queueSpoolmanRestocks([restock('r2'), restock('r3')], 2)).toBe('full')
+  })
+
+  describe('orders that arrive by email', () => {
+    const order = (id: string, messageId: string, receivedAt: number) => ({
+      id,
+      messageId,
+      vendor: 'bambu-lab' as const,
+      currency: 'GBP' as const,
+      lines: [{ product: 'PLA Basic', colour: { name: 'Gray', code: '10103' }, quantity: 2 }],
+      receivedAt,
+    })
+
+    it('keeps each order once per message, newest first, without its message ID', async () => {
+      expect(await repository.receivePendingOrder(order('o1', 'm1', 1))).toBe(true)
+      expect(await repository.receivePendingOrder(order('o2', 'm2', 2))).toBe(true)
+      expect(await repository.receivePendingOrder(order('o3', 'm1', 3))).toBe(false)
+
+      const { messageId: _messageId, ...listed } = order('o2', 'm2', 2)
+      expect(await repository.listPendingOrders(0)).toEqual([listed, expect.objectContaining({ id: 'o1' })])
+    })
+
+    it('resolves an order for one caller only, with its restock', async () => {
+      await stock(repository, 'consumables', [ipa])
+      await repository.receivePendingOrder(order('o1', 'm1', 1))
+
+      expect(await repository.pendingOrder('o1', 0)).toEqual(expect.objectContaining({ id: 'o1' }))
+      expect(await repository.resolvePendingOrder('o1', 0, 10, [usageEvent({ id: 'first' })])).toBe(true)
+      expect(await repository.resolvePendingOrder('o1', 0, 11, [usageEvent({ id: 'second' })])).toBe(false)
+
+      expect((await repository.listUsage({})).map(({ id }) => id)).toEqual(['first'])
+      expect(await repository.pendingOrder('o1', 0)).toBeUndefined()
+      expect(await repository.listPendingOrders(0)).toEqual([])
+    })
+
+    it('leaves an order waiting when its restock cannot be recorded', async () => {
+      await stock(repository, 'consumables', [ipa])
+      await repository.receivePendingOrder(order('o1', 'm1', 1))
+
+      // Two events with one ID fail on the second insert, after the order was already marked resolved.
+      await expect(repository.resolvePendingOrder('o1', 0, 10, [usageEvent({ id: 'same' }), usageEvent({ id: 'same' })])).rejects.toThrow()
+
+      expect(await repository.listUsage({})).toEqual([])
+      expect(await repository.listPendingOrders(0)).toEqual([expect.objectContaining({ id: 'o1' })])
+    })
+
+    it('keeps a resolved order only as its message ID, so the same message is not received again', async () => {
+      await repository.receivePendingOrder(order('o1', 'm1', 1))
+      await repository.resolvePendingOrder('o1', 0, 10)
+
+      expect(await repository.database.select().from(pendingOrders).where(eq(pendingOrders.messageId, 'm1')).all()).toEqual([
+        expect.objectContaining({ id: 'o1', messageId: 'm1', currency: null, linesJson: '[]', resolvedAt: 10 }),
+      ])
+      expect(await repository.receivePendingOrder(order('o2', 'm1', 2))).toBe(false)
+    })
+
+    it('neither lists nor resolves an expired order, and prunes it resolved or not', async () => {
+      await repository.receivePendingOrder(order('old', 'm1', 1))
+      await repository.receivePendingOrder(order('done', 'm2', 1))
+      await repository.resolvePendingOrder('done', 0, 2)
+      await repository.receivePendingOrder(order('new', 'm3', 5))
+
+      expect((await repository.listPendingOrders(1)).map(({ id }) => id)).toEqual(['new'])
+      expect(await repository.pendingOrder('old', 1)).toBeUndefined()
+      expect(await repository.resolvePendingOrder('old', 1, 6)).toBe(false)
+      expect(await repository.prunePendingOrders(1)).toBe(2)
+      expect((await repository.listPendingOrders(0)).map(({ id }) => id)).toEqual(['new'])
+      expect(await repository.receivePendingOrder(order('again', 'm2', 6))).toBe(true)
+    })
+
+    it('keeps each workspace to its own orders', async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
+      await repository.receivePendingOrder(order('o1', 'm1', 1))
+
+      expect(await other.receivePendingOrder(order('o1', 'm1', 1))).toBe(true)
+      expect(await other.resolvePendingOrder('o1', 0, 2)).toBe(true)
+      expect(await other.prunePendingOrders(10)).toBe(1)
+      expect((await repository.listPendingOrders(0)).map(({ id }) => id)).toEqual(['o1'])
+    })
   })
 
   it('records the spool the bridge added to Spoolman', async () => {
@@ -2221,7 +2300,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 53 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 54 })
     await migrated.close()
   })
 
