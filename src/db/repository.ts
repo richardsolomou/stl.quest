@@ -68,6 +68,7 @@ import type { Store } from '../core/stores'
 import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type InventoryReferences } from '../core/inventoryDeletion'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
+import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
 import { supportsDatabaseBackup, type DatabaseBackend } from './backend'
 import type { MigrationLog } from './dataMigrations/types'
 import { SQLiteBackend } from './backends/sqlite'
@@ -83,6 +84,7 @@ import {
   memberNotificationPreferences,
   operations,
   organization,
+  pendingOrders,
   printGroupItems,
   printGroups,
   requests,
@@ -116,6 +118,7 @@ import { normalizeOnboardingTasks, onboardingTaskScope, type OnboardingProgress 
 import {
   mapAssetGenerationJob,
   mapInvite,
+  mapPendingOrder,
   mapPlate,
   mapPrintJob,
   mapRequest,
@@ -4169,6 +4172,42 @@ export class DrizzleRepository implements Repository {
       .where(and(eq(spoolmanRestocks.workspaceId, await this.workspace()), eq(spoolmanRestocks.id, id)))
       .run()
     return deleted.changes > 0
+  }
+
+  async listPendingOrders(since: number): Promise<PendingOrder[]> {
+    const rows = await this.database
+      .select()
+      .from(pendingOrders)
+      .where(and(eq(pendingOrders.workspaceId, await this.workspace()), gt(pendingOrders.receivedAt, since)))
+      .orderBy(desc(pendingOrders.receivedAt), asc(pendingOrders.id))
+      .all()
+    return rows.map((row) => mapPendingOrder(row))
+  }
+
+  async receivePendingOrder({ lines, currency, ...order }: ReceivedOrder) {
+    const received = await this.database
+      .insert(pendingOrders)
+      .values({ ...order, workspaceId: await this.workspace(), currency: currency ?? null, linesJson: JSON.stringify(lines) })
+      .onConflictDoNothing()
+      .run()
+    return received.changes > 0
+  }
+
+  async takePendingOrder(id: string, since: number): Promise<ReceivedOrder | undefined> {
+    const row = await this.database
+      .delete(pendingOrders)
+      .where(and(eq(pendingOrders.workspaceId, await this.workspace()), eq(pendingOrders.id, id), gt(pendingOrders.receivedAt, since)))
+      .returning()
+      .get()
+    return row && { ...mapPendingOrder(row), messageId: row.messageId }
+  }
+
+  async prunePendingOrders(before: number) {
+    const pruned = await this.database
+      .delete(pendingOrders)
+      .where(and(eq(pendingOrders.workspaceId, await this.workspace()), lte(pendingOrders.receivedAt, before)))
+      .run()
+    return pruned.changes
   }
 
   async deleteInvite(id: string) {

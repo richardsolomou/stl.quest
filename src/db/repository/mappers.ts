@@ -1,9 +1,22 @@
+import type { OrderLine, OrderVendor } from '../../core/orders/orderEmail'
+import type { PendingOrder } from '../../core/orders/pendingOrders'
 import type { PriceCalculatorCurrency } from '../../core/priceCalculator'
 import type { AssetGenerationJob, Invite, OperationPayload, PrintRequest } from '../../core/types'
 import type { Plate } from '../../core/plates'
 import type { PrintJob, PrintSpoolUsage } from '../../core/printJobs'
 import type { UsageEvent } from '../../core/usage'
-import { assetGenerationJobs, invites, plateItems, plates, printJobs, requests, requestStatuses, usageEvents, user } from '../schema'
+import {
+  assetGenerationJobs,
+  invites,
+  pendingOrders,
+  plateItems,
+  plates,
+  printJobs,
+  requests,
+  requestStatuses,
+  usageEvents,
+  user,
+} from '../schema'
 
 export type RequestRow = typeof requests.$inferSelect & {
   ownerEmail: string
@@ -61,6 +74,16 @@ export function mapUsageEvent(row: typeof usageEvents.$inferSelect): UsageEvent 
     ...(row.supersededBy && { supersededBy: row.supersededBy }),
     ...(row.deletedItemName !== null && { deletedItemName: row.deletedItemName }),
     ...(row.deletedItemKind && { deletedItemKind: row.deletedItemKind }),
+  }
+}
+
+export function mapPendingOrder(row: Omit<typeof pendingOrders.$inferSelect, 'workspaceId' | 'messageId'>): PendingOrder {
+  return {
+    id: row.id,
+    vendor: row.vendor as OrderVendor,
+    ...(row.currency !== null && { currency: row.currency as PriceCalculatorCurrency }),
+    lines: JSON.parse(row.linesJson) as OrderLine[],
+    receivedAt: row.receivedAt,
   }
 }
 

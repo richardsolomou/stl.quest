@@ -122,6 +122,7 @@ export const server: typeof en = {
     nothingToUndo: 'rien à annuler',
     trackingOff: 'le suivi de la consommation et du stock est désactivé pour cet espace de travail',
     managedBySpoolman: 'Spoolman gère le stock de ce filament',
+    pendingOrderNotFound: 'aucune commande de ce type n’attend de confirmation',
   },
   spoolman: {
     notConnected: 'ce jeton Spoolman n’est relié à aucun espace de travail',

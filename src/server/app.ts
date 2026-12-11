@@ -87,6 +87,7 @@ const DISTRIBUTED_RUNTIME_MODE_SETTING = 'distributed-runtime-mode'
 const LEGACY_DISTRIBUTED_RUNTIME_SETTING = 'distributed-runtime-enabled'
 const NOTIFICATION_SHUTDOWN_TIMEOUT_MS = 5_000
 const AUTO_ARCHIVE_INTERVAL_MS = 60 * 60_000
+const PENDING_ORDER_PRUNE_INTERVAL_MS = 60 * 60_000
 const STORAGE_FAILURE_RECOVERY_INTERVAL_MS = 10 * 60_000
 const STORAGE_FAILURE_RECOVERY_BATCH = 25
 export async function resolveStorageConfig(repository: Repository): Promise<StorageConfig> {
@@ -930,6 +931,15 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
     workLocker,
     onError: (error) => logger.warn({ err: error, event: 'auto_archive_failed', workspace_id: workspace.id }, 'automatic archiving failed'),
   })
+  // Orders nobody confirmed go once their 30 days are up, whether or not anyone opens the workspace again.
+  const pendingOrderPrune = startLeasedSweep({
+    lockId: `pending-order-prune:${workspace.id}`,
+    sweep: async () => await service.prunePendingOrders(),
+    intervalMs: PENDING_ORDER_PRUNE_INTERVAL_MS,
+    workLocker,
+    onError: (error) =>
+      logger.warn({ err: error, event: 'pending_order_prune_failed', workspace_id: workspace.id }, 'pruning expired orders failed'),
+  })
   const storageFailureRecovery = startLeasedSweep({
     lockId: `asset-storage-recovery:${workspace.id}`,
     // Storage that was unavailable at startup gets the startup recovery again, which also backfills the queue.
@@ -972,7 +982,7 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
     close: async () => {
       if (closed) return
       closed = true
-      await Promise.all([autoArchive.stop(), storageFailureRecovery.stop()])
+      await Promise.all([autoArchive.stop(), pendingOrderPrune.stop(), storageFailureRecovery.stop()])
       await plateFiles.close()
       await assetQueue.shutdown()
     },

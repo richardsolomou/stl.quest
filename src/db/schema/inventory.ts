@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { organization } from './auth'
 
 /**
@@ -200,6 +200,30 @@ export const spoolmanRestocks = sqliteTable(
     primaryKey({ columns: [table.workspaceId, table.id] }),
     index('spoolman_restocks_status').on(table.workspaceId, table.status, table.createdAt),
     check('spoolman_restocks_status_check', sql`${table.status} IN ('queued', 'created', 'failed')`),
+  ],
+)
+
+/**
+ * Orders read from forwarded confirmation emails, waiting for someone to confirm or discard them. Only the parsed
+ * order is kept, never the email; the message ID receives each email once, and an order expires after 30 days.
+ */
+export const pendingOrders = sqliteTable(
+  'pending_orders',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    id: text().notNull(),
+    messageId: text('message_id').notNull(),
+    vendor: text().notNull(),
+    currency: text(),
+    linesJson: text('lines_json').notNull(),
+    receivedAt: integer('received_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id] }),
+    uniqueIndex('pending_orders_message').on(table.workspaceId, table.messageId),
+    index('pending_orders_received').on(table.workspaceId, table.receivedAt),
   ],
 )
 

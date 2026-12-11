@@ -14,6 +14,7 @@ import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from './spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from './spoolmanRestocks'
+import type { PendingOrder, ReceivedOrder } from './orders/pendingOrders'
 import type { SlicerId } from './slicers'
 import type { Consumable } from './consumables'
 import type { Store } from './stores'
@@ -557,6 +558,14 @@ interface RepositoryShape {
   /** Queues a spool Spoolman refused again; false when it did not fail. */
   retrySpoolmanRestock(id: string, now: number): boolean
   deleteSpoolmanRestock(id: string): boolean
+  /** Orders received after `since` that wait to be confirmed, newest first. */
+  listPendingOrders(since: number): PendingOrder[]
+  /** Stores an order to confirm; false, storing nothing, when the workspace already has one from the same message. */
+  receivePendingOrder(order: ReceivedOrder): boolean
+  /** Removes and returns an order received after `since`, so only one caller can confirm or discard it. */
+  takePendingOrder(id: string, since: number): ReceivedOrder | undefined
+  /** Deletes the orders received at or before `before`, returning how many. */
+  prunePendingOrders(before: number): number
   getSetting<T>(key: string): T | undefined
   listAssetMigrations(): string[]
   recordAssetMigration(id: string): void
@@ -824,6 +833,7 @@ export type AppEvent =
   | 'print.received'
   | 'spoolman.received'
   | 'spoolman.restocksChanged'
+  | 'orders.pendingChanged'
 
 export interface EventBus {
   publish(event: AppEvent): void

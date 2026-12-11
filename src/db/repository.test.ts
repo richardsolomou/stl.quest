@@ -120,6 +120,53 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect(await repository.queueSpoolmanRestocks([restock('r2'), restock('r3')], 2)).toBe('full')
   })
 
+  describe('orders that arrive by email', () => {
+    const order = (id: string, messageId: string, receivedAt: number) => ({
+      id,
+      messageId,
+      vendor: 'bambu-lab' as const,
+      currency: 'GBP' as const,
+      lines: [{ product: 'PLA Basic', colour: { name: 'Gray', code: '10103' }, quantity: 2 }],
+      receivedAt,
+    })
+
+    it('keeps each order once per message, newest first, without its message ID', async () => {
+      expect(await repository.receivePendingOrder(order('o1', 'm1', 1))).toBe(true)
+      expect(await repository.receivePendingOrder(order('o2', 'm2', 2))).toBe(true)
+      expect(await repository.receivePendingOrder(order('o3', 'm1', 3))).toBe(false)
+
+      const { messageId: _messageId, ...listed } = order('o2', 'm2', 2)
+      expect(await repository.listPendingOrders(0)).toEqual([listed, expect.objectContaining({ id: 'o1' })])
+    })
+
+    it('hands an order to one taker only', async () => {
+      await repository.receivePendingOrder(order('o1', 'm1', 1))
+
+      expect(await repository.takePendingOrder('o1', 0)).toEqual(order('o1', 'm1', 1))
+      expect(await repository.takePendingOrder('o1', 0)).toBeUndefined()
+    })
+
+    it('neither lists nor hands over an expired order, and prunes it', async () => {
+      await repository.receivePendingOrder(order('old', 'm1', 1))
+      await repository.receivePendingOrder(order('new', 'm2', 5))
+
+      expect((await repository.listPendingOrders(1)).map(({ id }) => id)).toEqual(['new'])
+      expect(await repository.takePendingOrder('old', 1)).toBeUndefined()
+      expect(await repository.prunePendingOrders(1)).toBe(1)
+      expect((await repository.listPendingOrders(0)).map(({ id }) => id)).toEqual(['new'])
+    })
+
+    it('keeps each workspace to its own orders', async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
+      await repository.receivePendingOrder(order('o1', 'm1', 1))
+
+      expect(await other.receivePendingOrder(order('o1', 'm1', 1))).toBe(true)
+      expect(await other.takePendingOrder('o1', 0)).toBeDefined()
+      expect(await other.prunePendingOrders(10)).toBe(0)
+      expect((await repository.listPendingOrders(0)).map(({ id }) => id)).toEqual(['o1'])
+    })
+  })
+
   it('records the spool the bridge added to Spoolman', async () => {
     await repository.connectSpoolman('hash', 1)
     await repository.queueSpoolmanRestocks([{ id: 'r1', filamentId: 10, status: 'queued', createdAt: 1, updatedAt: 1 }], 10)
@@ -2221,7 +2268,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 53 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 54 })
     await migrated.close()
   })
 

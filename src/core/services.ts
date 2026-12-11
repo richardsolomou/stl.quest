@@ -98,7 +98,9 @@ import { modelFormat, sourceImageKey } from './assetKeys'
 import { imageContentType, MAX_COVER_BYTES } from './coverImage'
 import { automaticEstimateFields, requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
 import { consumablesOfKind, withConsumablePrice, type Consumable } from './consumables'
+import type { ParsedOrder } from './orders/orderEmail'
 import type { OrderRestockInput } from './orders/orderRestock'
+import { pendingOrderCutoff } from './orders/pendingOrders'
 import { samePricedColours, withSharedFilamentPrice } from './filamentPresets'
 import type { EquipmentItem } from './equipment'
 import { activeItems, INVENTORY_LIMITS, type InventoryItems, type InventoryKind } from './inventory'
@@ -1388,7 +1390,7 @@ export class STLQuestService {
    * prices change only where the order gave them. A filament Spoolman manages, or that would be managed once added, is
    * refused, since its stock is Spoolman's; its spools are queued for the Spoolman bridge to add there instead.
    */
-  async restockFromOrder(input: OrderRestockInput, identity: Identity) {
+  async restockFromOrder(input: OrderRestockInput, identity: Identity, source: 'pasted' | 'forwarded' = 'pasted') {
     await this.requireUsageTracking(identity)
     const current = await this.consumables()
     const added = input.added.filter((item) => !current.some(({ id }) => id === item.id))
@@ -1435,12 +1437,69 @@ export class STLQuestService {
     })
     this.capture(identity.id, 'order_restock_recorded', {
       vendor: input.vendor,
+      source,
       restock_count: input.restocks.length,
       added_count: added.length,
       price_count: prices.size,
       ...(spoolman.length && { spoolman_spool_count: spoolman.length }),
     })
     return { ...recorded, spoolmanSpools: spoolman.length }
+  }
+
+  /** Orders read from forwarded emails that wait to be confirmed, newest first; one past its 30 days is gone. */
+  async pendingOrders(identity: Identity) {
+    await this.requireUsageTracking(identity)
+    return await this.repository.listPendingOrders(pendingOrderCutoff(Date.now()))
+  }
+
+  /**
+   * Keeps an order read from a forwarded confirmation email for someone to confirm; the same message again stores
+   * nothing. Expired orders go first, so an email forwarded again after its order expired arrives anew.
+   */
+  async receivePendingOrder(order: ParsedOrder, messageId: string) {
+    const now = Date.now()
+    await this.repository.prunePendingOrders(pendingOrderCutoff(now))
+    const received = await this.repository.receivePendingOrder({ ...order, id: crypto.randomUUID(), messageId, receivedAt: now })
+    if (!received) return false
+    this.changed('orders.pendingChanged')
+    this.capture('server', 'pending_order_received', { vendor: order.vendor, line_count: order.lines.length })
+    return true
+  }
+
+  /**
+   * Restocks what a pending order brought, as a pasted one would, and removes it. The order is taken first so that
+   * only one confirmation runs, and it is put back if the restock is refused.
+   */
+  async confirmPendingOrder(id: string, input: OrderRestockInput, identity: Identity) {
+    await this.requireUsageTracking(identity)
+    const order = await this.takePendingOrder(id)
+    const recorded = await this.restockFromOrder({ ...input, vendor: order.vendor }, identity, 'forwarded').catch(
+      async (error: unknown) => {
+        await this.repository.receivePendingOrder(order)
+        throw error
+      },
+    )
+    this.changed('orders.pendingChanged')
+    return recorded
+  }
+
+  async discardPendingOrder(id: string, identity: Identity) {
+    await this.requireUsageTracking(identity)
+    await this.takePendingOrder(id)
+    this.changed('orders.pendingChanged')
+  }
+
+  /** Deletes the workspace's orders that waited past their 30 days. */
+  async prunePendingOrders(now = Date.now()) {
+    const pruned = await this.repository.prunePendingOrders(pendingOrderCutoff(now))
+    if (pruned) this.changed('orders.pendingChanged')
+    return pruned
+  }
+
+  private async takePendingOrder(id: string) {
+    const order = await this.repository.takePendingOrder(id, pendingOrderCutoff(Date.now()))
+    if (!order) throw new Response(this.text.usage.pendingOrderNotFound, { status: 404 })
+    return order
   }
 
   /** One spool to add per spool ordered, each of the Spoolman filament its library filament restocks. */
