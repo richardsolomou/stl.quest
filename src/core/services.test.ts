@@ -5876,6 +5876,7 @@ describe('STLQuestService crash recovery', () => {
       expect(await onHand(resin.id)).toBe(2_000)
       expect(capture).toHaveBeenCalledWith(admin.id, 'order_restock_recorded', {
         vendor: 'formlabs',
+        source: 'pasted',
         restock_count: 1,
         added_count: 1,
         price_count: 0,
