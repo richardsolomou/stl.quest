@@ -70,6 +70,7 @@ import { createRealtime, type RealtimeViewerLookup } from './realtime'
 import { channelPolicy } from './realtimeChannels'
 import { withWorkLease, type WorkLocker, type WorkLockOptions } from './workLock'
 import { startLeasedSweep } from './leasedSweep'
+import { prunePendingOrders } from './pendingOrderPrune'
 import { WorkspaceRuntimeRegistry } from './workspaceRuntimeRegistry'
 import { buildManagedAssetStore, clearManagedStoragePrefix, QuotaAssetStore, QuotaUploadStaging } from './managedStorage'
 import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
@@ -87,6 +88,7 @@ const DISTRIBUTED_RUNTIME_MODE_SETTING = 'distributed-runtime-mode'
 const LEGACY_DISTRIBUTED_RUNTIME_SETTING = 'distributed-runtime-enabled'
 const NOTIFICATION_SHUTDOWN_TIMEOUT_MS = 5_000
 const AUTO_ARCHIVE_INTERVAL_MS = 60 * 60_000
+const PENDING_ORDER_PRUNE_INTERVAL_MS = 60 * 60_000
 const STORAGE_FAILURE_RECOVERY_INTERVAL_MS = 10 * 60_000
 const STORAGE_FAILURE_RECOVERY_BATCH = 25
 export async function resolveStorageConfig(repository: Repository): Promise<StorageConfig> {
@@ -672,11 +674,13 @@ async function createApp() {
       return runtime(defaultWorkspace)
     }
     let closed = false
+    let pendingOrderPrune: ReturnType<typeof startLeasedSweep> | undefined
     const close = async () => {
       if (closed) return
       closed = true
       logger.info({ event: 'application_stopping', active_workspaces: runtimeRegistry.size }, 'application stopping')
       try {
+        await pendingOrderPrune?.stop()
         await runtimeRegistry.close()
       } finally {
         if (!(await notificationDeliveries.drain(NOTIFICATION_SHUTDOWN_TIMEOUT_MS))) {
@@ -696,6 +700,18 @@ async function createApp() {
       },
       'application started',
     )
+    // Started last, so a failed startup leaves no sweep running against a closed database. It sweeps every workspace,
+    // since a workspace's runtime exists only once someone opens it after a restart.
+    pendingOrderPrune = startLeasedSweep({
+      lockId: 'pending-order-prune',
+      sweep: async () =>
+        await prunePendingOrders(repository!, Date.now(), (workspaceId) =>
+          publishWorkspaceEvent(realtime.publish, workspaceId, 'orders.pendingChanged'),
+        ),
+      intervalMs: PENDING_ORDER_PRUNE_INTERVAL_MS,
+      workLocker: distributedRuntime?.workLocker,
+      onError: (error) => logger.warn({ err: error, event: 'pending_order_prune_failed' }, 'pruning expired orders failed'),
+    })
 
     return {
       repository,

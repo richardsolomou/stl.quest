@@ -32,6 +32,7 @@ import {
   listUsage,
   getStockLevels,
   getSpoolman,
+  getPendingOrders,
   getPrinterLifetimes,
   getStores,
   getPrintJobs,
@@ -171,6 +172,8 @@ export const stockQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['stock', workspaceSlug], queryFn: () => getStockLevels({ data: { workspaceSlug } }) })
 export const printerLifetimesQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['printer-lifetimes', workspaceSlug], queryFn: () => getPrinterLifetimes({ data: { workspaceSlug } }) })
+export const pendingOrdersQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['pending-orders', workspaceSlug], queryFn: () => getPendingOrders({ data: { workspaceSlug } }) })
 export const spoolmanQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['spoolman', workspaceSlug], queryFn: () => getSpoolman({ data: { workspaceSlug } }) })
 export type SpoolmanView = Awaited<ReturnType<typeof getSpoolman>>
@@ -258,7 +261,7 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
         prefetch(printersQuery(workspaceSlug)),
         prefetch(priceCalculatorSettingsQuery(workspaceSlug)),
         prefetch(storesQuery(workspaceSlug)),
-        ...(usageTracking ? [prefetch(stockQuery(workspaceSlug))] : []),
+        ...(usageTracking ? [prefetch(stockQuery(workspaceSlug)), prefetch(pendingOrdersQuery(workspaceSlug))] : []),
       ]
     case 'pricing':
       return [prefetch(priceCalculatorSettingsQuery(workspaceSlug))]

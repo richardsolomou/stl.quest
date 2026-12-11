@@ -19,6 +19,7 @@ import { catalogueQuery, printerLifetimesQuery } from '../../queries'
 import { formatMoney, formatNumber } from '../priceCalculator/format'
 import { formatStock, LowMarker, StockMovementForm } from './ConsumableStock'
 import { OrderRestockDialog } from './OrderRestockDialog'
+import { PendingOrders } from './PendingOrders'
 import { ReplacedButton, WearText } from './PrinterMaintenance'
 
 // A farm with many models could otherwise push the consumables themselves off the first screen.
@@ -122,6 +123,7 @@ export function SupplyNeeds({
       </div>
       {ordering && <OrderRestockDialog workspaceSlug={workspaceSlug} consumables={library} onClose={() => setOrdering(false)} />}
       {!nothing && <p className="-mt-1.5 text-sm text-muted-foreground">{copy.description}</p>}
+      <PendingOrders workspaceSlug={workspaceSlug} consumables={library} />
       {toBuy > 0 && (
         <div className="grid min-w-0 gap-3">
           <h3 className="text-sm font-semibold">
