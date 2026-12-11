@@ -54,7 +54,8 @@ export type PrintUsageReport = { runId: string; spools: PrintSpoolUsage[] }
  */
 export type PrintSlicedPlate = {
   filaments: { type?: string; color?: string }[]
-  objects: { requestId?: string; amounts: number[] }[]
+  /** `seconds` is the object's estimated print time, by then for a stopped print; absent in files kept before it was read. */
+  objects: { requestId?: string; amounts: number[]; seconds?: number }[]
   overhead: number[]
   /** The slicer's print time, for a finished print the printer reported no duration for. */
   minutes?: number
@@ -331,12 +332,16 @@ export function wantsSlicedFile(job: PrintJob, plates: Plate[], now: number) {
 /** A sliced plate as a print keeps it, with what was printed by then for a print that `stopped`. */
 export function printSlicedPlate(plate: SlicedPlate, assignments: (string | undefined)[], stopped: boolean): PrintSlicedPlate {
   const slots = plate.filaments.map(({ slot }) => slot)
-  const source = stopped && plate.printed ? plate.printed : { objects: plate.objects.map(({ grams }) => grams), overhead: plate.overhead }
+  const source =
+    stopped && plate.printed
+      ? plate.printed
+      : { objects: plate.objects.map(({ grams }) => grams), overhead: plate.overhead, seconds: plate.objects.map(({ seconds }) => seconds) }
   return {
     filaments: plate.filaments.map(({ type, color }) => ({ ...(type && { type }), ...(color && { color }) })),
     objects: plate.objects.map((_, index) => ({
       ...(assignments[index] && { requestId: assignments[index] }),
       amounts: slots.map((slot) => source.objects[index][slot] ?? 0),
+      seconds: source.seconds[index],
     })),
     overhead: slots.map((slot) => source.overhead[slot] ?? 0),
     ...(stopped ? { cut: Boolean(plate.printed) } : plate.minutes !== undefined && { minutes: plate.minutes }),
@@ -358,7 +363,11 @@ export function slicedPrintInput<Material>(
   const column = slotMaterials.map((material) => materials.indexOf(material))
   const merged = (amounts: number[]) =>
     materials.map((_, index) => amounts.reduce((total, amount, slot) => (column[slot] === index ? total + Math.max(0, amount) : total), 0))
-  const objects = sliced.objects.map(({ requestId, amounts }) => ({ ...(requestId && { requestId }), amounts: merged(amounts) }))
+  const objects = sliced.objects.map(({ requestId, amounts, seconds }) => ({
+    ...(requestId && { requestId }),
+    amounts: merged(amounts),
+    ...(seconds !== undefined && { seconds }),
+  }))
   const overhead = merged(sliced.overhead)
   const fileAmounts = materials.map((_, index) => objects.reduce((total, object) => total + object.amounts[index], overhead[index]))
   const measuredAmounts = materials.map((material) =>

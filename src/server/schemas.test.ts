@@ -27,6 +27,7 @@ import {
   socialProviderSettingsSchema,
   updateRequestSchema,
   restockFromOrderSchema,
+  recordPlateSchema,
 } from './schemas'
 
 describe('board settings schema', () => {
@@ -617,5 +618,32 @@ describe('Spoolman ingest schema', () => {
 
   it('rejects events for other resources', () => {
     expect(spoolmanIngestSchema.safeParse({ type: 'updated', resource: 'vendor', payload: { id: 1 } }).success).toBe(false)
+  })
+})
+
+describe('record plate schema', () => {
+  const record = (seconds?: unknown) =>
+    recordPlateSchema.safeParse({
+      plateId: 'plate',
+      minutes: 90,
+      materials: [{ consumableId: 'pla' }],
+      objects: [{ requestId: 'hull', amounts: [12], ...(seconds !== undefined && { seconds }) }],
+      overhead: [1],
+    })
+
+  it('accepts an object’s estimated time', () => {
+    expect(record(3600)).toMatchObject({ success: true, data: { objects: [{ seconds: 3600 }] } })
+  })
+
+  it('accepts an object without a time', () => {
+    expect(record().success).toBe(true)
+  })
+
+  it('rejects a negative time', () => {
+    expect(record(-1).success).toBe(false)
+  })
+
+  it('rejects a time that is not finite', () => {
+    expect([record(Number.POSITIVE_INFINITY).success, record(Number.NaN).success]).toEqual([false, false])
   })
 })
