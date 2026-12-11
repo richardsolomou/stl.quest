@@ -527,6 +527,18 @@ describe('syncPrints', () => {
     )
   })
 
+  it('sends a run again when the Spoolman-only resend to an older STL Quest fails', async () => {
+    const sent = new Map<string, string>()
+    let failing = true
+    const reader = both({ stlQuest: (body) => (older(body) === 400 ? 400 : failing ? 503 : 204) })
+
+    await expect(syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:01:00Z'))).rejects.toThrow('STL Quest answered 503')
+    failing = false
+    await syncPrints(bambuddy, sent, reader, Date.parse('2026-11-20T10:02:00Z'))
+
+    expect(posted(reader)).toHaveLength(4)
+  })
+
   it('skips a run with only Bambuddy’s own spools that STL Quest refuses, and carries on', async () => {
     const sent = new Map<string, string>()
     const log = vi.fn()

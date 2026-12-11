@@ -370,24 +370,20 @@ export async function syncPrints(
     }
     if (posts++ === MAX_RUNS_PER_POLL) break
     const answer = await sendPrintUsage(config, runId, spools, fetcher)
-    if (answer === 'waiting') {
-      log(`STL Quest has not received run ${runId} yet; sending it again next poll`)
-      continue
-    }
-    sent.set(runId, sending)
-    if (answer === 'received') {
-      log(`sent run ${runId} to STL Quest: ${describeSpools(spools)}`)
-      continue
-    }
     // An STL Quest from before Bambuddy's own spools refuses them, but still takes Spoolman's.
     const spoolman = spools.filter((spool) => 'spool_id' in spool)
     const update = spoolman.length < spools.length ? '; update STL Quest to charge Bambuddy’s own spools' : ''
-    const fallback = update && spoolman.length ? await sendPrintUsage(config, runId, spoolman, fetcher) : 'refused'
-    if (fallback === 'refused') log(`STL Quest refused run ${runId}, so it is skipped${update}`)
-    else if (fallback === 'waiting') {
-      sent.delete(runId)
+    const outcome = answer === 'refused' && update && spoolman.length ? await sendPrintUsage(config, runId, spoolman, fetcher) : answer
+    if (outcome === 'waiting') {
       log(`STL Quest has not received run ${runId} yet; sending it again next poll`)
-    } else log(`sent run ${runId} to STL Quest without Bambuddy’s own spools: ${describeSpools(spoolman)}${update}`)
+      continue
+    }
+    // Only once STL Quest has taken the run or refused it for good, so a failed send goes again next poll.
+    sent.set(runId, sending)
+    if (answer === 'received') log(`sent run ${runId} to STL Quest: ${describeSpools(spools)}`)
+    else if (outcome === 'received')
+      log(`sent run ${runId} to STL Quest without Bambuddy’s own spools: ${describeSpools(spoolman)}${update}`)
+    else log(`STL Quest refused run ${runId}, so it is skipped${update}`)
   }
   const recent = new Set(runs.map(({ id }) => String(id)))
   for (const runId of sent.keys()) if (!recent.has(runId)) sent.delete(runId)
