@@ -4,7 +4,7 @@ import { request as httpRequest, type Locator, type Page } from '@playwright/tes
 import { strFromU8, unzipSync } from 'fflate'
 import { expect, test } from './fixtures/test'
 import { expectWithinViewportWidth } from './fixtures/layout'
-import { layeredPlateFile } from './fixtures/slicedPlate'
+import { layeredPlateFile, slicedPlateFile } from './fixtures/slicedPlate'
 import { boxStl } from './fixtures/stl'
 import { enterAdminWorkspace } from './fixtures/workspace'
 
@@ -12,6 +12,7 @@ const captureScreenshots = process.env.CAPTURE_E2E_SCREENSHOTS === '1'
 const printer = 'Plate run X2D'
 const prints = ['plate-run-hull', 'plate-run-turret']
 const retries = ['plate-run-retry-a', 'plate-run-retry-b']
+const skips = ['plate-run-skip-a', 'plate-run-skip-b']
 const filaments = ['Plate run black', 'Plate run white']
 const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
 
@@ -267,9 +268,69 @@ test('runs a plate as one and sends it back to print again when Bambuddy reports
   await screenshot(page, 'bambuddy-mobile')
   await page.setViewportSize({ width: 1280, height: 900 })
 
+  // An object skipped on a finished print sends only its copy back to Up next, and the rest of the plate completes.
+  await page.goto('/')
+  for (const name of skips) await upload(page, name)
+  await select(page, skips)
+  await startPlateFromSelection(page)
+  await choose(start.getByLabel('Printer'), printer)
+  await start.getByRole('button', { name: `Start on ${printer}` }).click()
+  const skippedPlate = retried + 1
+  await expect(station.locator(`[data-plate-badge="${skippedPlate}"]`)).toHaveCount(2)
+  const finishedRun = await page.request.post('/api/bambuddy/events', {
+    headers: bridge,
+    data: {
+      event: 'print_complete',
+      printer,
+      filename: 'plate',
+      duration: '1h 0m',
+      filament_grams: '20.0',
+      run_id: '9002',
+      archive_id: '78',
+    },
+  })
+  expect(finishedRun.status()).toBe(204)
+  // The bridge reads the printer's objects as the run ends, and the skips wait for the run's sliced file to show they are its own.
+  const skippedObjects = () =>
+    page.request.post('/api/bambuddy/skipped', { headers: bridge, data: { run_id: '9002', objects: [{ id: 2, name: `${skips[1]}.stl` }] } })
+  expect((await skippedObjects()).status()).toBe(204)
+  await expect(station.locator(`[data-plate-badge="${skippedPlate}"]`)).toHaveCount(2)
+  const skippedFile = await page.request.post('/api/bambuddy/sliced?run_id=9002', {
+    headers: { ...bridge, 'content-type': 'application/octet-stream' },
+    data: Buffer.from(
+      slicedPlateFile({
+        objects: [
+          { id: '1', name: `${skips[0]}.stl`, extrusionMm: 3000 },
+          { id: '2', name: `${skips[1]}.stl`, extrusionMm: 1000 },
+        ],
+      }),
+    ),
+  })
+  expect(skippedFile.status()).toBe(204)
+  await expect(upNext.locator(`button.card[data-request-name="${skips[1]}"]`)).toBeVisible()
+  await expect(station.locator(`[data-plate-badge="${skippedPlate}"]`)).toHaveCount(1)
+  // The bridge sending the same skips again moves nothing twice.
+  expect((await skippedObjects()).status()).toBe(204)
+  await screenshot(page, 'plate-run-skipped')
+  await page.setViewportSize({ width: 320, height: 800 })
+  await card(page, skips[1]).scrollIntoViewIfNeeded()
+  await expectWithinViewportWidth(page, card(page, skips[1]))
+  await screenshot(page, 'plate-run-skipped-mobile')
+  await page.setViewportSize({ width: 1280, height: 900 })
+  // The plate moves on without the skipped copy.
+  await station.getByRole('button', { name: `Off the printer: ${skips[0]}` }).click()
+  await expect(page.getByText(`Moved plate #${skippedPlate} to Finishing.`)).toBeVisible()
+  await expect(page.locator(`[data-status="post_processing"] [data-plate-badge="${skippedPlate}"]`)).toHaveCount(1)
+  await expect(upNext.locator(`button.card[data-request-name="${skips[1]}"]`)).toHaveCount(1)
+  await page
+    .locator('[data-status="post_processing"]')
+    .getByRole('button', { name: `Mark ready: ${skips[0]}` })
+    .click()
+  await expect(page.getByText(`Moved plate #${skippedPlate} to Ready.`)).toBeVisible()
+
   // The specs after this one share the server and expect one printer with tracking off.
   await page.goto('/')
-  for (const name of [...prints, ...retries]) {
+  for (const name of [...prints, ...retries, ...skips]) {
     await card(page, name).click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Delete' }).click()
     await page

@@ -108,11 +108,22 @@ STL Quest reads the plate the same way as an uploaded file: each labelled object
 
 A plate recorded by hand, from an uploaded file or typed totals, keeps that recording, and its print's file is never fetched. Spools the bridge sends later are scaled onto the same per-object split.
 
+## Skipped objects
+
+Bambuddy can skip an object on a running print, but keeps skips only in the printer's live state, which names no run and resets when the next print starts. So each poll the bridge reads the objects list (`GET /api/v1/printers/{id}/print/objects`, the same **Read Status** key) once for the run that ended last on each printer, if that run finished within the hour. It sends the skipped ones' `identify_id` and name to `POST /api/bambuddy/skipped` with the run ID, and sends the same list again on its next poll while STL Quest answers `404` or fails, for up to an hour after the run ended. A refusal, such as a `400`, is logged and drops that run's skips. An STL Quest from before skipped objects answers `404`, so the bridge sends again each poll until the hour is up. Neither holds back any other run. When the printer is already printing again, or Bambuddy cannot read it, the run's skips stay unknown and the bridge sends nothing.
+
+STL Quest checks the list is that run's own before it uses it, since only STL Quest holds the run's sliced file:
+
+- **With the sliced file**: every skipped object must be in the file under the same `identify_id` and name. Each counts towards the print its file object went to (see [Sliced files](#sliced-files)), and each skipped object fails a copy. The file does not say which copy a cut part belongs to, so a cut model may print once more than needed rather than reach Ready missing a part. Skips that arrive first wait for the file for up to a day, then count by their tags, as below, on the bridge's next poll.
+- **Without one** (Bambuddy has none, or STL Quest cannot read it): every skipped object with an `SQ-<n>` tag must name a print on the plate, and each tagged object counts as one copy of it.
+
+Otherwise the skips are ignored. Only a finished print that recorded its plate uses them. The plate's measured split stands. The skipped copies' share of it, by their objects' grams in the file or else by copies, is recorded as failed usage, and all of it when every copy of a print was skipped. Those copies go back to Up next and leave the plate, so the plate's later moves leave them there. The plate's other prints, and the printed copies of a print with only some skipped, complete as usual. A plate whose run is already over keeps its copies where they are. Skips the bridge never saw, such as one on a run that ended while the bridge was stopped, are not known, and nothing says when an object was skipped, so its share of the split is an estimate of what it wasted.
+
 ## Pricing from the failure rate
 
 Once a printer has 20 finished or failed plate runs reported, quotes for it price failures from its own share of failed runs instead of the flat failure allowance under **Settings → Pricing**. Stopped prints don't count either way. A workspace whose allowance is 0% keeps pricing no failures. The quote's breakdown says which one it used. At 20 runs one failure moves the rate by 5 points, half the default allowance; with fewer, one bad run would move a quote by more than the allowance it replaces.
 
-Failures of single skipped objects aren't read: Bambuddy can skip an object on a running print, but reports it in neither its webhook nor its archive.
+A skipped object fails only its own copy (see [Skipped objects](#skipped-objects)), so it never counts as a failed run.
 
 ## The endpoint
 
@@ -145,9 +156,21 @@ Content-Type: application/octet-stream
 
 `GET` answers `{"runs": [{"run_id": "512", "archive_id": "88"}]}`, at most ten prints. `POST` takes the file's bytes and answers `204` once read (or for a print that no longer wants a file), `404` for a run STL Quest hasn't received, `413` over 64 MB, `415` for anything but `application/octet-stream`, and `422` for a file that is not a sliced plate with labelled objects, or holds several plates without `plate`. `DELETE` says the bridge cannot send a run's file and answers `204`, or `404` for a run STL Quest hasn't received. All three share a limit of 20 requests a minute per token.
 
+The bridge's skipped objects use their own endpoint, with the same token and the 60-a-minute limit of spool usage:
+
+```http
+POST /api/bambuddy/skipped
+Authorization: Bearer stlq_spoolman_…
+Content-Type: application/json
+
+{"run_id": "512", "objects": [{"id": 93, "name": "SQ-142 Plasma.stl"}]}
+```
+
+It answers `204` once received, `400` for a body without a run or with no objects or one twice, and `404` for a run STL Quest hasn't received.
+
 ## Security
 
-- The token can only add prints, what they used per spool, their sliced files, and spools to one workspace. The only things it reads back are the spools the workspace's admins queued for the bridge to add to Spoolman ([Spoolman](spoolman.md#security)), and the Bambuddy run and archive IDs of prints that want a sliced file, which Bambuddy itself sent. It reads no stock, requests, or prints, cannot sign in, and cookies are never read, so a browser cannot be made to send one.
+- The token can only add prints, what they used per spool, the objects skipped on them, their sliced files, and spools to one workspace. The only things it reads back are the spools the workspace's admins queued for the bridge to add to Spoolman ([Spoolman](spoolman.md#security)), and the Bambuddy run and archive IDs of prints that want a sliced file, which Bambuddy itself sent. It reads no stock, requests, or prints, cannot sign in, and cookies are never read, so a browser cannot be made to send one.
 - STL Quest stores only a SHA-256 hash of the token.
-- The token is checked before the body is read, bodies are capped at 4 MB (64 MB for a sliced file, refused as soon as it streams past that), and each token is limited to 60 requests a minute on each server for Bambuddy's notifications, another 60 for the bridge's spool usage, and 20 for sliced files.
+- The token is checked before the body is read, bodies are capped at 4 MB (64 MB for a sliced file, refused as soon as it streams past that), and each token is limited to 60 requests a minute on each server for Bambuddy's notifications, another 60 for the bridge's spool usage and skipped objects, and 20 for sliced files.
 - What a print reports is shown only to workspace admins, and only its outcome and whether it linked reach telemetry, never its file or printer name.

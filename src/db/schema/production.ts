@@ -382,6 +382,8 @@ export const printJobs = sqliteTable(
     filamentUsage: text('filament_usage'),
     /** JSON: what its sliced file from Bambuddy's archive says each object used, as `PrintSlicedPlate`. */
     slicedPlate: text('sliced_plate'),
+    /** JSON: the objects skipped on it and the copies they sent back, as `PrintSkips`. */
+    skips: text('skips'),
     reason: text(),
     progress: real(),
     archiveId: text('archive_id'),

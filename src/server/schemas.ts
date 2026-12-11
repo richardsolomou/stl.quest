@@ -21,7 +21,16 @@ import { MAX_PRINT_GROUP_NAME_LENGTH } from '../core/printGroups'
 import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import { MAX_SPOOLMAN_SPOOLS, type SpoolmanChange } from '../core/spoolman'
-import { MAX_PRINT_SPOOLS, printSpoolKey, type BambuddyEvent, type PrintSpoolUsage, type PrintUsageReport } from '../core/printJobs'
+import {
+  MAX_PRINT_SKIPPED_OBJECTS,
+  MAX_PRINT_SPOOLS,
+  printSpoolKey,
+  type BambuddyEvent,
+  type PrintSkippedObject,
+  type PrintSkipsReport,
+  type PrintSpoolUsage,
+  type PrintUsageReport,
+} from '../core/printJobs'
 import { MAX_RESTOCK_SPOOLS, type SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import { workflow } from '../core/workflow'
 import { MAX_CONSUMABLES, SUPPLY_UNITS } from '../core/consumables'
@@ -782,6 +791,27 @@ export const bambuddyUsageSchema = z
       .refine((spools) => new Set(spools.map(printSpoolKey)).size === spools.length, 'each spool once'),
   })
   .transform(({ run_id, spools }) => ({ runId: run_id, spools })) satisfies z.ZodType<PrintUsageReport>
+/** Bambuddy's object IDs are numbers, the sliced file's `identify_id`. */
+const skippedObjectId = z.union([
+  z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  z
+    .string()
+    .trim()
+    .regex(/^\d{1,16}$/),
+])
+export const bambuddySkipsSchema = z
+  .object({
+    run_id: z.string().trim().min(1).max(64),
+    objects: z
+      .array(z.object({ id: skippedObjectId, name: z.string().trim().max(512).optional() }))
+      .min(1)
+      .max(MAX_PRINT_SKIPPED_OBJECTS)
+      .refine((objects) => new Set(objects.map((object) => String(object.id))).size === objects.length, 'each object once'),
+  })
+  .transform(({ run_id, objects }) => ({
+    runId: run_id,
+    objects: objects.map((object): PrintSkippedObject => ({ id: String(object.id), ...(object.name && { name: object.name }) })),
+  })) satisfies z.ZodType<PrintSkipsReport>
 export const linkSpoolmanFilamentSchema = z.object({
   filamentId: spoolmanKey,
   choice: z.union([z.literal('auto'), z.literal('none'), settingsItemId]),

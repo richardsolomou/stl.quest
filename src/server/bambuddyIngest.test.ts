@@ -10,6 +10,7 @@ let temporary: string
 async function ingest() {
   const {
     receiveBambuddyRequest,
+    receivePrintSkipsRequest,
     receivePrintUsageRequest,
     receiveSlicedFileRequest,
     sendSlicedFilesWanted,
@@ -17,6 +18,7 @@ async function ingest() {
   } = await import('./bambuddyIngest')
   const handlers: Record<string, (request: Request) => Promise<Response>> = {
     '/api/bambuddy/usage': receivePrintUsageRequest,
+    '/api/bambuddy/skipped': receivePrintSkipsRequest,
     '/api/bambuddy/sliced': (request) =>
       (request.method === 'GET'
         ? sendSlicedFilesWanted
@@ -47,6 +49,7 @@ const wanted = (headers: Record<string, string> = {}) =>
   new Request('http://localhost/api/bambuddy/sliced', { headers: { authorization: `Bearer ${token}`, ...headers } })
 
 const usage = (body: object) => post(JSON.stringify(body), {}, 'http://localhost/api/bambuddy/usage')
+const skipped = (body: object) => post(JSON.stringify(body), {}, 'http://localhost/api/bambuddy/skipped')
 
 function post(body: string, headers: Record<string, string> = {}, url = 'http://localhost/api/bambuddy/events') {
   return new Request(url, {
@@ -193,6 +196,36 @@ describe('Bambuddy ingest', () => {
     const response = await (await ingest())(usage({ spools: [{ spool_id: 4, grams: 1 }] }))
 
     expect(response.status).toBe(400)
+  })
+
+  it('keeps the objects skipped on a print, by their sliced file IDs', async () => {
+    const receive = await ingest()
+    await receive(post(JSON.stringify(finished)))
+
+    const response = await receive(skipped({ run_id: '3', objects: [{ id: 12, name: 'SQ-1 Hull.stl' }] }))
+
+    expect({ status: response.status, skips: (await storedPrints())[0].skips }).toEqual({
+      status: 204,
+      skips: { objects: [{ id: '12', name: 'SQ-1 Hull.stl' }] },
+    })
+  })
+
+  it('asks the bridge to send skipped objects again for a print not received yet', async () => {
+    const response = await (await ingest())(skipped({ run_id: '9', objects: [{ id: 12 }] }))
+
+    expect(response.status).toBe(404)
+  })
+
+  it('refuses skipped objects without IDs, or with one twice', async () => {
+    const receive = await ingest()
+
+    const responses = await Promise.all([
+      receive(skipped({ run_id: '3', objects: [{ name: 'Hull' }] })),
+      receive(skipped({ run_id: '3', objects: [{ id: 1 }, { id: '1' }] })),
+      receive(skipped({ run_id: '3', objects: [] })),
+    ])
+
+    expect(responses.map(({ status }) => status)).toEqual([400, 400, 400])
   })
 
   describe('sliced files', () => {

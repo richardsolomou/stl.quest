@@ -9,7 +9,7 @@ import type { InventoryItems, InventoryKind } from './inventory'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
-import type { PrintJob, PrintJobChanges } from './printJobs'
+import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from './spoolman'
@@ -616,6 +616,18 @@ interface RepositoryShape {
   createPlate(plate: NewPlate, moves?: CopyMove[]): Plate
   /** Moves a running plate's copies and sets the stage it runs in, none once the run is over. */
   movePlate(id: string, moves: CopyMove[], stage: PlateRunStage | undefined, at: number): void
+  /**
+   * Stores a print's skips as `skips` and, given `returned`, sends the plate's skipped copies back with its moves and
+   * takes them off its items (an item left with none goes), in one transaction under the workspace lock. Does nothing
+   * and returns false when the print's stored skips are no longer `expected`, or the plate has left the stage the moves
+   * start from, so the same skips never move copies twice nor a copy another plate holds.
+   */
+  updatePrintSkips(
+    jobId: string,
+    expected: PrintSkips | undefined,
+    skips: PrintSkips,
+    returned?: { plateId: string; moves: CopyMove[] },
+  ): boolean
   /** Ends every running plate, returning how many there were. */
   endPlateRuns(at: number): number
   /** The newest prints first, at most `MAX_PRINT_JOBS`. */
@@ -629,7 +641,8 @@ interface RepositoryShape {
   /**
    * Replaces the plate's recorded usage in one transaction: undoes what it recorded before, then lets `record` read the
    * prints' printing usage as it stands and append new events, marking the events it replaces undone by it. Undefined
-   * when there is no such plate or `when` does not hold for it as it stands under the lock.
+   * when there is no such plate or `when` does not hold for it as it stands under the lock. With `printJobId`, that
+   * print stores the new recording in the same transaction, so it never holds one the plate has replaced.
    */
   recordPlate(
     id: string,
@@ -639,6 +652,7 @@ interface RepositoryShape {
       printing: UsageEvent[],
     ) => { recording: PlateRecording; items: PlateItem[]; events: UsageEvent[]; superseded: string[] },
     when?: (plate: Plate) => boolean,
+    printJobId?: string,
   ): Plate | undefined
   setRequestCharge(id: string, charged: PrintCharge | null): void
   countUsers(): number

@@ -18,7 +18,7 @@ import { resolveAuthAdapterConfig } from '../adapters/auth'
 import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../adapters/email'
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
 import { errorMessage } from '../core/error'
-import { STLQuestService } from '../core/services'
+import { oneAtATime, STLQuestService, type Serial } from '../core/services'
 import { normalizeBoardConfig, seesOnlyOwnRequests } from '../core/visibility'
 import { workflow } from '../core/workflow'
 import { accountDeletionWorkspaces, MEMBER_ACTIVITY_INTERVAL_MS } from '../core/workspaces'
@@ -784,6 +784,12 @@ type WorkspaceRuntimeOptions = {
   notifications?: { email?: EmailDelivery; appUrl: () => string | undefined; deliveries: DeliveryTracker }
 }
 
+/** A workspace's print reports one at a time, in this process and, with a work locker, across replicas. */
+function printReportsOf(workspaceId: string, workLocker?: WorkLocker): Serial {
+  const inProcess = oneAtATime()
+  return (work) => inProcess(() => withWorkLease(workLocker, `print-reports:${workspaceId}`, work))
+}
+
 export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
   const { rootRepository, workspace, staging, tusUploads, telemetry, invalidate, workLocker, replicaEvents } = options
   const repository = await rootRepository.scoped(workspace.id)
@@ -844,6 +850,7 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
     () => assertAssetsMutable(),
     notifier,
     serverMessages,
+    printReportsOf(workspace.id, workLocker),
   )
   let storageReady = false
   let storageError: string | undefined

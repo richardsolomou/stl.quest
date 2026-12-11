@@ -12,8 +12,10 @@ import {
   plateTotalsProblem,
   plateUsageDrafts,
   printingPlate,
+  skippedCopyMoves,
   slicedObjectStem,
   splitPlate,
+  splitWithSkips,
   splitWeights,
   suggestedFilament,
   supersededByPlate,
@@ -786,5 +788,81 @@ describe('suggestedFilament', () => {
 
   it('never suggests an archived filament', () => {
     expect(suggestedFilament([{ ...brown, archived: true }], { type: 'PLA', color: '#6F5034' })).toBeUndefined()
+  })
+})
+
+describe('splitWithSkips', () => {
+  const split = {
+    method: 'measured' as const,
+    prints: [
+      { requestId: 'hull', copies: 2, amounts: [40], minutes: 80 },
+      { requestId: 'turret', copies: 1, amounts: [10], minutes: 20 },
+    ],
+    other: { amounts: [0], minutes: 0 },
+    overhead: 0,
+  }
+
+  it('fails a wholly skipped print’s share', () => {
+    expect(splitWithSkips(split, [{ requestId: 'turret', copies: 1, share: 1 }]).prints[1]).toEqual({
+      requestId: 'turret',
+      copies: 1,
+      amounts: [10],
+      minutes: 20,
+      failed: true,
+    })
+  })
+
+  it('fails all a print used when its every copy is skipped, also the printed parts of a cut copy', () => {
+    expect(splitWithSkips(split, [{ requestId: 'turret', copies: 1, share: 0.25 }]).prints[1]).toEqual({
+      requestId: 'turret',
+      copies: 1,
+      amounts: [10],
+      minutes: 20,
+      failed: true,
+    })
+  })
+
+  it('keeps the printed copies’ part of a print with a copy skipped', () => {
+    expect(splitWithSkips(split, [{ requestId: 'hull', copies: 1, share: 0.25 }]).prints.slice(0, 2)).toEqual([
+      { requestId: 'hull', copies: 1, amounts: [30], minutes: 60 },
+      { requestId: 'hull', copies: 1, amounts: [10], minutes: 20, failed: true },
+    ])
+  })
+
+  it('records the failed share as failed usage', () => {
+    const drafts = plateUsageDrafts(splitWithSkips(split, [{ requestId: 'turret', copies: 1, share: 1 }]), {
+      plateId: 'run',
+      rates: { electricityPricePerKwh: 0 },
+      materials: [{ id: 'pla', kind: 'filament', name: 'PLA', pricePerKg: 20 }],
+      consumables: [],
+    })
+
+    expect(drafts.filter(({ requestId }) => requestId === 'turret').map(({ outcome }) => outcome)).toEqual(['failed'])
+    expect(drafts.filter(({ requestId }) => requestId === 'hull').map(({ outcome }) => outcome)).toEqual([undefined])
+  })
+})
+
+describe('skippedCopyMoves', () => {
+  const countsOf = () => ({ in_progress: 2 }) as Record<string, number>
+
+  it('sends skipped copies from where the plate runs to Up next', () => {
+    expect(skippedCopyMoves(run(), [{ requestId: 'hull', copies: 1 }], [], countsOf)).toEqual({
+      moves: [{ id: 'hull', from: 'in_progress', to: 'up_next', count: 1 }],
+      returned: [{ requestId: 'hull', copies: 1 }],
+    })
+  })
+
+  it('never sends the same skipped copies back twice', () => {
+    const plate = run({ items: [{ requestId: 'hull', copies: 1 }] })
+
+    expect(skippedCopyMoves(plate, [{ requestId: 'hull', copies: 1 }], [{ requestId: 'hull', copies: 1 }], countsOf).moves).toEqual([])
+  })
+
+  it('sends back only the copies still there', () => {
+    expect(skippedCopyMoves(run(), [{ requestId: 'hull', copies: 2 }], [], () => ({ in_progress: 1 })).moves[0].count).toBe(1)
+  })
+
+  it('moves nothing once the run is over', () => {
+    expect(skippedCopyMoves(run({ stage: undefined }), [{ requestId: 'hull', copies: 1 }], [], countsOf).moves).toEqual([])
   })
 })

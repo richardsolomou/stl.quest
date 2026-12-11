@@ -131,7 +131,7 @@ import type { MaintenanceTotals } from '../core/maintenance'
 import { MAX_USAGE_LIST, type UsageEvent, type UsageFilters } from '../core/usage'
 import type { PriceCalculatorCurrency } from '../core/priceCalculator'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from '../core/plates'
-import { MAX_PRINT_JOBS, type PrintJob, type PrintJobChanges } from '../core/printJobs'
+import { MAX_PRINT_JOBS, type PrintJob, type PrintJobChanges, type PrintSkips } from '../core/printJobs'
 import { inventoryColumns, inventoryItem, inventoryTables } from './repository/inventory'
 import { requestConditions, requestOrderBy, requestSelection, type RequestFilterOptions } from './repository/requestQuery'
 
@@ -2987,6 +2987,54 @@ export class DrizzleRepository implements Repository {
     })
   }
 
+  async updatePrintSkips(
+    jobId: string,
+    expected: PrintSkips | undefined,
+    skips: PrintSkips,
+    returned?: { plateId: string; moves: CopyMove[] },
+  ) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const [stored] = await tx
+        .select({ skips: printJobs.skips })
+        .from(printJobs)
+        .where(and(eq(printJobs.workspaceId, workspaceId), eq(printJobs.id, jobId)))
+        .all()
+      if (!stored || stored.skips !== (expected ? JSON.stringify(expected) : null)) return false
+      const { plateId, moves } = returned ?? { plateId: '', moves: [] }
+      if (moves.length) {
+        // The copies leave the stage the plate stood in when they were planned, or none move.
+        const [plate] = await tx
+          .select({ stage: plates.statusId })
+          .from(plates)
+          .where(and(eq(plates.workspaceId, workspaceId), eq(plates.id, plateId)))
+          .all()
+        if (!plate?.stage || moves.some(({ from }) => from !== plate.stage)) return false
+      }
+      await this.assertNoActiveOperation(tx, moves)
+      await this.moveCards(tx, moves, 'invalid move')
+      for (const { id: requestId, count: copies } of moves) {
+        const item = and(eq(plateItems.workspaceId, workspaceId), eq(plateItems.plateId, plateId), eq(plateItems.requestId, requestId))
+        await tx
+          .delete(plateItems)
+          .where(and(item, lte(plateItems.copies, copies)))
+          .run()
+        await tx
+          .update(plateItems)
+          .set({ copies: sql`${plateItems.copies} - ${copies}` })
+          .where(item)
+          .run()
+      }
+      await tx
+        .update(printJobs)
+        .set({ skips: JSON.stringify(skips) })
+        .where(and(eq(printJobs.workspaceId, workspaceId), eq(printJobs.id, jobId)))
+        .run()
+      return true
+    })
+  }
+
   async endPlateRuns(at: number) {
     const ended = await this.database
       .update(plates)
@@ -3070,6 +3118,7 @@ export class DrizzleRepository implements Repository {
       printing: UsageEvent[],
     ) => { recording: PlateRecording; items: PlateItem[]; events: UsageEvent[]; superseded: string[] },
     when?: (plate: Plate) => boolean,
+    printJobId?: string,
   ) {
     const workspaceId = await this.workspace()
     return await this.database.transaction(async (tx) => {
@@ -3111,6 +3160,12 @@ export class DrizzleRepository implements Repository {
           .update(plateItems)
           .set({ amount: item.amount ?? null, minutes: item.minutes ?? null })
           .where(and(eq(plateItems.workspaceId, workspaceId), eq(plateItems.plateId, id), eq(plateItems.requestId, item.requestId)))
+          .run()
+      if (printJobId)
+        await tx
+          .update(printJobs)
+          .set({ transactionId: recording.transactionId })
+          .where(and(eq(printJobs.workspaceId, workspaceId), eq(printJobs.id, printJobId)))
           .run()
       return (await this.platesWith(tx, workspaceId, id))[0]
     })
@@ -4851,6 +4906,7 @@ function printJobRow(job: PrintJobChanges) {
     filamentDetails: job.filamentDetails ?? null,
     filamentUsage: job.filamentUsage ? JSON.stringify(job.filamentUsage) : null,
     slicedPlate: job.slicedPlate ? JSON.stringify(job.slicedPlate) : null,
+    skips: job.skips ? JSON.stringify(job.skips) : null,
     reason: job.reason ?? null,
     progress: job.progress ?? null,
     archiveId: job.archiveId ?? null,
