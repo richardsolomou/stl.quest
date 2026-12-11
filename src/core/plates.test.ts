@@ -264,9 +264,22 @@ describe('splitPlate from slicer amounts', () => {
       expect(splitPlate(plate, 240, pair, 5).prints.map(({ minutes }) => minutes)).toEqual([180, 60])
     })
 
-    it('keeps time outside every object unattributed, like its purge, when no object used material', () => {
+    it('splits by the objects’ time alone when no object used material for time outside them to follow', () => {
+      // A stopped print with nothing measured keeps no material, so its purge time has no shares to go by.
       const unweighed = { objects: timed.objects.map((object) => ({ ...object, amounts: [0] })), overhead: [0], overheadSeconds: [400] }
-      expect(splitPlate(unweighed, 140, prints, 1).other.minutes).toBe(50)
+      expect(splitPlate(unweighed, 100, prints, 1).prints.map(({ minutes }) => minutes)).toEqual([40, 50])
+    })
+
+    it('falls back to material when only time outside the objects was timed', () => {
+      const untimed = {
+        objects: [
+          { requestId: 'hull', amounts: [90, 0], seconds: 0 },
+          { requestId: 'turret', amounts: [0, 10], seconds: 0 },
+        ],
+        overhead: [0, 0],
+        overheadSeconds: [0, 60],
+      }
+      expect(splitPlate(untimed, 100, prints, 2).prints.map(({ minutes }) => minutes)).toEqual([90, 10])
     })
   })
 

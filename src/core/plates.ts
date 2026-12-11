@@ -295,7 +295,8 @@ export function splitPlate(input: PlateMeasured | PlateTotals, minutes: number, 
         const fraction = total > 0 ? share / total : position === shares.length - 1 ? 1 : 0
         if (position < amounts.length) amounts[position][slot] += spread * fraction
         else other[slot] += spread * fraction
-        overheadSeconds[position] += seconds * fraction
+        // With no material to follow, the time is left out and the plate's minutes go by the rest.
+        if (total > 0) overheadSeconds[position] += seconds * fraction
       })
     }
   } else {
@@ -330,18 +331,20 @@ export function splitPlate(input: PlateMeasured | PlateTotals, minutes: number, 
 
 /**
  * Each print's estimated seconds on the plate and, last, those of objects not in STL Quest, overhead shares included,
- * when every object of a slicer file has a time and they add up to some; otherwise undefined.
+ * when every object of a slicer file has a time and the objects' add up to some; otherwise undefined.
  */
 function objectSeconds(input: PlateMeasured | PlateTotals, index: Map<string, number>, overhead: number[]) {
   if (!isMeasured(input)) return undefined
-  const shares = [...overhead]
+  const shares = overhead.map(() => 0)
   const last = shares.length - 1
   for (const { requestId, seconds } of input.objects) {
     if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return undefined
     shares[(requestId === undefined ? undefined : index.get(requestId)) ?? last] += seconds
   }
-  const total = sum(shares)
-  return total > 0 && Number.isFinite(total) ? shares : undefined
+  const timed = sum(shares)
+  if (!(timed > 0) || !Number.isFinite(timed)) return undefined
+  const total = sum(overhead) + timed
+  return Number.isFinite(total) ? shares.map((share, position) => share + overhead[position]) : undefined
 }
 
 /**
