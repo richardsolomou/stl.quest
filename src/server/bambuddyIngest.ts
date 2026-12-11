@@ -27,7 +27,7 @@ export async function receiveBambuddyRequest(request: Request) {
   return new Response(null, { status: 204 })
 }
 
-/** Receives what the bridge read from Bambuddy that a print used per Spoolman spool; 404 until its print arrives. */
+/** Receives what the bridge read from Bambuddy that a print used per spool, Spoolman's or Bambuddy's own; 404 until its print arrives. */
 export async function receivePrintUsageRequest(request: Request) {
   const invalid = serverMessages().server.prints.invalidUsage
   const read = await readIngest(request, { maxBytes: MAX_PRINT_EVENT_BODY_BYTES, limiter: takeUsage, invalid })

@@ -743,7 +743,6 @@ export const bambuddySlicedFileSchema = z
     plate: z.coerce.number().int().min(1).max(1_000).optional(),
   })
   .transform(({ run_id, plate }) => ({ runId: run_id, ...(plate !== undefined && { plate }) }))
-/** What the bridge read from Bambuddy that a print used per Spoolman spool. */
 const spoolGrams = z.number().min(0).max(100_000)
 /** A Spoolman spool by its ID, or one of Bambuddy's own spools by its material and colour. */
 const printSpoolSchema = z.union([
@@ -761,6 +760,7 @@ const printSpoolSchema = z.union([
     })
     .transform(({ material, color, grams }): PrintSpoolUsage => ({ material, ...(color && { color: color.toLowerCase() }), grams })),
 ])
+/** What the bridge read from Bambuddy that a print used per spool, Spoolman's or Bambuddy's own. */
 export const bambuddyUsageSchema = z
   .object({
     run_id: z.string().trim().min(1).max(64),

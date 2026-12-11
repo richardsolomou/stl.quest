@@ -280,8 +280,10 @@ export function runSpools(runs: BambuddyRun[], usage: BambuddyUsage[], spools: B
       .sort((left, right) => left.gap - right.gap)[0]?.candidate
     if (!ended) continue
     const runCharges = charged.get(String(ended.id)) ?? new Map<string, SpoolUsage>()
-    const key = JSON.stringify(spool)
-    runCharges.set(key, { ...spool, grams: (runCharges.get(key)?.grams ?? 0) + charge.weight_used })
+    // STL Quest tells Bambuddy's own spools apart by material, in any case, and colour.
+    const key = 'spool_id' in spool ? String(spool.spool_id) : `${spool.material.toLowerCase()}/${spool.color ?? ''}`
+    const earlier = runCharges.get(key)
+    runCharges.set(key, { ...(earlier ?? spool), grams: (earlier?.grams ?? 0) + charge.weight_used })
     charged.set(String(ended.id), runCharges)
   }
   return new Map(

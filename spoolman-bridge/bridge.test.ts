@@ -310,6 +310,14 @@ describe('runSpools', () => {
       ])
     })
 
+    it('adds up spools whose material differs only in case, as STL Quest tells spools apart', () => {
+      const cased: BambuddySpool[] = [...spools, { id: 11, material: 'petg', rgba: '00AE42FF' }]
+
+      expect(runSpools([run()], [own(), own({ spool_id: 11, weight_used: 1 })], cased).get('5')).toEqual([
+        { material: 'PETG', color: '#00ae42', grams: 13.5 },
+      ])
+    })
+
     it('sends a spool without a colour it cannot read', () => {
       expect(runSpools([run()], [own({ spool_id: 10 })], spools).get('5')).toEqual([{ material: 'PLA', grams: 12.5 }])
     })
