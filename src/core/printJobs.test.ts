@@ -14,7 +14,10 @@ import {
   printerRunCounts,
   printSlicedPlate,
   printSpoolMaterials,
+  runItems,
+  sameSkippedObjects,
   sameSpoolUsage,
+  skippedPrints,
   slicedPrintInput,
   SLICED_FILE_WAIT_MS,
   wantsSlicedFile,
@@ -473,7 +476,10 @@ describe('printSlicedPlate', () => {
   }
 
   it('keeps each object’s amounts for the filaments the plate uses, on the print it matched', () => {
-    expect(printSlicedPlate(sliced, ['hull', undefined], false).objects).toEqual([{ requestId: 'hull', amounts: [20] }, { amounts: [10] }])
+    expect(printSlicedPlate(sliced, ['hull', undefined], false).objects).toEqual([
+      { id: '1', name: 'SQ-1 Hull.stl', requestId: 'hull', amounts: [20] },
+      { id: '2', name: 'Other.stl', amounts: [10] },
+    ])
   })
 
   it('takes what was printed for a print that stopped', () => {
@@ -644,5 +650,106 @@ describe('wantsSlicedFile', () => {
 
   it('stops asking after a while', () => {
     expect(wantsSlicedFile({ ...ended, endedAt: now - SLICED_FILE_WAIT_MS - 1 }, [plate()], now)).toBe(false)
+  })
+})
+
+describe('skippedPrints', () => {
+  const requests = [
+    { id: 'hull', number: 1 },
+    { id: 'turret', number: 2 },
+    { id: 'elsewhere', number: 3 },
+  ]
+  const items = [
+    { requestId: 'hull', copies: 2 },
+    { requestId: 'turret', copies: 1 },
+  ]
+  const sliced: PrintSlicedPlate = {
+    filaments: [{ type: 'PLA' }],
+    objects: [
+      { id: '11', name: 'SQ-1 Hull.stl', requestId: 'hull', amounts: [10] },
+      { id: '12', name: 'SQ-1 Hull.stl', requestId: 'hull', amounts: [30] },
+      { id: '13', name: 'SQ-2 Turret.stl', requestId: 'turret', amounts: [5] },
+      { id: '14', name: 'Clip.stl', amounts: [2] },
+    ],
+    overhead: [0],
+  }
+
+  it('counts a skipped object towards the print its sliced file object went to, with that object’s share', () => {
+    expect(skippedPrints([{ id: '12', name: 'SQ-1 Hull.stl' }], sliced, true, items, requests)).toEqual([
+      { requestId: 'hull', copies: 1, share: 0.75 },
+    ])
+  })
+
+  it('skips a whole copy when a part of a cut copy is skipped', () => {
+    const cut: PrintSlicedPlate = {
+      ...sliced,
+      objects: sliced.objects.map((object) => ({ ...object, requestId: object.requestId && 'turret' })),
+    }
+
+    expect(skippedPrints([{ id: '11' }], cut, true, items, requests)).toEqual([{ requestId: 'turret', copies: 1, share: 10 / 45 }])
+  })
+
+  it('leaves out skipped objects of nothing in STL Quest', () => {
+    expect(skippedPrints([{ id: '14', name: 'Clip.stl' }], sliced, true, items, requests)).toEqual([])
+  })
+
+  it('knows no skips whose object the sliced file lacks, or names otherwise', () => {
+    expect(skippedPrints([{ id: '99' }], sliced, true, items, requests)).toBeUndefined()
+    expect(skippedPrints([{ id: '13', name: 'SQ-7 Other.stl' }], sliced, true, items, requests)).toBeUndefined()
+  })
+
+  it('waits for a sliced file still to come', () => {
+    expect(skippedPrints([{ id: '13', name: 'SQ-2 Turret.stl' }], undefined, true, items, requests)).toBeUndefined()
+  })
+
+  it('counts each object as a copy of the print its tag names with no file to come', () => {
+    const objects = [
+      { id: '11', name: 'SQ-1 Hull.stl' },
+      { id: '12', name: 'SQ-1 Hull.stl' },
+      { id: '13', name: 'SQ-2 Turret.stl' },
+    ]
+
+    expect(skippedPrints(objects, 'unavailable', false, items, requests)).toEqual([
+      { requestId: 'hull', copies: 2, share: 1 },
+      { requestId: 'turret', copies: 1, share: 1 },
+    ])
+  })
+
+  it('maps by tags a sliced file stored before it kept object IDs', () => {
+    const old: PrintSlicedPlate = { ...sliced, objects: sliced.objects.map(({ id: _id, ...object }) => object) }
+
+    expect(skippedPrints([{ id: '13', name: 'SQ-2 Turret.stl' }], old, false, items, requests)).toEqual([
+      { requestId: 'turret', copies: 1, share: 1 },
+    ])
+  })
+
+  it('knows no skips tagged with a print not on the plate, or not tagged at all', () => {
+    expect(skippedPrints([{ id: '1', name: 'SQ-3 Other.stl' }], 'unreadable', false, items, requests)).toBeUndefined()
+    expect(skippedPrints([{ id: '1', name: 'Clip.stl' }], 'unreadable', false, items, requests)).toBeUndefined()
+  })
+})
+
+describe('runItems', () => {
+  it('puts copies the skips sent back onto the prints the run printed', () => {
+    expect(
+      runItems(
+        [{ requestId: 'hull', copies: 1, amount: 4 }],
+        [
+          { requestId: 'hull', copies: 1 },
+          { requestId: 'turret', copies: 1 },
+        ],
+      ),
+    ).toEqual([
+      { requestId: 'hull', copies: 2, amount: 4 },
+      { requestId: 'turret', copies: 1 },
+    ])
+  })
+})
+
+describe('sameSkippedObjects', () => {
+  it('compares skipped objects in any order', () => {
+    expect(sameSkippedObjects([{ id: '1' }, { id: '2', name: 'A' }], [{ id: '2', name: 'A' }, { id: '1' }])).toBe(true)
+    expect(sameSkippedObjects([{ id: '1' }], [{ id: '1', name: 'A' }])).toBe(false)
+    expect(sameSkippedObjects(undefined, [])).toBe(false)
   })
 })

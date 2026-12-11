@@ -4,7 +4,7 @@
  * and reconnect always, so a missed event or a restart never leaves STL Quest behind. It also collects the spools STL
  * Quest queued to add, adds them to Spoolman, and reports each one back. Given a Bambuddy, with or without a Spoolman,
  * it reads what each print charged to which spool, Spoolman's or Bambuddy's own, and sends that too, along with the
- * sliced file of each print STL Quest asks for. It only connects out: Spoolman and Bambuddy stay on the local network,
+ * objects skipped on each print as it ends and the sliced file of each print STL Quest asks for. It only connects out: Spoolman and Bambuddy stay on the local network,
  * their addresses and keys stay here, and STL Quest receives with its ingest token. Node runs this file directly, so it
  * uses only erasable TypeScript.
  */
@@ -15,6 +15,7 @@ export type Config = {
   ingestUrl: string
   restocksUrl: string
   usageUrl: string
+  skippedUrl: string
   slicedUrl: string
   token: string
   debounceMs: number
@@ -71,6 +72,7 @@ export function readConfig(environment: Environment): Config {
     ingestUrl: `${app}/api/spoolman/spools`,
     restocksUrl: `${app}/api/spoolman/restocks`,
     usageUrl: `${app}/api/bambuddy/usage`,
+    skippedUrl: `${app}/api/bambuddy/skipped`,
     slicedUrl: `${app}/api/bambuddy/sliced`,
     token: required('STLQUEST_TOKEN'),
     debounceMs: seconds('DEBOUNCE_SECONDS', 3),
@@ -349,6 +351,89 @@ export async function syncPrints(
   return runs
 }
 
+/** A printer's objects of its current or last print (`GET /api/v1/printers/{id}/print/objects`), reset as the next starts. */
+export type BambuddyObjects = {
+  objects: { id: number | string; name?: string | null; skipped?: boolean }[]
+  is_printing?: boolean
+}
+/** An object skipped on a print, by the sliced file's `identify_id`. */
+export type SkippedObject = { id: string; name?: string }
+
+/** The objects skipped on a printer's last print, or none to tell when it is printing another one now. */
+export function skippedObjects(state: BambuddyObjects): SkippedObject[] | undefined {
+  if (state.is_printing) return undefined
+  return state.objects
+    .filter(({ skipped }) => skipped)
+    .map(({ id, name }) => ({ id: String(id), ...(name?.trim() && { name: name.trim() }) }))
+}
+
+/**
+ * The newest ended run of each printer, the only one a printer's objects can still be from, since Bambuddy keeps only
+ * the current or last print's and names no run.
+ */
+export function lastRuns(runs: BambuddyRun[]) {
+  const last = new Map<number, BambuddyRun>()
+  for (const run of runs) {
+    if (!run.completed_at || run.printer_id === null || run.printer_id === undefined) continue
+    const before = last.get(run.printer_id)
+    if (!before || utc(run.completed_at) > utc(before.completed_at!)) last.set(run.printer_id, run)
+  }
+  return last
+}
+
+/** Sends the objects skipped on a run; false when STL Quest has not received the run's print yet. */
+export async function sendSkippedObjects(config: Config, runId: string, objects: SkippedObject[], fetcher: typeof fetch = fetch) {
+  const response = await stlQuest(config, config.skippedUrl, { run_id: runId, objects }, fetcher)
+  return response.status !== 404
+}
+
+/**
+ * Reads, once per run, the objects skipped on each printer's newest run that finished lately, from its printer's
+ * objects list, and sends them until STL Quest has the run, which checks they are that run's own. `read` keeps each
+ * run's skipped objects, the same ones on every resend, or false once there is nothing more to send. A printer
+ * printing again, or one Bambuddy cannot read, leaves its run's skips unknown.
+ */
+export async function syncSkippedObjects(
+  config: Config,
+  runs: BambuddyRun[],
+  read: Map<string, SkippedObject[] | false>,
+  fetcher: typeof fetch = fetch,
+  now = Date.now(),
+  log: Log = () => {},
+) {
+  const { bambuddy } = config
+  if (!bambuddy) return
+  const lately = (run: BambuddyRun) => now - utc(run.completed_at!) <= GIVE_UP_MS
+  for (const [printerId, run] of lastRuns(runs)) {
+    const runId = String(run.id)
+    if (read.has(runId) || run.status !== 'completed' || !lately(run)) continue
+    const response = await fetcher(`${bambuddy.url}/api/v1/printers/${printerId}/print/objects`, {
+      headers: { 'X-API-Key': bambuddy.apiKey },
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (response.status === 401 || response.status === 403)
+      throw new Error('Bambuddy refused the API key; it needs Read Status to read skipped objects')
+    const skipped = response.ok ? skippedObjects((await response.json()) as BambuddyObjects) : undefined
+    if (!response.ok) await response.body?.cancel()
+    read.set(runId, skipped?.length ? skipped : false)
+    if (!skipped) log(`not sending the skipped objects of run ${runId}: printer ${printerId} has moved on`)
+  }
+  for (const [runId, objects] of read) {
+    if (!objects) continue
+    const run = runs.find(({ id }) => String(id) === runId)
+    if (!run || !lately(run)) {
+      read.set(runId, false)
+      continue
+    }
+    if (await sendSkippedObjects(config, runId, objects, fetcher)) {
+      read.set(runId, false)
+      log(`sent run ${runId}'s ${objects.length} skipped object${objects.length === 1 ? '' : 's'} to STL Quest`)
+    } else log(`STL Quest has not received run ${runId} yet; sending its skipped objects again next poll`)
+  }
+  const recent = new Set(runs.map(({ id }) => String(id)))
+  for (const runId of read.keys()) if (!recent.has(runId)) read.delete(runId)
+}
+
 /** The most a sliced file may be for STL Quest to take it, as `MAX_SLICED_FILE_BYTES` in STL Quest says. */
 export const MAX_SLICED_FILE_BYTES = 64 * 1024 * 1024
 const SERVER_ERRORS = Array.from({ length: 100 }, (_, index) => 500 + index)
@@ -453,11 +538,16 @@ export function run(config: Config, log: Log = console.log) {
   if (spoolmanUrl) followSpoolman({ ...config, spoolmanUrl }, log)
   if (config.bambuddy) {
     const sent = new Map<string, string>()
+    const read = new Map<string, SkippedObject[] | false>()
     const skipped = new Set<string>()
     repeat(
       'Bambuddy',
       config.bambuddy.pollMs,
-      async () => sendSlicedFiles(config, await syncPrints(config, sent, fetch, Date.now(), log), skipped, fetch, log),
+      async () => {
+        const runs = await syncPrints(config, sent, fetch, Date.now(), log)
+        await syncSkippedObjects(config, runs, read, fetch, Date.now(), log)
+        await sendSlicedFiles(config, runs, skipped, fetch, log)
+      },
       log,
     )
   }

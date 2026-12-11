@@ -5024,6 +5024,184 @@ describe('STLQuestService crash recovery', () => {
             recorded: true,
           })
         })
+        describe('skipped objects', () => {
+          const failedGrams = async (requestId: string) =>
+            (await service.listUsage({ requestId }, admin))
+              .filter((event) => event.unit === 'g' && !event.undoneAt && event.outcome === 'failed')
+              .reduce((total, { amount }) => total + amount, 0)
+          const skip = async (requestId: string, id: string, name: string) =>
+            await service.receivePrintSkips({ runId: '7', objects: [{ id, name: await tag(requestId, name) }] })
+
+          async function twoCopies() {
+            const hull = await repository.createRequest({
+              name: 'Hull',
+              fileName: 'hull.stl',
+              filePath: 'todo/model.stl',
+              quantity: 2,
+              ownerUserId: requester.id,
+            })
+            await repository.updateRequest(hull, { estimatedMaterialOverride: 12, estimatedPrintMinutesOverride: 90 })
+            const { id } = await service.createPlate(
+              { printerId: x2d.id, otherStuff: false, items: [{ requestId: hull, status: 'todo', copies: 2 }] },
+              admin,
+            )
+            await service.receivePrint({ ...finished, runId: '7' })
+            const file = slicedPlateFile({
+              filaments: [PLA],
+              objects: [
+                { id: '1', name: await tag(hull, 'Hull.stl'), extrusionMm: 2000 },
+                { id: '2', name: await tag(hull, 'Hull.stl'), extrusionMm: 2000 },
+              ],
+            })
+            return { hull, plateId: id, file }
+          }
+
+          it('fails only the skipped request’s share of the split, by the sliced file’s object', async () => {
+            const { hull, turret } = await twoPrints()
+            await service.receivePrint({ ...finished, runId: '7' })
+            await receiveSliced(service, { runId: '7' }, await hullAndTurretFile(hull, turret))
+
+            await skip(turret, '2', 'Turret.stl')
+
+            expect([await grams(hull), await grams(turret)]).toEqual([expect.closeTo(30, 6), expect.closeTo(10, 6)])
+            expect([await failedGrams(hull), await failedGrams(turret)]).toEqual([0, expect.closeTo(10, 6)])
+          })
+
+          it('sends the skipped copies back to Up next and off the plate, and completes the rest', async () => {
+            const { hull, turret } = await twoPrints()
+            const { id } = (await repository.listPlates())[0]
+            await service.receivePrint({ ...finished, runId: '7' })
+            await receiveSliced(service, { runId: '7' }, await hullAndTurretFile(hull, turret))
+
+            await skip(turret, '2', 'Turret.stl')
+
+            expect(await counts(turret)).toMatchObject({ in_progress: 0, up_next: 1 })
+            expect(await counts(hull)).toMatchObject({ in_progress: 1 })
+            expect((await plateOf(id)).items.map(({ requestId }) => requestId)).toEqual([hull])
+          })
+
+          it('applies skips that arrive before the sliced file once the file comes', async () => {
+            const { hull, turret } = await twoPrints()
+            await service.receivePrint({ ...finished, runId: '7' })
+            await skip(turret, '2', 'Turret.stl')
+            expect(await counts(turret)).toMatchObject({ in_progress: 1 })
+
+            await receiveSliced(service, { runId: '7' }, await hullAndTurretFile(hull, turret))
+
+            expect(await counts(turret)).toMatchObject({ in_progress: 0, up_next: 1 })
+            expect(await failedGrams(turret)).toBeCloseTo(10, 6)
+          })
+
+          it('asks the bridge to send skips again until the print ends', async () => {
+            const { turret } = await twoPrints()
+            await expect(skip(turret, '2', 'Turret.stl')).rejects.toMatchObject({ status: 404 })
+            await service.receivePrint({ ...finished, outcome: 'printing' })
+            await service.receivePrint({ ...finished, runId: '7' })
+            await skip(turret, '2', 'Turret.stl')
+
+            await service.slicedFileUnavailable('7')
+
+            expect(await counts(turret)).toMatchObject({ in_progress: 0, up_next: 1 })
+          })
+
+          it('maps skips by their tags when no sliced file comes', async () => {
+            const { hull, turret } = await twoPrints()
+            await service.receivePrint({ ...finished, runId: '7' })
+            await skip(turret, '2', 'Turret.stl')
+
+            await service.slicedFileUnavailable('7')
+
+            expect(await counts(turret)).toMatchObject({ in_progress: 0, up_next: 1 })
+            expect(await counts(hull)).toMatchObject({ in_progress: 1 })
+            expect(await failedGrams(turret)).toBeGreaterThan(0)
+          })
+
+          it('ignores skips whose objects are not in the print’s sliced file', async () => {
+            const { hull, turret } = await twoPrints()
+            await service.receivePrint({ ...finished, runId: '7' })
+            await receiveSliced(service, { runId: '7' }, await hullAndTurretFile(hull, turret))
+
+            await skip(turret, '9', 'Turret.stl')
+            await skip(turret, '2', 'Another print.stl')
+
+            expect(await counts(turret)).toMatchObject({ in_progress: 1, up_next: 0 })
+            expect(await failedGrams(turret)).toBe(0)
+          })
+
+          it('ignores skips tagged with a request not on the plate', async () => {
+            const { turret } = await twoPrints()
+            const elsewhere = await queued()
+            await service.receivePrint({ ...finished, runId: '7' })
+            await service.slicedFileUnavailable('7')
+
+            await service.receivePrintSkips({
+              runId: '7',
+              objects: [
+                { id: '2', name: await tag(turret, 'Turret.stl') },
+                { id: '3', name: await tag(elsewhere, 'Other.stl') },
+              ],
+            })
+
+            expect(await counts(turret)).toMatchObject({ in_progress: 1, up_next: 0 })
+          })
+
+          it('sends skipped copies back once however often the skips come or the print records again', async () => {
+            const { hull, file } = await twoCopies()
+            await receiveSliced(service, { runId: '7' }, file)
+            await skip(hull, '2', 'Hull.stl')
+
+            await skip(hull, '2', 'Hull.stl')
+            await service.receivePrintUsage({ runId: '7', spools: [{ material: 'PLA', color: '#000000', grams: 40 }] })
+
+            expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
+            expect(await failedGrams(hull)).toBeCloseTo(20, 6)
+          })
+
+          it('leaves skipped copies where they are when the plate moves on', async () => {
+            const { hull, turret } = await twoPrints()
+            const { id } = (await repository.listPlates())[0]
+            await service.receivePrint({ ...finished, runId: '7' })
+            await receiveSliced(service, { runId: '7' }, await hullAndTurretFile(hull, turret))
+            await skip(turret, '2', 'Turret.stl')
+
+            await service.movePlate(id, 'post_processing', admin)
+
+            expect(await counts(turret)).toMatchObject({ up_next: 1, post_processing: 0 })
+            expect(await counts(hull)).toMatchObject({ post_processing: 1 })
+          })
+
+          it('sends back only the skipped copy of a print with another copy printed', async () => {
+            const { hull, plateId, file } = await twoCopies()
+            await receiveSliced(service, { runId: '7' }, file)
+
+            await skip(hull, '2', 'Hull.stl')
+
+            expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
+            expect((await plateOf(plateId)).items).toMatchObject([{ requestId: hull, copies: 1 }])
+            expect([await grams(hull), await failedGrams(hull)]).toEqual([expect.closeTo(40, 6), expect.closeTo(20, 6)])
+          })
+
+          it('sends a copy back once when the sliced file comes after its tags sent it', async () => {
+            const { hull, file } = await twoCopies()
+            await skip(hull, '2', 'Hull.stl')
+            await service.slicedFileUnavailable('7')
+            await repository.updatePrintJob((await repository.listPrintJobs())[0].id, { slicedPlate: undefined })
+
+            await receiveSliced(service, { runId: '7' }, file)
+
+            expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
+          })
+
+          it('leaves a failed print’s copies to its failure', async () => {
+            const { hull, turret } = await twoPrints()
+            await service.receivePrint({ ...finished, outcome: 'failed', runId: '7' })
+            await service.slicedFileUnavailable('7')
+
+            await skip(turret, '2', 'Turret.stl')
+
+            expect([(await counts(hull)).up_next, (await counts(turret)).up_next]).toEqual([1, 1])
+          })
+        })
       })
 
       describe('per spool', () => {

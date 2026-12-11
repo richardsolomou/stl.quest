@@ -165,7 +165,8 @@ export type PlatePrint = {
 
 export type PlateSplit = {
   method: PlateSplitMethod
-  prints: { requestId: string; copies: number; amounts: number[]; minutes: number }[]
+  /** `failed` for the share of copies skipped on the printer. */
+  prints: { requestId: string; copies: number; amounts: number[]; minutes: number; failed?: boolean }[]
   other: { amounts: number[]; minutes: number }
   overhead: number
 }
@@ -311,6 +312,27 @@ export function splitPlate(input: PlateMeasured | PlateTotals, minutes: number, 
 }
 
 /**
+ * A split with each skipped print's share of it apart as failed, for the copies skipped: the plate's measured split
+ * stands, and a print with copies both skipped and printed keeps the rest as its printed share.
+ */
+export function splitWithSkips(split: PlateSplit, skipped: { requestId: string; copies: number; share: number }[]): PlateSplit {
+  return {
+    ...split,
+    prints: split.prints.flatMap((print) => {
+      const skip = skipped.find(({ requestId }) => requestId === print.requestId)
+      if (!skip || skip.copies < 1) return [print]
+      const share = Math.min(1, Math.max(0, skip.share))
+      const part = (fraction: number) => ({
+        amounts: print.amounts.map((amount) => amount * fraction),
+        minutes: print.minutes * fraction,
+      })
+      const failed = { requestId: print.requestId, copies: skip.copies, ...part(share), failed: true }
+      return skip.copies >= print.copies ? [failed] : [{ ...print, copies: print.copies - skip.copies, ...part(1 - share) }, failed]
+    }),
+  }
+}
+
+/**
  * The events a recorded plate appends: per print and for what is not in STL Quest, the printer's minutes, its wear parts
  * (by the minute, or by the plate in proportion to the share of the run), and the material of each slot.
  */
@@ -328,9 +350,15 @@ export function plateUsageDrafts(
   const { plateId, rates, printer } = resolved
   const wear = printer ? wearPartsFor(resolved.consumables, printer.printType, printer) : []
   const runMinutes = split.prints.reduce((total, print) => total + print.minutes, split.other.minutes)
-  const shares = [...split.prints, { requestId: undefined, copies: undefined, ...split.other }]
-  return shares.flatMap(({ requestId, copies, amounts, minutes }) => {
-    const base = { stage: 'printing' as const, kind: 'use' as const, plateId, ...(requestId && { requestId, copies }) }
+  const shares = [...split.prints, { requestId: undefined, copies: undefined, failed: false, ...split.other }]
+  return shares.flatMap(({ requestId, copies, amounts, minutes, failed }) => {
+    const base = {
+      stage: 'printing' as const,
+      kind: 'use' as const,
+      plateId,
+      ...(requestId && { requestId, copies }),
+      ...(failed && { outcome: 'failed' as const }),
+    }
     const drafts: UsageDraft[] = []
     if (printer && minutes > 0) {
       drafts.push({ ...base, printerId: printer.id, amount: minutes, unit: 'minute', ...priced(printerCostPerMinute(rates, printer)) })
@@ -480,6 +508,31 @@ export function plateMoves(
     }),
     ...(isPlateRunStage(to) && { stage: to }),
   }
+}
+
+/**
+ * Sending a running plate's skipped copies back to print again: of each print's skipped copies, those not sent back
+ * yet go from where the plate runs to Up next, as many as are still there, and leave the plate. `returned` is what
+ * went back before, so the same skips never move copies twice; it comes back with these moves added.
+ */
+export function skippedCopyMoves(
+  plate: Plate,
+  skipped: { requestId: string; copies: number }[],
+  returned: { requestId: string; copies: number }[],
+  countsOf: (requestId: string) => Record<StatusId, number> | undefined,
+): { moves: PlateCopyMove[]; returned: { requestId: string; copies: number }[] } {
+  const from = plate.stage
+  const after = new Map(returned.map(({ requestId, copies }) => [requestId, copies]))
+  const moves: PlateCopyMove[] = []
+  if (from)
+    for (const { requestId, copies } of skipped) {
+      const onPlate = plate.items.find((item) => item.requestId === requestId)?.copies ?? 0
+      const count = Math.min(copies - (after.get(requestId) ?? 0), onPlate, countsOf(requestId)?.[from] ?? 0)
+      if (count < 1) continue
+      moves.push({ id: requestId, from, to: PLATE_RETRY_STAGE, count })
+      after.set(requestId, (after.get(requestId) ?? 0) + count)
+    }
+  return { moves, returned: [...after].map(([requestId, copies]) => ({ requestId, copies })) }
 }
 
 /**

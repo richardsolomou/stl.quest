@@ -1,5 +1,5 @@
 import type { Consumable, FilamentConsumable } from './consumables'
-import { heldByPlates, printingPlate, suggestedFilament, type Plate, type PlateMeasured } from './plates'
+import { heldByPlates, MAX_PLATE_OBJECTS, printingPlate, suggestedFilament, type Plate, type PlateItem, type PlateMeasured } from './plates'
 import { taggedRequestNumber } from './request'
 import type { SlicedPlate } from './slicedPlate'
 import { sameText } from './spoolman'
@@ -57,7 +57,8 @@ export type PrintUsageReport = { runId: string; spools: PrintSpoolUsage[] }
  */
 export type PrintSlicedPlate = {
   filaments: { type?: string; color?: string }[]
-  objects: { requestId?: string; amounts: number[] }[]
+  /** `id` and `name` are the slicer's (its `identify_id`), absent in files stored before they were kept. */
+  objects: { id?: string; name?: string; requestId?: string; amounts: number[] }[]
   overhead: number[]
   /** The slicer's print time, for a finished print the printer reported no duration for. */
   minutes?: number
@@ -75,6 +76,23 @@ export const SLICED_FILE_WAIT_MS = 24 * 60 * 60_000
 /** The most prints one ask for sliced files names. */
 export const MAX_SLICED_FILES_WANTED = 10
 
+/** An object someone skipped on the printer, by the sliced file's `identify_id` and its name. */
+export type PrintSkippedObject = { id: string; name?: string }
+/** The most skipped objects one print reports, as many as a plate holds. */
+export const MAX_PRINT_SKIPPED_OBJECTS = MAX_PLATE_OBJECTS
+
+/**
+ * The objects skipped on a print, which the bridge reads from Bambuddy's live printer state as the print ends and sends
+ * with its run ID, since Bambuddy keeps no record of them.
+ */
+export type PrintSkipsReport = { runId: string; objects: PrintSkippedObject[] }
+
+/** A print's skipped objects, and the copies of each request that already went back to Up next for them. */
+export type PrintSkips = { objects: PrintSkippedObject[]; returned?: { requestId: string; copies: number }[] }
+
+/** Copies of a request skipped on a print, and the share of its part of the plate they were. */
+export type SkippedPrint = { requestId: string; copies: number; share: number }
+
 export type PrintJob = Omit<PrintReport, 'outcome'> & {
   id: string
   outcome: PrintJobOutcome
@@ -87,6 +105,8 @@ export type PrintJob = Omit<PrintReport, 'outcome'> & {
   filamentUsage?: PrintSpoolUsage[]
   /** Its sliced file, once the bridge sent it, or that the file it sent could not be read or it could not get one. */
   slicedPlate?: PrintSlicedPlate | 'unreadable' | 'unavailable'
+  /** The objects skipped on it, once the bridge reported them. */
+  skips?: PrintSkips
   /** The usage its end recorded, so a repeated event never records it twice. */
   transactionId?: string
   startedAt?: number
@@ -357,7 +377,9 @@ export function printSlicedPlate(plate: SlicedPlate, assignments: (string | unde
   const source = stopped && plate.printed ? plate.printed : { objects: plate.objects.map(({ grams }) => grams), overhead: plate.overhead }
   return {
     filaments: plate.filaments.map(({ type, color }) => ({ ...(type && { type }), ...(color && { color }) })),
-    objects: plate.objects.map((_, index) => ({
+    objects: plate.objects.map(({ id, name }, index) => ({
+      id,
+      ...(name && { name }),
       ...(assignments[index] && { requestId: assignments[index] }),
       amounts: slots.map((slot) => source.objects[index][slot] ?? 0),
     })),
@@ -417,4 +439,74 @@ export function slicedFileNote(job: Pick<PrintJob, 'slicedPlate'>): 'cut' | 'who
   if (job.slicedPlate === 'unreadable') return 'unreadable'
   if (typeof job.slicedPlate !== 'object' || job.slicedPlate.cut === undefined) return undefined
   return job.slicedPlate.cut ? 'cut' : 'whole'
+}
+
+/** Whether two reports of a print's skipped objects name the same objects, in any order. */
+export function sameSkippedObjects(left: PrintSkippedObject[] | undefined, right: PrintSkippedObject[]) {
+  const key = (objects: PrintSkippedObject[]) =>
+    objects
+      .map(({ id, name }) => `${id}:${name ?? ''}`)
+      .toSorted()
+      .join('\n')
+  return left !== undefined && key(left) === key(right)
+}
+
+/** A plate's prints as its run printed them: the copies on it now, and those its skipped objects already sent back. */
+export function runItems(items: PlateItem[], returned: PrintSkips['returned'] = []): PlateItem[] {
+  const run = items.map((item) => ({ ...item }))
+  for (const { requestId, copies } of returned) {
+    const item = run.find((candidate) => candidate.requestId === requestId)
+    if (item) item.copies += copies
+    else run.push({ requestId, copies })
+  }
+  return run
+}
+
+/**
+ * The copies of each request a finished print skipped, or none while its skips are unknown. The objects are the
+ * print's own only when the sliced file has each of them by `identify_id` and name, and each then counts towards the
+ * request its file object went to; a part of a cut copy skipped skips the whole copy. With no file to come, each
+ * object counts as a copy of the request its `SQ-<n>` tag names instead, and the objects are the print's own only when
+ * every tag names a request on its plate. While the file may still come, the skips wait for it.
+ */
+export function skippedPrints(
+  objects: PrintSkippedObject[],
+  sliced: PrintJob['slicedPlate'],
+  fileExpected: boolean,
+  items: PlateItem[],
+  requests: { id: string; number: number }[],
+): SkippedPrint[] | undefined {
+  if (!objects.length) return []
+  const counted = new Map<string, number>()
+  const copiesOf = (requestId: string) => items.find((item) => item.requestId === requestId)?.copies ?? 0
+  if (typeof sliced === 'object' && sliced.objects.every(({ id }) => id !== undefined)) {
+    const skipped: PrintSlicedPlate['objects'] = []
+    for (const object of objects) {
+      const match = sliced.objects.find(({ id }) => id === object.id)
+      if (!match || (object.name !== undefined && match.name !== undefined && object.name !== match.name)) return undefined
+      skipped.push(match)
+    }
+    const amount = (list: PrintSlicedPlate['objects']) =>
+      list.reduce((total, { amounts }) => total + amounts.reduce((sum, value) => sum + Math.max(0, value), 0), 0)
+    return [...new Set(skipped.flatMap(({ requestId }) => (requestId && copiesOf(requestId) > 0 ? [requestId] : [])))].map((requestId) => {
+      const own = sliced.objects.filter((object) => object.requestId === requestId)
+      const mine = skipped.filter((object) => object.requestId === requestId)
+      const copies = Math.min(copiesOf(requestId), Math.ceil((mine.length * copiesOf(requestId)) / own.length))
+      const whole = amount(own)
+      return { requestId, copies, share: whole > 0 ? amount(mine) / whole : copies / copiesOf(requestId) }
+    })
+  }
+  if (fileExpected && sliced === undefined) return undefined
+  for (const { name } of objects) {
+    const number = taggedRequestNumber(name)
+    if (number === undefined) continue
+    const requestId = requests.find((request) => request.number === number)?.id
+    if (!requestId || copiesOf(requestId) === 0) return undefined
+    counted.set(requestId, (counted.get(requestId) ?? 0) + 1)
+  }
+  if (!counted.size) return undefined
+  return [...counted].map(([requestId, count]) => {
+    const copies = Math.min(copiesOf(requestId), count)
+    return { requestId, copies, share: copies / copiesOf(requestId) }
+  })
 }

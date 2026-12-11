@@ -9,7 +9,7 @@ import type { InventoryItems, InventoryKind } from './inventory'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
-import type { PrintJob, PrintJobChanges } from './printJobs'
+import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from './spoolman'
@@ -601,6 +601,12 @@ interface RepositoryShape {
   createPlate(plate: NewPlate, moves?: CopyMove[]): Plate
   /** Moves a running plate's copies and sets the stage it runs in, none once the run is over. */
   movePlate(id: string, moves: CopyMove[], stage: PlateRunStage | undefined, at: number): void
+  /**
+   * Sends a plate's skipped copies back with `moves`, takes them off its items (an item left with none goes), and stores
+   * the print's skips as `skips`, in one transaction under the workspace lock; does nothing and returns false when the
+   * print's stored skips are no longer `expected`, so the same skips never move copies twice.
+   */
+  returnSkippedCopies(jobId: string, plateId: string, expected: PrintSkips | undefined, skips: PrintSkips, moves: CopyMove[]): boolean
   /** Ends every running plate, returning how many there were. */
   endPlateRuns(at: number): number
   /** The newest prints first, at most `MAX_PRINT_JOBS`. */

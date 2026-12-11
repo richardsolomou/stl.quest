@@ -1,7 +1,7 @@
 import type { PriceCalculatorCurrency } from '../../core/priceCalculator'
 import type { AssetGenerationJob, Invite, OperationPayload, PrintRequest } from '../../core/types'
 import type { Plate } from '../../core/plates'
-import type { PrintJob, PrintSpoolUsage } from '../../core/printJobs'
+import type { PrintJob, PrintSkips, PrintSpoolUsage } from '../../core/printJobs'
 import type { UsageEvent } from '../../core/usage'
 import { assetGenerationJobs, invites, plateItems, plates, printJobs, requests, requestStatuses, usageEvents, user } from '../schema'
 
@@ -117,6 +117,7 @@ export function mapPrintJob(row: typeof printJobs.$inferSelect): PrintJob {
     ...optional('filamentDetails'),
     ...(row.filamentUsage !== null && { filamentUsage: JSON.parse(row.filamentUsage) as PrintSpoolUsage[] }),
     ...(row.slicedPlate !== null && { slicedPlate: JSON.parse(row.slicedPlate) as NonNullable<PrintJob['slicedPlate']> }),
+    ...(row.skips !== null && { skips: JSON.parse(row.skips) as PrintSkips }),
     ...optional('reason'),
     ...optional('progress'),
     ...optional('archiveId'),

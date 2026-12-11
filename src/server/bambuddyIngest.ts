@@ -2,11 +2,11 @@ import { bambuddyReport, MAX_PRINT_EVENT_BODY_BYTES, MAX_SLICED_FILE_BYTES } fro
 import { ingestProblem, ingestWorkspace, readIngest, readIngestBytes } from './ingest'
 import { serverMessages } from './locale'
 import { fixedWindowLimiter } from './rateLimit'
-import { bambuddyEventSchema, bambuddySlicedFileSchema, bambuddyUsageSchema } from './schemas'
+import { bambuddyEventSchema, bambuddySkipsSchema, bambuddySlicedFileSchema, bambuddyUsageSchema } from './schemas'
 
 /** Bambuddy sends a few notifications per print, so this leaves room for a farm of printers finishing together. */
 const takeEvent = fixedWindowLimiter(60, 60_000)
-/** The bridge's own allowance, so however much it sends, Bambuddy's notifications are never refused for it. */
+/** The bridge's own allowance for usage and skips, so however much it sends, Bambuddy's notifications are never refused for it. */
 const takeUsage = fixedWindowLimiter(60, 60_000)
 /** The bridge asks once a poll and sends a few files, each up to tens of MB, so sliced files have a tight allowance of their own. */
 const takeSliced = fixedWindowLimiter(20, 60_000)
@@ -35,6 +35,17 @@ export async function receivePrintUsageRequest(request: Request) {
   const usage = bambuddyUsageSchema.safeParse(read.json)
   if (!usage.success) return ingestProblem(400, invalid)
   await read.context.service.receivePrintUsage(usage.data)
+  return new Response(null, { status: 204 })
+}
+
+/** Receives the objects the bridge saw skipped on a print as it ended; 404 until its print arrives. */
+export async function receivePrintSkipsRequest(request: Request) {
+  const invalid = serverMessages().server.prints.invalidSkips
+  const read = await readIngest(request, { maxBytes: MAX_PRINT_EVENT_BODY_BYTES, limiter: takeUsage, invalid })
+  if (read instanceof Response) return read
+  const skips = bambuddySkipsSchema.safeParse(read.json)
+  if (!skips.success) return ingestProblem(400, invalid)
+  await read.context.service.receivePrintSkips(skips.data)
   return new Response(null, { status: 204 })
 }
 

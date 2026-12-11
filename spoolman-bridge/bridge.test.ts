@@ -10,6 +10,7 @@ import {
   sendSpools,
   slimSpool,
   syncPrints,
+  syncSkippedObjects,
   MAX_SLICED_FILE_BYTES,
   syncRestocks,
   websocketUrl,
@@ -17,6 +18,7 @@ import {
   type BambuddySpool,
   type BambuddyUsage,
   type Config,
+  type SkippedObject,
 } from './bridge'
 
 const environment = { SPOOLMAN_URL: 'http://spoolman:7912/', STLQUEST_URL: 'https://stl.quest/', STLQUEST_TOKEN: 'stlq_spoolman_token' }
@@ -486,6 +488,117 @@ describe('sendPrintUsage', () => {
     await sendPrintUsage(config, '5', [{ spool_id: 3, grams: 12.5 }], fetcher)
 
     expect(fetcher.mock.calls[0][1]?.body).toBe(JSON.stringify({ run_id: '5', spools: [{ spool_id: 3, grams: 12.5 }] }))
+  })
+})
+
+describe('syncSkippedObjects', () => {
+  const bambuddy = readConfig(bambuddyAlone)
+  const now = Date.parse('2026-11-20T10:01:00Z')
+  const run = (id: number, printerId: number, completedAt: string, status = 'completed'): BambuddyRun => ({
+    id,
+    printer_id: printerId,
+    print_name: 'Plate',
+    status,
+    completed_at: completedAt,
+  })
+  /** A Bambuddy whose printer 1 last printed objects 1 and 2 with 2 skipped, and an STL Quest answering `answer`. */
+  const reader = ({
+    printing = false,
+    answer = 204,
+    objects = [
+      { id: 1, name: 'SQ-1 Hull.stl', skipped: false },
+      { id: 2, name: 'SQ-2 Turret.stl', skipped: true },
+    ],
+  } = {}) =>
+    vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+      if (href(url).includes('/print/objects')) return json({ objects, total: objects.length, is_printing: printing })
+      return new Response(null, { status: answer })
+    })
+  const posted = (fetcher: ReturnType<typeof reader>) =>
+    fetcher.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url, init]) => [href(url), JSON.parse(init?.body as string)])
+
+  it('sends the objects skipped on the run that ended last on its printer', async () => {
+    const fetcher = reader()
+
+    await syncSkippedObjects(bambuddy, [run(5, 1, '2026-11-20T10:00:00')], new Map(), fetcher, now)
+
+    expect(calls(fetcher)[0]).toBe('GET http://bambuddy:8000/api/v1/printers/1/print/objects')
+    expect(posted(fetcher)).toEqual([
+      ['https://stl.quest/api/bambuddy/skipped', { run_id: '5', objects: [{ id: '2', name: 'SQ-2 Turret.stl' }] }],
+    ])
+  })
+
+  it('reads only the newest of a printer’s runs, as the older one’s objects are gone', async () => {
+    const fetcher = reader()
+
+    await syncSkippedObjects(bambuddy, [run(5, 1, '2026-11-20T09:58:00'), run(6, 1, '2026-11-20T10:00:00')], new Map(), fetcher, now)
+
+    expect(posted(fetcher).map(([, body]) => body.run_id)).toEqual(['6'])
+  })
+
+  it('leaves the skips unknown when the printer is printing another plate', async () => {
+    const fetcher = reader({ printing: true })
+    const read = new Map<string, SkippedObject[] | false>()
+
+    await syncSkippedObjects(bambuddy, [run(5, 1, '2026-11-20T10:00:00')], read, fetcher, now)
+
+    expect(posted(fetcher)).toEqual([])
+    expect(read.get('5')).toBe(false)
+  })
+
+  it('reads a printer’s objects once per run', async () => {
+    const fetcher = reader()
+    const read = new Map<string, SkippedObject[] | false>()
+
+    await syncSkippedObjects(bambuddy, [run(5, 1, '2026-11-20T10:00:00')], read, fetcher, now)
+    await syncSkippedObjects(bambuddy, [run(5, 1, '2026-11-20T10:00:00')], read, fetcher, now + 60_000)
+
+    expect(calls(fetcher).filter((call) => call.includes('/print/objects'))).toHaveLength(1)
+  })
+
+  it('sends the same skipped objects again until STL Quest has the run', async () => {
+    const read = new Map<string, SkippedObject[] | false>()
+    const runs = [run(5, 1, '2026-11-20T10:00:00')]
+    const early = reader({ answer: 404 })
+    await syncSkippedObjects(bambuddy, runs, read, early, now)
+    // The printer has moved on by the retry, which reads nothing new.
+    const later = reader({ printing: true })
+
+    await syncSkippedObjects(bambuddy, runs, read, later, now + 60_000)
+
+    expect(calls(later)).toEqual(['POST https://stl.quest/api/bambuddy/skipped'])
+    expect(posted(later)[0][1]).toEqual(posted(early)[0][1])
+  })
+
+  it('sends nothing for a run with nothing skipped', async () => {
+    const fetcher = reader({ objects: [{ id: 1, name: 'Hull', skipped: false }] })
+
+    await syncSkippedObjects(bambuddy, [run(5, 1, '2026-11-20T10:00:00')], new Map(), fetcher, now)
+
+    expect(posted(fetcher)).toEqual([])
+  })
+
+  it('reads nothing for a run that did not finish or ended too long ago', async () => {
+    const fetcher = reader()
+
+    await syncSkippedObjects(
+      bambuddy,
+      [run(5, 1, '2026-11-20T10:00:00', 'failed'), run(6, 2, '2026-11-20T08:00:00')],
+      new Map(),
+      fetcher,
+      now,
+    )
+
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('leaves the skips unknown when Bambuddy cannot read the printer', async () => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 400 }))
+    const read = new Map<string, SkippedObject[] | false>()
+
+    await syncSkippedObjects(bambuddy, [run(5, 1, '2026-11-20T10:00:00')], read, fetcher, now)
+
+    expect(read.get('5')).toBe(false)
   })
 })
 
