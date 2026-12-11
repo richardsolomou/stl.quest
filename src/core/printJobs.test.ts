@@ -393,30 +393,40 @@ describe('printSlicedPlate', () => {
   const sliced: SlicedPlate = {
     index: 1,
     objects: [
-      { id: '1', name: 'SQ-1 Hull.stl', grams: [0, 20] },
-      { id: '2', name: 'Other.stl', grams: [0, 10] },
+      { id: '1', name: 'SQ-1 Hull.stl', grams: [0, 20], seconds: 600 },
+      { id: '2', name: 'Other.stl', grams: [0, 10], seconds: 300 },
     ],
     overhead: [0, 4],
     filaments: [{ slot: 1, type: 'PLA', color: '#000000', density: 1.24, diameter: 1.75 }],
     printed: {
       objects: [
-        [0, 20],
-        [0, 3],
+        { grams: [0, 20], seconds: 600 },
+        { grams: [0, 3], seconds: 90 },
       ],
       overhead: [0, 2],
     },
   }
 
-  it('keeps each object’s amounts for the filaments the plate uses, on the print it matched', () => {
-    expect(printSlicedPlate(sliced, ['hull', undefined], false).objects).toEqual([{ requestId: 'hull', amounts: [20] }, { amounts: [10] }])
+  it('keeps each object’s amounts and time for the filaments the plate uses, on the print it matched', () => {
+    expect(printSlicedPlate(sliced, ['hull', undefined], false).objects).toEqual([
+      { requestId: 'hull', amounts: [20], seconds: 600 },
+      { amounts: [10], seconds: 300 },
+    ])
   })
 
-  it('takes what was printed for a print that stopped', () => {
+  it('takes what was printed, and how long it took, for a print that stopped', () => {
     expect(printSlicedPlate(sliced, ['hull', undefined], true)).toMatchObject({
-      objects: [{ amounts: [20] }, { amounts: [3] }],
+      objects: [
+        { amounts: [20], seconds: 600 },
+        { amounts: [3], seconds: 90 },
+      ],
       overhead: [2],
       cut: true,
     })
+  })
+
+  it('keeps a stopped print’s whole time when its file could not show where it stopped', () => {
+    expect(printSlicedPlate({ ...sliced, printed: undefined }, ['hull'], true).objects.map(({ seconds }) => seconds)).toEqual([600, 300])
   })
 
   it('says a stopped print’s file could not show where it stopped', () => {
@@ -513,6 +523,16 @@ describe('slicedPrintInput', () => {
 
   it('keeps each object on its print', () => {
     expect(slicedPrintInput(sliced, ['pla', 'petg'], []).input.objects.map(({ requestId }) => requestId)).toEqual(['hull', 'turret'])
+  })
+
+  it('keeps each object’s time unscaled', () => {
+    const timed = { ...sliced, objects: sliced.objects.map((object, index) => ({ ...object, seconds: [600, 60][index] })) }
+    const { input } = slicedPrintInput(timed, ['pla', 'petg'], [{ material: 'pla', amount: 50 }])
+    expect(input.objects.map(({ seconds }) => seconds)).toEqual([600, 60])
+  })
+
+  it('leaves out the time a file kept before it was read for has none of', () => {
+    expect(slicedPrintInput(sliced, ['pla', 'petg'], []).input.objects.every((object) => !('seconds' in object))).toBe(true)
   })
 })
 

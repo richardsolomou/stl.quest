@@ -587,7 +587,15 @@ const plateRecordBase = {
 export const recordPlateSchema = z.union([
   z.object({
     ...plateRecordBase,
-    objects: z.array(z.object({ requestId: id.optional(), amounts: z.array(plateAmount).max(MAX_PLATE_FILAMENTS) })).max(MAX_PLATE_OBJECTS),
+    objects: z
+      .array(
+        z.object({
+          requestId: id.optional(),
+          amounts: z.array(plateAmount).max(MAX_PLATE_FILAMENTS),
+          seconds: z.number().nonnegative().max(1_000_000_000).optional(),
+        }),
+      )
+      .max(MAX_PLATE_OBJECTS),
     overhead: z.array(plateAmount).max(MAX_PLATE_FILAMENTS),
   }),
   z.object({

@@ -2432,7 +2432,12 @@ export class STLQuestService {
         ? input.objects.length <= MAX_PLATE_OBJECTS &&
           input.overhead.length === slots &&
           input.overhead.every(amount) &&
-          input.objects.every((object) => object.amounts.length === slots && object.amounts.every(amount))
+          input.objects.every(
+            (object) =>
+              object.amounts.length === slots &&
+              object.amounts.every(amount) &&
+              (object.seconds === undefined || (Number.isFinite(object.seconds) && object.seconds >= 0)),
+          )
         : input.totals.length === slots && input.totals.every(amount) && input.otherShare >= 0 && input.otherShare < 1)
     if (!valid) throw new Response(this.text.plates.invalid, { status: 400 })
     if (isMeasured(input) && input.objects.some(({ requestId }) => requestId !== undefined && !onPlate.has(requestId)))
