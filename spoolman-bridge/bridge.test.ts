@@ -360,7 +360,7 @@ describe('syncPrints', () => {
    * A Bambuddy that charged run 5 to one Spoolman spool and one of its own, which `bambuddy.deleted` says it has
    * deleted since, and an STL Quest that answers what `stlQuest` gives for what it is sent.
    */
-  const both = ({ deleted = false, stlQuest = (_sent: { spools: object[] }) => 204 } = {}) =>
+  const both = ({ deleted = false, stlQuest = (_sent: { spools: object[] }): number => 204 } = {}) =>
     vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const target = href(url)
       if (target.includes('/api/v1/print-log/'))
