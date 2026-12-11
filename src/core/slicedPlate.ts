@@ -4,8 +4,9 @@ import { Unzip, UnzipInflate, unzipSync } from 'fflate'
  * What a sliced plate used, read from the slicer's own export: each labelled object's filament weighed from the
  * extrusion inside its `start printing object` blocks, and everything extruded outside them (purge, prime tower,
  * flushing) kept apart as overhead. Bambu Studio and OrcaSlicer label objects this way in `.gcode.3mf` and plain G-code.
- * Each object's time is estimated from the same blocks: every move's length at its commanded feed rate, plus dwells,
- * with no acceleration, so it only weighs objects against each other and never stands in for the plate's own time.
+ * Each object's time is estimated from the same blocks, and the time outside them per slot: every move's length at its
+ * commanded feed rate, plus dwells, with no acceleration, so it only weighs parts of the plate against each other and
+ * never stands in for the plate's own time.
  */
 
 export type SlicedFilament = {
@@ -38,6 +39,8 @@ export type SlicedPlate = {
   objects: SlicedObject[]
   /** Grams per slot extruded outside every object; the final retraction can leave it a hair below zero. */
   overhead: number[]
+  /** Estimated seconds per slot spent outside every object, timed like each object's `seconds`. */
+  overheadSeconds: number[]
   /** Only the filaments the plate uses. */
   filaments: SlicedFilament[]
   /** The slicer's own plate total. */
@@ -46,11 +49,11 @@ export type SlicedPlate = {
   minutes?: number
   /**
    * For a print that stopped at a progress, what each object (in `objects` order) and the overhead had used by then,
-   * per slot, and how long each object had taken: everything before the G-code's `M73 P` progress markers passed it. The slicer prints layer by
+   * per slot, and how long each had taken: everything before the G-code's `M73 P` progress markers passed it. The slicer prints layer by
    * layer, so an object shorter than where the print stopped is whole and a taller one is cut at that height. Absent
    * when the G-code has no progress markers.
    */
-  printed?: { objects: Pick<SlicedObject, 'grams' | 'seconds'>[]; overhead: number[] }
+  printed?: { objects: Pick<SlicedObject, 'grams' | 'seconds'>[]; overhead: number[]; overheadSeconds: number[] }
 }
 
 export class SlicedFileError extends Error {}
@@ -216,6 +219,7 @@ class GcodeReader {
   private label: string | undefined
   private readonly objects = new Map<string, number[]>()
   private readonly overhead: number[] = []
+  private readonly overheadSeconds: number[] = []
   private readonly seconds = new Map<string, number>()
   private relativeMoves = false
   private position = { x: 0, y: 0, z: 0 }
@@ -228,7 +232,7 @@ class GcodeReader {
   private totalGrams?: number
   private estimatedMinutes?: number
   private progressMarked = false
-  private printed?: { objects: Map<string, number[]>; overhead: number[]; seconds: Map<string, number> }
+  private printed?: { objects: Map<string, number[]>; overhead: number[]; seconds: Map<string, number>; overheadSeconds: number[] }
 
   constructor(private readonly stoppedAt?: number) {}
 
@@ -251,6 +255,7 @@ class GcodeReader {
     let slots = 1
     for (const slot of used) slots = Math.max(slots, slot + 1)
     const grams = (lengths: number[]) => Array.from({ length: slots }, (_, slot) => (lengths[slot] ?? 0) * this.gramsPerMm(slot))
+    const perSlot = (seconds: number[]) => Array.from({ length: slots }, (_, slot) => seconds[slot] ?? 0)
     const named = info?.objects.filter(({ skipped }) => !skipped)
     const skipped = new Set(info?.objects.filter((object) => object.skipped).map(({ id }) => id))
     const ids = [
@@ -269,6 +274,7 @@ class GcodeReader {
         seconds: this.seconds.get(id) ?? 0,
       })),
       overhead: grams(this.overhead),
+      overheadSeconds: perSlot(this.overheadSeconds),
       filaments,
       ...optional('slicerGrams', info?.weight ?? this.totalGrams),
       ...optional('minutes', info?.predictionSeconds !== undefined ? info.predictionSeconds / 60 : this.estimatedMinutes),
@@ -280,6 +286,7 @@ class GcodeReader {
               seconds: (this.printed?.seconds ?? this.seconds).get(id) ?? 0,
             })),
             overhead: grams(this.printed?.overhead ?? this.overhead),
+            overheadSeconds: perSlot(this.printed?.overheadSeconds ?? this.overheadSeconds),
           },
         }),
     }
@@ -354,9 +361,13 @@ class GcodeReader {
     return Math.hypot(arcLength(from, to, kind === 2, values), rise)
   }
 
-  /** Adds time to the object being printed; time outside every object is not kept. */
+  /** Adds time to the object being printed, or outside every object to the overhead of the selected slot. */
   private time(seconds: number) {
-    if (this.label === undefined || !Number.isFinite(seconds) || seconds <= 0) return
+    if (!Number.isFinite(seconds) || seconds <= 0) return
+    if (this.label === undefined) {
+      this.overheadSeconds[this.slot] = (this.overheadSeconds[this.slot] ?? 0) + seconds
+      return
+    }
     if (!this.seconds.has(this.label) && this.seconds.size === MAX_LABELLED_OBJECTS) throw new SlicedFileError('too many objects')
     this.seconds.set(this.label, (this.seconds.get(this.label) ?? 0) + seconds)
   }
@@ -369,6 +380,7 @@ class GcodeReader {
       objects: new Map([...this.objects].map(([id, lengths]) => [id, [...lengths]])),
       overhead: [...this.overhead],
       seconds: new Map(this.seconds),
+      overheadSeconds: [...this.overheadSeconds],
     }
   }
 

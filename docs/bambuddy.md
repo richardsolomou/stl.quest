@@ -19,7 +19,7 @@ A plate run counts as one plate towards wear parts that last a number of plates,
 
 Recording a plate from a sliced `.gcode.3mf` matches each object to its print by the `SQ-<n>` tag in its name first. Models downloaded from STL Quest carry it, and Bambu Studio and OrcaSlicer keep it on every copy, cut part, and split part, such as `SQ-142 Plasma.stl_2`. Objects without a tag, or tagged with a request that is not on the plate, match by the model's file name, then the print's name, ignoring the tag in front.
 
-The plate's printer time is split by each object's print time, estimated from the G-code: the length of each of its moves at the speed the slicer set, plus its pauses. The estimate leaves out acceleration, so it only weighs the objects against each other, and the plate's time stays the one you typed or the printer measured. A file whose objects have no timed moves splits the time by weight instead, as do plates recorded before STL Quest read these times.
+The plate's printer time is split by each object's print time, estimated from the G-code: the length of each of its moves at the speed the slicer set, plus its pauses. Time spent outside every object, such as purging between colours, goes to the prints that use each filament, the same way as that filament's purge. The estimate leaves out acceleration, so it only weighs parts of the plate against each other, and the plate's time stays the one you typed or the printer measured. A file whose objects have no timed moves splits the time by weight instead, as do plates recorded before STL Quest read these times.
 
 ## Connect
 

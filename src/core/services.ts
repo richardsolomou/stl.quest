@@ -2370,6 +2370,7 @@ export class STLQuestService {
     const onPlate = new Set(plate.items.map(({ requestId }) => requestId))
     const slots = input.materials.length
     const amount = (value: number) => Number.isFinite(value) && Math.abs(value) <= 1_000_000
+    const seconds = (value: number) => Number.isFinite(value) && value >= 0
     const valid =
       amount(input.minutes) &&
       input.minutes >= 0 &&
@@ -2379,11 +2380,10 @@ export class STLQuestService {
         ? input.objects.length <= MAX_PLATE_OBJECTS &&
           input.overhead.length === slots &&
           input.overhead.every(amount) &&
+          (input.overheadSeconds === undefined || (input.overheadSeconds.length === slots && input.overheadSeconds.every(seconds))) &&
           input.objects.every(
             (object) =>
-              object.amounts.length === slots &&
-              object.amounts.every(amount) &&
-              (object.seconds === undefined || (Number.isFinite(object.seconds) && object.seconds >= 0)),
+              object.amounts.length === slots && object.amounts.every(amount) && (object.seconds === undefined || seconds(object.seconds)),
           )
         : input.totals.length === slots && input.totals.every(amount) && input.otherShare >= 0 && input.otherShare < 1)
     if (!valid) throw new Response(this.text.plates.invalid, { status: 400 })

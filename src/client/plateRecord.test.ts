@@ -9,6 +9,7 @@ const plate: SlicedPlate = {
     { id: '332', grams: [0, 4, 1], seconds: 120 },
   ],
   overhead: [0, 2, 0.5],
+  overheadSeconds: [30, 240, 60],
   filaments: [
     { slot: 1, type: 'PLA', color: '#6F5034', density: 1.26, diameter: 1.75 },
     { slot: 2, type: 'PETG', color: '#000000', density: 1.27, diameter: 1.75 },
@@ -31,6 +32,10 @@ describe('measuredRecord', () => {
 
   it('takes the overhead of those filaments', () => {
     expect(record.overhead).toEqual([2, 0.5])
+  })
+
+  it('takes the time outside every object of those filaments', () => {
+    expect(record.overheadSeconds).toEqual([240, 60])
   })
 
   it('keeps the chosen materials in filament order', () => {

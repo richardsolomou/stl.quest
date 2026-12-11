@@ -646,4 +646,17 @@ describe('record plate schema', () => {
   it('rejects a time that is not finite', () => {
     expect([record(Number.POSITIVE_INFINITY).success, record(Number.NaN).success]).toEqual([false, false])
   })
+
+  it('accepts the time outside every object and rejects a negative one', () => {
+    const overhead = (overheadSeconds: number[]) =>
+      recordPlateSchema.safeParse({
+        plateId: 'plate',
+        minutes: 90,
+        materials: [{ consumableId: 'pla' }],
+        objects: [],
+        overhead: [1],
+        overheadSeconds,
+      }).success
+    expect([overhead([600]), overhead([-1])]).toEqual([true, false])
+  })
 })

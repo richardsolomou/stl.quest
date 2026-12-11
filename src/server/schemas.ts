@@ -560,6 +560,7 @@ export const usageFiltersSchema = z.object({
 }) satisfies z.ZodType<UsageFilters>
 
 const plateAmount = z.number().min(-1_000_000).max(1_000_000)
+const plateSeconds = z.number().nonnegative().max(1_000_000_000)
 const plateMaterialChoice = z.union([
   z.object({ consumableId: settingsItemId }),
   z.object({ name: z.string().trim().min(1).max(120), price: z.number().positive().max(1_000_000).optional() }),
@@ -589,11 +590,12 @@ export const recordPlateSchema = z.union([
         z.object({
           requestId: id.optional(),
           amounts: z.array(plateAmount).max(MAX_PLATE_FILAMENTS),
-          seconds: z.number().nonnegative().max(1_000_000_000).optional(),
+          seconds: plateSeconds.optional(),
         }),
       )
       .max(MAX_PLATE_OBJECTS),
     overhead: z.array(plateAmount).max(MAX_PLATE_FILAMENTS),
+    overheadSeconds: z.array(plateSeconds).max(MAX_PLATE_FILAMENTS).optional(),
   }),
   z.object({
     ...plateRecordBase,

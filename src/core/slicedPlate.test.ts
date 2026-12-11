@@ -301,8 +301,10 @@ describe('readSlicedFile object time', () => {
     ])
   })
 
-  it('keeps no time outside every object', () => {
-    expect(seconds(`G1 X100 F600\nG4 S10\n${object('1', 'G1 X110 E1')}G1 X0\n`)).toEqual([expect.closeTo(1, 9)])
+  it('keeps the time outside every object apart, per slot', () => {
+    // 10 s of travel on slot 0, then a 10 s wipe and an 11 s move home on slot 1.
+    const read = gcodePlate(`${header}M83\nG1 X100 F600\nT1\nG4 S10\n${object('1', 'G1 X110 E1')}G1 X0\n`)
+    expect([read.objects[0].seconds, ...read.overheadSeconds]).toEqual([expect.closeTo(1, 9), expect.closeTo(10, 9), expect.closeTo(21, 9)])
   })
 
   it('takes no time from moves before the first feed rate', () => {
@@ -326,6 +328,12 @@ describe('readSlicedFile object time', () => {
       [expect.closeTo(1, 9), expect.closeTo(4, 9)],
       [expect.closeTo(1, 9), expect.closeTo(1, 9)],
     ])
+  })
+
+  it('keeps the time outside every object by a progress', () => {
+    const gcode = `${header}M83\nG1 F600\nM73 P0\n${object('1', 'G1 X10 E1')}G4 S2\nM73 P50\nG4 S5\n${object('1', 'G1 X20 E1')}M73 P100\n`
+    const read = readSlicedFile(strToU8(gcode), 'plate.gcode', 10)[0]
+    expect([read.overheadSeconds, read.printed?.overheadSeconds]).toEqual([[7], [2]])
   })
 })
 
