@@ -1,8 +1,9 @@
 import type { ParsedOrder } from './orderEmail'
 
 /**
- * Orders that arrived by email and wait for someone to confirm them. Only what the parser read is kept, never the
- * email itself, its sender, or anything personal; an order nobody confirms or discards goes after 30 days.
+ * Orders that arrived by email and wait for someone to confirm them. Only the parsed lines are kept, never the email
+ * itself or its sender, so whatever reads the email must keep text that is not a product out of the lines. Confirming
+ * or discarding an order clears its lines, and every order goes 30 days after it arrived.
  */
 export const PENDING_ORDER_DAYS = 30
 
