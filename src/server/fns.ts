@@ -106,6 +106,7 @@ import {
   recordStepUsageSchema,
   recordStockMovementSchema,
   restockFromOrderSchema,
+  confirmPendingOrderSchema,
   linkSpoolmanFilamentSchema,
   spoolmanRestockIdSchema,
   movePlateSchema,
@@ -1889,6 +1890,27 @@ export const restockFromOrder = createServerFn({ method: 'POST' })
     const { workspaceSlug, ...input } = data
     return workspaceMutation(workspaceSlug, (context) => context.service.restockFromOrder(input, context.identity))
   })
+
+export const getPendingOrders = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return { orders: await context.service.pendingOrders(context.identity) }
+    }),
+  )
+
+export const confirmPendingOrder = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(confirmPendingOrderSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.confirmPendingOrder(data.id, data.restock, context.identity)),
+  )
+
+export const discardPendingOrder = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(idSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.discardPendingOrder(data.id, context.identity)),
+  )
 
 export const undoUsage = createServerFn({ method: 'POST' })
   .validator(inWorkspace(undoUsageSchema))
