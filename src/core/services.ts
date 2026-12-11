@@ -2178,8 +2178,11 @@ export class STLQuestService {
       )
       if (!recorded) return undefined
       this.changed('usage.recorded')
+      const { transactionId } = recorded.recording!
+      // Stored before copies move, so a send that fails to move them can record again in place of this recording.
+      if (replacing) await this.repository.updatePrintJob(job.id, { transactionId })
       await this.returnSkippedCopies(job.id, plate.id, run.skipped)
-      return recorded.recording!.transactionId
+      return transactionId
     }
     // Bambuddy already scales a stopped print's grams to its progress, so they are what the plate had used by then.
     const { drafts } = await this.plateRunUsage(plate, printType, input, minutes, materials, { byRecording: true })
@@ -2229,15 +2232,16 @@ export class STLQuestService {
     if (!skipped.length) return
     const stored = (await this.repository.listPrintJobs()).find(({ id }) => id === jobId)
     const plate = (await this.repository.listPlates()).find(({ id }) => id === plateId)
-    if (!stored?.skips || !plate) return
+    if (!stored || !plate) return
     const requests = new Map((await this.repository.listRequests()).map((request) => [request.id, request]))
-    const { moves, returned } = skippedCopyMoves(plate, skipped, stored.skips.returned ?? [], (id) => requests.get(id)?.counts)
+    const { moves, returned } = skippedCopyMoves(plate, skipped, stored.skips?.returned ?? [], (id) => requests.get(id)?.counts)
     if (!moves.length) return
     const movedAt = Date.now()
+    // The skips themselves are stored once applied, so a print may hold only what went back so far.
     const moved = await this.repository.updatePrintSkips(
       jobId,
       stored.skips,
-      { ...stored.skips, returned },
+      { objects: [], ...stored.skips, returned },
       { plateId, moves: moves.map((move) => ({ ...move, filePath: requests.get(move.id)?.filePath, movedAt })) },
     )
     if (!moved) return
@@ -2252,23 +2256,32 @@ export class STLQuestService {
    */
   async receivePrintSkips(report: PrintSkipsReport) {
     const read = async () => (await this.repository.listPrintJobs()).find(({ runId }) => runId === report.runId)
-    const stored = await read()
-    if (!stored) throw new Response(this.text.prints.notFound, { status: 404 })
-    if (sameSkippedObjects(stored.skips?.objects, report.objects)) return
-    const job = { ...stored, skips: { ...stored.skips, objects: report.objects } }
-    // Stored against what is stored, so a send racing another never undoes the copies it sent back; the send that
-    // stored them applies them, and one that lost to other skips is sent again.
-    if (!(await this.repository.updatePrintSkips(job.id, stored.skips, job.skips))) {
-      const now = await read()
-      if (now && sameSkippedObjects(now.skips?.objects, report.objects)) return
-      throw new Response(null, { status: 503 })
+    let job = await read()
+    if (!job) throw new Response(this.text.prints.notFound, { status: 404 })
+    // Stored skips are applied skips, so a send that failed before storing them is applied again when the bridge resends.
+    if (sameSkippedObjects(job.skips?.objects, report.objects)) return
+    // Only a finished print's copies are told apart; a failed one already sent the whole plate back. A recording that
+    // replaced the one read, such as from spools or the print's end event, is read again and recorded in place of.
+    let applied: PrintJob | undefined
+    for (let attempt = 0; !applied; attempt++) {
+      // Still replaced after a few tries: the bridge sends again.
+      if (attempt === 3) throw new Response(null, { status: 503 })
+      const reading = job
+      const skips = { ...reading.skips, objects: report.objects }
+      const recorded = reading.transactionId && reading.outcome === 'finished' && (await this.recordPrintAgain({ ...reading, skips }))
+      job = await read()
+      if (!job) throw new Response(this.text.prints.notFound, { status: 404 })
+      if (recorded || job.transactionId === reading.transactionId) applied = job
     }
-    // Only a finished print's copies are told apart; a failed one already sent the whole plate back.
-    if (job.transactionId && job.outcome === 'finished') await this.recordPrintAgain(job)
-    // An end event that recorded after the read above could not see these skips, so they replace its recording too.
-    const { id, skips } = job
-    const meanwhile = !job.transactionId && (await this.repository.listPrintJobs()).find((entry) => entry.id === id)
-    if (meanwhile && meanwhile.transactionId && meanwhile.outcome === 'finished') await this.recordPrintAgain({ ...meanwhile, skips })
+    // Stored against what is stored, so a send racing another never undoes the copies it sent back.
+    for (let attempt = 0; !sameSkippedObjects(job.skips?.objects, report.objects); attempt++) {
+      if (attempt === 3) throw new Response(null, { status: 503 })
+      await this.repository.updatePrintSkips(job.id, job.skips, { ...job.skips, objects: report.objects })
+      job = await read()
+      if (!job) throw new Response(this.text.prints.notFound, { status: 404 })
+    }
+    // An end event that recorded after the reads above, before these skips were stored, could not see them.
+    if (job.transactionId !== applied.transactionId && job.outcome === 'finished') await this.recordPrintAgain(job)
     this.changed('print.received')
   }
 

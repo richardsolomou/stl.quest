@@ -5162,6 +5162,43 @@ describe('STLQuestService crash recovery', () => {
             expect(await failedGrams(hull)).toBeCloseTo(20, 6)
           })
 
+          it('applies skips again when the bridge resends them after they failed partway', async () => {
+            const { hull, file } = await twoCopies()
+            await receiveSliced(service, { runId: '7' }, file)
+            // A repeat of the model holds its copies for a moment, so moving them refuses once.
+            const update = repository.updatePrintSkips.bind(repository)
+            let refused = false
+            const busy = vi.spyOn(repository, 'updatePrintSkips').mockImplementation(async (...args) => {
+              if (!args[3] || refused) return await update(...args)
+              refused = true
+              throw new Response(null, { status: 409 })
+            })
+            await expect(skip(hull, '2', 'Hull.stl')).rejects.toMatchObject({ status: 409 })
+            busy.mockRestore()
+
+            await skip(hull, '2', 'Hull.stl')
+
+            expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
+            expect(await failedGrams(hull)).toBeCloseTo(20, 6)
+          })
+
+          it('applies skips in place of a recording spools replaced while they were read', async () => {
+            const { hull, file } = await twoCopies()
+            await receiveSliced(service, { runId: '7' }, file)
+            const listPrintJobs = repository.listPrintJobs.bind(repository)
+            const spools = vi.spyOn(repository, 'listPrintJobs').mockImplementationOnce(async () => {
+              const read = await listPrintJobs()
+              await service.receivePrintUsage({ runId: '7', spools: [{ material: 'PLA', color: '#000000', grams: 40 }] })
+              return read
+            })
+
+            await skip(hull, '2', 'Hull.stl')
+            spools.mockRestore()
+
+            expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
+            expect(await failedGrams(hull)).toBeCloseTo(20, 6)
+          })
+
           it('never undoes a sent-back copy with skips stored from an older read', async () => {
             const { hull, file } = await twoCopies()
             await receiveSliced(service, { runId: '7' }, file)
