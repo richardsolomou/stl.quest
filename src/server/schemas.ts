@@ -549,7 +549,6 @@ export const restockFromOrderSchema = z
   ) satisfies z.ZodType<OrderRestockInput>
 /** Confirming an order that arrived by email: which one, and what someone chose to restock from it. */
 export const confirmPendingOrderSchema = z.object({ id, restock: restockFromOrderSchema })
-export const pendingOrderIdSchema = z.object({ id })
 export const undoUsageSchema = z.object({ transactionId: id })
 export const usageFiltersSchema = z.object({
   requestId: id.optional(),

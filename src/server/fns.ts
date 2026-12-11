@@ -107,7 +107,6 @@ import {
   recordStockMovementSchema,
   restockFromOrderSchema,
   confirmPendingOrderSchema,
-  pendingOrderIdSchema,
   linkSpoolmanFilamentSchema,
   spoolmanRestockIdSchema,
   movePlateSchema,
@@ -1908,7 +1907,7 @@ export const confirmPendingOrder = createServerFn({ method: 'POST' })
   )
 
 export const discardPendingOrder = createServerFn({ method: 'POST' })
-  .validator(inWorkspace(pendingOrderIdSchema))
+  .validator(inWorkspace(idSchema))
   .handler(async ({ data }) =>
     workspaceMutation(data.workspaceSlug, (context) => context.service.discardPendingOrder(data.id, context.identity)),
   )
