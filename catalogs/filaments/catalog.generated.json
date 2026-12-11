@@ -7664,7 +7664,8 @@
           "hex": "#F5F1DD",
           "names": {
             "en": "White Aero"
-          }
+          },
+          "code": "46100"
         }
       ],
       "source": {
@@ -7851,31 +7852,36 @@
           "hex": "#A1FFAC",
           "names": {
             "en": "Green"
-          }
+          },
+          "code": "15500"
         },
         {
           "hex": "#F8FF80",
           "names": {
             "en": "Yellow"
-          }
+          },
+          "code": "15400"
         },
         {
           "hex": "#F17B8F",
           "names": {
             "en": "Pink"
-          }
+          },
+          "code": "15200"
         },
         {
           "hex": "#7AC0E9",
           "names": {
             "en": "Blue"
-          }
+          },
+          "code": "15600"
         },
         {
           "hex": "#FF9D5B",
           "names": {
             "en": "Orange"
-          }
+          },
+          "code": "15300"
         }
       ],
       "source": {
@@ -7926,7 +7932,8 @@
           "hex": "#EB3A3A",
           "names": {
             "en": "Red"
-          }
+          },
+          "code": "33200"
         },
         {
           "hex": "#002E96",
@@ -8616,13 +8623,15 @@
           "hex": "#FFFFFF",
           "names": {
             "en": "Transparent"
-          }
+          },
+          "code": "60103"
         },
         {
           "hex": "#000000",
           "names": {
             "en": "Clear Black"
-          }
+          },
+          "code": "60102"
         },
         {
           "hex": "#000000",
@@ -8753,7 +8762,8 @@
           "hex": "#9E007E",
           "names": {
             "en": "Purple"
-          }
+          },
+          "code": "30701"
         },
         {
           "hex": "#4F2C1D",
@@ -9200,7 +9210,8 @@
           "hex": "#FFFFFF",
           "names": {
             "en": "White"
-          }
+          },
+          "code": "17100"
         },
         {
           "hex": "#F7CED7",
@@ -9384,37 +9395,43 @@
           "hex": "#CEA629",
           "names": {
             "en": "Classic Gold"
-          }
+          },
+          "code": "13402"
         },
         {
           "hex": "#8E9089",
           "names": {
             "en": "Slate Gray"
-          }
+          },
+          "code": "13102"
         },
         {
           "hex": "#792B36",
           "names": {
             "en": "Crimson Red"
-          }
+          },
+          "code": "13200"
         },
         {
           "hex": "#483D8B",
           "names": {
             "en": "Royal Purple"
-          }
+          },
+          "code": "13700"
         },
         {
           "hex": "#3F5443",
           "names": {
             "en": "Alpine Green"
-          }
+          },
+          "code": "13501"
         },
         {
           "hex": "#2D2B28",
           "names": {
             "en": "Onyx Black"
-          }
+          },
+          "code": "13101"
         }
       ],
       "source": {
@@ -9491,7 +9508,8 @@
           "hex": "#FFFFFF",
           "names": {
             "en": "Nature"
-          }
+          },
+          "code": "65102"
         },
         {
           "hex": "#000000",
@@ -9579,7 +9597,8 @@
           "hex": "#FFFFFF",
           "names": {
             "en": "White"
-          }
+          },
+          "code": "50100"
         },
         {
           "hex": "#F3E600",
@@ -9628,61 +9647,71 @@
           "hex": "#000000",
           "names": {
             "en": "Black"
-          }
+          },
+          "code": "56100"
         },
         {
           "hex": "#7CCC6C",
           "names": {
             "en": "Grass Green"
-          }
+          },
+          "code": "56501"
         },
         {
           "hex": "#617354",
           "names": {
             "en": "Dark Green"
-          }
+          },
+          "code": "56500"
         },
         {
           "hex": "#E4002B",
           "names": {
             "en": "Red"
-          }
+          },
+          "code": "56200"
         },
         {
           "hex": "#FABBCB",
           "names": {
             "en": "Pink"
-          }
+          },
+          "code": "56701"
         },
         {
           "hex": "#AD96DC",
           "names": {
             "en": "Purple"
-          }
+          },
+          "code": "56700"
         },
         {
           "hex": "#F1E6B2",
           "names": {
             "en": "Dark Ivory"
-          }
+          },
+          "code": "56401"
         },
         {
           "hex": "#FBDB65",
           "names": {
             "en": "Lemon Yellow"
-          }
+          },
+          "code": "56400"
         },
         {
           "hex": "#00A3E1",
           "names": {
             "en": "Cyan"
-          }
+          },
+          "code": "56600"
         },
         {
           "hex": "#FFA06A",
           "names": {
             "en": "Mandarin Orange"
-          }
+          },
+          "code": "56300"
         }
       ],
       "source": {
@@ -9811,7 +9840,8 @@
           "hex": "#FFFFFF",
           "names": {
             "en": "Clear"
-          }
+          },
+          "code": "32101"
         }
       ],
       "source": {

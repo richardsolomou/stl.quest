@@ -299,4 +299,16 @@ describe('the filament catalogue', () => {
       { kind: 'catalogue', presetId: 'filament-bambu-lab-hf-petg', colour: { name: 'Black', hex: '#000000' } },
     ])
   })
+
+  it('names a translated colour that the shop and the catalogue call differently by its code', () => {
+    const presets = generated.presets as FilamentPreset[]
+    const lines = [
+      line({ product: 'PLA Glow', colour: { name: 'Leuchtendes Orange', code: '15300' } }),
+      line({ product: 'PLA Sparkle', colour: { name: 'Or classique pailleté', code: '13402' } }),
+    ]
+    expect(lines.map((orderLine) => matchOrderLine('bambu-lab', orderLine, [], presets, none))).toEqual([
+      { kind: 'catalogue', presetId: 'filament-bambu-lab-glow-pla', colour: { name: 'Orange', hex: '#FF9D5B' } },
+      { kind: 'catalogue', presetId: 'filament-bambu-lab-sparkle-pla', colour: { name: 'Classic Gold', hex: '#CEA629' } },
+    ])
+  })
 })
