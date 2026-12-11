@@ -139,30 +139,54 @@ export function applyFilamentPatches(presets: GeneratedFilamentPreset[], patches
 type ColourCodeEntry = { fila_type: string; fila_color_code: string; fila_color_name: { en?: string }; fila_color: string[] }
 
 /**
- * Records a manufacturer's colour codes, as Bambu Studio lists them, on the catalogue colours they name. A code joins a
- * colour only when the product's words, the English name, and the hex value all agree, and two codes claiming one colour
- * leave it without either, since SpoolmanDB folds some products the manufacturer sells apart (Silk and Silk+ PLA).
+ * Records a manufacturer's colour codes, as Bambu Studio lists them, on the catalogue colours they name. The two lists
+ * name and colour some products differently, so a code joins the one colour found by the first of these that finds any:
+ *
+ * 1. the product's words, the English name, and the hex value all agree;
+ * 2. the hex agrees and the product and name together hold the same words ("Glow PLA" Orange is "PLA Glow" Glow Orange);
+ * 3. the product and name agree, as one product never sells two colours by one name, whatever hex each list gives it;
+ * 4. the name and hex agree in the one product whose name holds every word of the catalogue's ("TPU-75A" is "TPU 75A (2.85mm)").
+ *
+ * A colour keeps only the codes found by the earliest rule that found any for it, and two such codes leave it without
+ * either, since SpoolmanDB folds some products the manufacturer sells apart (Silk and Silk+ PLA).
  */
 export function applyColourCodes(presets: GeneratedFilamentPreset[], brand: string, contents: string) {
   const { data } = JSON.parse(contents) as { data: ColourCodeEntry[] }
-  const claims = new Map<FilamentColor, Set<string>>()
+  const colours = presets.flatMap((preset) =>
+    preset.brand === brand ? (preset.colors ?? []).map((colour) => ({ product: preset.name, colour })) : [],
+  )
+  const claims = new Map<FilamentColor, { rank: number; codes: Set<string> }>()
   for (const entry of data) {
     const hex = entry.fila_color[0]?.slice(0, 7).toUpperCase()
-    const found = presets.flatMap((preset) =>
-      preset.brand === brand && wordKey(preset.name) === wordKey(entry.fila_type)
-        ? (preset.colors ?? []).filter(
-            (colour) => colour.hex === hex && wordKey(colour.names.en) === wordKey(entry.fila_color_name.en ?? ''),
-          )
-        : [],
-    )
-    if (found.length === 1) claims.set(found[0], (claims.get(found[0]) ?? new Set()).add(entry.fila_color_code))
+    const product = wordKey(entry.fila_type)
+    const name = wordKey(entry.fila_color_name.en ?? '')
+    const words = wordSet(`${entry.fila_type} ${entry.fila_color_name.en ?? ''}`)
+    const sameProduct = (candidate: string) => wordKey(candidate) === product
+    const rules: ((found: { product: string; colour: FilamentColor }) => boolean)[] = [
+      (found) => sameProduct(found.product) && wordKey(found.colour.names.en) === name && found.colour.hex === hex,
+      (found) => found.colour.hex === hex && sameWords(wordSet(`${found.product} ${found.colour.names.en}`), words),
+      (found) => sameProduct(found.product) && wordKey(found.colour.names.en) === name,
+      (found) =>
+        found.colour.hex === hex &&
+        wordKey(found.colour.names.en) === name &&
+        [...wordSet(found.product)].every((word) => wordSet(entry.fila_type).has(word)),
+    ]
+    const rank = rules.findIndex((rule) => colours.some(rule))
+    const found = rank === -1 ? [] : colours.filter(rules[rank])
+    if (found.length !== 1) continue
+    const claim = claims.get(found[0].colour)
+    if (claim && claim.rank < rank) continue
+    claims.set(found[0].colour, {
+      rank,
+      codes: (claim?.rank === rank ? claim.codes : new Set<string>()).add(entry.fila_color_code),
+    })
   }
   return presets.map((preset) =>
-    preset.colors?.some((colour) => claims.get(colour)?.size === 1)
+    preset.colors?.some((colour) => claims.get(colour)?.codes.size === 1)
       ? {
           ...preset,
           colors: preset.colors.map((colour) => {
-            const codes = claims.get(colour)
+            const codes = claims.get(colour)?.codes
             return codes?.size === 1 ? { ...colour, code: [...codes][0] } : colour
           }),
         }
@@ -171,6 +195,8 @@ export function applyColourCodes(presets: GeneratedFilamentPreset[], brand: stri
 }
 
 const wordKey = (text: string) => normalizedWords(text).toSorted().join(' ')
+const wordSet = (text: string) => new Set(normalizedWords(text))
+const sameWords = (left: Set<string>, right: Set<string>) => left.size === right.size && [...left].every((word) => right.has(word))
 
 /**
  * The words SpoolmanDB's product attributes add to a name that does not already say them. `finish` is left out: entries of

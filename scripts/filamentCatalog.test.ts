@@ -155,12 +155,6 @@ describe('manufacturer colour codes', () => {
     ])
   })
 
-  it('leaves a colour without a code when its hex differs', () => {
-    expect(codes([preset('PLA Basic', [['Gray', '#8E9089']])], entry('PLA Basic', '10103', 'Gray', '#808080'))).toEqual([
-      ['PLA Basic', 'Gray', undefined],
-    ])
-  })
-
   it('leaves a colour without a code when two codes claim it', () => {
     expect(
       codes(
@@ -169,6 +163,82 @@ describe('manufacturer colour codes', () => {
         entry('PLA Silk+', '13110', 'White', '#FFFFFF'),
       ),
     ).toEqual([['Silk PLA', 'White', undefined]])
+  })
+
+  it('records the code of a colour whose name repeats the product’s words', () => {
+    expect(
+      codes(
+        [preset('Glow PLA', [['Orange', '#FF9D5B']]), preset('ASA', [['White Aero', '#F5F1DD']])],
+        entry('PLA Glow', '15300', 'Glow Orange', '#FF9D5B'),
+        entry('ASA Aero', '46100', 'White', '#F5F1DD'),
+      ),
+    ).toEqual([
+      ['Glow PLA', 'Orange', '15300'],
+      ['ASA', 'White Aero', '46100'],
+    ])
+  })
+
+  it('leaves a colour without a code when only its hex agrees', () => {
+    expect(codes([preset('PC', [['Transparent', '#FFFFFF']])], entry('PC', '60100', 'White', '#FFFFFF'))).toEqual([
+      ['PC', 'Transparent', undefined],
+    ])
+  })
+
+  it('records the code of a colour whose product and name agree but hex differs', () => {
+    expect(codes([preset('HF PETG', [['Red', '#EB3A3A']])], entry('PETG HF', '33200', 'Red', '#BC0900'))).toEqual([
+      ['HF PETG', 'Red', '33200'],
+    ])
+  })
+
+  it('prefers the colour whose hex agrees too', () => {
+    expect(
+      codes(
+        [
+          preset('PC', [
+            ['White', '#FFFFFF'],
+            ['Transparent', '#FFFFFF'],
+          ]),
+        ],
+        entry('PC', '60100', 'White', '#FFFFFF'),
+        entry('PC', '60103', 'Transparent', '#000000'),
+      ),
+    ).toEqual([
+      ['PC', 'White', '60100'],
+      ['PC', 'Transparent', '60103'],
+    ])
+  })
+
+  it('finds the one product whose name holds every word of the catalogue’s', () => {
+    expect(
+      codes(
+        [preset('TPU', [['Red', '#C8102E']]), preset('TPU-75A', [['Cyan', '#00A3E1']])],
+        entry('TPU 95A HF', '51200', 'Red', '#C8102E'),
+        entry('TPU 75A (2.85mm)', '56600', 'Cyan', '#00A3E1'),
+      ),
+    ).toEqual([
+      ['TPU', 'Red', '51200'],
+      ['TPU-75A', 'Cyan', '56600'],
+    ])
+  })
+
+  it('keeps a code that names a colour exactly over one that names it loosely', () => {
+    expect(
+      codes(
+        [preset('Tough PLA', [['Yellow', '#FCE300']])],
+        entry('PLA Tough', '12401', 'Yellow', '#FCE300'),
+        entry('Tough PLA', '12400', 'Yellow', '#F7D959'),
+      ),
+    ).toEqual([['Tough PLA', 'Yellow', '12401']])
+  })
+
+  it('leaves a colour without a code when two products could hold it', () => {
+    expect(
+      codes(
+        [preset('TPU', [['White', '#FFFFFF']])],
+        entry('TPU 95A HF', '51102', 'White', '#FFFFFF'),
+        entry('TPU 95A', '50100', 'White', '#FFFFFF'),
+      ),
+    ).toEqual([['TPU', 'White', undefined]])
   })
 
   it('codes only the manufacturer’s own products', () => {
