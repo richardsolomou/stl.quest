@@ -39,3 +39,31 @@ test('the page says the sign-in did not finish when the shell sent no request', 
 
   await expect(page.getByText('Sign-in did not finish')).toBeVisible()
 })
+
+test('the page the shell opens starts the sign-in and sends the browser to the provider', async ({ page }) => {
+  const provider = 'https://provider.invalid/authorize?state=s'
+  let started: unknown
+  await page.route('**/api/auth/native-auth-token/start', async (route) => {
+    started = route.request().postDataJSON()
+    await route.fulfill({ json: { url: provider } })
+  })
+  await page.route('https://provider.invalid/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>Provider</title>' }))
+
+  await page.goto(`/native-auth?${new URLSearchParams({ ...asked, requestSignUp: 'true' })}`)
+
+  await expect(page).toHaveURL(provider)
+  expect(started).toEqual({ ...asked, requestSignUp: true })
+})
+
+test('the page keeps telemetry off while its address holds the answer', async ({ page }) => {
+  test.skip(process.env.PLAYWRIGHT_TELEMETRY !== '1', 'needs a build with PostHog')
+  const postHogStarted = () =>
+    page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith('ph_') && key.endsWith('_posthog')))
+
+  await page.goto('/native-auth?complete=true')
+  await expect(page.getByText('Sign-in did not finish')).toBeVisible()
+  expect(await postHogStarted()).toBe(false)
+
+  await page.goto('/sign-in')
+  await expect.poll(postHogStarted).toBe(true)
+})
