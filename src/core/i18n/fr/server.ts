@@ -173,4 +173,13 @@ export const server: typeof en = {
     slicedUnreadable: 'ce n’est pas un fichier tranché de Bambu Studio ou d’OrcaSlicer aux objets étiquetés',
     slicedPlateUnknown: 'ce fichier contient plusieurs plateaux tranchés ; envoyez celui qui a été imprimé avec &plate=…',
   },
+  push: {
+    printReady: {
+      title: (copies) => (copies <= 1 ? 'Votre impression est prête' : 'Vos impressions sont prêtes'),
+      body: (copies) =>
+        copies <= 1
+          ? 'Une copie de vos demandes est prête à être récupérée.'
+          : `${copies} copies de vos demandes sont prêtes à être récupérées.`,
+    },
+  },
 }

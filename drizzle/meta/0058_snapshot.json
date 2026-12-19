@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "574971eb-73cd-40fe-87c7-7451f176bb40",
-  "prevId": "0e5347ea-39d3-42da-8080-990ac4022a21",
+  "id": "dee65a40-fef5-4b9d-ba9a-344cafb50062",
+  "prevId": "ab8ec3a0-9fa2-4e2e-a6bb-5394c75a2136",
   "tables": {
     "asset_generation_jobs": {
       "name": "asset_generation_jobs",
@@ -628,6 +628,86 @@
             "id"
           ],
           "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "push_device": {
+      "name": "push_device",
+      "columns": {
+        "token": {
+          "name": "token",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "last_seen_at": {
+          "name": "last_seen_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "push_device_user_idx": {
+          "name": "push_device_user_idx",
+          "columns": [
+            "user_id"
+          ],
+          "isUnique": false
+        },
+        "push_device_session_idx": {
+          "name": "push_device_session_idx",
+          "columns": [
+            "session_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "push_device_user_id_user_id_fk": {
+          "name": "push_device_user_id_user_id_fk",
+          "tableFrom": "push_device",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "push_device_session_id_session_id_fk": {
+          "name": "push_device_session_id_session_id_fk",
+          "tableFrom": "push_device",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -4058,14 +4138,6 @@
             "owner_user_id"
           ],
           "isUnique": false
-        },
-        "requests_material": {
-          "name": "requests_material",
-          "columns": [
-            "workspace_id",
-            "material_id"
-          ],
-          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -4102,21 +4174,6 @@
           "columnsFrom": [
             "workspace_id",
             "printer_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "requests_workspace_material_fk": {
-          "name": "requests_workspace_material_fk",
-          "tableFrom": "requests",
-          "tableTo": "consumables",
-          "columnsFrom": [
-            "workspace_id",
-            "material_id"
           ],
           "columnsTo": [
             "workspace_id",
