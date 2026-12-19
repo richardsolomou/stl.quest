@@ -120,8 +120,7 @@ describe('Store webhook ingest', () => {
   })
 
   it('makes a request of each line for the buyer, with a copy of the linked product’s model and its material', async () => {
-    const { repository, assets, assetQueue } = await workspace()
-    const queued = vi.spyOn(assetQueue, 'enqueue').mockResolvedValue()
+    const { repository, assets } = await workspace()
     await assets.write('models/dragon.stl', new TextEncoder().encode('solid dragon'))
     const model = await repository.createRequest({
       name: 'Dragon master',
@@ -141,8 +140,11 @@ describe('Store webhook ingest', () => {
     expect((await receive(delivery())).status).toBe(204)
     expect((await receive(delivery())).status).toBe(204)
 
-    await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(1))
-    const made = (await repository.listRequests()).filter(({ id }) => id !== model).sort((a, b) => a.name.localeCompare(b.name))
+    const storeRequests = async () =>
+      (await repository.listRequests()).filter(({ id }) => id !== model).sort((a, b) => a.name.localeCompare(b.name))
+    // The copy runs after the reply, then the copied model is queued for its previews.
+    await vi.waitFor(async () => expect(await repository.assetGenerationJobs((await storeRequests())[0]!.id)).not.toEqual([]))
+    const made = await storeRequests()
     const contact = { name: 'Jon Doe', email: 'jon@example.com' }
     const sourceUrl = 'https://my-shop.myshopify.com/admin/orders/820982911946154508'
     expect(made).toMatchObject([
@@ -158,7 +160,7 @@ describe('Store webhook ingest', () => {
       { name: 'Planter', quantity: 1, contact, sourceUrl, notes: 'Shopify order #1001\nEngraving: For Sam' },
     ])
     expect(made[1]?.filePath).toBeUndefined()
-    expect(queued).toHaveBeenCalledWith(made[0]?.id)
+    expect(await repository.assetGenerationJobs(made[1]!.id)).toEqual([])
     expect(await new Response((await assets.read(made[0]!.filePath!)).stream).text()).toBe('solid dragon')
   })
 

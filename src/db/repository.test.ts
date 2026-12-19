@@ -1316,6 +1316,8 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         destinationPath: `todo/${later}/dragon.stl`,
         fileName: 'dragon.stl',
       })
+      // A request whose copy is still running waits on that copy, not for another.
+      expect(await repository.storeRequestsWaitingForModel(shop.id, 'dragon')).toEqual([])
       expect(
         await repository.completeCopyModelOperation('copy', {
           kind: 'copyModel',

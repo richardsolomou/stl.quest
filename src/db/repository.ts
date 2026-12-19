@@ -4982,6 +4982,19 @@ export class DrizzleRepository implements Repository {
           eq(storeOrderLines.connectionId, connectionId),
           eq(storeOrderLines.productId, productId),
           isNull(requests.filePath),
+          // A request with an unfinished operation, such as a copy still running, gets its model from that one.
+          notExists(
+            this.database
+              .select({ id: operations.id })
+              .from(operations)
+              .where(
+                and(
+                  eq(operations.workspaceId, requests.workspaceId),
+                  eq(operations.requestId, requests.id),
+                  ne(operations.state, 'committed'),
+                ),
+              ),
+          ),
         ),
       )
       .orderBy(asc(storeOrderLines.receivedAt), asc(storeOrderLines.orderId), asc(storeOrderLines.lineId))

@@ -1378,7 +1378,8 @@ export class STLQuestService {
     const models = new Map<string, string>()
     for (const [index, line] of order.lines.entries()) {
       const link = links[index] || undefined
-      if (link && !link.printed) continue
+      // A line without a product, such as a custom item, never shows among the products to link, so it is only recorded.
+      if (!line.productId || (link && !link.printed)) continue
       requests.set(line.id, {
         ...lineRequest(provider, order, line, orderUrl, this.text.stores),
         ...requester,
@@ -1439,7 +1440,13 @@ export class STLQuestService {
         fileName: model.fileName,
       }
       const id = crypto.randomUUID()
-      await this.repository.beginOperation(id, payload)
+      try {
+        await this.repository.beginOperation(id, payload)
+      } catch (error) {
+        // Another change to the request began meanwhile, such as the same copy from a second save: it settles the model.
+        if (error instanceof Response && error.status === 409) continue
+        throw error
+      }
       copies.push({ id, state: 'prepared', payload })
     }
     return copies
@@ -1447,7 +1454,7 @@ export class STLQuestService {
 
   /**
    * Makes the model copies store requests wait on, one at a time, and returns the requests that got one. A copy that
-   * fails stays journaled for the next restart, and the rest go on.
+   * fails is dropped and reported, so its request waits for the next model its product links, and the rest go on.
    */
   async copyStoreModels(copies: PendingOperation[]) {
     const copied: string[] = []
@@ -1587,6 +1594,11 @@ export class STLQuestService {
     }
 
     if (operation.payload.kind === 'copyModel') {
+      // The request already points at the copy; only the journal row is left.
+      if (operation.state === 'committed') {
+        await this.repository.finishOperation(operation.id)
+        return
+      }
       if (operation.state === 'prepared') {
         // A request deleted, or given a model by hand, since the copy began needs none.
         const request = await this.repository.getRequest(operation.payload.requestId)
@@ -1594,14 +1606,15 @@ export class STLQuestService {
           await this.repository.abandonOperation(operation.id)
           return
         }
-        await this.assertAssetsMutable()
         try {
+          await this.assertAssetsMutable()
           await this.copyAsset(operation.payload.sourcePath, operation.payload.destinationPath)
         } catch (error) {
+          // Dropping the copy frees the request, which waits for the next model its product links. A model whose request
+          // was deleted meanwhile is expected; anything else is reported.
           await this.assets.remove(operation.payload.destinationPath).catch(() => undefined)
-          // The model's request was deleted meanwhile: the request waits for the next model its product links.
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
           await this.repository.abandonOperation(operation.id)
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.telemetry.exception(error, { source: 'store_model_copy' })
           return
         }
         await this.repository.markOperationAssetsMoved(operation.id)

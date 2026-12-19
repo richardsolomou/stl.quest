@@ -49,14 +49,14 @@ The **Products** list shows each product that a paid order named, with how many 
 
 ## Requests from orders
 
-Each line of a paid order becomes a request in the **Queue**, unless its product is not printed. A product nobody has chosen for yet is printed, so no order waits on a choice.
+Each line of a paid order becomes a request in the **Queue**, unless its product is not printed. A line without a product, such as a custom item, is only recorded. A product nobody has chosen for yet is printed, so no order waits on a choice.
 
 - **Name and copies**: the product's title, with the variant the buyer chose, such as `Dragon — Red / Large`, and the line's quantity as copies. A line for more than 50 copies asks for 50, the most a request holds, and its notes say how many were ordered.
 - **Notes**: the store and order number, such as `Shopify order #1001`, then each named option the buyer chose or typed, such as an engraving. Options whose name starts with `_` are the storefront's own and are left out.
 - **Link**: the order in the store's admin, so the request opens the order it came from.
 - **Requester**: the buyer, as a contact without an account, when the order names them and a valid email. Otherwise the request is the workspace owner's.
 - **Material and print type**: the product's material, with its print type. A product without one takes the filament or resin that one of the line's options names, by its name, the last part of its name, or its colour, when exactly one material in use matches. Otherwise the request takes the workspace's print type when it prints only one, and that type's default material.
-- **Model**: a copy of the product's model file, made after STL Quest answers the store, since a store waits only seconds for an answer. A product without a model makes requests without one, which wait for it: choosing a model for the product later copies it to every request of that product still without one. A copy that a restart interrupts finishes when STL Quest starts again.
+- **Model**: a copy of the product's model file, made after STL Quest answers the store, since a store waits only seconds for an answer. A product without a model makes requests without one, which wait for it: choosing a model for the product later copies it to every request of that product still without one. A copy that a restart interrupts finishes when STL Quest starts again. A copy that fails, such as while storage is unavailable, is dropped and reported, and the request waits for the product's model to be chosen again.
 
 Deleting a request leaves its order line recorded, so the same order arriving again makes nothing.
 

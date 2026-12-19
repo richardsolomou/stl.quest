@@ -6998,7 +6998,8 @@ describe('STLQuestService crash recovery', () => {
       expect(await repository.listOperations()).toEqual([])
     })
 
-    it('keeps a copy that failed journaled for the next restart, and copies the rest', async () => {
+    it('drops a copy that failed and reports it, so its request is free and waits for its product’s model again, and copies the rest', async () => {
+      const exception = vi.spyOn(telemetry, 'exception')
       const id = await connected()
       const model = await request()
       await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
@@ -7006,14 +7007,68 @@ describe('STLQuestService crash recovery', () => {
         ...(await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })),
         ...(await service.receiveStoreOrder(id, 'shopify', { ...order, id: 'order-2', buyer })),
       ]
-      vi.spyOn(assets, 'writeStream').mockRejectedValueOnce(new Error('disk full'))
+      const failed = (copies[0]!.payload as CopyModelOperation).requestId
+      const failure = new Error('disk full')
+      vi.spyOn(assets, 'writeStream').mockRejectedValueOnce(failure)
 
       expect(await service.copyStoreModels(copies)).toEqual([(copies[1]!.payload as CopyModelOperation).requestId])
-      expect(await repository.listOperations()).toMatchObject([{ id: copies[0]!.id, state: 'prepared' }])
+      expect(exception).toHaveBeenCalledWith(failure, { source: 'store_model_copy' })
+      exception.mockRestore()
+      expect(await repository.listOperations()).toEqual([])
       expect(await assets.exists((copies[0]!.payload as CopyModelOperation).destinationPath)).toBe(false)
+      expect((await repository.getRequest(failed))?.filePath).toBeUndefined()
 
+      const again = await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      expect(again.map(({ payload }) => (payload as CopyModelOperation).requestId)).toEqual([failed])
+      expect(await service.copyStoreModels(again)).toEqual([failed])
+      expect(await repository.getRequest(failed)).toMatchObject({ fileName: 'model.stl' })
+    })
+
+    it('saves a product’s link again while its copies still run, leaving each request the copy it has', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const [waiting] = await storeRequests()
+      const copies = await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      expect(copies).toHaveLength(1)
+
+      expect(
+        await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model, consumableId: red.id }, admin),
+      ).toEqual([])
+      // A copy that began between listing the requests and journaling theirs is left to finish too.
+      vi.spyOn(repository, 'storeRequestsWaitingForModel').mockResolvedValueOnce([waiting!.id])
+      expect(await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)).toEqual([])
+
+      expect(await service.copyStoreModels(copies)).toEqual([waiting!.id])
+      expect(await repository.listOperations()).toEqual([])
+    })
+
+    it('only clears the journal of a copy a restart interrupted after the request took it', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const { requestId, destinationPath } = copy!.payload as CopyModelOperation
+      vi.spyOn(repository, 'finishOperation').mockRejectedValueOnce(new Error('crashed'))
+
+      expect(await service.copyStoreModels([copy!])).toEqual([])
+      expect(await repository.listOperations()).toMatchObject([{ id: copy!.id, state: 'committed' }])
       await service.recoverOperations()
-      expect(await repository.getRequest((copies[0]!.payload as CopyModelOperation).requestId)).toMatchObject({ fileName: 'model.stl' })
+
+      expect(await repository.getRequest(requestId)).toMatchObject({ fileName: 'model.stl', filePath: destinationPath })
+      expect(await assets.exists(destinationPath)).toBe(true)
+      expect(await repository.listOperations()).toEqual([])
+    })
+
+    it('records a line without a product, such as a custom item, without making it a request', async () => {
+      const id = await connected()
+
+      expect(
+        await service.receiveStoreOrder(id, 'shopify', { ...order, buyer, lines: [{ id: 'custom-1', title: 'Gift wrap', quantity: 1 }] }),
+      ).toEqual([])
+
+      expect(await storeRequests()).toEqual([])
+      expect(capture).toHaveBeenLastCalledWith('server', 'store_order_received', { provider: 'shopify', line_count: 1, request_count: 0 })
     })
 
     it('links a product to a model and a material', async () => {
