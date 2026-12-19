@@ -58,6 +58,13 @@ test('adds a webhook endpoint, sends a test event, and keeps it switched off whi
   await expect(webhook.getByText('Off', { exact: true })).toBeVisible()
   await expect(webhook).toContainText('7 events')
 
+  // An endpoint that is off sends nothing, so its log keeps the pending delivery without a next attempt.
+  await webhook.getByRole('button', { name: 'Show deliveries' }).click()
+  await expect(deliveries).toContainText('Could not connect')
+  await expect(deliveries).not.toContainText('Next attempt')
+  await deliveries.scrollIntoViewIfNeeded()
+  await screenshot(page, 'webhook-deliveries-off')
+
   await webhook.getByRole('button', { name: 'Delete' }).click()
   await page.getByRole('button', { name: 'Delete endpoint' }).click()
   await expect(page.getByText('No endpoints yet. Add one to start sending events.')).toBeVisible()
