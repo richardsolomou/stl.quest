@@ -219,6 +219,18 @@ describe('public request form', () => {
     expect(publish).toHaveBeenCalledWith('settings.changed')
   })
 
+  it('keeps the stored accent and sites when a save leaves them out, as a tab opened before they existed does', async () => {
+    await service.saveRequestFormSettings(admin, { ...open, accentColor: '#1f5fd1', embedOrigins: ['https://shop.example'] })
+    const { accentColor: _, embedOrigins: __, ...earlier } = open
+    await service.saveRequestFormSettings(admin, { ...earlier, priceNote: 'Excludes shipping.' })
+
+    expect(await repository.getSetting(REQUEST_FORM_SETTING)).toMatchObject({
+      priceNote: 'Excludes shipping.',
+      accentColor: '#1f5fd1',
+      embedOrigins: ['https://shop.example'],
+    })
+  })
+
   it('refuses settings a browser could not apply, such as a site that is not an origin', async () => {
     await expect(service.saveRequestFormSettings(admin, { ...open, embedOrigins: ['https://shop.example/order'] })).rejects.toMatchObject({
       status: 400,

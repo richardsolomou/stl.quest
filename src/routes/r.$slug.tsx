@@ -36,22 +36,18 @@ function PublicRequestFormPage() {
 function EmbeddedForm({ children }: { children: React.ReactNode }) {
   const main = useRef<HTMLElement>(null)
   useEffect(() => {
-    const root = document.documentElement
-    root.dataset.embed = ''
     const element = main.current
-    if (!element || window.parent === window) return () => delete root.dataset.embed
+    if (!element || window.parent === window) return
     // Only a height leaves the frame, so any host page may read it.
     const observer = new ResizeObserver(() =>
       window.parent.postMessage({ type: EMBED_HEIGHT_MESSAGE, height: Math.ceil(element.getBoundingClientRect().height) }, '*'),
     )
     observer.observe(element)
-    return () => {
-      observer.disconnect()
-      delete root.dataset.embed
-    }
+    return () => observer.disconnect()
   }, [])
   return (
-    <main ref={main} className="w-full min-w-0 p-1">
+    // `data-embed`, rendered on the server, clears the page background from the first paint (`src/styles.css`).
+    <main ref={main} data-embed="" className="w-full min-w-0 p-1">
       {children}
     </main>
   )

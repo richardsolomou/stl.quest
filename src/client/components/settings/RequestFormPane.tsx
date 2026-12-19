@@ -262,6 +262,7 @@ function EmbedSection({
         <div className="flex min-w-0 gap-2">
           <Input
             id="request-form-site"
+            aria-label={copy.site}
             value={site}
             inputMode="url"
             autoComplete="off"

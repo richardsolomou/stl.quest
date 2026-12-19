@@ -68,6 +68,18 @@ describe('who may frame a page', { timeout: 30_000 }, () => {
     })
   })
 
+  it('opens a form served under a base path, as its snippet links to it', async () => {
+    vi.stubEnv('BASE_PATH', '/stlquest')
+    try {
+      const shop = await workspace('Shop farm', { embedOrigins: ['https://shop.example'] })
+
+      expect((await framing(`/stlquest/r/${shop}`)).frameAncestors).toBe('https://shop.example')
+      expect((await framing(`/r/${shop}`)).frameAncestors).toBe("'none'")
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('keeps refusing frames on every other page', async () => {
     const shop = await workspace('Shop farm', { embedOrigins: ['https://shop.example'] })
     const refused = { frameAncestors: "'none'", xFrameOptions: 'DENY', keepsTheRest: true }

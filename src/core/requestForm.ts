@@ -57,14 +57,28 @@ export function validRequestFormSettings(settings: RequestFormSettings) {
     within(settings.minimumOrderPrice, REQUEST_FORM_LIMITS.minimumOrderPrice) &&
     within(settings.priceRoundingStep, REQUEST_FORM_LIMITS.priceRoundingStep) &&
     settings.priceNote.trim().length <= REQUEST_FORM_LIMITS.priceNoteLength &&
-    (settings.accentColor === '' || ACCENT_COLOR.test(settings.accentColor)) &&
-    settings.embedOrigins.length <= REQUEST_FORM_LIMITS.embedOrigins &&
-    new Set(settings.embedOrigins).size === settings.embedOrigins.length &&
-    settings.embedOrigins.every((origin) => embedOrigin(origin) === origin)
+    validAccentColor(settings.accentColor) &&
+    validEmbedOrigins(settings.embedOrigins)
   )
 }
 
-const ACCENT_COLOR = /^#[0-9a-f]{6}$/i
+/** Whether `value` can be stored as the form's accent: `#rrggbb`, or empty for the application's own. */
+export function validAccentColor(value: string) {
+  return value === '' || /^#[0-9a-f]{6}$/i.test(value)
+}
+
+/** Whether `origins` can be stored as the sites that may frame the form: few enough, distinct, and each already an origin. */
+export function validEmbedOrigins(origins: string[]) {
+  return (
+    origins.length <= REQUEST_FORM_LIMITS.embedOrigins &&
+    new Set(origins).size === origins.length &&
+    origins.every((origin) => embedOrigin(origin) === origin)
+  )
+}
+
+// A host the framing policy can name: letters, digits and hyphens between dots, as a URL writes it after punycode. This
+// refuses what URL hosts allow but a policy reads as syntax, such as `*`, `;` and `,`, and bracketed IPv6.
+const POLICY_HOST = /^[a-z\d-]+(\.[a-z\d-]+)*$/
 
 /**
  * The origin a site shows the form from, as the framing policy names it, from what an operator typed: a whole URL or a
@@ -76,7 +90,8 @@ export function embedOrigin(value: string): string | undefined {
   const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`
   if (!URL.canParse(withScheme)) return undefined
   const url = new URL(withScheme)
-  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || !url.hostname) return undefined
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || !POLICY_HOST.test(url.hostname))
+    return undefined
   return url.origin
 }
 
@@ -91,8 +106,6 @@ export function accentForeground(accentColor: string) {
   return luminance > 0.2 ? '#17181a' : '#ffffff'
 }
 
-/** The query a frame adds to the form's address so the page fits the frame and reports its height to the host page. */
-export const EMBED_QUERY = 'embed=1'
 /** The message the framed form posts to its host page each time its height changes. */
 export const EMBED_HEIGHT_MESSAGE = 'stlquest:request-form-height'
 
@@ -102,7 +115,8 @@ export const EMBED_HEIGHT_MESSAGE = 'stlquest:request-form-height'
  */
 export function embedSnippet(formUrl: string, title: string) {
   const { origin } = new URL(formUrl)
-  const src = `${formUrl}?${EMBED_QUERY}`
+  // `?embed=1` makes the page fit the frame and report its height (`src/routes/r.$slug.tsx`).
+  const src = `${formUrl}?embed=1`
   const attribute = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
   return [
     `<iframe src="${attribute(src)}" title="${attribute(title)}" loading="lazy" style="display:block;width:100%;max-width:560px;height:640px;border:0"></iframe>`,

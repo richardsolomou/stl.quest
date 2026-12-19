@@ -146,8 +146,8 @@
   }
 
   /* A public request form inside another site's frame shows that site behind its ticket. */
-  :root[data-embed],
-  :root[data-embed] body {
+  :root:has(main[data-embed]),
+  :root:has(main[data-embed]) body {
     background: transparent;
   }
 

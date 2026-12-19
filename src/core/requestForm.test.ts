@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import type { Consumable, FilamentConsumable } from './consumables'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, priceRequest, roundQuote } from './priceCalculator'
@@ -175,6 +176,19 @@ describe('sites that may frame the form', () => {
     ).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined])
   })
 
+  it('refuses a host the framing policy would read as a wildcard, a separator, or a source it cannot parse', () => {
+    expect(
+      ['*', '*.com', 'https://*.shop.example', 'shop.example;sandbox', 'shop.example,club.example', "shop.example'", '[::1]:8080'].map(
+        embedOrigin,
+      ),
+    ).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined])
+    expect(['https://xn--bcher-kva.example', 'Bücher.example', 'http://192.168.1.20:8080'].map(embedOrigin)).toEqual([
+      'https://xn--bcher-kva.example',
+      'https://xn--bcher-kva.example',
+      'http://192.168.1.20:8080',
+    ])
+  })
+
   it('stores only distinct origins, as the framing policy names them, up to the limit', () => {
     const valid = (embedOrigins: string[]) => validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, embedOrigins })
     const many = Array.from({ length: REQUEST_FORM_LIMITS.embedOrigins + 1 }, (_, index) => `https://shop${index}.example`)
@@ -227,8 +241,27 @@ describe('embed snippet', () => {
   })
 
   it("sizes only the frame that posted, and only from the form's origin", () => {
-    expect(snippet).toContain(`e.origin!=="https://print.example"`)
-    expect(snippet).toContain(`e.data.type!==${JSON.stringify(EMBED_HEIGHT_MESSAGE)}`)
-    expect(snippet).toContain('f.contentWindow===e.source')
+    const form = {}
+    const other = {}
+    const frames = [
+      { contentWindow: form, style: { height: '640px' } },
+      { contentWindow: other, style: { height: '200px' } },
+    ]
+    // The snippet's script, run on a host page that holds the form's frame and one other.
+    let listener: (event: { origin: string; source: unknown; data: unknown }) => void = () => {}
+    const script = /<script>(.*)<\/script>/s.exec(snippet)![1]!
+    runInNewContext(script, {
+      addEventListener: (_type: string, handler: typeof listener) => (listener = handler),
+      document: { querySelectorAll: () => frames },
+    })
+    const post = (origin: string, source: unknown, data: unknown) => listener({ origin, source, data })
+
+    post('https://evil.example', form, { type: EMBED_HEIGHT_MESSAGE, height: 900 })
+    post('https://print.example', form, { type: 'other', height: 900 })
+    post('https://print.example', form, null)
+    expect(frames.map((frame) => frame.style.height)).toEqual(['640px', '200px'])
+
+    post('https://print.example', form, { type: EMBED_HEIGHT_MESSAGE, height: 812.2 })
+    expect(frames.map((frame) => frame.style.height)).toEqual(['813px', '200px'])
   })
 })

@@ -1,4 +1,4 @@
-import { EMAIL_LOGO_SETTING, type EmailLogo } from './email'
+import { EMAIL_LOGO_SETTING, type EmailLogo, emailLogoDataUrl } from './email'
 import { isPrintType, printGroupColors } from './types'
 import type {
   AssignableWorkspaceRole,
@@ -3010,8 +3010,18 @@ export class STLQuestService {
     return { settings: await this.storedRequestForm(), pricingSaved: await this.pricingSaved() }
   }
 
-  async saveRequestFormSettings(identity: Identity, settings: RequestFormSettings) {
+  /** Stores the form's settings; an accent or site list left out keeps the stored one, as a tab opened before they existed sends. */
+  async saveRequestFormSettings(
+    identity: Identity,
+    changes: Omit<RequestFormSettings, 'accentColor' | 'embedOrigins'> & Partial<Pick<RequestFormSettings, 'accentColor' | 'embedOrigins'>>,
+  ) {
     this.requireAdmin(identity)
+    const stored = await this.storedRequestForm()
+    const settings: RequestFormSettings = {
+      ...changes,
+      accentColor: changes.accentColor ?? stored.accentColor,
+      embedOrigins: changes.embedOrigins ?? stored.embedOrigins,
+    }
     if (!validRequestFormSettings(settings)) throw new Response(this.text.requestForm.invalidSettings, { status: 400 })
     await this.repository.setSetting(REQUEST_FORM_SETTING, settings)
     this.changed('settings.changed')
@@ -3032,7 +3042,7 @@ export class STLQuestService {
       materials: requestFormMaterials(await this.consumables(), printTypes),
       priceNote: form.priceNote,
       accentColor: form.accentColor,
-      ...(logo && { logo: `data:${logo.contentType};base64,${logo.data}` }),
+      ...(logo && { logo: emailLogoDataUrl(logo) }),
     }
   }
 

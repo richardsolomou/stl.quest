@@ -33,7 +33,6 @@ export const requestForm = {
       description: 'Show the form inside a page of your own site, in your colour.',
       accent: 'Accent colour',
       accentHint: 'Colours the form’s buttons and highlights, on the page and in the frame.',
-      accentValue: 'Accent colour value',
       accentReset: 'Use the default',
       sites: 'Allowed websites',
       sitesHint: 'Only these websites can show the form in a frame.',

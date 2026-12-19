@@ -35,7 +35,6 @@ export const requestForm: typeof en = {
       description: 'Affichez le formulaire dans une page de votre propre site, à votre couleur.',
       accent: 'Couleur d’accent',
       accentHint: 'Colore les boutons et les éléments mis en avant du formulaire, sur la page comme dans le cadre.',
-      accentValue: 'Valeur de la couleur d’accent',
       accentReset: 'Couleur par défaut',
       sites: 'Sites autorisés',
       sitesHint: 'Seuls ces sites peuvent afficher le formulaire dans un cadre.',

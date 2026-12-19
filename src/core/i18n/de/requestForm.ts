@@ -36,7 +36,6 @@ export const requestForm: typeof en = {
       description: 'Zeigen Sie das Formular auf einer Seite Ihrer eigenen Website, in Ihrer Farbe.',
       accent: 'Akzentfarbe',
       accentHint: 'Färbt die Schaltflächen und Hervorhebungen des Formulars, auf der Seite und im Rahmen.',
-      accentValue: 'Wert der Akzentfarbe',
       accentReset: 'Standardfarbe verwenden',
       sites: 'Zugelassene Websites',
       sitesHint: 'Nur diese Websites können das Formular in einem Rahmen anzeigen.',

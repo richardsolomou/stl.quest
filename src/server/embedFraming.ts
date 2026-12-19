@@ -1,3 +1,5 @@
+import { basePath } from '../basePath'
+import { stripBasePath } from '../core/basePath'
 import { quotingRequestForm } from '../core/requestForm'
 import { app } from './app'
 import { logger } from './logger'
@@ -19,7 +21,9 @@ export async function formFrameAncestors(pathname: string): Promise<string[] | u
 }
 
 async function allowlist(pathname: string) {
-  const slug = FORM_PAGE.exec(pathname)?.[1]
+  // The router sees each page under `BASE_PATH`, as the snippet links to it.
+  const path = stripBasePath(basePath(), pathname)
+  const slug = path && FORM_PAGE.exec(path)?.[1]
   if (!slug) return undefined
   let decoded: string
   try {
