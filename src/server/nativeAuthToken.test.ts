@@ -300,6 +300,30 @@ describe('native sign-in through the system browser', () => {
     expect(await native.answered(response)).toMatchObject({ email: 'member@example.com' })
   })
 
+  it('lets a session nobody collects lapse with its answer', async () => {
+    const native = await open()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'google', '1001')
+    const before = Date.now()
+
+    await native.signIn('google', { sub: '1001', email: 'member@example.com' })
+
+    const sessions = await native.repository.database.select({ expiresAt: session.expiresAt }).from(session).all()
+    expect(sessions).toHaveLength(2)
+    expect(Math.min(...sessions.map((row) => row.expiresAt.getTime()))).toBeLessThanOrEqual(before + 3 * 60 * 1000 + 1000)
+  })
+
+  it('tells the shell when the person cancelled at the provider', async () => {
+    const native = await open()
+    const authorization = await native.authorize('google')
+
+    const response = await native.auth.handler(
+      new Request(`${ORIGIN}/api/auth/callback/google?error=access_denied&state=${authorization.searchParams.get('state')}`),
+    )
+
+    expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe('access_denied')
+  })
+
   it('keeps a provider the deployment has not enabled out of native sign-in', async () => {
     const native = await open({ socialProviders: ['google'] })
 
@@ -350,6 +374,18 @@ describe('native sign-in through the system browser', () => {
     const response = await native.signIn('oidc', { sub: 'new', email: 'new@example.com' }, { requestSignUp: true })
 
     expect(await native.answered(response)).toBeUndefined()
+    expect(await native.repository.countUsers()).toBe(1)
+  })
+
+  it('refuses a callback that arrives on another provider than the one it started', async () => {
+    const native = await open({ oidcAllowSignup: false })
+    await native.signUpWithPassword('first@example.com')
+    const authorization = await native.authorize('oidc', { requestSignUp: true })
+    native.signsIn({ sub: 'new', email: 'new@example.com' })
+
+    const response = await native.callback('google', authorization)
+
+    expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe('provider_refused')
     expect(await native.repository.countUsers()).toBe(1)
   })
 
