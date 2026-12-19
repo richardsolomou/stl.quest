@@ -396,24 +396,6 @@ export function createAuth(
     }
   }
   const oidcIssuer = options?.auth?.oidc?.issuer
-  /**
-   * Whether the user has a sign-in method besides `exceptId` that works on this deployment now: a password while password
-   * sign-in is on, or a link to an enabled provider that is not stale. A row nobody can sign in with is no way in.
-   */
-  const hasOtherWayIn = async (userId: string, exceptId: string) => {
-    const remaining = await database
-      .select({ providerId: accountTable.providerId, accountId: accountTable.accountId })
-      .from(accountTable)
-      .where(and(eq(accountTable.userId, userId), ne(accountTable.id, exceptId)))
-      .all()
-    return remaining.some(
-      (account) =>
-        linkedAccountActive(account, oidcIssuer) &&
-        (account.providerId === 'credential'
-          ? auth.password
-          : auth.socialProviders.includes(account.providerId as (typeof auth.socialProviders)[number])),
-    )
-  }
   const { handler } = authInstance
   return Object.assign(authInstance, {
     handler: options?.baseURL ? handler : (request: Request) => handler(atPublicOrigin(request)),
@@ -437,8 +419,19 @@ export function createAuth(
             .all()
           const target = candidates.find((account) => linkedAccountActive(account, oidcIssuer)) ?? candidates[0]
           if (!target) throw new APIError('BAD_REQUEST', { message: serverMessages().server.auth.signInMethodNotFound })
-          if (!(await hasOtherWayIn(session.user.id, target.id)))
-            throw new APIError('BAD_REQUEST', { message: serverMessages().server.auth.lastSignInMethod })
+          const remaining = await database
+            .select({ providerId: accountTable.providerId, accountId: accountTable.accountId })
+            .from(accountTable)
+            .where(and(eq(accountTable.userId, session.user.id), ne(accountTable.id, target.id)))
+            .all()
+          const usable = remaining.some(
+            (account) =>
+              linkedAccountActive(account, oidcIssuer) &&
+              (account.providerId === 'credential'
+                ? auth.password
+                : auth.socialProviders.includes(account.providerId as (typeof auth.socialProviders)[number])),
+          )
+          if (!usable) throw new APIError('BAD_REQUEST', { message: serverMessages().server.auth.lastSignInMethod })
           if (target.providerId === 'apple') await revokeAppleGrant(session.user.id, { strict: false })
           return authInstance.api.unlinkAccount({ body: { accountId: target.id }, headers })
         })
@@ -448,10 +441,9 @@ export function createAuth(
       /**
        * Acts on Apple's notice about one of its people. Either way Apple has already ended the grant, so the person is
        * signed out and the tokens are forgotten. Ending consent keeps the link, so their next Apple sign-in finds the same
-       * account. A deleted Apple account can never sign in again, so its link goes, unless no other way in works here, by
-       * the rule that stops a person unlinking their last method: then the link stays until the account is deleted, so
-       * Apple's next notice can try again, and this answers the account to delete, with `removeLink` for a deletion that
-       * refuses for good.
+       * account. A deleted Apple account can never sign in again, so its link goes, unless it was the account's only way
+       * in: then the link stays until the account is deleted, so Apple's next notice can try again, and this answers the
+       * account to delete, with `removeLink` for a deletion that refuses for good.
        */
       appleAccountChanged: async (
         event: AppleAccountEvent,
@@ -470,13 +462,16 @@ export function createAuth(
         const removeLink = async () => {
           await database.delete(accountTable).where(eq(accountTable.id, link.id)).run()
         }
-        // In the same queue as unlinking, so a method the person removes meanwhile is never counted as their way in.
-        return serializeAccountMutation(link.userId, async () => {
-          if (!(await hasOtherWayIn(link.userId, link.id)))
-            return { userId: link.userId, superAdmin: link.role === 'super_admin', removeLink }
-          await removeLink()
-          return undefined
-        })
+        // Any other sign-in row keeps the account, even one for a method this server has switched off: an admin can switch
+        // it back on, and a deletion cannot be undone. Unlinking checks for a working method because a refusal can be retried.
+        const otherWayIn = await database
+          .select({ id: accountTable.id })
+          .from(accountTable)
+          .where(and(eq(accountTable.userId, link.userId), ne(accountTable.id, link.id)))
+          .get()
+        if (!otherWayIn) return { userId: link.userId, superAdmin: link.role === 'super_admin', removeLink }
+        await removeLink()
+        return undefined
       },
     },
     /** Who Apple's notifications may be addressed to: the Services ID, and on the hosted service the app's bundle. */

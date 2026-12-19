@@ -741,7 +741,7 @@ async function createApp() {
     }
 
     // Apple tells us when someone stops using Apple with STL Quest or deletes their Apple account. A deleted Apple account
-    // that was the only working way into an STL Quest account takes that account with it, unless a deletion check refuses. A check
+    // that was the only way into an STL Quest account takes that account with it, unless a deletion check refuses. A check
     // that refuses for now, such as during a storage migration or while Stripe fails, answers Apple with its error and keeps
     // the Apple link, so Apple's next notice tries again; a refusal for good keeps the account and drops the link.
     const appleAccountChanged = async (event: AppleAccountEvent) => {

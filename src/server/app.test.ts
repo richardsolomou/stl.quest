@@ -1912,8 +1912,8 @@ describe('Sign in with Apple accounts', () => {
     ])
   })
 
-  it('deletes the account when its only other sign-in method is one nobody can use here', async () => {
-    const { instance, maker } = await appleMember()
+  it('keeps the account when its other sign-in method is switched off here, since an admin can switch it back on', async () => {
+    const { instance, maker, appleLink } = await appleMember()
     await instance.repository.database
       .update(accountTable)
       .set({ providerId: 'google', accountId: 'google-subject' })
@@ -1922,7 +1922,8 @@ describe('Sign in with Apple accounts', () => {
 
     await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' })
 
-    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
+    expect(await appleLink()).toBeUndefined()
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.id }))
   })
 
   it('keeps the Apple link for Apple’s next notice when a deletion check can only refuse for now', async () => {
