@@ -12,7 +12,47 @@ describe('SQLiteBackend', () => {
     expect({
       foreignKeys: (await backend.database.get<{ foreign_keys: number }>(sql`PRAGMA foreign_keys`))?.foreign_keys,
       migrations: (await backend.database.get<{ count: number }>(sql`SELECT count(*) count FROM __drizzle_migrations`))?.count,
-    }).toEqual({ foreignKeys: 1, migrations: 68 })
+    }).toEqual({ foreignKeys: 1, migrations: 69 })
+    backend.close()
+  })
+
+  it('keeps every Shopify store, its orders and its products when WooCommerce joins the store providers', async () => {
+    const backend = new SQLiteBackend(createDatabase(':memory:'))
+    await backend.migrateSchema('printer_pinned_rate')
+    // Raw SQL, as the release before WooCommerce stored them.
+    await backend.database.run(sql`INSERT INTO organization (id, name, slug, "createdAt") VALUES ('farm', 'Farm', 'farm', '2026-12-01')`)
+    await backend.database.run(sql`
+      INSERT INTO store_connections (workspace_id, id, provider, shop, credentials_json, webhook_id, created_at, received_at)
+      VALUES ('farm', 'shop', 'shopify', 'farm.myshopify.com', '{"sealed":true}', 'gid://shopify/WebhookSubscription/1', 1, 2)
+    `)
+    await backend.database.run(sql`
+      INSERT INTO store_order_lines (workspace_id, connection_id, order_id, line_id, order_number, product_id, title, quantity, received_at)
+      VALUES ('farm', 'shop', '1001', '1', '#1001', 'dragon', 'Dragon', 2, 2)
+    `)
+    await backend.database.run(sql`
+      INSERT INTO store_product_links (workspace_id, connection_id, product_id, printed, updated_at) VALUES ('farm', 'shop', 'dragon', 0, 3)
+    `)
+
+    await backend.migrateSchema()
+    await backend.database.run(sql`
+      INSERT INTO store_connections (workspace_id, id, provider, shop, credentials_json, created_at)
+      VALUES ('farm', 'site', 'woocommerce', 'https://shop.example.com', '{"sealed":true}', 4)
+    `)
+
+    expect({
+      connections: await backend.database.all(sql`SELECT id, provider, shop, webhook_id, received_at FROM store_connections ORDER BY id`),
+      lines: await backend.database.all(sql`SELECT connection_id, order_id, product_id, quantity FROM store_order_lines`),
+      links: await backend.database.all(sql`SELECT connection_id, product_id, printed FROM store_product_links`),
+      foreignKeyProblems: await backend.database.all(sql`PRAGMA foreign_key_check`),
+    }).toEqual({
+      connections: [
+        { id: 'shop', provider: 'shopify', shop: 'farm.myshopify.com', webhook_id: 'gid://shopify/WebhookSubscription/1', received_at: 2 },
+        { id: 'site', provider: 'woocommerce', shop: 'https://shop.example.com', webhook_id: null, received_at: null },
+      ],
+      lines: [{ connection_id: 'shop', order_id: '1001', product_id: 'dragon', quantity: 2 }],
+      links: [{ connection_id: 'shop', product_id: 'dragon', printed: 0 }],
+      foreignKeyProblems: [],
+    })
     backend.close()
   })
 

@@ -206,7 +206,7 @@ import { workspaceMutation } from './workspaceRpc'
 import { webhookEndpointFormInput } from './webhooks'
 import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
-import { shopifyShop } from '../core/storeOrders'
+import { storeShop } from '../core/storeOrders'
 import { registerStore, unregisterStore } from './stores'
 import { clientAddress, publicFormLimiter } from './publicRequestForm'
 import { readRequestFormCaptcha, saveRequestFormCaptcha } from './requestFormCaptcha'
@@ -2236,8 +2236,8 @@ export const connectStore = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const { workspaceSlug, provider, shop, ...credentials } = data
     return workspaceMutation(workspaceSlug, async (context) => {
-      const domain = shopifyShop(shop)
-      if (!domain) throw new Response(errors().stores.invalidShop, { status: 400 })
+      const domain = storeShop(provider, shop)
+      if (!domain) throw new Response(errors().stores.invalidShop[provider], { status: 400 })
       const register = registerStore(getRequest(), provider, domain, credentials, errors().stores.unreachable)
       return { id: await context.service.connectStore(provider, domain, register, context.identity) }
     })

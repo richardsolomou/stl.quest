@@ -159,8 +159,8 @@ describe('Shopify webhooks', () => {
     const adapter = shopifyAdapter()
 
     expect([
-      adapter.paid(new Headers({ 'x-shopify-topic': 'orders/paid' })),
-      adapter.paid(new Headers({ 'x-shopify-topic': 'orders/create' })),
+      adapter.paid(new Headers({ 'x-shopify-topic': 'orders/paid' }), paidOrder),
+      adapter.paid(new Headers({ 'x-shopify-topic': 'orders/create' }), paidOrder),
     ]).toEqual([true, false])
     expect([adapter.order(paidOrder)?.number, adapter.order({ id: 'order' })]).toEqual(['#1001', undefined])
   })

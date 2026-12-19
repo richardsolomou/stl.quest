@@ -362,8 +362,15 @@
     {
       "idx": 51,
       "version": "7",
-      "when": 1797716807708,
-      "tag": "0051_public_request_submissions",
+      "when": 1797715169231,
+      "tag": "0051_woocommerce_stores",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797721693772,
+      "tag": "0052_public_request_submissions",
       "breakpoints": true
     }
   ]
