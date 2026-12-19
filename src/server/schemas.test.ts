@@ -682,6 +682,20 @@ describe('online store schemas', () => {
     ]).toEqual([false, false])
   })
 
+  it('reads a WooCommerce store by its REST API key, and only the fields of its own provider', () => {
+    const woo = { provider: 'woocommerce', shop: ' https://shop.example.com ', consumerKey: 'ck_key', consumerSecret: 'cs_secret' }
+
+    expect({
+      parsed: connectStoreSchema.parse(woo),
+      withoutSecret: connectStoreSchema.safeParse({ ...woo, consumerSecret: '' }).success,
+      withShopifyKeys: connectStoreSchema.safeParse({ ...credentials, provider: 'woocommerce' }).success,
+    }).toEqual({
+      parsed: { provider: 'woocommerce', shop: 'https://shop.example.com', consumerKey: 'ck_key', consumerSecret: 'cs_secret' },
+      withoutSecret: false,
+      withShopifyKeys: false,
+    })
+  })
+
   it('keeps the model and material of a product, printed or not', () => {
     const printed = { productId: 'dragon', printed: true, modelRequestId: 'model', consumableId: 'red' }
     expect([

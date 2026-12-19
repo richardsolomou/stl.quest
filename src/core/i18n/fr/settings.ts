@@ -1004,7 +1004,8 @@ export const settings: typeof en = {
   },
   onlineStores: {
     title: 'Boutiques en ligne',
-    description: 'Connectez une boutique Shopify pour réunir les produits de ses commandes payées, et choisissez ce que chacun imprime.',
+    description:
+      'Connectez une boutique Shopify ou WooCommerce pour réunir les produits de ses commandes payées, et choisissez ce que chacun imprime.',
     loading: 'Chargement des boutiques en ligne…',
     loadError: 'Impossible de charger les boutiques en ligne',
     connect: 'Connecter une boutique',
@@ -1027,7 +1028,9 @@ export const settings: typeof en = {
       errorHint: 'Rechargez la page pour vérifier si la boutique est toujours connectée, puis réessayez.',
     },
     dialog: {
-      title: 'Connecter une boutique Shopify',
+      title: 'Connecter une boutique',
+      provider: 'Plateforme de la boutique',
+      providers: { shopify: 'Shopify', woocommerce: 'WooCommerce' },
       intro: 'Créez une app pour votre boutique avec le scope read_orders, installez-la, puis copiez ses identifiants ici.',
       shop: 'Adresse de la boutique',
       shopHint: 'Son adresse myshopify.com, par exemple my-shop.myshopify.com.',
@@ -1040,6 +1043,17 @@ export const settings: typeof en = {
       submit: 'Connecter',
       notConnected: 'Boutique non connectée',
       notConnectedHint: 'Vérifiez l’adresse et les identifiants, et que l’app est installée avec le scope read_orders.',
+      woocommerce: {
+        intro:
+          'Ajoutez dans WooCommerce une clé d’API REST avec les droits lecture/écriture, puis copiez-la ici. STL Quest s’en sert pour ajouter un webhook des commandes payées.',
+        site: 'Adresse du site',
+        siteHint: 'Son adresse https://, avec le dossier où tourne WordPress, par exemple https://shop.example.com.',
+        siteInvalid: 'Saisissez l’adresse https:// du site ; WooCommerce n’envoie les clés qu’en https.',
+        consumerKey: 'Clé client',
+        consumerSecret: 'Secret client',
+        consumerSecretHint: 'STL Quest choisit le secret avec lequel WooCommerce signe chaque commande qu’il envoie.',
+        notConnectedHint: 'Vérifiez l’adresse et la clé, et que la clé a les droits lecture/écriture.',
+      },
     },
     products: {
       title: 'Produits',

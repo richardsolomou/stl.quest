@@ -2395,7 +2395,7 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await expect(storeProduct('Planter')).toContainText('1 order ·')
   // Only a myshopify.com address serves the Admin API, so a custom domain is refused before anything is sent.
   await page.getByRole('button', { name: 'Connect store' }).click()
-  const connectStoreDialog = page.getByRole('dialog', { name: 'Connect a Shopify store' })
+  const connectStoreDialog = page.getByRole('dialog', { name: 'Connect a store' })
   await connectStoreDialog.getByLabel('Store address').fill('shop.example.com')
   await connectStoreDialog.getByLabel('Client ID').fill('client-id')
   await connectStoreDialog.getByLabel('Client secret').fill('client-secret')
@@ -2403,11 +2403,49 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
     'Enter the store’s myshopify.com address; a custom domain doesn’t work here.',
   )
   await expect(connectStoreDialog.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
+  // A WooCommerce site is reached by its REST API key, which it sends only over https.
+  await connectStoreDialog.getByRole('button', { name: 'WooCommerce' }).click()
+  await expect(connectStoreDialog.getByLabel('Admin API access token')).toHaveCount(0)
+  await connectStoreDialog.getByLabel('Site address').fill('http://shop.example.com')
+  await connectStoreDialog.getByLabel('Consumer key').fill('ck_key')
+  await expect(connectStoreDialog.getByRole('alert')).toHaveText(
+    'Enter the site’s https:// address; WooCommerce sends keys only over https.',
+  )
+  await expect(connectStoreDialog.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
+  await screenshot(page, 'online-stores-connect-woocommerce')
   await connectStoreDialog.getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('region', { name: 'northside-prints.myshopify.com' }).getByRole('button', { name: 'Disconnect' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click()
   await expect(page.getByText('No stores connected yet.')).toBeVisible()
   expect((await sendOrder(storeSecret)).status()).toBe(401)
+  // A WooCommerce site signs each order update with the secret STL Quest chose; only a paid one names its products.
+  const wooSecret = 'e2e-woocommerce-webhook-secret'
+  const wooId = await seedStoreConnection('https://shop.example.com', wooSecret, 'woocommerce')
+  const wooOrder = JSON.parse(
+    await fs.readFile(path.join(process.cwd(), 'src/adapters/stores/fixtures/woocommerce-order-updated.json'), 'utf8'),
+  )
+  const sendWooOrder = (status: string) => {
+    const body = JSON.stringify({ ...wooOrder, status })
+    return page.request.post(`/api/stores/woocommerce/${wooId}`, {
+      headers: {
+        'content-type': 'application/json',
+        'x-wc-webhook-topic': 'order.updated',
+        'x-wc-webhook-signature': crypto.createHmac('sha256', wooSecret).update(body).digest('base64'),
+      },
+      data: body,
+    })
+  }
+  expect((await sendWooOrder('pending')).status()).toBe(204)
+  await page.reload()
+  await expect(page.getByRole('region', { name: 'https://shop.example.com' })).toContainText('Waiting')
+  expect((await sendWooOrder('processing')).status()).toBe(204)
+  await page.reload()
+  await expect(page.getByRole('region', { name: 'https://shop.example.com' })).toContainText('Receiving')
+  await expect(storeProduct('Cable Clip Set')).toContainText('1 order · Not chosen yet')
+  await screenshot(page, 'online-stores-woocommerce')
+  await page.getByRole('region', { name: 'https://shop.example.com' }).getByRole('button', { name: 'Disconnect' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click()
+  await expect(page.getByText('No stores connected yet.')).toBeVisible()
   await page.getByLabel('Settings sections').getByRole('link', { name: 'Spoolman' }).click()
   await page.getByLabel('Settings sections').getByRole('link', { name: 'Consumables' }).click()
   await page.getByRole('button', { expanded: false }).filter({ hasText: '3 colours' }).click()
@@ -2933,26 +2971,30 @@ async function screenshot(page: Page, name: string) {
 }
 
 /**
- * Connects a Shopify store the way the connect dialog stores one, without reaching Shopify: its credentials encrypted with
- * the deployment's key and no webhook to remove on disconnect.
+ * Connects a store the way the connect dialog stores one, without reaching the store: its credentials encrypted with the
+ * deployment's key and no webhook to remove on disconnect. `secret` is what the store signs its orders with.
  */
-async function seedStoreConnection(shop: string, clientSecret: string) {
+async function seedStoreConnection(shop: string, secret: string, provider: 'shopify' | 'woocommerce' = 'shopify') {
   const id = crypto.randomUUID()
+  const stored =
+    provider === 'shopify'
+      ? { clientId: 'e2e-client-id', clientSecret: secret }
+      : { consumerKey: 'ck_e2e', consumerSecret: 'cs_e2e', webhookSecret: secret }
   const script = [
     "const crypto=require('node:crypto');const fs=require('node:fs');const path=require('node:path');const {DatabaseSync}=require('node:sqlite')",
-    'const [dataDir,id,shop,clientSecret]=process.argv.slice(1)',
+    'const [dataDir,id,shop,stored,provider]=process.argv.slice(1)',
     "const keyFile=path.join(dataDir,'integration-secrets.key')",
     'const configured=process.env.INTEGRATIONS_ENCRYPTION_KEY?.trim()',
     "if(!configured&&!fs.existsSync(keyFile))fs.writeFileSync(keyFile,crypto.randomBytes(32),{mode:0o600,flag:'wx'})",
     "const key=configured?Buffer.from(configured,'base64url'):fs.readFileSync(keyFile)",
     "const iv=crypto.randomBytes(12);const cipher=crypto.createCipheriv('aes-256-gcm',key,iv)",
-    "const ciphertext=Buffer.concat([cipher.update(JSON.stringify({clientId:'e2e-client-id',clientSecret}),'utf8'),cipher.final()])",
+    "const ciphertext=Buffer.concat([cipher.update(stored,'utf8'),cipher.final()])",
     "const credentials=JSON.stringify({version:1,iv:iv.toString('base64url'),tag:cipher.getAuthTag().toString('base64url'),ciphertext:ciphertext.toString('base64url')})",
     "const db=new DatabaseSync(path.join(dataDir,'stlquest.sqlite'));db.exec('PRAGMA busy_timeout=5000')",
     "const workspaces=db.prepare('SELECT id FROM organization').all();if(workspaces.length!==1)throw new Error('expected one workspace')",
-    "db.prepare('INSERT INTO store_connections (workspace_id,id,provider,shop,credentials_json,created_at) VALUES (?,?,?,?,?,?)').run(workspaces[0].id,id,'shopify',shop,credentials,Date.now())",
+    "db.prepare('INSERT INTO store_connections (workspace_id,id,provider,shop,credentials_json,created_at) VALUES (?,?,?,?,?,?)').run(workspaces[0].id,id,provider,shop,credentials,Date.now())",
   ].join(';')
-  const args = ['-e', script, path.join(e2eDataRoot, 'data'), id, shop, clientSecret]
+  const args = ['-e', script, path.join(e2eDataRoot, 'data'), id, shop, JSON.stringify(stored), provider]
   if (process.env.PLAYWRIGHT_DEV_SERVER || process.env.PLAYWRIGHT_FAST_SERVER) await execFileAsync('node', args)
   else await execFileAsync('docker', ['exec', e2eContainer('main'), 'node', ...args])
   return id

@@ -978,7 +978,7 @@ export const settings = {
   },
   onlineStores: {
     title: 'Online stores',
-    description: 'Connect a Shopify store to collect the products its paid orders name, and choose what each one prints as.',
+    description: 'Connect a Shopify or WooCommerce store to collect the products its paid orders name, and choose what each one prints as.',
     loading: 'Loading online stores…',
     loadError: 'Couldn’t load online stores',
     connect: 'Connect store',
@@ -1001,7 +1001,9 @@ export const settings = {
       errorHint: 'Reload the page to see whether the store is still connected, then try again.',
     },
     dialog: {
-      title: 'Connect a Shopify store',
+      title: 'Connect a store',
+      provider: 'Store platform',
+      providers: { shopify: 'Shopify', woocommerce: 'WooCommerce' },
       intro: 'Make an app for your store with the read_orders scope and install it, then copy its credentials here.',
       shop: 'Store address',
       shopHint: 'Its myshopify.com address, such as my-shop.myshopify.com.',
@@ -1014,6 +1016,17 @@ export const settings = {
       submit: 'Connect',
       notConnected: 'Store not connected',
       notConnectedHint: 'Check the address and credentials, and that the app is installed with the read_orders scope.',
+      woocommerce: {
+        intro:
+          'Add a REST API key with Read/Write permissions in WooCommerce, then copy it here. STL Quest adds a webhook for paid orders with it.',
+        site: 'Site address',
+        siteHint: 'Its https:// address, with the folder WordPress runs in, such as https://shop.example.com.',
+        siteInvalid: 'Enter the site’s https:// address; WooCommerce sends keys only over https.',
+        consumerKey: 'Consumer key',
+        consumerSecret: 'Consumer secret',
+        consumerSecretHint: 'STL Quest chooses the secret that signs each order WooCommerce sends.',
+        notConnectedHint: 'Check the address and key, and that the key has Read/Write permissions.',
+      },
     },
     products: {
       title: 'Products',

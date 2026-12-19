@@ -15,10 +15,18 @@ import {
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import type { Consumable, FilamentConsumable, ResinConsumable } from '../../../core/consumables'
-import { shopifyShop, type StoreModelView, type StoreProductLink, type StoreProductView } from '../../../core/storeOrders'
+import {
+  STORE_PROVIDERS,
+  storeShop,
+  type StoreModelView,
+  type StoreProductLink,
+  type StoreProductView,
+  type StoreProvider,
+} from '../../../core/storeOrders'
 import { connectStore, disconnectStore, linkStoreProduct } from '../../../server/fns'
 import { useI18n } from '../../i18n'
 import { consumablesQuery, storeConnectionsQuery, type StoreConnectionsView } from '../../queries'
@@ -166,11 +174,13 @@ function ConnectDialog({ workspaceSlug, onDone }: { workspaceSlug: string; onDon
   const { t } = useI18n()
   const copy = t.settings.onlineStores
   const queryClient = useQueryClient()
+  const [provider, setProvider] = useState<StoreProvider>('shopify')
   const [shop, setShop] = useState('')
   const [shopTouched, setShopTouched] = useState(false)
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [accessToken, setAccessToken] = useState('')
+  const woo = copy.dialog.woocommerce
   const connect = useMutation({
     mutationFn: useServerFn(connectStore),
     onSuccess: async () => {
@@ -178,8 +188,9 @@ function ConnectDialog({ workspaceSlug, onDone }: { workspaceSlug: string; onDon
       onDone()
     },
   })
-  const shopInvalid = Boolean(shop.trim()) && !shopifyShop(shop)
+  const shopInvalid = Boolean(shop.trim()) && !storeShop(provider, shop)
   const ready = !shopInvalid && shop.trim() && clientId.trim() && clientSecret.trim()
+  const shopify = provider === 'shopify'
   return (
     <DialogShell open title={copy.dialog.title} className="sm:max-w-[560px]" onClose={onDone}>
       <form
@@ -188,38 +199,51 @@ function ConnectDialog({ workspaceSlug, onDone }: { workspaceSlug: string; onDon
           event.preventDefault()
           if (!ready || connect.isPending) return
           connect.mutate({
-            data: { workspaceSlug, provider: 'shopify', shop, clientId, clientSecret, ...(accessToken.trim() && { accessToken }) },
+            data: shopify
+              ? { workspaceSlug, provider, shop, clientId, clientSecret, ...(accessToken.trim() && { accessToken }) }
+              : { workspaceSlug, provider, shop, consumerKey: clientId, consumerSecret: clientSecret },
           })
         }}
       >
+        <SegmentedControl
+          legend={copy.dialog.provider}
+          className="w-full sm:w-72"
+          value={provider}
+          options={STORE_PROVIDERS.map((value) => ({ value, label: copy.dialog.providers[value] }))}
+          onChange={(next) => {
+            setProvider(next)
+            setShopTouched(false)
+            connect.reset()
+          }}
+        />
         <p className="text-sm text-muted-foreground">
-          {copy.dialog.intro}{' '}
+          {shopify ? copy.dialog.intro : woo.intro}{' '}
           <a href={DOCS_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
             {copy.docs}
             <ExternalLink className="size-3.5" />
           </a>
         </p>
         <Field>
-          <FieldLabel htmlFor="store-shop">{copy.dialog.shop}</FieldLabel>
+          <FieldLabel htmlFor="store-shop">{shopify ? copy.dialog.shop : woo.site}</FieldLabel>
           <Input
             id="store-shop"
             value={shop}
             autoComplete="off"
-            placeholder="my-shop.myshopify.com"
+            placeholder={shopify ? 'my-shop.myshopify.com' : 'https://shop.example.com'}
             aria-invalid={shopTouched && shopInvalid}
             onChange={(event) => setShop(event.target.value)}
             onBlur={() => setShopTouched(true)}
           />
-          <FieldDescription>{copy.dialog.shopHint}</FieldDescription>
-          {shopTouched && shopInvalid && <FieldError>{copy.dialog.shopInvalid}</FieldError>}
+          <FieldDescription>{shopify ? copy.dialog.shopHint : woo.siteHint}</FieldDescription>
+          {shopTouched && shopInvalid && <FieldError>{shopify ? copy.dialog.shopInvalid : woo.siteInvalid}</FieldError>}
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field>
-            <FieldLabel htmlFor="store-client-id">{copy.dialog.clientId}</FieldLabel>
+            <FieldLabel htmlFor="store-client-id">{shopify ? copy.dialog.clientId : woo.consumerKey}</FieldLabel>
             <Input id="store-client-id" value={clientId} autoComplete="off" onChange={(event) => setClientId(event.target.value)} />
           </Field>
           <Field>
-            <FieldLabel htmlFor="store-client-secret">{copy.dialog.clientSecret}</FieldLabel>
+            <FieldLabel htmlFor="store-client-secret">{shopify ? copy.dialog.clientSecret : woo.consumerSecret}</FieldLabel>
             <Input
               id="store-client-secret"
               type="password"
@@ -227,21 +251,27 @@ function ConnectDialog({ workspaceSlug, onDone }: { workspaceSlug: string; onDon
               autoComplete="off"
               onChange={(event) => setClientSecret(event.target.value)}
             />
-            <FieldDescription>{copy.dialog.clientSecretHint}</FieldDescription>
+            <FieldDescription>{shopify ? copy.dialog.clientSecretHint : woo.consumerSecretHint}</FieldDescription>
           </Field>
         </div>
-        <Field>
-          <FieldLabel htmlFor="store-access-token">{copy.dialog.accessToken}</FieldLabel>
-          <Input
-            id="store-access-token"
-            type="password"
-            value={accessToken}
-            autoComplete="off"
-            onChange={(event) => setAccessToken(event.target.value)}
-          />
-          <FieldDescription>{copy.dialog.accessTokenHint}</FieldDescription>
-        </Field>
-        <DialogProblem title={copy.dialog.notConnected} hint={copy.dialog.notConnectedHint} error={connect.error?.message} />
+        {shopify && (
+          <Field>
+            <FieldLabel htmlFor="store-access-token">{copy.dialog.accessToken}</FieldLabel>
+            <Input
+              id="store-access-token"
+              type="password"
+              value={accessToken}
+              autoComplete="off"
+              onChange={(event) => setAccessToken(event.target.value)}
+            />
+            <FieldDescription>{copy.dialog.accessTokenHint}</FieldDescription>
+          </Field>
+        )}
+        <DialogProblem
+          title={copy.dialog.notConnected}
+          hint={shopify ? copy.dialog.notConnectedHint : woo.notConnectedHint}
+          error={connect.error?.message}
+        />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onDone}>
             {t.common.cancel}
