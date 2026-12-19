@@ -16,7 +16,7 @@ function iosProduct(archive: string) {
     .split('\n')
     .flatMap((entry) => /^(Payload\/[^/]+\.app\/)Info\.plist$/.exec(entry)?.[1] ?? [])
   if (apps.length !== 1) throw new Error(`Expected exactly one app in the iOS archive, found ${apps.length}`)
-  return apps[0]!
+  return apps[0]
 }
 
 export function verifyIosArchive(archive: string, expected: ArchivePlan) {

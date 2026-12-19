@@ -47,7 +47,7 @@ export function mobileInputDigest(root: string, revision: string) {
     if (file === 'package.json') {
       const { packageManager, engines } = JSON.parse(git(root, 'show', `${revision}:package.json`)) as Record<string, unknown>
       hash.update(`${file}\0${JSON.stringify([packageManager, engines])}\0`)
-    } else hash.update(`${file}\0${metadata!.split(' ')[2]}\0`)
+    } else hash.update(`${file}\0${metadata.split(' ')[2]}\0`)
   }
   return hash.digest('hex')
 }
