@@ -301,8 +301,7 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
 
     const move = await call(writeToken, 'POST', `/api/v1/requests/${id}/copies:move`, { from: 'todo', to: 'done', count: 3 })
 
-    expect(move.status).toBeGreaterThanOrEqual(400)
-    expect(move.status).toBeLessThan(500)
+    expect({ status: move.status, code: move.body.error.code }).toEqual({ status: 409, code: 'conflict' })
     expect((await call(readToken, 'GET', `/api/v1/requests/${id}`)).body.stages.todo).toBe(2)
   })
 
@@ -388,6 +387,25 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect([await receive(declared), await receive(streamed), handled]).toEqual([413, 413, 0])
   })
 
+  it('takes a model of exactly the limit, and refuses one a byte over it', async () => {
+    const { withApiModelUpload } = await import('./api')
+    const { apiModelRequestInputSchema } = await import('./apiSchemas')
+    const limit = 1024 * 1024
+    const receive = async (size: number) =>
+      await withApiModelUpload(
+        new Request('http://localhost/api/v1/requests', {
+          method: 'POST',
+          body: modelForm('request', link(), new File([new Uint8Array(size)], 'part.stl')),
+        }),
+        'request',
+        apiModelRequestInputSchema,
+        limit,
+        async ({ file }) => file.size,
+      ).catch((error: unknown) => (error as Response).status)
+
+    expect([await receive(limit), await receive(limit + 1)]).toEqual([limit, 413])
+  })
+
   it('refuses a body that stops arriving, and frees its upload slot', async () => {
     await seeded(async (seed) =>
       (await seed.scoped(workspaces.home)).setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS),
@@ -470,7 +488,7 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect([...(await (await context()).repository.activeUploadIds(Date.now()))]).toEqual([])
   })
 
-  it('answers a full disk with its reason rather than the upload server’s', async () => {
+  it('answers a full disk as too large, with its reason rather than the upload server’s', async () => {
     const instance = await (await import('./app')).app()
     instance.staging.assertCapacity = async () => {
       throw new Response('not enough free disk space for this upload', { status: 507 })
@@ -478,7 +496,10 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
 
     const created = await call(writeToken, 'POST', '/api/v1/requests', modelForm('request', link()))
 
-    expect(created).toMatchObject({ status: 500, body: { error: { message: 'not enough free disk space for this upload' } } })
+    expect(created).toMatchObject({
+      status: 413,
+      body: { error: { code: 'payload_too_large', message: 'not enough free disk space for this upload' } },
+    })
   })
 
   it('makes a request with its model for a workspace member', async () => {
@@ -675,10 +696,7 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
       expect(apiRequestSchema.parse(read.structuredContent)).toMatchObject({
         name: 'Bracket',
         requester: { kind: 'contact', email: 'ada@example.com' },
-        copies: expect.arrayContaining([
-          { stage: 'todo', count: 1 },
-          { stage: 'in_progress', count: 1 },
-        ]),
+        stages: expect.objectContaining({ todo: 1, in_progress: 1 }),
       })
       expect(read.structuredContent).toEqual(moved.structuredContent)
       expect(JSON.parse((read.content as [{ text: string }])[0].text)).toEqual(read.structuredContent)
@@ -738,7 +756,7 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
       expect(toolError(moved).error.code).toBe('not_found')
       expect(toolError(unpriced).error.code).toBe('conflict')
       expect(invalid.isError).toBe(true)
-      expect((await call(readToken, 'GET', `/api/v1/requests/${created.body.id}`)).body.copies[0]).toEqual({ stage: 'todo', count: 2 })
+      expect((await call(readToken, 'GET', `/api/v1/requests/${created.body.id}`)).body.stages.todo).toBe(2)
       expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(1)
     })
 

@@ -42,7 +42,7 @@ Every error has the same shape. Branch on `code`, which is stable; `message` is 
 | 404    | `not_found`              | The endpoint, or what it names, does not exist in the token's workspace.                                                  |
 | 405    | `method_not_allowed`     | The endpoint does not take that method; the `Allow` header lists the ones it does.                                        |
 | 409    | `conflict`               | The request cannot be done as things stand: a quote before pricing is saved, or a move of more copies than a stage holds. |
-| 413    | `payload_too_large`      | The model is larger than the API takes, or a JSON body is over 64 KB.                                                     |
+| 413    | `payload_too_large`      | The model is larger than the API takes or than the server has disk space for, or a JSON body is over 64 KB.               |
 | 415    | `unsupported_media_type` | The body is not JSON or multipart/form-data, or the model is not STL, 3MF, or OBJ.                                        |
 | 422    | `unprocessable`          | STL Quest could not read the model, or the print has no estimate to price.                                                |
 | 429    | `rate_limited`           | The token made too many requests this minute, or too many models arrived at once.                                         |

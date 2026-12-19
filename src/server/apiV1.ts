@@ -20,7 +20,7 @@ import { withRequestContext } from './requestContext'
 import { UploadRequestLimiter } from './uploadGuards'
 import { createRequestFromModel } from './uploads'
 
-/** Models sent whole are held in memory while they are read, so only a few may arrive at once in a workspace. */
+/** Each model streams to disk and is measured or staged, so only a few may arrive at once in a workspace. */
 const modelUploads = new UploadRequestLimiter(4, 2)
 
 export const listPrinters = apiRoute('GET /api/v1/printers', 'read', async (context) =>

@@ -164,7 +164,8 @@ async function receiveMultipart(request: Request, field: string, maxModelBytes: 
   try {
     parser = busboy({
       headers: { 'content-type': request.headers.get('content-type') ?? '' },
-      limits: { fileSize: maxModelBytes, fieldSize: MAX_JSON_BYTES, files: 4, fields: 4, parts: 8 },
+      // Busboy stops a file when it reaches `fileSize`, so a model of exactly the limit needs one byte more.
+      limits: { fileSize: maxModelBytes + 1, fieldSize: MAX_JSON_BYTES, files: 4, fields: 4, parts: 8 },
     })
   } catch {
     await request.body.cancel()

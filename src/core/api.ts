@@ -26,6 +26,8 @@ export type ApiErrorCode = keyof typeof API_ERROR_CODES
 export function apiErrorCode(status: number): ApiErrorCode {
   // Uploads pause while storage moves, which the app answers as 423; to a caller that is the service being unavailable.
   if (status === 423) return 'unavailable'
+  // A full disk answers 507; to a caller, the model is larger than the storage has room for.
+  if (status === 507) return 'payload_too_large'
   const named = Object.entries(API_ERROR_CODES).find(([, code]) => code === status)?.[0] as ApiErrorCode | undefined
   return named ?? (status >= 500 ? 'internal' : 'invalid_request')
 }

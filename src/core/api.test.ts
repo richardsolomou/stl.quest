@@ -126,14 +126,15 @@ describe('apiRequestPage', () => {
 })
 
 describe('apiErrorCode', () => {
-  it('names each status the API sends, and answers paused uploads as unavailable', () => {
-    expect([409, 413, 415, 422, 423, 503, 418, 502].map(apiErrorCode)).toEqual([
+  it('names each status the API sends, answers paused uploads as unavailable, and a full disk as too large', () => {
+    expect([409, 413, 415, 422, 423, 503, 507, 418, 502].map(apiErrorCode)).toEqual([
       'conflict',
       'payload_too_large',
       'unsupported_media_type',
       'unprocessable',
       'unavailable',
       'unavailable',
+      'payload_too_large',
       'invalid_request',
       'internal',
     ])
