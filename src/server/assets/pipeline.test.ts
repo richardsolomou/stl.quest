@@ -3,6 +3,28 @@ import { generateVisualAssets } from './pipeline'
 import { decodePreviewMesh } from '../../core/mesh/previewMesh'
 import { exportBinaryStl, InvalidMeshError, parseStl } from '../../core/mesh/stl'
 import { zipSync, strToU8 } from 'fflate'
+import fs from 'node:fs'
+
+// Written with Open CASCADE: a 20 mm cube with an 8 mm through hole (the same cube again in a file whose unit is the
+// metre), and an assembly of a 40 × 40 × 5 mm plate with one 8 × 10 mm peg part placed twice on top.
+const stepFixture = (name: string) => new Uint8Array(fs.readFileSync(new URL(`../../../e2e/fixtures/step/${name}`, import.meta.url)))
+const HOLED_CUBE_MM3 = 20 ** 3 - Math.PI * 4 ** 2 * 20
+const ASSEMBLY_MM3 = 40 * 40 * 5 + 2 * Math.PI * 4 ** 2 * 10
+
+function meshVolume(positions: Float32Array) {
+  let six = 0
+  for (let index = 0; index < positions.length; index += 9) {
+    const [ax, ay, az, bx, by, bz, cx, cy, cz] = positions.subarray(index, index + 9)
+    six += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)
+  }
+  return Math.abs(six) / 6
+}
+
+const roundedDimensions = ({ widthMm, depthMm, heightMm }: { widthMm: number; depthMm: number; heightMm: number }) => ({
+  widthMm: Math.round(widthMm * 1000) / 1000,
+  depthMm: Math.round(depthMm * 1000) / 1000,
+  heightMm: Math.round(heightMm * 1000) / 1000,
+})
 
 function sphereStl(rings: number, segments: number, radius = 20): Uint8Array {
   const verts: number[] = []
@@ -138,4 +160,44 @@ endsolid probe`)
     expect(previewPositions.length).toBeGreaterThan(0)
     expect(previewPositions.length / 9).toBe(new DataView(heavy.buffer, heavy.byteOffset, heavy.byteLength).getUint32(80, true))
   }, 60_000)
+
+  describe('STEP models', () => {
+    it('tessellates a STEP part into a thumbnail, a mesh STL, and a volume within 1 % of the solid', async () => {
+      let thumbnail: Uint8Array | undefined
+      const generated = await generateVisualAssets(stepFixture('cube-with-hole.step'), { thumbnail: true, preview: true }, (value) => {
+        thumbnail = value
+      })
+      expect(roundedDimensions(generated.modelDimensions)).toEqual({ widthMm: 20, depthMm: 20, heightMm: 20 })
+      expect(Math.abs(generated.modelVolumeMm3! / HOLED_CUBE_MM3 - 1)).toBeLessThan(0.01)
+      expect(thumbnail?.subarray(0, 4)).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+      expect(Math.abs(meshVolume(parseStl(generated.meshStl!)) / HOLED_CUBE_MM3 - 1)).toBeLessThan(0.01)
+      // A light mesh needs no separate preview: the viewer opens the mesh itself.
+      expect(generated.previewStl).toBeUndefined()
+    })
+
+    it('reads a STEP file in its own unit and measures it in millimetres', async () => {
+      const generated = await generateVisualAssets(stepFixture('cube-with-hole-metres.step'), { thumbnail: false, preview: false })
+      expect(roundedDimensions(generated.modelDimensions)).toEqual({ widthMm: 20, depthMm: 20, heightMm: 20 })
+      expect(Math.abs(generated.modelVolumeMm3! / HOLED_CUBE_MM3 - 1)).toBeLessThan(0.01)
+    })
+
+    it('joins every body of a STEP assembly into one mesh', async () => {
+      const generated = await generateVisualAssets(stepFixture('assembly.step'), { thumbnail: false, preview: false })
+      expect(roundedDimensions(generated.modelDimensions)).toEqual({ widthMm: 40, depthMm: 40, heightMm: 15 })
+      expect(Math.abs(generated.modelVolumeMm3! / ASSEMBLY_MM3 - 1)).toBeLessThan(0.01)
+      expect(Math.abs(meshVolume(parseStl(generated.meshStl!)) / ASSEMBLY_MM3 - 1)).toBeLessThan(0.01)
+    })
+
+    it('rejects a corrupt STEP file with a controlled error', async () => {
+      const truncated = stepFixture('cube-with-hole.step').slice(0, 9000)
+      await expect(generateVisualAssets(truncated, { thumbnail: true, preview: true })).rejects.toThrow(InvalidMeshError)
+    })
+
+    it('rejects a STEP file that holds no shapes', async () => {
+      const empty = new TextEncoder().encode(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n",
+      )
+      await expect(generateVisualAssets(empty, { thumbnail: false, preview: false })).rejects.toThrow(InvalidMeshError)
+    })
+  })
 })

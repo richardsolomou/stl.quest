@@ -32,7 +32,7 @@ STL Quest replaces scattered spreadsheets and chat threads with one shared queue
 Along the way:
 
 - Private workspaces with invites, social login, OpenID Connect single sign-on, and two-factor authentication.
-- Interactive STL, 3MF, and OBJ previews, thumbnails, filtering, and drag-and-drop board controls. OBJ geometry is supported without companion MTL or texture files.
+- Interactive STL, 3MF, OBJ, and STEP previews, thumbnails, filtering, and drag-and-drop board controls. OBJ geometry is supported without companion MTL or texture files. STEP and STP models are converted to an STL for slicers and plates, and stay downloadable as uploaded.
 - Mixed resin and filament fleets with dimension-aware auto-assignment.
 - Local, S3-compatible, Dropbox, Google Drive, OneDrive, or Box storage, with guided migration.
 - Filament stock read from [Spoolman](docs/spoolman.md) through a small bridge that only connects out, on hosted and self-hosted installs alike. The bridge also adds spools restocked from pasted orders to Spoolman, and reads which spools each Bambuddy print used, Spoolman's or Bambuddy's own; with Bambuddy alone, it runs without Spoolman.

@@ -187,6 +187,7 @@ export function UploadForm({
           'application/sla': ['.stl'],
           'application/vnd.ms-package.3dmanufacturing-3dmodel+xml': ['.3mf'],
           'model/obj': ['.obj'],
+          'model/step': ['.step', '.stp'],
         },
     onDrop: (accepted, rejected) => {
       addFiles(accepted)

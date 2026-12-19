@@ -1405,6 +1405,39 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await expect(requestCard(page, 'oversized-model').getByLabel('Fits no printer')).toBeVisible({ timeout: 30_000 })
   await screenshot(page, 'oversized-model-alert')
 
+  // A STEP model has nothing a browser can draw until the asset worker tessellates it into a mesh: the staged file
+  // says so, then the card gets a thumbnail and the viewer draws the mesh, with no preview for a model this small.
+  const stepModel = await fs.readFile(path.join(import.meta.dirname, 'fixtures/step/cube-with-hole.step'))
+  await page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' }).click()
+  const addStep = page.getByRole('dialog', { name: 'Add a print' })
+  await addStep.getByRole('button', { name: 'Upload files' }).click()
+  await addStep.locator('input[type=file]').setInputFiles({ name: 'step-bracket.step', mimeType: 'model/step', buffer: stepModel })
+  await expect(addStep.getByText('a STEP model gets its preview once it is uploaded')).toBeVisible()
+  await addStep.getByLabel('Name').fill('step-bracket')
+  const stepPrintType = addStep.getByLabel('Print type for step-bracket')
+  if (await stepPrintType.count()) await choose(stepPrintType, 'Resin')
+  await addStep.getByRole('button', { name: 'Add 1 print' }).click()
+  const stepCard = requestCard(page, 'step-bracket')
+  await expect(stepCard).toBeVisible({ timeout: 30_000 })
+  await expect
+    .poll(() => stepCard.locator('img[src*="/api/thumbs/"]').evaluate((image: HTMLImageElement) => image.naturalWidth), { timeout: 60_000 })
+    .toBeGreaterThan(0)
+  await stepCard.click()
+  const meshLoad = page.waitForResponse((response) => response.url().includes('mesh=1') && response.status() === 200)
+  await expect(page.locator('.viewer canvas')).toBeVisible({ timeout: 30_000 })
+  expect((await meshLoad).headers()['content-type']).toBe('model/stl')
+  await expect(page.getByRole('link', { name: 'Download STL' })).toHaveAttribute('href', /mesh=1/)
+  await expect(page.getByRole('link', { name: 'Download model' })).not.toHaveAttribute('href', /mesh=1/)
+  await screenshot(page, 'step-model-viewer')
+  await page.keyboard.press('Escape')
+
+  // A STEP file the kernel cannot read says so on the request instead of converting forever.
+  await upload(page, { name: 'broken-step', printType: 'Resin', format: 'step', buffer: stepModel.subarray(0, 9_000) })
+  await requestCard(page, 'broken-step').click()
+  await expect(page.getByText("we couldn't convert this STEP model")).toBeVisible({ timeout: 60_000 })
+  await screenshot(page, 'step-model-conversion-failed')
+  await page.keyboard.press('Escape')
+
   await page.route('**/api/upload', async (route) => {
     await route.fulfill({
       status: 423,
@@ -2601,14 +2634,14 @@ test('super admin routes redirect unauthenticated users', async ({ page }) => {
 
 async function upload(
   page: Page,
-  values: { name: string; printType: 'Resin' | 'Filament'; buffer: Buffer; quantity?: number; format?: 'stl' | 'obj' },
+  values: { name: string; printType: 'Resin' | 'Filament'; buffer: Buffer; quantity?: number; format?: 'stl' | 'obj' | 'step' },
 ) {
   await page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' }).click()
   const dialog = page.getByRole('dialog', { name: 'Add a print' })
   await dialog.getByRole('button', { name: 'Upload files' }).click()
   await dialog.locator('input[type=file]').setInputFiles({
     name: `${values.name}.${values.format ?? 'stl'}`,
-    mimeType: values.format === 'obj' ? 'model/obj' : 'model/stl',
+    mimeType: values.format === 'obj' ? 'model/obj' : values.format === 'step' ? 'model/step' : 'model/stl',
     buffer: values.buffer,
   })
   await dialog.getByLabel('Name').fill(values.name)

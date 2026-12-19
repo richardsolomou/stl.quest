@@ -1,3 +1,4 @@
+import { isTessellatedFormat, modelFormat } from '../core/assetKeys'
 import {
   and,
   asc,
@@ -137,6 +138,12 @@ import { requestConditions, requestOrderBy, requestSelection, type RequestFilter
 
 type DatabaseTransaction = Parameters<Parameters<STLQuestDatabase['transaction']>[0]>[0]
 type DatabaseExecutor = STLQuestDatabase | DatabaseTransaction
+// The request column each generation stage records its asset in; geometry's is the mesh a CAD model is tessellated into.
+const assetPathColumn = { geometry: 'meshPath', thumbnail: 'thumbnailPath', preview: 'previewPath' } as const satisfies Record<
+  AssetGenerationStage,
+  keyof typeof requests.$inferInsert
+>
+
 const silentLog: MigrationLog = { info: () => undefined, warn: () => undefined }
 /** Any inventory table, for queries that touch only the columns they share. */
 type InventoryTable = typeof printers
@@ -1865,11 +1872,12 @@ export class DrizzleRepository implements Repository {
   async queueAssetGeneration(id: string) {
     const request = await this.getRequest(id)
     if (!request?.filePath) return
+    const missingMesh = isTessellatedFormat(modelFormat(request.filePath)) && !request.meshPath
     const workspaceId = await this.workspace()
     const now = Date.now()
     await this.database.transaction(async (tx) => {
       const jobs: (typeof assetGenerationJobs.$inferInsert)[] = [
-        ...(!request.modelDimensions || request.modelVolumeMm3 === undefined || request.modelSurfaceAreaMm2 === undefined
+        ...(!request.modelDimensions || request.modelVolumeMm3 === undefined || request.modelSurfaceAreaMm2 === undefined || missingMesh
           ? ([{ workspaceId, requestId: id, stage: 'geometry', status: 'pending', queuedAt: now }] as const)
           : []),
         ...(!request.thumbnailPath
@@ -1950,7 +1958,7 @@ export class DrizzleRepository implements Repository {
       if (outcome.status !== 'failed' && outcome.path) {
         await tx
           .update(requests)
-          .set(stage === 'thumbnail' ? { thumbnailPath: outcome.path, updatedAt: now } : { previewPath: outcome.path, updatedAt: now })
+          .set({ [assetPathColumn[stage]]: outcome.path, updatedAt: now })
           .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
           .run()
       }
@@ -4469,6 +4477,7 @@ export class DrizzleRepository implements Repository {
       const derived = {
         thumbnailPath: null,
         previewPath: null,
+        meshPath: null,
         assetsGeneratedAt: null,
         modelWidthMm: null,
         modelDepthMm: null,
@@ -4683,6 +4692,7 @@ export class DrizzleRepository implements Repository {
         sourceImageUrl: request.sourceImageUrl,
         thumbnailPath: request.thumbnailPath,
         previewPath: request.previewPath,
+        meshPath: request.meshPath,
         printType: request.printerId ? null : request.requestedPrintType,
         printerId: request.printerId,
         automaticPrinterAssignment: request.automaticPrinterAssignment ?? false,

@@ -102,6 +102,7 @@ export const server: typeof en = {
     invalidUpdate: 'ungültige Änderung',
     sourceUrlRequired: 'verknüpfte Anfragen benötigen eine Quell-URL',
     invalidArchive: 'ungültige Archivierung',
+    meshNotReady: 'die aus diesem Modell umgewandelte STL ist noch nicht fertig',
     sourceModelNotFound: 'Quell-STL nicht gefunden',
     printerOrPrintType: 'wählen Sie einen Drucker oder eine Druckart, nicht beides',
     printTypeNotOffered: 'dieser Arbeitsbereich druckt diese Druckart nicht',

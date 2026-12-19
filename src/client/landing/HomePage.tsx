@@ -481,7 +481,8 @@ export function HomePage() {
                 ))}
               </ul>
               <p className="mt-3 text-[0.95rem] leading-relaxed text-muted-foreground">
-                Interactive 3D previews and thumbnails, or a saved link to the model page instead of a file.
+                Interactive 3D previews and thumbnails, an STL for the slicer from every STEP file, or a saved link to the model page
+                instead of a file.
               </p>
             </div>
           </div>

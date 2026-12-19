@@ -7,12 +7,28 @@ import { stlLoadErrorReason } from '../../core/error'
 import { buildScene, frameCamera, isWebGLAvailable, parseStl } from '../stl'
 import { requestModelHref, type RequestAssets } from '../boardDownload'
 import { useI18n } from '../i18n'
+import { isTessellatedFormat, modelFormat } from '../../core/assetKeys'
+import type { RequestMeshState } from '../../core/request'
 
 // Abort a model load that makes no progress for this long, so a stalled asset-store
 // read surfaces an error instead of sitting on "loading model…" forever.
 const STALL_TIMEOUT_MS = 20_000
 
-export default function StlViewer({ request, file, hasPreview = false }: { request?: RequestAssets; file?: File; hasPreview?: boolean }) {
+/**
+ * Draws a stored print's preview or full mesh, or a file chosen before upload. `meshState` says whether the stored
+ * print's full mesh exists yet: a CAD model has none until the asset worker tessellates it, and a chosen one is never drawn.
+ */
+export default function StlViewer({
+  request,
+  file,
+  hasPreview = false,
+  meshState = 'ready',
+}: {
+  request?: RequestAssets
+  file?: File
+  hasPreview?: boolean
+  meshState?: RequestMeshState
+}) {
   const { t } = useI18n()
   const posthog = usePostHog()
   const mountRef = useRef<HTMLDivElement>(null)
@@ -23,10 +39,12 @@ export default function StlViewer({ request, file, hasPreview = false }: { reque
   const [attempt, setAttempt] = useState(0)
 
   const showingPreview = hasPreview && !fullRequested
+  const canLoadFull = file ? !isTessellatedFormat(modelFormat(file.name)) : meshState === 'ready'
+  const notice = showingPreview || canLoadFull ? undefined : file ? 'staged' : meshState
 
   useEffect(() => {
     const mount = mountRef.current
-    if (!mount || (!request && !file)) return
+    if (!mount || (!request && !file) || notice) return
 
     let disposed = false
     let renderer: THREE.WebGLRenderer | undefined
@@ -140,7 +158,7 @@ export default function StlViewer({ request, file, hasPreview = false }: { reque
         }
         // Still captured, so we learn which model feature the parser rejected, but the file
         // will never parse — so it gets a terminal state without a retry, not the retryable one.
-        if (reason === 'invalid_mesh' && showingPreview && !file) {
+        if (reason === 'invalid_mesh' && showingPreview && !file && canLoadFull) {
           setFullRequested(true)
           return
         }
@@ -161,14 +179,24 @@ export default function StlViewer({ request, file, hasPreview = false }: { reque
         renderer.domElement.remove()
       }
     }
-  }, [request, file, showingPreview, posthog, attempt])
+  }, [request, file, showingPreview, canLoadFull, notice, posthog, attempt])
 
   return (
     <div
       className="viewer relative mb-3.5 aspect-4/3 w-full overflow-hidden rounded-lg border bg-thumb [&_canvas]:block [&_canvas]:size-full"
       ref={mountRef}
     >
-      {status === 'loading' && (
+      {notice === 'converting' || notice === 'staged' ? (
+        <div className="absolute inset-0 grid place-items-center px-4 text-center font-mono text-xs text-muted-foreground">
+          {notice === 'converting' ? t.requests.viewer.converting : t.requests.viewer.stagedStep}
+        </div>
+      ) : notice === 'failed' ? (
+        <div className="absolute inset-0 grid place-items-center gap-1 px-4 text-center font-mono text-xs text-muted-foreground">
+          <span>{t.requests.viewer.convertFailedTitle}</span>
+          <span className="opacity-70">{t.requests.viewer.convertFailedHint}</span>
+        </div>
+      ) : null}
+      {!notice && status === 'loading' && (
         <div className="absolute inset-0 grid place-items-center font-mono text-xs text-muted-foreground">
           {loadPhase === 'loading'
             ? t.requests.viewer.loadingModel
@@ -197,7 +225,7 @@ export default function StlViewer({ request, file, hasPreview = false }: { reque
           <span className="opacity-70">{t.requests.viewer.webglHint}</span>
         </div>
       )}
-      {status === 'ready' && showingPreview && (
+      {status === 'ready' && showingPreview && canLoadFull && (
         <Button
           type="button"
           variant="secondary"

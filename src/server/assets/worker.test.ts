@@ -53,6 +53,17 @@ it('generates geometry for a large ASCII STL within a heap smaller than the file
   })
 }, 60_000)
 
+it('tessellates a STEP model and leaves a corrupt one as an invalid mesh', async () => {
+  const step = new Uint8Array(fs.readFileSync(new URL('../../../e2e/fixtures/step/assembly.step', import.meta.url)))
+  const corrupt = step.slice(0, 9_000)
+  await expect(runWorker(step)).resolves.toMatchObject({
+    ok: true,
+    modelDimensions: { widthMm: 40, depthMm: 40, heightMm: 15 },
+    meshStl: expect.any(Uint8Array),
+  })
+  await expect(runWorker(corrupt)).resolves.toMatchObject({ ok: false, invalidMesh: true })
+}, 60_000)
+
 it('converts a large OBJ into a plate object within a heap smaller than the file', async () => {
   const xmlPath = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'plate-worker-')), '3dmodel.model')
   try {

@@ -41,7 +41,7 @@ export const requests = {
   validation: {
     choosePrintType: 'Choose resin or filament.',
     choosePrintTypeEach: 'Choose resin or filament for every model.',
-    noFiles: 'Pick at least one STL, 3MF, or OBJ file first.',
+    noFiles: 'Pick at least one STL, 3MF, OBJ, or STEP file first.',
     enterTitle: 'Enter a title.',
     titleTooLong: (max: number) => `Keep the title under ${max} characters.`,
     invalidSourceLink: 'Enter a valid http(s) source link.',
@@ -82,7 +82,7 @@ export const requests = {
   modelField: {
     chooseReplacement: 'Choose the model that replaces it',
     chooseModel: 'Choose a model',
-    formats: '.stl, .3mf, or .obj, or drop one on this dialog',
+    formats: '.stl, .3mf, .obj, .step, or .stp, or drop one on this dialog',
     removeChosen: 'Remove the chosen model',
     removeCurrent: 'Remove the current model',
     uploadedOnSave: ' is uploaded when you save.',
@@ -109,6 +109,7 @@ export const requests = {
     loadingThumbnail: 'Loading thumbnail',
   },
   downloadModel: 'Download model',
+  downloadMesh: 'Download STL',
   slicer: {
     open: (slicer: string) => `Open in ${slicer}`,
     download: (slicer: string) => `Download for ${slicer}`,
@@ -162,11 +163,12 @@ export const requests = {
     uploadFiles: 'Upload files',
     addFromLink: 'Add from link',
     inspecting: (count: number) => `Inspecting ${count} 3MF file${count === 1 ? '' : 's'}…`,
-    dropPrompt: 'Drop STL, 3MF, or OBJ files here, or click to browse',
+    dropPrompt: 'Drop STL, 3MF, OBJ, or STEP files here, or click to browse',
     filesAdded: (count: number) => `${count} file${count > 1 ? 's' : ''} — drop more or click to add`,
-    skipped: (files: string) => `Skipped ${files} — STL Quest accepts .stl, .3mf, and .obj files up to the configured size limit.`,
+    skipped: (files: string) =>
+      `Skipped ${files} — STL Quest accepts .stl, .3mf, .obj, .step, and .stp files up to the configured size limit.`,
     rejectedFile: (name: string, reason: string) => `${name} (${reason})`,
-    notModelFile: 'not an STL, 3MF, or OBJ file',
+    notModelFile: 'not an STL, 3MF, OBJ, or STEP file',
     overLimit: 'over the 1 GB limit',
     invalidThreeMf: 'invalid 3MF',
     failedTitle: (count: number, total: number) => `${count} of ${total} print${total > 1 ? 's' : ''} could not be added`,
@@ -245,6 +247,10 @@ export const requests = {
     webglTitle: '3D preview needs WebGL',
     webglHint: "your browser can't display WebGL, so this model can't be rendered here.",
     loadFullDetail: 'preview · load full detail',
+    converting: 'converting this STEP model…',
+    convertFailedTitle: "we couldn't convert this STEP model",
+    convertFailedHint: 'its solids could not be turned into a mesh, so it has no preview or STL. Try exporting it again, or upload an STL.',
+    stagedStep: 'a STEP model gets its preview once it is uploaded',
   },
   archive: {
     title: 'Archive',

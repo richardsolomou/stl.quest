@@ -102,6 +102,7 @@ export const server: typeof en = {
     invalidUpdate: 'modification invalide',
     sourceUrlRequired: 'les demandes liées nécessitent une URL source',
     invalidArchive: 'archivage invalide',
+    meshNotReady: 'le STL converti à partir de ce modèle n’est pas encore prêt',
     sourceModelNotFound: 'STL source introuvable',
     printerOrPrintType: 'choisissez une imprimante ou un type d’impression, pas les deux',
     printTypeNotOffered: 'cet espace de travail n’imprime pas ce type',

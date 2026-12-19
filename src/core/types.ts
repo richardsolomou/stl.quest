@@ -125,6 +125,8 @@ export type PrintRequest = {
   sourceImagePath?: string
   thumbnailPath?: string
   previewPath?: string
+  /** The STL tessellated from a CAD model, which stands in for it wherever a mesh is needed. */
+  meshPath?: string
   hasThumbnail: boolean
   requestedPrintType?: PrintType
   printerId?: string
@@ -191,6 +193,7 @@ export type PublicPrintRequest = Omit<
   | 'sourceImagePath'
   | 'thumbnailPath'
   | 'previewPath'
+  | 'meshPath'
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'
   | 'modelDimensions'
@@ -208,6 +211,7 @@ export type PublicPrintRequest = Omit<
   modelFormat?: ModelFormat
   hasSourceImage: boolean
   hasPreview: boolean
+  hasMesh: boolean
   printType?: PrintType
   requestedPrintType?: PrintType
   printer?: PrinterSummary
@@ -323,6 +327,7 @@ export type NewPrintRequest = Pick<
   | 'sourceImagePath'
   | 'thumbnailPath'
   | 'previewPath'
+  | 'meshPath'
   | 'printerId'
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'

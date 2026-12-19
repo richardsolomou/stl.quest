@@ -6,6 +6,7 @@ import type { DataStore } from '@tus/server'
 import { z } from 'zod'
 import { app } from './app'
 import { MAX_UPLOAD_BYTES } from '../core/uploadLimits'
+import { MODEL_FILE_EXTENSIONS, modelFormat } from '../core/assetKeys'
 import { PRINT_TYPES } from '../core/types'
 import {
   MAX_REQUEST_NAME_LENGTH,
@@ -39,7 +40,7 @@ const metadataSchema = z.object({
     .string()
     .max(255)
     .transform((value) => path.basename(value))
-    .refine((value) => /\.(?:stl|3mf|obj)$/i.test(value), 'only .stl, .3mf, and .obj files are accepted'),
+    .refine((value) => modelFormat(value) !== undefined, `only ${MODEL_FILE_EXTENSIONS.join(', ')} files are accepted`),
   name: z.string().trim().min(1).max(MAX_REQUEST_NAME_LENGTH),
   quantity: z.coerce.number().int().min(MIN_REQUEST_QUANTITY).max(MAX_REQUEST_QUANTITY),
   notes: optionalMetadataString(MAX_REQUEST_NOTES_LENGTH),

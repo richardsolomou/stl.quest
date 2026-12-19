@@ -7,6 +7,8 @@ import {
   MAX_REQUEST_SOURCE_URL_LENGTH,
   normalizeRequestQuantity,
   requestAssetPaths,
+  requestMeshFileName,
+  requestMeshPath,
   sourceCoverChange,
   taggedRequestNumber,
   validRequestQuantity,
@@ -16,8 +18,26 @@ import {
   taggedFileName,
 } from './request'
 
+describe('requestMeshPath', () => {
+  it('hands out a mesh model as it was uploaded', () => {
+    expect(requestMeshPath({ filePath: 'models/a__part.3mf', meshPath: 'meshes/a__part.stl' })).toBe('models/a__part.3mf')
+  })
+
+  it('hands out the STL tessellated from a STEP model, once there is one', () => {
+    expect(requestMeshPath({ filePath: 'models/a__part.step', meshPath: 'meshes/a__part.stl' })).toBe('meshes/a__part.stl')
+    expect(requestMeshPath({ filePath: 'models/a__part.STP' })).toBeUndefined()
+  })
+
+  it('names the derived STL after the uploaded file', () => {
+    expect(requestMeshFileName('Bracket v2.STEP')).toBe('Bracket v2.stl')
+  })
+})
+
 it('returns every stored asset path for a request', () => {
   expect(requestAssetPaths({ filePath: 'model.stl', previewPath: 'preview.phm' })).toEqual(['model.stl', 'preview.phm'])
+  expect(
+    requestAssetPaths({ filePath: 'models/a__part.step', previewPath: 'previews/a__part.phm', meshPath: 'meshes/a__part.stl' }),
+  ).toEqual(['models/a__part.step', 'previews/a__part.phm', 'meshes/a__part.stl'])
 })
 
 describe('canAttachModel', () => {

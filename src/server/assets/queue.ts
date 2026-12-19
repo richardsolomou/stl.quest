@@ -7,8 +7,12 @@ import { errorMessage } from '../../core/error'
 import type { AssetGenerationFailureKind, AssetGenerationStage, AssetStore, EventBus, Repository, Telemetry } from '../../core/types'
 import { InvalidMeshError } from '../../core/mesh/stl'
 import { readSlicedFile, SlicedFileError, type SlicedPlate } from '../../core/slicedPlate'
-import { thumbnailKey } from '../../core/assetKeys'
-import { ASSET_GENERATION_MEMORY_BUDGET, ASSET_GENERATION_MEMORY_MULTIPLIER } from '../../core/uploadLimits'
+import { meshKey, thumbnailKey } from '../../core/assetKeys'
+import {
+  ASSET_GENERATION_MEMORY_BUDGET,
+  ASSET_GENERATION_MEMORY_MULTIPLIER,
+  assetGenerationMemoryMultiplier,
+} from '../../core/uploadLimits'
 import { generateVisualAssets, type GeneratedAssets } from './pipeline'
 import { type PlateFootprint, type PlateObject, writePlateObject } from './plateObject'
 import { logger } from '../logger'
@@ -102,6 +106,7 @@ export class AssetGenerationQueue {
   private preflight: PQueue
   private sourceBytes: ByteBudget
   private maxSourceBytes: number
+  private sourceByteBudget: number
   private initialized: Promise<void>
   private workLocker?: WorkLocker
   private currentStorage: () => Promise<boolean>
@@ -132,6 +137,7 @@ export class AssetGenerationQueue {
     this.preflight = new PQueue({ concurrency })
     this.workerConfig = workerConfig
     this.sourceBytes = new ByteBudget(sourceByteBudget)
+    this.sourceByteBudget = Math.max(1, sourceByteBudget)
     this.maxSourceBytes = Math.max(1, Math.floor(sourceByteBudget / ASSET_GENERATION_MEMORY_MULTIPLIER))
     this.workLocker = workLocker
     this.currentStorage = currentStorage
@@ -269,29 +275,31 @@ export class AssetGenerationQueue {
       return undefined
     })
     const priority = size ? -size.size : Number.MIN_SAFE_INTEGER
+    const memory = size && { bytes: size.size, multiplier: assetGenerationMemoryMultiplier(request.filePath) }
     if (!this.workLocker) {
       void this.queue
-        .add(() => this.processWithinBudget(requestId, size), { priority })
+        .add(() => this.processWithinBudget(requestId, memory), { priority })
         .catch((error) =>
           logger.error({ err: error, event: 'asset_generation_queue_failed', request_id: requestId }, 'visual asset queue job failed'),
         )
         .finally(() => this.queued.delete(requestId))
       return true
     }
-    await this.queue.add(() => this.processWithinBudget(requestId, size, signal), { priority })
+    await this.queue.add(() => this.processWithinBudget(requestId, memory, signal), { priority })
     return true
   }
 
-  private async processWithinBudget(requestId: string, size: { size: number } | undefined, signal?: AbortSignal) {
+  /** Generating a print's assets reserves its model's size times its format's multiplier of the memory budget. */
+  private async processWithinBudget(requestId: string, memory: { bytes: number; multiplier: number } | undefined, signal?: AbortSignal) {
     signal?.throwIfAborted()
     const request = await this.repository.getRequest(requestId)
     if (!request) return
-    if (size && size.size > this.maxSourceBytes) {
-      await this.failOversizedGeneration(requestId, size.size)
+    const limit = memory && Math.max(1, Math.floor(this.sourceByteBudget / memory.multiplier))
+    if (memory && limit && memory.bytes > limit) {
+      await this.failOversizedGeneration(requestId, memory.bytes, limit)
       return
     }
-    const estimatedMemory = size ? size.size * ASSET_GENERATION_MEMORY_MULTIPLIER : Number.POSITIVE_INFINITY
-    const release = await this.sourceBytes.acquire(estimatedMemory)
+    const release = await this.sourceBytes.acquire(memory ? memory.bytes * memory.multiplier : Number.POSITIVE_INFINITY)
     try {
       await this.process(requestId, signal)
     } finally {
@@ -367,12 +375,22 @@ export class AssetGenerationQueue {
         generated.modelSurfaceAreaMm2,
       )
       if (wants.geometry) {
+        const meshPath = generated.meshStl ? meshKey(filePath) : undefined
+        if (meshPath) {
+          try {
+            signal?.throwIfAborted()
+            await this.assets.write(meshPath, generated.meshStl!)
+          } catch (error) {
+            throw new AssetWriteError(error)
+          }
+          signal?.throwIfAborted()
+        }
         await this.repository.finishAssetGeneration(
           requestId,
           'geometry',
           generated.modelVolumeMm3 === undefined
-            ? { status: 'skipped', error: 'Model volume could not be calculated from this mesh.' }
-            : { status: 'ready' },
+            ? { status: 'skipped', path: meshPath, error: 'Model volume could not be calculated from this mesh.' }
+            : { status: 'ready', path: meshPath },
         )
       }
       if (wants.preview) {
@@ -602,10 +620,10 @@ export class AssetGenerationQueue {
     }, 150)
   }
 
-  private async failOversizedGeneration(requestId: string, sourceBytes: number) {
+  private async failOversizedGeneration(requestId: string, sourceBytes: number, maxSourceBytes: number) {
     const stages = (await this.repository.assetGenerationJobs(requestId)).filter((job) => job.status === 'pending').map((job) => job.stage)
     if (!stages.length) return
-    const error = new SourceTooLargeError(this.maxSourceBytes, sourceBytes)
+    const error = new SourceTooLargeError(maxSourceBytes, sourceBytes)
     await this.repository.startAssetGeneration(requestId, stages)
     for (const stage of stages)
       await this.repository.finishAssetGeneration(requestId, stage, { status: 'failed', error: error.message, failureKind: 'permanent' })
@@ -615,7 +633,7 @@ export class AssetGenerationQueue {
         event: 'asset_generation_source_too_large',
         request_id: requestId,
         source_bytes: sourceBytes,
-        max_source_bytes: this.maxSourceBytes,
+        max_source_bytes: maxSourceBytes,
       },
       'asset source exceeds generation memory budget',
     )

@@ -43,7 +43,9 @@ if (job.mode === 'sliced') {
   generateVisualAssets(job.file, job.wants, (thumbnailPng) => {
     parentPort!.postMessage({ ok: true as const, stage: 'thumbnail' as const, thumbnailPng }, [thumbnailPng.buffer as ArrayBuffer])
   }).then((generated) => {
-    const transfers = [generated.previewStl?.buffer].filter((buffer): buffer is ArrayBuffer => buffer instanceof ArrayBuffer)
+    const transfers = [generated.previewStl?.buffer, generated.meshStl?.buffer].filter(
+      (buffer): buffer is ArrayBuffer => buffer instanceof ArrayBuffer,
+    )
     parentPort!.postMessage({ ok: true as const, stage: 'complete' as const, ...generated }, transfers)
   }, fail)
 }

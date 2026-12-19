@@ -8,7 +8,8 @@ import { errorMessage } from '../../core/error'
 import type { Slicer } from '../../core/slicers'
 import type { PublicPrintRequest } from '../../core/types'
 import { createSlicerLink } from '../../server/fns'
-import { requestDownloadHref } from '../boardDownload'
+import { requestDownloadHref, requestMeshDownloadHref } from '../boardDownload'
+import { isTessellatedFormat } from '../../core/assetKeys'
 import { signalProductTourProgress } from '../productTour'
 import { slicerFileUrl, usePrinterSlicer } from '../printerSlicer'
 import { useI18n } from '../i18n'
@@ -19,27 +20,39 @@ export function RequestDownloadButton({ request, isAdmin }: { request: PublicPri
   const { t } = useI18n()
   const posthog = usePostHog()
   const slicer = usePrinterSlicer(request.printer?.id, isAdmin)
+  // A slicer cannot open a CAD model, so slicer actions take the STL tessellated from it, once there is one.
+  const tessellated = isTessellatedFormat(request.modelFormat)
+  const downloaded = () => {
+    posthog.capture('stl_downloaded', { print_type: request.printType })
+    signalProductTourProgress('download')
+  }
+  const slicerDownload = slicer && !slicer.openUrl
   return (
     <>
-      {slicer?.openUrl && <OpenInSlicerButton request={request} slicer={slicer} openUrl={slicer.openUrl} />}
-      <ButtonLink
-        variant="outline"
-        href={requestDownloadHref([request])}
-        download
-        onClick={() => {
-          posthog.capture('stl_downloaded', { print_type: request.printType })
-          signalProductTourProgress('download')
-        }}
-      >
-        {slicer && !slicer.openUrl ? (
-          <>
-            <AppLogo app={slicer.id} />
-            {t.requests.slicer.download(slicer.name)}
-          </>
-        ) : (
-          t.requests.downloadModel
-        )}
-      </ButtonLink>
+      {slicer?.openUrl && (!tessellated || request.hasMesh) && (
+        <OpenInSlicerButton request={request} slicer={slicer} openUrl={slicer.openUrl} />
+      )}
+      {slicerDownload && (!tessellated || request.hasMesh) && (
+        <ButtonLink
+          variant="outline"
+          href={tessellated ? requestMeshDownloadHref(request) : requestDownloadHref([request])}
+          download
+          onClick={downloaded}
+        >
+          <AppLogo app={slicer.id} />
+          {t.requests.slicer.download(slicer.name)}
+        </ButtonLink>
+      )}
+      {(!slicerDownload || tessellated) && (
+        <ButtonLink variant="outline" href={requestDownloadHref([request])} download onClick={downloaded}>
+          {t.requests.downloadModel}
+        </ButtonLink>
+      )}
+      {tessellated && request.hasMesh && !slicerDownload && (
+        <ButtonLink variant="outline" href={requestMeshDownloadHref(request)} download onClick={downloaded}>
+          {t.requests.downloadMesh}
+        </ButtonLink>
+      )}
     </>
   )
 }

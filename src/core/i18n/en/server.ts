@@ -98,6 +98,7 @@ export const server = {
     invalidUpdate: 'invalid update',
     sourceUrlRequired: 'linked requests require a source URL',
     invalidArchive: 'invalid archive',
+    meshNotReady: 'the STL converted from this model is not ready yet',
     sourceModelNotFound: 'source STL not found',
     printerOrPrintType: 'choose a printer or print type, not both',
     printTypeNotOffered: 'this workspace does not print that type',

@@ -8,9 +8,10 @@ import { createDatabase } from '../../db'
 import { DrizzleRepository } from '../../db/repository'
 import { user } from '../../db/schema'
 import type { AppEvent, EventBus, Telemetry } from '../../core/types'
-import { exportBinaryStl } from '../../core/mesh/stl'
+import { exportBinaryStl, parseStl } from '../../core/mesh/stl'
 import { MAX_UPLOAD_BYTES } from '../../core/uploadLimits'
 import { AssetGenerationQueue, SLICED_WORKER_HEAP_MB } from './queue'
+import { QuotaAssetStore } from '../managedStorage'
 import { STLQuestService } from '../../core/services'
 import { UploadStaging } from '../../adapters/staging'
 import { SlicedFileError } from '../../core/slicedPlate'
@@ -18,6 +19,8 @@ import { logger } from '../logger'
 import { slicedFileBomb, slicedPlateFile } from '../../../e2e/fixtures/slicedPlate'
 
 const telemetry: Telemetry = { capture: async () => undefined, exception: async () => undefined }
+
+const stepFixture = (name: string) => new Uint8Array(fs.readFileSync(new URL(`../../../e2e/fixtures/step/${name}`, import.meta.url)))
 
 function triangleStl(width = 10, depth = 10, height = 0): Uint8Array {
   const positions = new Float32Array([0, 0, 0, width, 0, 0, 0, depth, height])
@@ -82,12 +85,12 @@ describe('asset generation queue', () => {
     await fs.promises.rm(root, { recursive: true })
   })
 
-  async function requestWithFile(file: Uint8Array = triangleStl()) {
-    const filePath = `todo/${crypto.randomUUID()}.stl`
+  async function requestWithFile(file: Uint8Array = triangleStl(), fileName = 'model.stl') {
+    const filePath = `todo/${crypto.randomUUID()}.${fileName.split('.').pop()}`
     await assets.write(filePath, file)
     return await repository.createRequest({
       name: 'Model',
-      fileName: 'model.stl',
+      fileName,
       filePath,
       quantity: 1,
       ownerUserId: 'owner',
@@ -248,6 +251,107 @@ describe('asset generation queue', () => {
     const jobs = await repository.assetGenerationJobs(id)
     expect(jobs.length).toBeGreaterThan(0)
     expect(jobs.every((job) => job.status === 'failed')).toBe(true)
+  })
+
+  it('stores the mesh it tessellates from a STEP model beside the original', async () => {
+    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'Bracket.step')
+    await queue.enqueue(id)
+    await queue.idle()
+
+    const request = (await repository.getRequest(id))!
+    expect(request).toMatchObject({ modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 }, hasThumbnail: true })
+    expect(request.meshPath).toMatch(/^meshes\/.*\.stl$/)
+    const mesh = new Uint8Array(await new Response((await assets.read(request.meshPath!)).stream).arrayBuffer())
+    expect(parseStl(mesh).length).toBeGreaterThan(0)
+    expect(await assets.exists(request.filePath!)).toBe(true)
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(expect.objectContaining({ stage: 'geometry', status: 'ready' }))
+  })
+
+  it('counts the mesh tessellated from a STEP model against managed storage', async () => {
+    const usage = {
+      reconcileManagedStorageUsage: vi.fn(),
+      reserveManagedAssetBytes: vi.fn().mockResolvedValue(true),
+      finishManagedAssetReservation: vi.fn().mockResolvedValue(undefined),
+      beginManagedUploadFinalize: vi.fn(),
+      finishManagedUploadFinalize: vi.fn(),
+    }
+    queue = new AssetGenerationQueue(repository, new QuotaAssetStore(assets, 'workspace-id', usage), events, telemetry)
+    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'Bracket.step')
+    await queue.enqueue(id)
+    await queue.idle()
+
+    const meshBytes = (await assets.stat((await repository.getRequest(id))!.meshPath!))!.size
+    expect(usage.finishManagedAssetReservation).toHaveBeenCalledWith(meshBytes, meshBytes)
+  })
+
+  it('fails a corrupt STEP model on its request and goes on to the next model', async () => {
+    const exception = vi.fn(async () => undefined)
+    queue = new AssetGenerationQueue(repository, assets, events, { capture: async () => undefined, exception })
+    const corrupt = await requestWithFile(stepFixture('cube-with-hole.step').slice(0, 9_000), 'broken.step')
+    const next = await requestWithFile()
+
+    await queue.enqueue(corrupt)
+    await queue.enqueue(next)
+    await queue.idle()
+
+    expect(exception).not.toHaveBeenCalled()
+    expect(await repository.assetGenerationJobs(corrupt)).toEqual([
+      expect.objectContaining({ stage: 'geometry', status: 'failed', failureKind: 'permanent', error: expect.stringContaining('STEP') }),
+      expect.objectContaining({ stage: 'preview', status: 'failed', failureKind: 'permanent' }),
+      expect.objectContaining({ stage: 'thumbnail', status: 'failed', failureKind: 'permanent' }),
+    ])
+    expect((await repository.getRequest(corrupt))!.meshPath).toBeUndefined()
+    expect((await repository.getRequest(next))!.hasThumbnail).toBe(true)
+  })
+
+  it('reserves more of the memory budget for a STEP model than for a mesh of the same size', async () => {
+    const step = stepFixture('cube-with-hole.step')
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: step.byteLength * 8 })
+    const stepId = await requestWithFile(step, 'model.step')
+    // About the STEP file's size: 384 triangles.
+    const meshId = await requestWithFile(sphereStl(20, 16, 12))
+
+    await queue.enqueue(stepId)
+    await queue.enqueue(meshId)
+    await queue.idle()
+
+    expect(await repository.assetGenerationJobs(stepId)).toContainEqual(
+      expect.objectContaining({ stage: 'geometry', status: 'failed', error: expect.stringContaining('generation limit') }),
+    )
+    expect((await repository.getRequest(meshId))!.hasThumbnail).toBe(true)
+  })
+
+  it('replaces the mesh of a STEP model when the model is replaced', async () => {
+    const staging = new UploadStaging(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-assets-staging-')))
+    await staging.initialize()
+    const service = new STLQuestService(repository, assets, staging, events, telemetry, { remove: async () => undefined })
+    const admin = { id: 'owner', email: 'owner@example.com', name: 'Owner', role: 'admin' as const }
+    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'cube.step')
+    await queue.enqueue(id)
+    await queue.idle()
+    const before = (await repository.getRequest(id))!
+
+    const replaceWith = async (file: Uint8Array, fileName: string) => {
+      const uploadId = crypto.randomUUID()
+      const part = staging.uploadPart(uploadId)
+      await fs.promises.writeFile(part, file)
+      await repository.createUploadSession(uploadId, 'owner', Date.now() + 60_000, 3)
+      await service.attachModel(uploadId, part, id, fileName, admin)
+      await queue.enqueue(id)
+      await queue.idle()
+      return (await repository.getRequest(id))!
+    }
+
+    const assembly = await replaceWith(stepFixture('assembly.step'), 'assembly.step')
+    expect(assembly.meshPath).toMatch(/^meshes\//)
+    expect(assembly.meshPath).not.toBe(before.meshPath)
+    expect(assembly.modelDimensions).toEqual({ widthMm: 40, depthMm: 40, heightMm: 15 })
+    expect(await assets.exists(assembly.meshPath!)).toBe(true)
+    expect(await assets.exists(before.meshPath!)).toBe(false)
+
+    const mesh = await replaceWith(sphereStl(20), 'sphere.stl')
+    expect(mesh.meshPath).toBeUndefined()
+    expect(await assets.exists(assembly.meshPath!)).toBe(false)
   })
 
   it('reassigns automatically assigned models after measuring their dimensions', async () => {

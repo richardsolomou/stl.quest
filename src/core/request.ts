@@ -1,3 +1,5 @@
+import { isTessellatedFormat, modelFormat, stripModelExtension } from './assetKeys'
+
 export const MIN_REQUEST_QUANTITY = 1
 export const MAX_REQUEST_QUANTITY = 50
 /** The most cards one bulk board action takes, so selecting a whole busy stage still goes through as one change. */
@@ -37,8 +39,40 @@ export function validSourceUrl(value: string) {
   }
 }
 
-export function requestAssetPaths(request: { filePath?: string; previewPath?: string; thumbnailPath?: string; sourceImagePath?: string }) {
-  return [request.filePath, request.previewPath, request.thumbnailPath, request.sourceImagePath].filter((value): value is string => !!value)
+export function requestAssetPaths(request: {
+  filePath?: string
+  previewPath?: string
+  meshPath?: string
+  thumbnailPath?: string
+  sourceImagePath?: string
+}) {
+  return [request.filePath, request.previewPath, request.meshPath, request.thumbnailPath, request.sourceImagePath].filter(
+    (value): value is string => !!value,
+  )
+}
+
+/**
+ * The full mesh behind a request, which the viewer, slicer links, and plates read: its model, or for a CAD model the STL
+ * tessellated from it once there is one.
+ */
+export function requestMeshPath(request: { filePath?: string; meshPath?: string }) {
+  if (!request.filePath) return undefined
+  return isTessellatedFormat(modelFormat(request.filePath)) ? request.meshPath : request.filePath
+}
+
+/**
+ * Whether a print's full mesh can be shown: a mesh file always can, and a CAD model can once the asset worker has
+ * tessellated it, or never when that failed.
+ */
+export function requestMeshState(request: { hasMesh: boolean; estimateGeometryStatus?: AssetGenerationJob['status'] }) {
+  if (request.hasMesh) return 'ready'
+  return request.estimateGeometryStatus === 'failed' ? 'failed' : 'converting'
+}
+export type RequestMeshState = ReturnType<typeof requestMeshState>
+
+/** The name the STL tessellated from a CAD model is saved as. */
+export function requestMeshFileName(fileName: string) {
+  return `${stripModelExtension(fileName)}.stl`
 }
 
 /**
@@ -88,7 +122,7 @@ export function validRequestUpdate(fields: unknown): fields is RequestUpdateFiel
 function validOptionalEstimate(value: unknown) {
   return value === undefined || value === null || (typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1_000_000)
 }
-import type { PrintType } from './types'
+import type { AssetGenerationJob, PrintType } from './types'
 
 /** How a request is named outside STL Quest, such as in a slicer's object list, so plate objects can be traced back to it. */
 export function requestTag(number: number) {

@@ -25,6 +25,7 @@ export const requests = sqliteTable(
     sourceImagePath: text('source_image_path'),
     thumbnailPath: text('thumbnail_path'),
     previewPath: text('preview_path'),
+    meshPath: text('mesh_path'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
     assetsGeneratedAt: integer('assets_generated_at'),

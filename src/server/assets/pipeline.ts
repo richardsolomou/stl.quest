@@ -2,7 +2,10 @@ import { MeshoptSimplifier } from 'meshoptimizer'
 import { decodePreviewMesh, encodePreviewMesh, MAX_PREVIEW_TRIANGLES } from '../../core/mesh/previewMesh'
 import { parseModelPositions } from '../../core/mesh/model'
 import { rasterize } from '../../core/mesh/rasterize'
+import { isStep } from '../../core/mesh/step'
+import { exportBinaryStl } from '../../core/mesh/stl'
 import { encodePng } from './png'
+import { tessellateStep } from './step'
 import type { ModelDimensions } from '../../core/types'
 
 const THUMB_SIZE = 256
@@ -15,6 +18,8 @@ const PREVIEW_TARGET_FILL = 0.9
 
 export type GeneratedAssets = {
   previewStl?: Uint8Array
+  /** The STL a STEP file is tessellated into, which stands in for it wherever a mesh is needed. */
+  meshStl?: Uint8Array
   modelDimensions: ModelDimensions
   modelVolumeMm3?: number
   modelSurfaceAreaMm2?: number
@@ -25,14 +30,17 @@ export async function generateVisualAssets(
   wants: { thumbnail: boolean; preview: boolean },
   thumbnailReady?: (thumbnail: Uint8Array) => void | Promise<void>,
 ): Promise<GeneratedAssets> {
-  const positions = await parseMesh(file)
+  const step = isStep(file)
+  const positions = step ? await tessellateStep(file) : await parseMesh(file)
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)
     await thumbnailReady?.(thumbnail)
   }
   const geometry = meshGeometry(positions)
+  const meshStl = step ? binaryStl(positions) : undefined
   return {
-    previewStl: wants.preview ? await buildPreview(positions, file.byteLength) : undefined,
+    meshStl,
+    previewStl: wants.preview ? await buildPreview(positions, meshStl?.byteLength ?? file.byteLength) : undefined,
     modelDimensions: geometry.dimensions,
     modelVolumeMm3: geometry.volumeMm3,
     modelSurfaceAreaMm2: geometry.surfaceAreaMm2,
@@ -109,6 +117,13 @@ async function buildPreview(positions: Float32Array, originalBytes: number): Pro
     targetTriangles = adjusted
   }
   return best
+}
+
+// Browsers and slicers cannot read STEP, so its tessellation is kept whole as the STL they open instead.
+function binaryStl(positions: Float32Array) {
+  const indices = new Uint32Array(positions.length / 3)
+  for (let index = 0; index < indices.length; index++) indices[index] = index
+  return exportBinaryStl(positions, indices)
 }
 
 async function parseMesh(file: Uint8Array): Promise<Float32Array> {
