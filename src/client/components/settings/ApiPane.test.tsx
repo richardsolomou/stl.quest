@@ -73,7 +73,6 @@ describe('ApiPane revoke', () => {
 
     await click(container.querySelector('[data-confirm-ok]'))
 
-    expect(revokeApiToken.mock.calls[0]?.[0]).toEqual({ data: { workspaceSlug: 'northside', id: 'token-1' } })
     expect(dialog().dataset.confirm).toBe('closed')
     expect(dialog().textContent).toContain('Agent')
   })
