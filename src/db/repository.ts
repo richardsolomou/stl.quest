@@ -3635,6 +3635,11 @@ export class DrizzleRepository implements Repository {
       .run()
   }
 
+  async forgetPushTokens(tokens: string[]) {
+    if (tokens.length === 0) return
+    await this.database.delete(pushDevice).where(inArray(pushDevice.token, tokens)).run()
+  }
+
   async pushTokens(userId: string) {
     const devices = await this.database.select({ token: pushDevice.token }).from(pushDevice).where(eq(pushDevice.userId, userId)).all()
     return devices.map(({ token }) => token)

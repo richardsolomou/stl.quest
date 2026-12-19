@@ -5,8 +5,11 @@ import {
   defaultEmailTemplate,
   inviteEmail,
   MAX_EMAIL_LISTED_PRINTS,
+  notificationDestination,
   notificationPreferences,
+  printReadyDestination,
   printReadyEmail,
+  printReadyPush,
   readyPrintsByRequester,
 } from './notifications'
 import { messagesFor } from './i18n'
@@ -179,5 +182,35 @@ describe('custom email templates', () => {
 
   it('lists the ready prints in the default template', () => {
     expect(printReadyEmail({ ...input, template: defaultEmailTemplate('print-ready', t) }).html).toContain('<li>Bracket (2 copies)</li>')
+  })
+})
+
+describe('print ready push', () => {
+  it('counts copies without naming a request', () => {
+    const push = printReadyPush(messagesFor('en').server.push, [{ count: 2 }, { count: 1 }])
+
+    expect(push).toEqual({ title: 'Your prints are ready', body: '3 copies of your requests are ready to collect.' })
+  })
+
+  it('speaks the recipient’s language', () => {
+    expect(printReadyPush(messagesFor('fr').server.push, [{ count: 1 }]).title).toBe('Votre impression est prête')
+  })
+})
+
+describe('notification destinations', () => {
+  it('opens the workspace a print-ready notification names', () => {
+    expect(notificationDestination(printReadyDestination('a1b2-c3'))).toEqual({ workspaceId: 'a1b2-c3' })
+  })
+
+  it.each([
+    ['another site', 'https://example.com/?workspace=a1'],
+    ['a protocol-relative link', '//example.com/?workspace=a1'],
+    ['another page', '/settings?workspace=a1'],
+    ['an extra parameter', '/?workspace=a1&next=https://example.com'],
+    ['a workspace id with a path in it', '/?workspace=..%2Fadmin'],
+    ['no workspace', '/?'],
+    ['something that is not text', { workspace: 'a1' }],
+  ])('refuses %s', (_name, path) => {
+    expect(notificationDestination(path)).toBeUndefined()
   })
 })

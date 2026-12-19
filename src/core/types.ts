@@ -668,6 +668,8 @@ interface RepositoryShape {
   /** Only the account a phone is bound to can remove it. */
   unregisterPushDevice(userId: string, token: string): void
   pushTokens(userId: string): string[]
+  /** Forgets phones Expo says no longer exist, whichever account they belong to. */
+  forgetPushTokens(tokens: string[]): void
   /** Undefined when the user is not a member of the workspace. */
   notificationPreferences(userId: string): NotificationPreferences | undefined
   setNotificationPreference(userId: string, kind: NotificationKind, enabled: boolean): void
