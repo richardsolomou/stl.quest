@@ -127,7 +127,8 @@ function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<Return
           await context.service.removeGuestUpload(uploadId)
           return
         }
-        if (!(await context.repository.guestUpload(uploadId, Date.now())))
+        // Each chunk that arrives gives an unfinished upload another idle period; one that stops arriving soon expires.
+        if (!(await context.service.keepGuestUploadAlive(uploadId)))
           throw new GuestUploadError(404, serverMessages().server.publicUpload.expired)
       } catch (error) {
         throw tusError(await asTusResponse(error))
@@ -138,13 +139,27 @@ function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<Return
         const context = contextFor(request)
         const { filename } = metadataSchema.parse(upload.metadata ?? {})
         if (!upload.size) throw new GuestUploadError(400, 'upload length required')
-        const limit = takeUpload(clientAddress(request))
+        const address = clientAddress(request)
+        const limit = takeUpload(address)
         if (!limit.allowed) throw new GuestUploadError(429, serverMessages().server.publicUpload.tooMany)
-        await (await app()).staging.assertCapacity(upload.size)
-        await context.service.startGuestUpload({ id: upload.id, fileName: filename, bytes: upload.size })
+        const instance = await app()
+        await instance.staging.assertCapacity(upload.size)
+        await context.service.startGuestUpload({
+          id: upload.id,
+          fileName: filename,
+          bytes: upload.size,
+          client: instance.guestClientKey(address),
+        })
         return { metadata: { ...upload.metadata, [GUEST_METADATA_KEY]: context.workspace.id } }
       } catch (error) {
-        throw tusError(await asTusResponse(error))
+        const refused = tusError(await asTusResponse(error))
+        if (refused instanceof GuestUploadError && refused.status_code === 429)
+          // An operator sees a form under pressure here: a busy workspace, or one address starting or holding too many.
+          logger.warn(
+            { event: 'guest_upload_refused', workspace_id: requestContexts.get(request)?.workspace.id, status: 429 },
+            'guest upload refused',
+          )
+        throw refused
       }
     },
     onUploadFinish: async (request, upload) => {

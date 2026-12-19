@@ -1,6 +1,12 @@
 import { consumablesOfKind, type Consumable } from './consumables'
 import type { EquipmentItem } from './equipment'
-import { priceRequest, roundQuote, type PriceCalculatorCurrency, type PriceCalculatorSettings } from './priceCalculator'
+import {
+  PRICE_CALCULATOR_SETTING,
+  priceRequest,
+  roundQuote,
+  type PriceCalculatorCurrency,
+  type PriceCalculatorSettings,
+} from './priceCalculator'
 import { automaticPrintEstimate } from './printEstimates'
 import { MAX_REQUEST_QUANTITY, MIN_REQUEST_QUANTITY } from './request'
 import type { ModelDimensions, PrintType } from './types'
@@ -51,6 +57,17 @@ export function storedRequestFormSettings(stored: Partial<RequestFormSettings> |
   return { ...DEFAULT_REQUEST_FORM_SETTINGS, ...stored }
 }
 
+/**
+ * The workspace's request form while it quotes visitors, or undefined: closed, prices hidden, or rates never saved, since
+ * the defaults would quote work nobody priced. Every public form path answers a workspace without one as one that does
+ * not exist.
+ */
+export async function quotingRequestForm(settings: { getSetting<T>(key: string): Promise<T | undefined> }) {
+  const form = storedRequestFormSettings(await settings.getSetting<Partial<RequestFormSettings>>(REQUEST_FORM_SETTING))
+  if (!form.enabled || !form.showPrices) return undefined
+  return (await settings.getSetting(PRICE_CALCULATOR_SETTING)) === undefined ? undefined : form
+}
+
 /** Where a workspace's public request form lives. */
 export function requestFormPath(workspaceSlug: string) {
   return `/r/${encodeURIComponent(workspaceSlug)}`
@@ -85,9 +102,15 @@ export type PublicQuoteRequest = Omit<QuoteInput, 'geometry'> & { uploadId: stri
 export const PUBLIC_UPLOAD_LIMITS = {
   /** Far past a printable model's mesh, well under a member's upload limit. */
   maxBytes: 200 * 1024 * 1024,
-  /** How long a measured upload stays quotable, and attachable to a request, after it starts. */
+  /** How long a measured upload stays quotable, and attachable to a request, after it was measured. */
   ttlMs: 2 * 60 * 60_000,
-  perClient: { uploads: 10, windowMs: 10 * 60_000 },
+  /**
+   * How long an upload still arriving waits for its next chunk before it expires, so a visitor who stops sending holds
+   * none of the workspace's allowance for long. A chunk is 32 MB: this leaves room for a slow connection.
+   */
+  idleMs: 15 * 60_000,
+  /** Uploads one visitor address may start in a window, and may hold at once in one workspace. */
+  perClient: { uploads: 10, windowMs: 10 * 60_000, held: 3 },
   /** Uploads the workspace holds at once, finished or not, and their total size. */
   perWorkspace: { uploads: 100, bytes: 5 * 1024 * 1024 * 1024 },
 } as const
@@ -101,6 +124,9 @@ export const PUBLIC_FORM_TOKEN_TTL_MS = 6 * 60 * 60_000
 
 /** What the asset worker measured of a visitor's finished upload. */
 export type GuestUploadMeasurement = { dimensions: ModelDimensions; volumeMm3?: number; surfaceAreaMm2?: number }
+
+/** Why a workspace refused to hold another guest upload: its own caps, or the visitor's share of them. */
+export type GuestUploadReservation = 'reserved' | 'workspaceFull' | 'clientFull'
 
 /** A model a visitor uploaded to a public form, before any request exists; unmeasured while it is still arriving. */
 export type GuestUpload = {

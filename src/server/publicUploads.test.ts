@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { boxStl } from '../../e2e/fixtures/stl'
 import { PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS } from '../core/priceCalculator'
 import { DEFAULT_REQUEST_FORM_SETTINGS, PUBLIC_FORM_TOKEN_HEADER, PUBLIC_UPLOAD_LIMITS, REQUEST_FORM_SETTING } from '../core/requestForm'
+import { server as serverText } from '../core/i18n/en/server'
 
 function cookies(headers: Headers) {
   return headers
@@ -73,7 +74,8 @@ describe('public form uploads', { timeout: 30_000 }, () => {
           body: Buffer.from(bytes),
         }),
       )
-    return { instance, context, headers, create, send, handlePublicUpload }
+    const remove = (location: string) => handlePublicUpload(new Request(`http://print.test${location}`, { method: 'DELETE', headers }))
+    return { instance, context, headers, create, send, remove, handlePublicUpload }
   }
 
   it('measures a visitor’s model in the asset worker, with no request and no account', async () => {
@@ -167,6 +169,21 @@ describe('public form uploads', { timeout: 30_000 }, () => {
 
     await context.repository.setSetting(REQUEST_FORM_SETTING, { ...DEFAULT_REQUEST_FORM_SETTINGS, enabled: false, showPrices: true })
     expect(await publicRequestFormFor(instance, context.workspace.slug)).toBeNull()
+  })
+
+  it('answers a workspace whose form is closed without building its runtime', async () => {
+    const { instance, context } = await openForm()
+    const { publicRequestFormFor, quotePublicFormRequest } = await import('./fns')
+    const { WorkspaceRuntimeRegistry } = await import('./workspaceRuntimeRegistry')
+    const closed = await instance.repository.createWorkspace({ id: context.identity.id }, 'Closed farm')
+    const builds = vi.spyOn(WorkspaceRuntimeRegistry.prototype, 'get')
+    const choices = { workspaceSlug: closed.slug, uploadId: 'upload', printType: 'resin' as const, quantity: 1 }
+
+    expect(await publicRequestFormFor(instance, closed.slug)).toBeNull()
+    await expect(quotePublicFormRequest(instance, new Request('http://print.test/'), choices)).rejects.toMatchObject({ status: 404 })
+    expect(builds).not.toHaveBeenCalled()
+    expect(await publicRequestFormFor(instance, context.workspace.slug)).not.toBeNull()
+    expect(builds).toHaveBeenCalled()
   })
 
   it('quotes until a visitor uses its share for the minute, then says when to ask again, and leaves other visitors alone', async () => {
@@ -280,11 +297,50 @@ describe('public form uploads', { timeout: 30_000 }, () => {
   })
 
   it('limits how many uploads one visitor address starts', async () => {
-    const { create } = await openForm()
+    const { create, remove } = await openForm()
     const bytes = boxStl('bracket', 10, 10, 10)
-    for (let index = 0; index < PUBLIC_UPLOAD_LIMITS.perClient.uploads; index++) expect((await create(bytes)).status).toBe(201)
+    for (let index = 0; index < PUBLIC_UPLOAD_LIMITS.perClient.uploads; index++) {
+      const created = await create(bytes)
+      expect(created.status).toBe(201)
+      // Removed at once, so only the count started, not the count held, can refuse the next one.
+      expect((await remove(created.headers.get('location')!)).status).toBe(204)
+    }
 
     expect((await create(bytes)).status).toBe(429)
+  })
+
+  it('holds one visitor address to a few uploads at once in a workspace, and logs the refusal', async () => {
+    const { context, create } = await openForm()
+    const { logger } = await import('./logger')
+    const warnings = vi.spyOn(logger, 'warn')
+    const bytes = boxStl('bracket', 10, 10, 10)
+    for (let index = 0; index < PUBLIC_UPLOAD_LIMITS.perClient.held; index++) expect((await create(bytes)).status).toBe(201)
+
+    const refused = await create(bytes)
+    expect(refused.status).toBe(429)
+    expect(await refused.text()).toBe(serverText.publicUpload.tooMany)
+    expect(warnings).toHaveBeenCalledWith(
+      { event: 'guest_upload_refused', workspace_id: context.workspace.id, status: 429 },
+      'guest upload refused',
+    )
+    expect((await create(bytes, 'bracket.stl', { 'x-forwarded-for': '198.51.100.77' })).status).toBe(201)
+  })
+
+  it('lets an upload that stops arriving expire within minutes, while each chunk gives it more time', async () => {
+    const { context, create, send } = await openForm()
+    const bytes = boxStl('bracket', 40, 30, 20)
+    const stalled = (await create(bytes)).headers.get('location')!
+    const arriving = (await create(bytes)).headers.get('location')!
+    const start = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'] })
+
+    vi.setSystemTime(start + PUBLIC_UPLOAD_LIMITS.idleMs - 1_000)
+    expect((await send(arriving, bytes.slice(0, 100))).status).toBe(204)
+    vi.setSystemTime(start + PUBLIC_UPLOAD_LIMITS.idleMs + 1)
+    expect((await send(stalled, bytes)).status).toBe(404)
+    vi.setSystemTime(start + 2 * PUBLIC_UPLOAD_LIMITS.idleMs - 2_000)
+    expect((await send(arriving, bytes.slice(100), { 'upload-offset': '100' })).status).toBe(204)
+    expect(await context.service.publicModel(arriving.split('/').at(-1)!)).toMatchObject({ fileName: 'bracket.stl' })
   })
 
   it('keeps one workspace’s token away from another workspace’s uploads', async () => {

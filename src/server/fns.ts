@@ -1306,14 +1306,21 @@ export const getPublicRequestForm = createServerFn({ method: 'GET' })
   .handler(async ({ data }) => rpc(async () => await publicRequestFormFor(await app(), data.workspaceSlug)))
 
 export async function publicRequestFormFor(instance: Awaited<ReturnType<typeof app>>, workspaceSlug: string) {
-  const workspace = await instance.repository.workspaceBySlug(workspaceSlug)
-  if (!workspace) return null
-  const context = await instance.publicWorkspace(workspace.slug)
+  const context = await instance.publicFormBySlug(workspaceSlug)
+  if (!context) return null
+  const { workspace } = context
   const form = await context.service.publicRequestForm().catch((error: unknown) => {
     if (error instanceof Response && error.status === 404) return null
     throw error
   })
   return form && { workspaceName: workspace.name, ...form, formToken: instance.signPublicFormToken(workspace.id) }
+}
+
+/** The workspace at `slug` while its public form quotes visitors; otherwise the 404 of a workspace that does not exist. */
+async function publicForm(instance: Awaited<ReturnType<typeof app>>, workspaceSlug: string) {
+  const context = await instance.publicFormBySlug(workspaceSlug)
+  if (!context) throw new Response(errors().workspace.notFound, { status: 404 })
+  return context
 }
 
 const takePublicQuote = publicFormLimiter()
@@ -1323,7 +1330,7 @@ export const getPublicModel = createServerFn({ method: 'GET' })
   .validator(inWorkspace(publicUploadSchema))
   .handler(async ({ data }) =>
     rpc(async () => {
-      const context = await (await app()).publicWorkspace(data.workspaceSlug)
+      const context = await publicForm(await app(), data.workspaceSlug)
       return await context.service.publicModel(data.uploadId)
     }),
   )
@@ -1345,8 +1352,7 @@ export async function quotePublicFormRequest(
   // which workspaces exist.
   const limit = take(workspace?.id ?? 'unknown-workspace', clientAddress(request))
   if (!limit.allowed) return { status: 'rate-limited' as const, retryAfterSeconds: limit.retryAfterSeconds }
-  if (!workspace) throw new Response(errors().workspace.notFound, { status: 404 })
-  const context = await instance.publicWorkspace(workspace.slug)
+  const context = await publicForm(instance, workspaceSlug)
   return await context.service.quotePublicRequest(input)
 }
 

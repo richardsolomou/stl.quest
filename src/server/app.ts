@@ -76,7 +76,8 @@ import { buildManagedAssetStore, clearManagedStoragePrefix, QuotaAssetStore, Quo
 import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
 import { basePath } from '../basePath'
 import { signSlicerLink, verifySlicerLink, type SlicerLinkClaims } from './slicerLinks'
-import { signPublicFormToken, verifyPublicFormToken } from './publicRequestForm'
+import { guestClientKey, signPublicFormToken, verifyPublicFormToken } from './publicRequestForm'
+import { quotingRequestForm } from '../core/requestForm'
 import { normalizeBasePath } from '../core/basePath'
 
 const workflowVersion = workflow.statuses.map((status) => status.id).join(':')
@@ -671,6 +672,16 @@ async function createApp() {
       return runtime(found)
     }
 
+    /**
+     * The workspace at `slug` while its public form quotes visitors, else undefined. It checks the form before building
+     * the workspace's runtime, so a guessed slug, or a workspace whose form is closed, builds nothing.
+     */
+    const publicFormBySlug = async (slug: string) => {
+      const found = await repository!.workspaceBySlug(slug)
+      if (!found || !(await quotingRequestForm(await repository!.scoped(found.id)))) return undefined
+      return { ...(await runtime(found)), workspace: found }
+    }
+
     const spoolmanWorkspace = async (tokenHash: string) => {
       const found = await repository!.workspaceForSpoolmanToken(tokenHash)
       if (!found) throw new Response(serverMessages().server.spoolman.notConnected, { status: 401 })
@@ -767,7 +778,9 @@ async function createApp() {
       slicerLinkWorkspace,
       publicWorkspace,
       signPublicFormToken: (workspaceId: string) => signPublicFormToken(authSecret, workspaceId),
+      guestClientKey: (address: string) => guestClientKey(authSecret, address),
       publicFormWorkspace,
+      publicFormBySlug,
       spoolmanWorkspace,
       defaultWorkspaceRuntime,
       listWorkspaces: async (userId: string) => await repository!.listWorkspacesForUser(userId),

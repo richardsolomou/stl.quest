@@ -10,6 +10,7 @@ import type { Consumable } from './consumables'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, PRICE_CALCULATOR_SETTING } from './priceCalculator'
 import { PRINT_TYPE_SETTING } from './printTypes'
 import { DEFAULT_REQUEST_FORM_SETTINGS, PUBLIC_UPLOAD_LIMITS, quotePublicRequest, REQUEST_FORM_SETTING } from './requestForm'
+import { server as serverText } from './i18n/en/server'
 import { STLQuestService } from './services'
 import type { Identity } from './types'
 
@@ -58,7 +59,9 @@ describe('public request form', () => {
 
   it('answers as a missing workspace while the form is closed', async () => {
     await expect(service.publicRequestForm()).rejects.toMatchObject({ status: 404 })
-    await expect(service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 100 })).rejects.toMatchObject({ status: 404 })
+    await expect(service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 100, client: 'visitor' })).rejects.toMatchObject({
+      status: 404,
+    })
     await expect(service.quotePublicRequest(cube)).rejects.toMatchObject({ status: 404 })
   })
 
@@ -66,7 +69,9 @@ describe('public request form', () => {
     await repository.setSetting(REQUEST_FORM_SETTING, { ...open, showPrices: false })
 
     await expect(service.publicRequestForm()).rejects.toMatchObject({ status: 404 })
-    await expect(service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 100 })).rejects.toMatchObject({ status: 404 })
+    await expect(service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 100, client: 'visitor' })).rejects.toMatchObject({
+      status: 404,
+    })
     await expect(service.quotePublicRequest(cube)).rejects.toMatchObject({ status: 404 })
   })
 
@@ -91,9 +96,11 @@ describe('public request form', () => {
   it('takes only model files within the size limit', async () => {
     await repository.setSetting(REQUEST_FORM_SETTING, open)
 
-    await expect(service.startGuestUpload({ id: uploadId, fileName: 'cube.zip', bytes: 100 })).rejects.toMatchObject({ status: 415 })
+    await expect(service.startGuestUpload({ id: uploadId, fileName: 'cube.zip', bytes: 100, client: 'visitor' })).rejects.toMatchObject({
+      status: 415,
+    })
     await expect(
-      service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: PUBLIC_UPLOAD_LIMITS.maxBytes + 1 }),
+      service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: PUBLIC_UPLOAD_LIMITS.maxBytes + 1, client: 'visitor' }),
     ).rejects.toMatchObject({ status: 413 })
     expect(await repository.guestUpload(uploadId, 0)).toBeUndefined()
   })
@@ -101,15 +108,49 @@ describe('public request form', () => {
   it('refuses uploads once the workspace holds its cap of unexpired ones', async () => {
     await repository.setSetting(REQUEST_FORM_SETTING, open)
     for (let index = 0; index < PUBLIC_UPLOAD_LIMITS.perWorkspace.uploads; index++)
-      await service.startGuestUpload({ id: `upload-${index}`, fileName: 'cube.stl', bytes: 1 }, 0)
+      await service.startGuestUpload({ id: `upload-${index}`, fileName: 'cube.stl', bytes: 1, client: `visitor-${index}` }, 0)
 
-    await expect(service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 1 }, 1)).rejects.toMatchObject({ status: 429 })
-    await service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 1 }, PUBLIC_UPLOAD_LIMITS.ttlMs)
+    await expect(service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 1, client: 'visitor' }, 1)).rejects.toMatchObject({
+      status: 429,
+    })
+    await expect(
+      service
+        .startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 1, client: 'visitor' }, 1)
+        .catch(async (error: Response) => await error.text()),
+    ).resolves.toBe(serverText.publicUpload.workspaceBusy)
+    await service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 1, client: 'visitor' }, PUBLIC_UPLOAD_LIMITS.idleMs)
+  })
+
+  it('refuses a visitor who already holds its share of the workspace uploads', async () => {
+    await repository.setSetting(REQUEST_FORM_SETTING, open)
+    for (let index = 0; index < PUBLIC_UPLOAD_LIMITS.perClient.held; index++)
+      await service.startGuestUpload({ id: `upload-${index}`, fileName: 'cube.stl', bytes: 1, client: 'visitor' }, 0)
+
+    const refused = await service
+      .startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 1, client: 'visitor' }, 1)
+      .catch((error: Response) => error)
+    expect(refused).toMatchObject({ status: 429 })
+    expect(await (refused as Response).text()).toBe(serverText.publicUpload.tooMany)
+    await service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 1, client: 'another visitor' }, 1)
+  })
+
+  it('lets an upload that stops arriving expire, and keeps a measured one for hours', async () => {
+    await repository.setSetting(REQUEST_FORM_SETTING, open)
+    const { idleMs, ttlMs } = PUBLIC_UPLOAD_LIMITS
+    await service.startGuestUpload({ id: 'stalled', fileName: 'cube.stl', bytes: 1, client: 'visitor' }, 0)
+    await service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 1, client: 'visitor' }, 0)
+
+    expect(await service.keepGuestUploadAlive(uploadId, idleMs - 1)).toBe(true)
+    expect(await repository.guestUpload('stalled', idleMs)).toBeUndefined()
+    expect(await service.keepGuestUploadAlive('stalled', idleMs)).toBe(false)
+    expect(await service.measureGuestUpload(uploadId, measured, 2 * idleMs - 2)).toBe(true)
+    expect(await service.publicModel(uploadId, 2 * idleMs - 2 + ttlMs - 1)).not.toBeNull()
+    expect(await service.publicModel(uploadId, 2 * idleMs - 2 + ttlMs)).toBeNull()
   })
 
   it('quotes a measured upload at the workspace rates and records that a quote was shown', async () => {
     await repository.setSetting(REQUEST_FORM_SETTING, { ...open, minimumOrderPrice: 1_000 })
-    await service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 100 }, 0)
+    await service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 100, client: 'visitor' }, 0)
     expect(await service.quotePublicRequest(cube, 1)).toEqual({ status: 'expired' })
     expect(await service.publicModel(uploadId, 1)).toBeNull()
 
@@ -130,17 +171,17 @@ describe('public request form', () => {
 
   it('stops quoting an upload once it expires', async () => {
     await repository.setSetting(REQUEST_FORM_SETTING, open)
-    await service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 100 }, 0)
+    await service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 100, client: 'visitor' }, 0)
     await service.measureGuestUpload(uploadId, measured, 1)
 
-    expect(await service.quotePublicRequest(cube, PUBLIC_UPLOAD_LIMITS.ttlMs)).toEqual({ status: 'expired' })
-    expect(await service.publicModel(uploadId, PUBLIC_UPLOAD_LIMITS.ttlMs)).toBeNull()
+    expect(await service.quotePublicRequest(cube, 1 + PUBLIC_UPLOAD_LIMITS.ttlMs)).toEqual({ status: 'expired' })
+    expect(await service.publicModel(uploadId, 1 + PUBLIC_UPLOAD_LIMITS.ttlMs)).toBeNull()
     expect(capture).not.toHaveBeenCalled()
   })
 
   it('gives no price for a model with no closed volume', async () => {
     await repository.setSetting(REQUEST_FORM_SETTING, open)
-    await service.startGuestUpload({ id: uploadId, fileName: 'sheet.stl', bytes: 100 }, 0)
+    await service.startGuestUpload({ id: uploadId, fileName: 'sheet.stl', bytes: 100, client: 'visitor' }, 0)
     await service.measureGuestUpload(uploadId, { dimensions: measured.dimensions }, 1)
 
     expect(await service.quotePublicRequest(cube, 2)).toEqual({ status: 'quoted', quote: null })

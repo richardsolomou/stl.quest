@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f52ab657-231b-4d0a-9247-1e4056e8322b",
+  "id": "a89bb80a-8fb2-4fac-aafb-13a1688f37a5",
   "prevId": "f962df4f-13f7-4e82-baa2-74a9eab8e5ee",
   "tables": {
     "asset_generation_jobs": {
@@ -2578,6 +2578,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "client": {
+          "name": "client",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "bytes": {
           "name": "bytes",
           "type": "integer",
@@ -2647,6 +2654,15 @@
           "name": "guest_uploads_workspace_expiry",
           "columns": [
             "workspace_id",
+            "expires_at"
+          ],
+          "isUnique": false
+        },
+        "guest_uploads_workspace_client": {
+          "name": "guest_uploads_workspace_client",
+          "columns": [
+            "workspace_id",
+            "client",
             "expires_at"
           ],
           "isUnique": false

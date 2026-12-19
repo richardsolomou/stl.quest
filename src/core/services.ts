@@ -155,6 +155,7 @@ import { SPOOLMAN_CATALOGUE } from './spoolmanCatalogue'
 import {
   PUBLIC_UPLOAD_LIMITS,
   quotePublicRequest,
+  quotingRequestForm,
   REQUEST_FORM_SETTING,
   requestFormMaterials,
   storedRequestFormSettings,
@@ -2983,24 +2984,31 @@ export class STLQuestService {
 
   /**
    * Starts a visitor's model upload to the public form, before any request exists: the form must be open, the model must be
-   * a format and size the form takes, and the workspace must hold fewer guest uploads than its cap. The upload expires
-   * after a few hours whether or not a request takes it.
+   * a format and size the form takes, and the workspace and the visitor (`client`, an opaque key for their address) must
+   * hold fewer guest uploads than their caps. The upload expires once it stops arriving, and a few hours after it is
+   * measured whether or not a request takes it.
    */
-  async startGuestUpload(upload: { id: string; fileName: string; bytes: number }, now = Date.now()) {
+  async startGuestUpload(upload: { id: string; fileName: string; bytes: number; client: string }, now = Date.now()) {
     await this.quotingRequestForm()
     if (!modelFormat(upload.fileName)) throw new Response(this.text.publicUpload.unsupported, { status: 415 })
     if (!(upload.bytes > 0) || upload.bytes > PUBLIC_UPLOAD_LIMITS.maxBytes)
       throw new Response(this.text.publicUpload.tooLarge(PUBLIC_UPLOAD_LIMITS.maxBytes / 1024 / 1024), { status: 413 })
-    const reserved = await this.repository.reserveGuestUpload(
-      { ...upload, createdAt: now, expiresAt: now + PUBLIC_UPLOAD_LIMITS.ttlMs },
-      PUBLIC_UPLOAD_LIMITS.perWorkspace,
+    const reservation = await this.repository.reserveGuestUpload(
+      { ...upload, createdAt: now, expiresAt: now + PUBLIC_UPLOAD_LIMITS.idleMs },
+      { ...PUBLIC_UPLOAD_LIMITS.perWorkspace, perClient: PUBLIC_UPLOAD_LIMITS.perClient.held },
     )
-    if (!reserved) throw new Response(this.text.publicUpload.workspaceBusy, { status: 429 })
+    if (reservation === 'workspaceFull') throw new Response(this.text.publicUpload.workspaceBusy, { status: 429 })
+    if (reservation === 'clientFull') throw new Response(this.text.publicUpload.tooMany, { status: 429 })
+  }
+
+  /** Gives a guest upload still arriving another idle period as its next chunk starts; false once it expired or is gone. */
+  async keepGuestUploadAlive(id: string, now = Date.now()) {
+    return await this.repository.keepGuestUploadAlive(id, now, now + PUBLIC_UPLOAD_LIMITS.idleMs)
   }
 
   /** Records what the asset worker measured of a finished guest upload; false when it expired meanwhile. */
   async measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now = Date.now()) {
-    return await this.repository.measureGuestUpload(id, measurement, now)
+    return await this.repository.measureGuestUpload(id, measurement, now, now + PUBLIC_UPLOAD_LIMITS.ttlMs)
   }
 
   async removeGuestUpload(id: string) {
@@ -3064,10 +3072,9 @@ export class STLQuestService {
     return storedRequestFormSettings(await this.repository.getSetting<Partial<RequestFormSettings>>(REQUEST_FORM_SETTING))
   }
 
-  /** Prices show only once the workspace saved its rates: the defaults would quote work nobody priced. */
   private async quotingRequestForm() {
-    const form = await this.storedRequestForm()
-    if (!form.enabled || !form.showPrices || !(await this.pricingSaved())) throw new Response(this.text.workspace.notFound, { status: 404 })
+    const form = await quotingRequestForm(this.repository)
+    if (!form) throw new Response(this.text.workspace.notFound, { status: 404 })
     return form
   }
 

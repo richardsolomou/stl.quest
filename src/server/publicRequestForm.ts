@@ -39,6 +39,11 @@ export function clientAddress(request: Request) {
   )
 }
 
+/** An opaque key for a visitor's address, so the workspace can count guest uploads per visitor without storing the address. */
+export function guestClientKey(secret: string, address: string) {
+  return crypto.createHmac('sha256', secret).update(`stlquest-guest-client:${address}`).digest('base64url')
+}
+
 /** Model uploads one visitor address may start, across every workspace, before it waits for the next window. */
 export function publicUploadLimiter(now: () => number = Date.now) {
   const { uploads, windowMs } = PUBLIC_UPLOAD_LIMITS.perClient

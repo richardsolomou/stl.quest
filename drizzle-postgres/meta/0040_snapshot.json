@@ -1,5 +1,5 @@
 {
-  "id": "0785c7ab-1eb5-4d2c-ada8-9bc40ab0ace0",
+  "id": "b7d4e886-8f9c-45c9-9fce-91183c79711b",
   "prevId": "d6ce5cfb-af79-4085-8689-96e1f99ec9f7",
   "version": "7",
   "dialect": "postgresql",
@@ -2650,6 +2650,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "client": {
+          "name": "client",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "bytes": {
           "name": "bytes",
           "type": "bigint",
@@ -2711,6 +2717,33 @@
           "columns": [
             {
               "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "guest_uploads_workspace_client": {
+          "name": "guest_uploads_workspace_client",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "client",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

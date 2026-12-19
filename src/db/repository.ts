@@ -69,7 +69,7 @@ import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type I
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
-import type { GuestUpload, GuestUploadMeasurement } from '../core/requestForm'
+import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from '../core/requestForm'
 import { supportsDatabaseBackup, type DatabaseBackend } from './backend'
 import type { MigrationLog } from './dataMigrations/types'
 import { SQLiteBackend } from './backends/sqlite'
@@ -775,38 +775,61 @@ export class DrizzleRepository implements Repository {
     })
   }
 
-  async reserveGuestUpload(upload: Omit<GuestUpload, 'measurement'>, limits: { uploads: number; bytes: number }) {
+  async reserveGuestUpload(
+    upload: Omit<GuestUpload, 'measurement'> & { client: string },
+    limits: { uploads: number; bytes: number; perClient: number },
+  ): Promise<GuestUploadReservation> {
     const workspaceId = await this.workspace()
     return await this.database.transaction(async (tx) => {
       // Concurrent uploads to one workspace take turns, so each sees the others' rows before it counts against the caps.
       await this.lockWorkspace(tx, workspaceId)
+      const unexpired = and(eq(guestUploads.workspaceId, workspaceId), gt(guestUploads.expiresAt, upload.createdAt))
       const held = (await tx
         .select({ count: count(), bytes: sql<number>`coalesce(sum(${guestUploads.bytes}),0)`.mapWith(Number) })
         .from(guestUploads)
-        .where(and(eq(guestUploads.workspaceId, workspaceId), gt(guestUploads.expiresAt, upload.createdAt)))
+        .where(unexpired)
         .get()) ?? { count: 0, bytes: 0 }
-      if (held.count + 1 > limits.uploads || held.bytes + upload.bytes > limits.bytes) return false
+      if (held.count + 1 > limits.uploads || held.bytes + upload.bytes > limits.bytes) return 'workspaceFull'
+      const byClient = (await tx
+        .select({ count: count() })
+        .from(guestUploads)
+        .where(and(unexpired, eq(guestUploads.client, upload.client)))
+        .get()) ?? { count: 0 }
+      if (byClient.count + 1 > limits.perClient) return 'clientFull'
       await tx
         .insert(guestUploads)
         .values({
           id: upload.id,
           workspaceId,
           fileName: upload.fileName,
+          client: upload.client,
           bytes: upload.bytes,
           createdAt: upload.createdAt,
           expiresAt: upload.expiresAt,
         })
         .run()
+      return 'reserved'
+    })
+  }
+
+  async keepGuestUploadAlive(id: string, now: number, expiresAt: number) {
+    const workspaceId = await this.workspace()
+    const current = and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now))
+    return await this.database.transaction(async (tx) => {
+      const row = await tx.select({ measuredAt: guestUploads.measuredAt }).from(guestUploads).where(current).get()
+      if (!row) return false
+      if (row.measuredAt === null) await tx.update(guestUploads).set({ expiresAt }).where(current).run()
       return true
     })
   }
 
-  async measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now: number) {
+  async measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now: number, expiresAt: number) {
     const workspaceId = await this.workspace()
     const updated = await this.database
       .update(guestUploads)
       .set({
         measuredAt: now,
+        expiresAt,
         widthMm: measurement.dimensions.widthMm,
         depthMm: measurement.dimensions.depthMm,
         heightMm: measurement.dimensions.heightMm,
