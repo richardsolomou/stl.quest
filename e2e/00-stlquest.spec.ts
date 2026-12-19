@@ -2129,14 +2129,14 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await filamentChoice.click()
   await page.getByRole('option', { name: 'Prusament PLA · Lipstick Red', exact: true }).click()
   await expect(filamentChoice).toContainText('Prusament PLA · Lipstick Red')
-  await screenshot(page, 'request-material-picker')
+  await screenshotThemes(page, 'request-material-picker')
   await hullDialog.getByRole('button', { name: 'Save changes' }).click()
   await expect(hullDialog).toBeHidden()
   await expect(requestCard(page, 'plate-hull').getByTitle('Made in Prusament PLA · Lipstick Red')).toBeVisible()
-  await screenshot(page, 'request-material-card')
+  await screenshotThemes(page, 'request-material-card')
   await requestCard(page, 'plate-hull').click()
   await expect(hullDialog.getByRole('definition').filter({ hasText: 'Prusament PLA · Lipstick Red' })).toBeVisible()
-  await screenshot(page, 'request-material-details')
+  await screenshotThemes(page, 'request-material-details')
   await page.keyboard.press('Escape')
   await expect(hullDialog).toBeHidden()
   await selectRequestCards(page, ['plate-hull', 'plate-turret'], multipleSelectionModifier)
@@ -2823,6 +2823,15 @@ async function longPress(card: Locator) {
 async function screenshot(page: Page, name: string) {
   if (!captureScreenshots) return
   await page.screenshot({ path: path.join(screenshots, `${name}.png`), fullPage: true })
+}
+
+/** The light screenshot, then the same state in the dark theme. */
+async function screenshotThemes(page: Page, name: string) {
+  if (!captureScreenshots) return
+  await screenshot(page, name)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await screenshot(page, `${name}-dark`)
+  await page.emulateMedia({ colorScheme: null })
 }
 
 async function writeStoredModel(modelPath: string, contents: Buffer) {
