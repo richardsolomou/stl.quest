@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # check=skip=SecretsUsedInArgOrEnv
-FROM ghcr.io/richardsolomou/ras-stack-runtime-binaries:runtime-v1.0.10@sha256:87f67169f1e3d99ee1729c2988e40e8d2e8b0460517d27f323d2d2fce9031d53 AS runtime-binaries
+FROM ghcr.io/richardsolomou/ras-stack-runtime-binaries:runtime-v1.0.11@sha256:1837522b32fe695e2603ef608f6fa4d120d5167292b3087957641458c5ee90bc AS runtime-binaries
 
 FROM node:24-alpine AS build
 WORKDIR /app
