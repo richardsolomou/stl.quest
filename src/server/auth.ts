@@ -462,6 +462,8 @@ export function createAuth(
         const removeLink = async () => {
           await database.delete(accountTable).where(eq(accountTable.id, link.id)).run()
         }
+        // Any other sign-in row keeps the account, even one for a method this server has switched off: an admin can switch
+        // it back on, and a deletion cannot be undone. Unlinking checks for a working method because a refusal can be retried.
         const otherWayIn = await database
           .select({ id: accountTable.id })
           .from(accountTable)
