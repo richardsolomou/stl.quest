@@ -2547,6 +2547,8 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await expect(page.locator('[data-status="done"] button.card').filter({ hasText: 'archive-me' })).toBeVisible()
 
   const queueCleanupNames = [
+    'broken-step',
+    'step-bracket',
     'oversized-model',
     'split-delete',
     'bulk-move-single-c',

@@ -191,7 +191,7 @@ export default function StlViewer({
           {notice === 'converting' ? t.requests.viewer.converting : t.requests.viewer.stagedStep}
         </div>
       ) : notice === 'failed' ? (
-        <div className="absolute inset-0 grid place-items-center gap-1 px-4 text-center font-mono text-xs text-muted-foreground">
+        <div className="absolute inset-0 grid content-center place-items-center gap-1 px-4 text-center font-mono text-xs text-muted-foreground">
           <span>{t.requests.viewer.convertFailedTitle}</span>
           <span className="opacity-70">{t.requests.viewer.convertFailedHint}</span>
         </div>
