@@ -184,7 +184,12 @@ function EndpointRow({ workspaceSlug, endpoint }: { workspaceSlug: string; endpo
       ? copy.detail.failing(when.format(endpoint.failingSince))
       : copy.detail.events(endpoint.events.length)
   return (
-    <section aria-label={name} className="grid gap-4 not-first:border-t not-first:border-border not-first:pt-4" data-webhook-endpoint {...bind}>
+    <section
+      aria-label={name}
+      className="grid gap-4 not-first:border-t not-first:border-border not-first:pt-4"
+      data-webhook-endpoint
+      {...bind}
+    >
       <div className="flex items-start gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted">
           <Webhook className="size-5" />
