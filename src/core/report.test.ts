@@ -210,13 +210,13 @@ describe('copyTimeline', () => {
     expect(timeline?.allReadyAt).toBe(10 * HOUR)
   })
 
-  it('replays changes logged at the same moment in whichever order their copies allow', () => {
+  it('cannot explain a change that takes copies its stage does not hold yet', () => {
     const timeline = copyTimeline(request('a', 0, { in_progress: 1 }), [
       change('a', 'up_next', 'in_progress', 1, HOUR),
-      change('a', 'todo', 'up_next', 1, HOUR),
+      change('a', 'todo', 'up_next', 1, 2 * HOUR),
     ])
 
-    expect(timeline?.stays.map((stay) => stay.status)).toEqual(['todo', 'up_next'])
+    expect(timeline).toBeUndefined()
   })
 
   it('counts copies added after the request was made as waiting since it was made', () => {

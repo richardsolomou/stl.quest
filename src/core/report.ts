@@ -177,30 +177,20 @@ export function copyTimeline(request: Pick<ReportRequest, 'createdAt' | 'counts'
   const timeline: Timeline = { stays: [] }
   let total = waiting
   let ready = false
-  // Changes logged at the same moment may come in any order, so each waits until its stage holds the copies it takes.
-  for (let start = 0; start < changes.length;) {
-    const at = changes[start].at
-    let end = start
-    while (end < changes.length && changes[end].at === at) end++
-    let moment = changes.slice(start, end)
-    start = end
-    while (moment.length > 0) {
-      const next = moment.find((change) => !change.from || held(change.from).length >= change.copies)
-      if (!next) return undefined
-      moment = moment.filter((change) => change !== next)
-      if (!next.from) {
-        if (next.to) held(next.to).push(...Array.from({ length: next.copies }, () => at))
-        total += next.copies
-        continue
+  // The log stamps each print's changes in the order they were written, so they replay one by one.
+  for (const { from, to, copies: count, at } of changes) {
+    if (!from) {
+      if (to) held(to).push(...Array.from({ length: count }, () => at))
+      total += count
+    } else {
+      if (held(from).length < count) return undefined
+      const taken = held(from).splice(0, count)
+      if (!to) total -= count
+      else {
+        for (const enteredAt of taken) timeline.stays.push({ status: from, enteredAt, leftAt: at })
+        held(to).push(...taken.map(() => at))
+        if (isReadyStatus(to)) timeline.firstReadyAt ??= at
       }
-      const taken = held(next.from).splice(0, next.copies)
-      if (!next.to) {
-        total -= next.copies
-        continue
-      }
-      for (const enteredAt of taken) timeline.stays.push({ status: next.from, enteredAt, leftAt: at })
-      held(next.to).push(...taken.map(() => at))
-      if (isReadyStatus(next.to)) timeline.firstReadyAt ??= at
     }
     const allReady = total > 0 && workflow.statuses.every((status) => isReadyStatus(status.id) || held(status.id).length === 0)
     if (allReady && !ready) timeline.allReadyAt = at
