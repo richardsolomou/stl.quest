@@ -1208,9 +1208,14 @@ describe('app initialization', () => {
     await (await instance.workspace(makerHeaders, makerFarm.slug)).assets.write('todo/own.stl', new Uint8Array([1, 2, 3]))
     const makerStorage = path.join(process.env.PRINTS_DIR, makerFarm.id)
 
+    const capture = vi.spyOn(instance.telemetry, 'capture')
+
     await expect(instance.deleteAccount(adminHeaders, admin.identity.id)).rejects.toThrow()
     await expect(instance.deleteAccount(adminHeaders, maker.identity.id)).resolves.toEqual({ deletedWorkspaceCount: 1 })
 
+    expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([
+      [admin.identity.id, 'account_deleted', { deleted_by: 'super_admin', deleted_workspace_count: 1 }],
+    ])
     expect(await instance.repository.workspaceById(makerFarm.id)).toBeUndefined()
     await expect(fs.promises.stat(makerStorage)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await (await instance.repository.scoped(adminFarm.id)).getRequest(sharedRequestId)).toBeUndefined()
@@ -1319,8 +1324,13 @@ describe('app initialization', () => {
       blockingWorkspaces: [],
       cancelsSubscription: false,
     })
+    const capture = vi.spyOn(instance.telemetry, 'capture')
+
     await expect(instance.deleteOwnAccount(makerHeaders)).resolves.toEqual({ deletedWorkspaceCount: 1 })
 
+    expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([
+      [maker.identity.id, 'account_deleted', { deleted_by: 'self', deleted_workspace_count: 1 }],
+    ])
     expect(await instance.repository.workspaceById(makerFarm.id)).toBeUndefined()
     expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.identity.id }))
     expect(await instance.auth.api.getSession({ headers: makerHeaders })).toBeNull()
@@ -1454,7 +1464,11 @@ describe('app initialization', () => {
       const { instance, headers, identity } = await subscriber('delete-own-subscriber-stripe-down')
       stripeFails = true
 
+      const capture = vi.spyOn(instance.telemetry, 'capture')
+
       await expect(instance.deleteOwnAccount(headers)).rejects.toMatchObject({ status: 502 })
+
+      expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([])
 
       expect(await instance.auth.api.getSession({ headers })).toMatchObject({ user: { id: identity.id } })
       expect(await instance.repository.hasBillableSubscription(identity.id)).toBe(true)

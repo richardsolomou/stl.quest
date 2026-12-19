@@ -653,8 +653,10 @@ async function createApp() {
     }
 
     const deleteAccount = async (headers: Headers, userId: string) => {
+      const actor = await requireIdentity(headers)
       const removed = await accountDeletionPlan(userId)
       await auth.api.removeUser({ body: { userId }, headers: normalizeAuthHeaders(headers) })
+      appTelemetry.capture(actor.id, 'account_deleted', { deleted_by: 'super_admin', deleted_workspace_count: removed.length })
       return { deletedWorkspaceCount: removed.length }
     }
 
@@ -691,6 +693,7 @@ async function createApp() {
       const { internalAdapter } = await auth.$context
       await internalAdapter.deleteUser(self.id)
       await internalAdapter.deleteUserSessions(self.id)
+      appTelemetry.capture(self.id, 'account_deleted', { deleted_by: 'self', deleted_workspace_count: removed.length })
       return { deletedWorkspaceCount: removed.length }
     }
 
