@@ -42,7 +42,7 @@ import {
   uploadSessions,
   usageEvents,
 } from './production'
-import { assetMigrations, dataMigrations, deploymentSettings, invites, settings } from './settings'
+import { apiTokens, assetMigrations, dataMigrations, deploymentSettings, invites, settings } from './settings'
 
 export * from './analysis'
 export * from './auth'
@@ -52,6 +52,7 @@ export * from './settings'
 
 export const schema = {
   account,
+  apiTokens,
   assetGenerationJobs,
   assetMigrations,
   consumables,

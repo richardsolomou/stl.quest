@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.23.0
+
+### Minor Changes
+
+- 82abe5c: Create and revoke workspace API tokens in Settings → API and read the workspace's printers and materials from `/api/v1/`, so that your website, scripts, or an AI agent can start integrating without a browser session.
+
+## 2.22.0
+
+### Minor Changes
+
+- 68d8d54: Lay the wide board out as a workbench, with Up next above the Queue, printers in the centre, and Finishing above Ready, and let an idle printer offer the next print assigned to it from Up next or the Queue, so that what to print next is always in front of the printers.
+- 5ca4c10: Serve the hosted service's Apple and Android app-link files once its app identity is configured, so that invite, password-reset and workspace links can open in the STL Quest app.
+
+### Patch Changes
+
+- 03061e3: Tag anonymous browser analytics with the platform the page runs on (`web`, or `ios` or `android` inside the coming mobile app), so that app and browser usage can be compared.
+- 0ea129b: Record when copies move between stages or are deleted, so that the upcoming production report can show lead times from the day you upgrade.
+
 ## 2.21.1
 
 ### Patch Changes
