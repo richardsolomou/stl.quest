@@ -18,7 +18,7 @@ curl -H "Authorization: Bearer stlq_api_…" https://stl.quest/api/v1/printers
 
 On a self-hosted install, use the address you open STL Quest at, including any `BASE_PATH`. **Settings → API** shows the API URL filled in.
 
-A token belongs to one workspace and acts as the admin who created it. It stops working when it is revoked, or when that person is no longer an owner or admin of the workspace, and it is deleted when they leave it. **Settings → API** lists each token with who created it and when it was last used. **Revoke** stops a token at once. A workspace holds at most 20 tokens.
+A token belongs to one workspace and acts as the admin who created it. Revoking it, making that person a member, or removing them from the workspace deletes it at once. **Settings → API** lists each token with who created it and when it was last used. **Revoke** stops a token at once. A workspace holds at most 20 tokens.
 
 ## Limits
 

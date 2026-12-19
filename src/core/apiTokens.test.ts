@@ -129,4 +129,13 @@ describe('API tokens', () => {
 
     expect(await repository.listApiTokens()).toEqual([])
   })
+
+  it('forgets the tokens of an admin made a member, so making them admin again brings none back', async () => {
+    await service.createApiToken({ name: 'Website', scope: 'read' }, 'hash', admin)
+
+    await repository.setWorkspaceMemberRole(admin.id, 'member')
+    await repository.setWorkspaceMemberRole(admin.id, 'admin')
+
+    expect(await repository.listApiTokens()).toEqual([])
+  })
 })

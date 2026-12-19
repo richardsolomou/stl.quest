@@ -23,7 +23,7 @@ export function apiError(code: ApiErrorCode, message: string, headers?: Record<s
 export async function apiWorkspace(request: Request) {
   const text = serverMessages().server.api
   const unauthorized = apiError('unauthorized', text.unauthorized, { 'WWW-Authenticate': 'Bearer' })
-  const token = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1]
+  const token = /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1]
   if (!token?.startsWith(API_TOKEN_PREFIX) || token.length > 128) return unauthorized
   const tokenHash = hashToken(token)
   const limit = takeRequest(tokenHash)

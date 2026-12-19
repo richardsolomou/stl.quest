@@ -3930,11 +3930,20 @@ export class DrizzleRepository implements Repository {
     if (!current) throw new Response('member not found', { status: 404 })
     if (current.role === 'owner') throw new Response('transfer workspace ownership before changing the owner role', { status: 409 })
     if (role === 'owner') throw new Response('ownership transfer is not supported here', { status: 400 })
-    await this.database
-      .update(member)
-      .set({ role })
-      .where(and(eq(member.organizationId, await this.workspace()), eq(member.userId, userId)))
-      .run()
+    const workspaceId = await this.workspace()
+    await this.database.transaction(async (tx) => {
+      await tx
+        .update(member)
+        .set({ role })
+        .where(and(eq(member.organizationId, workspaceId), eq(member.userId, userId)))
+        .run()
+      // A token acts as the admin who created it, so it goes with their admin role rather than waiting for it to return.
+      if (role === 'member')
+        await tx
+          .delete(apiTokens)
+          .where(and(eq(apiTokens.workspaceId, workspaceId), eq(apiTokens.createdBy, userId)))
+          .run()
+    })
   }
 
   async removeWorkspaceMember(userId: string) {
