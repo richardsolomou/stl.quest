@@ -1162,7 +1162,7 @@ export const settings = {
   },
   smtp: {
     title: 'Outbound email',
-    description: 'Optional. SMTP delivers workspace invitations, self-service password resets, and print-ready emails.',
+    description: 'Optional. SMTP delivers workspace invitations, self-service password resets, and emails to requesters.',
     sending: 'Sending',
     notSetUp: 'Not set up',
     sentFrom: (from: string) => `Messages are sent from ${from}.`,

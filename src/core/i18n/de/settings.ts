@@ -1187,7 +1187,7 @@ export const settings: typeof en = {
   smtp: {
     title: 'Ausgehende E-Mail',
     description:
-      'Optional. SMTP versendet Einladungen in Arbeitsbereiche, Passwort-Zurücksetzungen per Selbstbedienung und „Druck fertig“-E-Mails.',
+      'Optional. SMTP versendet Einladungen in Arbeitsbereiche, Passwort-Zurücksetzungen per Selbstbedienung und E-Mails an Anfragende.',
     sending: 'Aktiv',
     notSetUp: 'Nicht eingerichtet',
     sentFrom: (from: string) => `Nachrichten werden von ${from} gesendet.`,

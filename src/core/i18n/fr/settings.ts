@@ -1192,7 +1192,7 @@ export const settings: typeof en = {
   smtp: {
     title: 'E-mail sortant',
     description:
-      'Facultatif. SMTP envoie les invitations aux espaces de travail, les réinitialisations de mot de passe et les e-mails « impression prête ».',
+      'Facultatif. SMTP envoie les invitations aux espaces de travail, les réinitialisations de mot de passe et les e-mails aux demandeurs.',
     sending: 'Actif',
     notSetUp: 'Non configuré',
     sentFrom: (from: string) => `Les messages sont envoyés depuis ${from}.`,

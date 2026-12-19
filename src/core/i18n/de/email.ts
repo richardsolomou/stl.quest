@@ -54,7 +54,7 @@ export const email: typeof en = {
   mailServerTest: {
     subject: (workspaceName) => `${workspaceName} kann E-Mails über Ihren Mailserver senden`,
     intro: (workspaceName) =>
-      `STL Quest hat sich bei Ihrem Mailserver angemeldet und diese Nachricht gesendet. Einladungen und Benachrichtigungen über fertige Drucke von ${workspaceName} werden ab jetzt darüber verschickt.`,
+      `STL Quest hat sich bei Ihrem Mailserver angemeldet und diese Nachricht gesendet. Einladungen und E-Mails an Anfragende von ${workspaceName} werden ab jetzt darüber verschickt.`,
     note: 'Sie können den Mailserver in den E-Mail-Einstellungen von STL Quest ändern oder entfernen.',
   },
   auth: {

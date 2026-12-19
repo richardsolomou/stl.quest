@@ -53,7 +53,7 @@ export const email = {
   mailServerTest: {
     subject: (workspaceName: string) => `${workspaceName} can send email from your mail server`,
     intro: (workspaceName: string) =>
-      `STL Quest signed in to your mail server and sent this message, so invitations and print-ready emails from ${workspaceName} now come from it.`,
+      `STL Quest signed in to your mail server and sent this message, so invitations and emails to requesters from ${workspaceName} now come from it.`,
     note: 'You can change or remove the mail server from the Email settings in STL Quest.',
   },
   auth: {

@@ -54,7 +54,7 @@ export const email: typeof en = {
   mailServerTest: {
     subject: (workspaceName) => `${workspaceName} peut envoyer des e-mails depuis votre serveur de messagerie`,
     intro: (workspaceName) =>
-      `STL Quest s’est connecté à votre serveur de messagerie et a envoyé ce message : les invitations et les e-mails d’impressions prêtes de ${workspaceName} passent désormais par lui.`,
+      `STL Quest s’est connecté à votre serveur de messagerie et a envoyé ce message : les invitations et les e-mails aux demandeurs de ${workspaceName} passent désormais par lui.`,
     note: 'Vous pouvez modifier ou supprimer le serveur de messagerie dans les paramètres E-mail de STL Quest.',
   },
   auth: {
