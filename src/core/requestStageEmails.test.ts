@@ -318,6 +318,9 @@ describe('request stage emails', () => {
       const [asAdmin] = (await service.listRequests(admin)).requests
       expect(asAdmin?.contactUnsubscribedAt).toBeTypeOf('number')
       expect(asAdmin?.id).toBe(id)
+      const [asMember] = (await service.listRequests(member)).requests
+      expect(asMember?.id).toBe(id)
+      expect(asMember?.contactUnsubscribedAt).toBeUndefined()
     })
   })
 
