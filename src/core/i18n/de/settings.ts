@@ -1296,6 +1296,14 @@ export const settings: typeof en = {
       detailRecovery: 'Integrierte Anmeldung mit E-Mail und Passwort. Der Wiederherstellungsmodus erzwingt die Aktivierung.',
       toggle: 'Passwort-Authentifizierung aktivieren',
     },
+    native: {
+      name: 'Anbieter-Anmeldung in der mobilen App',
+      detail:
+        'Lässt die STL Quest-App Personen über den Browser des Telefons mit den oben genannten Anbietern anmelden. Die Anmeldung mit Passwort funktioniert in der App so oder so.',
+      warning:
+        'Derzeit unsicher: Eine andere App auf demselben Telefon könnte diese Anmeldung übernehmen. Lassen Sie es aus, bis die App nachweisen kann, dass sie STL Quest ist.',
+      toggle: 'Anbieter-Anmeldung in der mobilen App erlauben',
+    },
     provider: {
       testHint: (provider: string) =>
         `Melden Sie sich einmal mit ${provider} an, um zu bestätigen, dass die Zugangsdaten funktionieren, und aktivieren Sie es dann.`,

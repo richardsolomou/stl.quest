@@ -1292,6 +1292,14 @@ export const settings: typeof en = {
       detailRecovery: 'Connexion intégrée par e-mail et mot de passe. Le mode de récupération force son activation.',
       toggle: 'Activer l’authentification par mot de passe',
     },
+    native: {
+      name: 'Connexion par fournisseur dans l’application mobile',
+      detail:
+        'Permet à l’application STL Quest de connecter les personnes avec les fournisseurs ci-dessus via le navigateur du téléphone. La connexion par mot de passe fonctionne dans l’application dans tous les cas.',
+      warning:
+        'Risqué pour l’instant : une autre application du même téléphone pourrait s’emparer de cette connexion. Laissez-la désactivée jusqu’à ce que l’application puisse prouver qu’elle est STL Quest.',
+      toggle: 'Autoriser la connexion par fournisseur dans l’application mobile',
+    },
     provider: {
       testHint: (provider: string) => `Connectez-vous une fois avec ${provider} pour vérifier les identifiants, puis activez-le.`,
       editApp: 'Modifier l’application',

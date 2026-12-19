@@ -17,10 +17,26 @@ async function openInShell(browser: Browser, baseURL: string) {
 }
 
 /**
- * In the shell, every way to a provider (sign-in, an invite, and linking from the account page) asks the shell for its
- * system browser instead of redirecting the web view, which providers refuse. Needs Google enabled for sign-in, which the self-hosted e2e server takes from its environment.
+ * Native social sign-in starts off, so the shell's sign-in screen offers no provider while a browser's does. Once a super
+ * admin turns it on, every way to a provider (sign-in, an invite, and linking from the account page) asks the shell for its
+ * system browser instead of redirecting the web view, which providers refuse. Needs Google enabled for sign-in, which the
+ * self-hosted e2e server takes from its environment.
  */
 export async function expectPagesAskShellForProvider(browser: Browser, owner: Page, baseURL: string, password: string) {
+  const offShell = await openInShell(browser, baseURL)
+  await offShell.page.goto('/')
+  await expect(offShell.page.locator('form[data-hydrated="true"]')).toBeVisible()
+  await expect(offShell.page.getByLabel('Password')).toBeVisible()
+  await expect(offShell.page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0)
+  await offShell.context.close()
+
+  await owner.goto('/admin/integrations')
+  const native = owner.getByRole('switch', { name: 'Allow provider sign-in in the mobile app' })
+  await expect(native).not.toBeChecked()
+  await expect(owner.getByText('Unsafe for now', { exact: false })).toBeVisible()
+  await native.click()
+  await expect(native).toBeChecked()
+
   await owner.goto('/settings/users')
   await owner.getByRole('button', { name: 'Invite user' }).click()
   await owner.getByRole('button', { name: 'Create invite link' }).click()

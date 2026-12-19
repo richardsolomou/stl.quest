@@ -140,7 +140,7 @@ export function AccountPane({ me }: { me: Identity }) {
               ) : undefined
             }
           />
-          {SOCIAL_AUTH_PROVIDERS.filter((provider) => linked.has(provider) || methods.availableProviders.includes(provider)).map(
+          {SOCIAL_AUTH_PROVIDERS.filter((provider) => linked.has(provider) || methods.linkableProviders.includes(provider)).map(
             (provider) => (
               <MethodRow
                 key={provider}
@@ -159,7 +159,7 @@ export function AccountPane({ me }: { me: Identity }) {
                     >
                       {methodCopy.unlink(socialProviderName(provider, methods.oidcName))}
                     </Button>
-                  ) : methods.availableProviders.includes(provider) ? (
+                  ) : methods.linkableProviders.includes(provider) ? (
                     <Button
                       type="button"
                       variant="outline"

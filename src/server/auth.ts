@@ -148,6 +148,8 @@ export function createAuth(
     claimInvite?: (token: string, email: string) => Promise<Invite | undefined>
     completeInvite?: (id: string, userId: string) => Promise<void>
     selfSignupAllowed?: () => Promise<boolean>
+    /** Whether the app may sign people in with a provider through the system browser; off when not given. */
+    nativeSocialSignInAllowed?: () => Promise<boolean>
     inviteClaimable?: (token: string, email: string) => Promise<boolean>
     auth?: AuthAdapterConfig
     email?: EmailDelivery
@@ -334,7 +336,7 @@ export function createAuth(
       }),
       organizations,
       twoFactor({ issuer: 'STL Quest', allowPasswordless: true }),
-      nativeAuthToken(),
+      nativeAuthToken({ allowed: options?.nativeSocialSignInAllowed ?? (async () => false) }),
       ...(oidc ? [oidc] : []),
       ...(billing ? [billing] : []),
     ],

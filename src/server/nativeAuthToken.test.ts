@@ -106,7 +106,12 @@ const APPLE_PRIVATE_KEY = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256'
 
 /** `nativeSocialSignIn` is the deployment setting, on unless a test says otherwise; `null` leaves it to the server's default. */
 async function nativeAuth(
-  options: { selfSignup?: boolean; oidcAllowSignup?: boolean; socialProviders?: SocialAuthProvider[]; nativeSocialSignIn?: boolean | null } = {},
+  options: {
+    selfSignup?: boolean
+    oidcAllowSignup?: boolean
+    socialProviders?: SocialAuthProvider[]
+    nativeSocialSignIn?: boolean | null
+  } = {},
 ) {
   const provider = providers()
   const repository = await DrizzleRepository.create(createDatabase(':memory:'))

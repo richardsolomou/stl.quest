@@ -1263,6 +1263,14 @@ export const settings = {
       detailRecovery: 'Built-in email and password sign-in. Recovery mode is forcing this on.',
       toggle: 'Enable password authentication',
     },
+    native: {
+      name: 'Provider sign-in in the mobile app',
+      detail:
+        'Lets the STL Quest app sign people in with the providers above through the phone’s browser. Password sign-in works in the app either way.',
+      warning:
+        'Unsafe for now: another app on the same phone could take over this sign-in. Leave it off until the app can prove it is STL Quest.',
+      toggle: 'Allow provider sign-in in the mobile app',
+    },
     provider: {
       testHint: (provider: string) => `Sign in once with ${provider} to prove the credentials work, then enable it.`,
       editApp: 'Edit app',

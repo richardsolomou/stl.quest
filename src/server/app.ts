@@ -36,6 +36,7 @@ import type {
   BoardConfig,
   Identity,
   Repository,
+  NativeSocialSignInConfig,
   SelfSignupConfig,
   StorageConfig,
   StorageMigration,
@@ -120,6 +121,18 @@ export async function resolveSelfSignupConfig(repository: {
   getSetting<T>(key: string): Promise<T | undefined>
 }): Promise<SelfSignupConfig> {
   return { enabled: (await repository.getSetting<SelfSignupConfig>(SELF_SIGNUP_SETTING))?.enabled !== false }
+}
+
+export const NATIVE_SOCIAL_SIGN_IN_SETTING = 'native-social-sign-in'
+
+/**
+ * Whether the app may hand a provider's sign-in to the system browser and collect it through `stlquest://native-auth`.
+ * Off until a super admin turns it on: any installed app can claim that scheme and collect the session.
+ */
+export async function resolveNativeSocialSignInConfig(repository: {
+  getSetting<T>(key: string): Promise<T | undefined>
+}): Promise<NativeSocialSignInConfig> {
+  return { enabled: (await repository.getSetting<NativeSocialSignInConfig>(NATIVE_SOCIAL_SIGN_IN_SETTING))?.enabled === true }
 }
 
 export async function resolveTelemetryConfig(repository: { getSetting<T>(key: string): Promise<T | undefined> }): Promise<TelemetryConfig> {
@@ -396,6 +409,7 @@ async function createApp() {
       claimInvite: async (token, recipientEmail) => await repository!.claimInviteGlobally(hashToken(token), Date.now(), recipientEmail),
       completeInvite: async (id, userId) => await repository!.completeInviteGlobally(id, userId),
       selfSignupAllowed: async () => (await resolveSelfSignupConfig(settings)).enabled,
+      nativeSocialSignInAllowed: async () => (await resolveNativeSocialSignInConfig(settings)).enabled,
       inviteClaimable: async (token, recipientEmail) =>
         await repository!.inviteClaimableGlobally(hashToken(token), Date.now(), recipientEmail),
       auth: { ...authConfig, passwordReset: authConfig.password && Boolean(email && authUrl) },

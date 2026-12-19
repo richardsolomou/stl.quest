@@ -136,6 +136,7 @@ export const acceptInviteSchema = z.object({
 
 export const telemetrySettingsSchema = z.object({ enabled: z.boolean() })
 export const selfSignupSettingsSchema = z.object({ enabled: z.boolean() })
+export const nativeSocialSignInSettingsSchema = z.object({ enabled: z.boolean() })
 const supportsAndWastePercentSchema = z
   .number()
   .min(MATERIAL_ESTIMATE_LIMITS.supportsAndWastePercent.min)
