@@ -95,6 +95,7 @@ export const settings: typeof en = {
     equipment: 'Ausrüstung',
     pricing: 'Preise',
     users: 'Mitglieder',
+    'request-form': 'Anfrageformular',
     email: 'E-Mail',
     storage: 'Speicher',
     spoolman: 'Spoolman',

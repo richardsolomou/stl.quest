@@ -161,4 +161,25 @@ export const account = {
       'print-ready': { name: 'Prints ready', description: 'Email me when copies of my requests reach Ready.' },
     },
   },
+  deletion: {
+    title: 'Delete account',
+    description: 'Permanently delete your account, its sign-in methods, and the print requests you own in every workspace.',
+    heading: 'Delete your account',
+    irreversible: 'This cannot be undone.',
+    blocked: (workspaces: string) =>
+      `You are the only owner of ${workspaces}, which other people use. Make someone else an owner or remove the other members before deleting your account.`,
+    checking: 'Checking what deleting your account changes…',
+    checkFailed: 'Could not check what deleting your account changes',
+    lastSuperAdmin:
+      'You are the only super admin of this installation, so nobody else could run it. Delete the other users under Super admin → Users first.',
+    impersonating: 'Stop impersonating to delete this account.',
+    action: 'Delete account',
+    deleting: 'Deleting…',
+    dialogTitle: 'Delete your account?',
+    dialogDescription: 'This permanently deletes your account and the print requests you own. Type your email address to confirm.',
+    deletesWorkspaces: (workspaces: string) => `Workspaces only you use are deleted with it: ${workspaces}.`,
+    cancelsSubscription: 'Your paid plan ends now, without waiting for the end of the billing period.',
+    emailLabel: 'Email address',
+    emailHint: (email: string) => `Enter ${email} exactly.`,
+  },
 }

@@ -3,6 +3,7 @@ import { uploadFile } from './uploads'
 
 type Options = {
   endpoint: string
+  headers?: Record<string, string>
   metadata: Record<string, string>
   onError?: (error: Error) => void
   onSuccess?: () => void
@@ -68,6 +69,11 @@ describe('uploadFile', () => {
       endpoint: '/api/upload',
       metadata: { filename: 'notes.txt', filetype: 'text/plain', album: 'one' },
     })
+  })
+
+  it('sends to another endpoint with the caller’s headers, such as a public form’s token', async () => {
+    await uploadFile(file('bracket.stl'), { endpoint: '/api/public-upload', headers: { 'x-form-token': 'signed' } })
+    expect(uploads[0]!.options).toMatchObject({ endpoint: '/api/public-upload', headers: { 'x-form-token': 'signed' } })
   })
 
   it('resumes an earlier upload of the same file', async () => {

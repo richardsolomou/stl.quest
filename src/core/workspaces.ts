@@ -50,3 +50,11 @@ export function accountDeletionWorkspaces(owned: OwnedWorkspace[]) {
     removed: soleOwned.filter((workspace) => workspace.memberCount === 1),
   }
 }
+
+/**
+ * Nobody can grant the super admin role, so the only super admin cannot leave while other accounts remain: the
+ * installation would have nobody to administer it. The last account can go, which returns it to first-run setup.
+ */
+export function leavesNoSuperAdmin(superAdmin: boolean, others: { accounts: number; superAdmins: number }) {
+  return superAdmin && others.superAdmins === 0 && others.accounts > 0
+}

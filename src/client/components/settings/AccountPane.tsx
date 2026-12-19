@@ -22,6 +22,7 @@ import { AccountProfileForm } from './AccountProfileForm'
 import { AccountAppearance } from './AccountAppearance'
 import { AccountNotifications } from './AccountNotifications'
 import { AccountLanguage } from './AccountLanguage'
+import { AccountDeletion } from './AccountDeletion'
 import { MethodRow, RemoveMethodForm } from './AccountMethodForms'
 import { appPath } from '../../../basePath'
 
@@ -175,6 +176,7 @@ export function AccountPane({ me }: { me: Identity }) {
           )}
         </div>
       </SettingsSection>
+      <AccountDeletion me={me} />
       {editingProfile && (
         <DialogShell title={profile.title} onClose={() => setEditingProfile(false)}>
           <AccountProfileForm

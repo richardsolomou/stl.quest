@@ -3,8 +3,12 @@ import { MAX_EMAIL_TEMPLATE_PLACEHOLDERS } from '../core/email'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS } from '../core/priceCalculator'
 import { MAX_BULK_CARDS } from '../core/request'
 import { MAX_COVER_BYTES } from '../core/coverImage'
+import { DEFAULT_REQUEST_FORM_SETTINGS, REQUEST_FORM_LIMITS } from '../core/requestForm'
 import {
   archiveRequestsSchema,
+  publicQuoteSchema,
+  publicUploadSchema,
+  requestFormSettingsSchema,
   deleteRequestsSchema,
   moveCopiesBatchSchema,
   updatePrintCopyTagsSchema,
@@ -653,5 +657,37 @@ describe('record plate schema', () => {
 
   it('rejects a time that is not finite', () => {
     expect([record(Number.POSITIVE_INFINITY).success, record(Number.NaN).success]).toEqual([false, false])
+  })
+})
+
+describe('public request form schemas', () => {
+  const uploadId = '6f1c9a52-8b0e-4f4d-9a57-3c1e0d2b7a11'
+
+  it('takes request form settings within their limits, trimming the note', () => {
+    expect(requestFormSettingsSchema.parse({ ...DEFAULT_REQUEST_FORM_SETTINGS, priceNote: '  Excludes shipping  ' }).priceNote).toBe(
+      'Excludes shipping',
+    )
+    expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, minimumOrderPrice: -1 }).success).toBe(false)
+    expect(
+      requestFormSettingsSchema.safeParse({
+        ...DEFAULT_REQUEST_FORM_SETTINGS,
+        priceRoundingStep: REQUEST_FORM_LIMITS.priceRoundingStep.max + 1,
+      }).success,
+    ).toBe(false)
+    expect(
+      requestFormSettingsSchema.safeParse({
+        ...DEFAULT_REQUEST_FORM_SETTINGS,
+        priceNote: 'x'.repeat(REQUEST_FORM_LIMITS.priceNoteLength + 1),
+      }).success,
+    ).toBe(false)
+  })
+
+  it('takes a quote for an upload id, a print type, and a whole quantity within the request limits', () => {
+    expect(publicQuoteSchema.safeParse({ uploadId, printType: 'resin', quantity: 2 }).success).toBe(true)
+    expect(publicQuoteSchema.safeParse({ uploadId: 'bracket.stl', printType: 'resin', quantity: 2 }).success).toBe(false)
+    expect(publicQuoteSchema.safeParse({ uploadId, printType: 'laser', quantity: 2 }).success).toBe(false)
+    expect(publicQuoteSchema.safeParse({ uploadId, printType: 'resin', quantity: 0 }).success).toBe(false)
+    expect(publicQuoteSchema.safeParse({ uploadId, printType: 'resin', quantity: 1.5 }).success).toBe(false)
+    expect(publicUploadSchema.safeParse({ uploadId: '../etc/passwd' }).success).toBe(false)
   })
 })

@@ -68,7 +68,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it defines the layout (`src/core`
 
 ## Landing page
 
-- The hosted service's public pages are app routes: `/` for signed-out visitors, `/home`, `/terms`, `/privacy`, plus `/sitemap.xml`, `/robots.txt`, and `/llms.txt`. They exist only when `STLQUEST_HOSTED=true`; a self-hosted install keeps its sign-in and setup screen at `/`, redirects `/home`, and returns 404 for the rest. `src/client/landing/site.ts` decides (`showsLanding`) and lists the pages.
+- The hosted service's public pages are app routes: `/` for signed-out visitors, `/home`, `/terms`, `/privacy`, `/delete-account` (the deletion page app stores link to), plus `/sitemap.xml`, `/robots.txt`, and `/llms.txt`. They exist only when `STLQUEST_HOSTED=true`; a self-hosted install keeps its sign-in and setup screen at `/`, redirects `/home`, and returns 404 for the rest. `src/client/landing/site.ts` decides (`showsLanding`) and lists the pages.
 - Every other page carries `noindex` through the root `robots` meta tag, and `/api/**` responses through `X-Robots-Tag`; landing routes override the meta tag through `landingHead`.
 - Product facts on the landing page and in `llms.txt` come from `src/core` (workflow, plans, storage providers, model formats). When a feature changes something the page only states in prose, update `src/client/landing/` in the same PR. Read `docs/landing/PRODUCT.md` and `docs/landing/DESIGN.md` before changing it.
 
