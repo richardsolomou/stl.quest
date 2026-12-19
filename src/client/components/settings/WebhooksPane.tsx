@@ -11,7 +11,13 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { errorMessage } from '../../../core/error'
-import { MAX_WEBHOOK_ENDPOINTS, WEBHOOK_EVENT_TYPES, type WebhookEndpoint, type WebhookEventType } from '../../../core/webhooks'
+import {
+  MAX_WEBHOOK_ENDPOINTS,
+  WEBHOOK_EVENT_TYPES,
+  webhookNextAttemptAt,
+  type WebhookEndpoint,
+  type WebhookEventType,
+} from '../../../core/webhooks'
 import {
   createWebhookEndpoint,
   deleteWebhookEndpoint,
@@ -230,7 +236,7 @@ function EndpointRow({ workspaceSlug, endpoint }: { workspaceSlug: string; endpo
           {copy.remove}
         </Button>
       </div>
-      {showDeliveries && <DeliveryLog workspaceSlug={workspaceSlug} endpointId={endpoint.id} />}
+      {showDeliveries && <DeliveryLog workspaceSlug={workspaceSlug} endpointId={endpoint.id} endpointEnabled={endpoint.enabled} />}
       <ConfirmDialog
         open={confirmingDelete}
         title={copy.removeConfirm.title}
@@ -247,10 +253,18 @@ function EndpointRow({ workspaceSlug, endpoint }: { workspaceSlug: string; endpo
 }
 
 /** The endpoint's deliveries of the last 30 days, with Resend on each that failed. */
-function DeliveryLog({ workspaceSlug, endpointId }: { workspaceSlug: string; endpointId: string }) {
+function DeliveryLog({
+  workspaceSlug,
+  endpointId,
+  endpointEnabled,
+}: {
+  workspaceSlug: string
+  endpointId: string
+  endpointEnabled: boolean
+}) {
   const { t, locale } = useI18n()
   const copy = t.settings.webhooks.deliveries
-  const query = useQuery(webhookDeliveriesQuery(workspaceSlug, endpointId))
+  const query = useQuery(webhookDeliveriesQuery(workspaceSlug, endpointId, endpointEnabled))
   const queryClient = useQueryClient()
   const resend = useMutation({
     mutationFn: useServerFn(resendWebhookDelivery),
@@ -279,6 +293,7 @@ function DeliveryLog({ workspaceSlug, endpointId }: { workspaceSlug: string; end
             <DeliveryItem
               key={delivery.id}
               delivery={delivery}
+              nextAttemptAt={webhookNextAttemptAt(delivery, endpointEnabled, Date.now())}
               when={when}
               resending={resend.isPending && resend.variables?.data.id === delivery.id}
               onResend={() => resend.mutate({ data: { workspaceSlug, id: delivery.id } })}
@@ -293,11 +308,13 @@ function DeliveryLog({ workspaceSlug, endpointId }: { workspaceSlug: string; end
 
 function DeliveryItem({
   delivery,
+  nextAttemptAt,
   when,
   resending,
   onResend,
 }: {
   delivery: WebhookDeliveryView
+  nextAttemptAt: number | undefined
   when: Intl.DateTimeFormat
   resending: boolean
   onResend: () => void
@@ -316,7 +333,7 @@ function DeliveryItem({
     outcome,
     delivery.durationMs !== undefined && delivery.attempts > 0 ? copy.duration(delivery.durationMs) : undefined,
     copy.attempts(delivery.attempts),
-    delivery.nextAttemptAt !== undefined ? copy.next(when.format(delivery.nextAttemptAt)) : undefined,
+    nextAttemptAt !== undefined ? copy.next(when.format(nextAttemptAt)) : undefined,
   ].filter(Boolean)
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2 first:pt-0 last:pb-0" data-webhook-delivery={delivery.status}>

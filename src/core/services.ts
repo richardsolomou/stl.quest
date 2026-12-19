@@ -139,6 +139,7 @@ import {
   WEBHOOK_DELIVERY_LOG_LIMIT,
   webhookEventSelection,
   webhookTestData,
+  type NewWebhookEndpoint,
   type WebhookEndpoint,
   type WebhookEventType,
 } from './webhooks'
@@ -1909,25 +1910,27 @@ export class STLQuestService {
   }
 
   /**
-   * Adds an endpoint the server has already checked and given an encrypted secret; the endpoint limit is checked under
-   * the workspace lock, so two admins saving at once cannot pass it.
+   * Adds an endpoint and returns it with its signing secret. `prepare` checks the URL and events and makes the
+   * encrypted secret on the server; it runs only once the caller is known to be an admin. The endpoint limit is checked
+   * under the workspace lock, so two admins saving at once cannot pass it.
    */
   async createWebhookEndpoint(
-    endpoint: { id: string; url: string; events: WebhookEventType[]; secretEncrypted: string },
+    prepare: () => { endpoint: NewWebhookEndpoint; secret: string },
     identity: Identity,
-  ): Promise<WebhookEndpoint> {
+  ): Promise<{ endpoint: WebhookEndpoint; secret: string }> {
     this.requireAdmin(identity)
+    const { endpoint, secret } = prepare()
     if (!(await this.repository.createWebhookEndpoint(endpoint, Date.now())))
       throw new Response(this.text.webhooks.tooMany(MAX_WEBHOOK_ENDPOINTS), { status: 409 })
     const created = (await this.repository.listWebhookEndpoints()).find(({ id }) => id === endpoint.id)
     if (!created) throw new Response(this.text.webhooks.notFound, { status: 404 })
     this.changed('settings.changed')
     this.capture(identity.id, 'webhook_endpoint_created', { event_count: endpoint.events.length })
-    return created
+    return { endpoint: created, secret }
   }
 
   /** Changes the events an endpoint wants or its switch; switching it on clears an automatic switch-off. */
-  async updateWebhookEndpoint(id: string, changes: { events?: unknown; enabled?: boolean }, identity: Identity) {
+  async updateWebhookEndpoint(id: string, changes: { events?: readonly WebhookEventType[]; enabled?: boolean }, identity: Identity) {
     this.requireAdmin(identity)
     const update: { events?: WebhookEventType[]; enabled?: boolean } = {}
     if (changes.events !== undefined) {

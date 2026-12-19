@@ -234,18 +234,22 @@ describe('public quote query', () => {
 })
 
 describe('webhookDeliveriesQuery', () => {
-  const refetchInterval = (statuses: string[] | undefined) => {
-    const interval = webhookDeliveriesQuery('workshop', 'endpoint-1').refetchInterval as (query: unknown) => number | false
+  const refetchInterval = (statuses: string[] | undefined, endpointEnabled = true) => {
+    const interval = webhookDeliveriesQuery('workshop', 'endpoint-1', endpointEnabled).refetchInterval as (query: unknown) => number | false
     return interval({ state: { data: statuses?.map((status) => ({ status })) } })
   }
 
   it('keys an endpoint log by workspace and endpoint', () => {
-    expect(webhookDeliveriesQuery('workshop', 'endpoint-1').queryKey).toEqual(['webhooks', 'workshop', 'deliveries', 'endpoint-1'])
+    expect(webhookDeliveriesQuery('workshop', 'endpoint-1', true).queryKey).toEqual(['webhooks', 'workshop', 'deliveries', 'endpoint-1'])
   })
 
   it('refreshes every 5 seconds only while a delivery is pending', () => {
     expect(refetchInterval(['succeeded', 'pending'])).toBe(5_000)
     expect(refetchInterval(['succeeded', 'failed'])).toBe(false)
     expect(refetchInterval(undefined)).toBe(false)
+  })
+
+  it('stops refreshing while the endpoint is off, since nothing is sent to it', () => {
+    expect(refetchInterval(['pending'], false)).toBe(false)
   })
 })

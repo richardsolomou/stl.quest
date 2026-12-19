@@ -199,7 +199,7 @@ import { mutationRpc, rpc } from './rpc'
 import { requestLocale, serverMessages } from './locale'
 import { LOCALES } from '../core/i18n/locales'
 import { workspaceMutation } from './workspaceRpc'
-import { WebhookEndpointError, webhookEndpointInput, webhookEndpointResponse } from './webhooks'
+import { webhookEndpointFormInput } from './webhooks'
 import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
 import { shopifyShop } from '../core/storeOrders'
@@ -2192,17 +2192,11 @@ export const getWebhookEndpoints = createServerFn({ method: 'GET' })
 export const createWebhookEndpoint = createServerFn({ method: 'POST' })
   .validator(inWorkspace(createWebhookEndpointSchema))
   .handler(async ({ data }) =>
-    workspaceMutation(data.workspaceSlug, async (context) => {
-      let input: ReturnType<typeof webhookEndpointInput>
-      try {
-        // The hosted service refuses private and loopback addresses; a self-hosted install may post to its own network.
-        input = webhookEndpointInput(data, { publicOnly: hostedDeployment() })
-      } catch (error) {
-        throw error instanceof WebhookEndpointError ? webhookEndpointResponse(error) : error
-      }
+    workspaceMutation(data.workspaceSlug, (context) =>
+      // The hosted service refuses private and loopback addresses; a self-hosted install may post to its own network.
       // The secret exists in plain text only in this response; the database keeps it encrypted.
-      return { endpoint: await context.service.createWebhookEndpoint(input.endpoint, context.identity), secret: input.secret }
-    }),
+      context.service.createWebhookEndpoint(() => webhookEndpointFormInput(data, { publicOnly: hostedDeployment() }), context.identity),
+    ),
   )
 
 export const updateWebhookEndpoint = createServerFn({ method: 'POST' })

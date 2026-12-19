@@ -212,13 +212,15 @@ export const storeConnectionsQuery = (workspaceSlug: string) =>
 export type StoreConnectionsView = Awaited<ReturnType<typeof getStoreConnections>>
 export const webhookEndpointsQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['webhooks', workspaceSlug], queryFn: () => getWebhookEndpoints({ data: { workspaceSlug } }) })
-export type WebhooksView = Awaited<ReturnType<typeof getWebhookEndpoints>>
-/** An endpoint's delivery log; while a delivery waits on its next attempt, it refreshes on its own to show how it went. */
-export const webhookDeliveriesQuery = (workspaceSlug: string, endpointId: string) =>
+/**
+ * An endpoint's delivery log. While the endpoint is on and a delivery waits on its next attempt, it refreshes on its own
+ * to show how it went; an endpoint that is off sends nothing, so there is nothing to wait for.
+ */
+export const webhookDeliveriesQuery = (workspaceSlug: string, endpointId: string, endpointEnabled: boolean) =>
   queryOptions({
     queryKey: ['webhooks', workspaceSlug, 'deliveries', endpointId],
     queryFn: () => getWebhookDeliveries({ data: { workspaceSlug, id: endpointId } }),
-    refetchInterval: (query) => (query.state.data?.some(({ status }) => status === 'pending') ? 5_000 : false),
+    refetchInterval: (query) => (endpointEnabled && query.state.data?.some(({ status }) => status === 'pending') ? 5_000 : false),
   })
 export type WebhookDeliveryView = Awaited<ReturnType<typeof getWebhookDeliveries>>[number]
 export const usagePrefillsQuery = (workspaceSlug: string) =>

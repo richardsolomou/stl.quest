@@ -5067,15 +5067,14 @@ export class DrizzleRepository implements Repository {
     const rows = await this.database
       .select({
         id: webhookDeliveries.id,
-        eventId: webhookDeliveries.eventId,
         type: webhookOutbox.type,
         status: webhookDeliveries.status,
         attempts: webhookDeliveries.attempts,
+        attemptBase: webhookDeliveries.attemptBase,
         responseStatus: webhookDeliveries.responseStatus,
         durationMs: webhookDeliveries.durationMs,
         error: webhookDeliveries.error,
         createdAt: webhookDeliveries.createdAt,
-        lastAttemptAt: webhookDeliveries.lastAttemptAt,
         nextAttemptAt: webhookDeliveries.nextAttemptAt,
       })
       .from(webhookDeliveries)
@@ -5089,15 +5088,13 @@ export class DrizzleRepository implements Repository {
       .all()
     return rows.map((row) => ({
       id: row.id,
-      eventId: row.eventId,
       type: row.type as WebhookSentType,
       status: row.status,
-      attempts: row.attempts,
+      attempts: row.attempts - row.attemptBase,
       responseStatus: row.responseStatus ?? undefined,
       durationMs: row.durationMs ?? undefined,
       error: row.error ?? undefined,
       createdAt: row.createdAt,
-      lastAttemptAt: row.lastAttemptAt ?? undefined,
       nextAttemptAt: row.status === 'pending' ? (row.nextAttemptAt ?? undefined) : undefined,
     }))
   }
@@ -5139,14 +5136,17 @@ export class DrizzleRepository implements Repository {
 
   /**
    * Makes a failed delivery pending again with a fresh run of attempts, due at once. It keeps its `id` and its event's,
-   * so a receiver that handled it after all can dedupe. Only a failed delivery changes, so no attempt can be in flight.
+   * so a receiver that handled it after all can dedupe. Its attempt counter carries on from where it stopped, with the
+   * run counted from `attemptBase`, so a sender still holding an earlier attempt can never record over a new one. It
+   * counts as made now, so the delivery log keeps it, and its event, for the whole retention period after the resend.
    */
   async resendWebhookDelivery(id: string, now: number) {
     const resent = await this.database
       .update(webhookDeliveries)
       .set({
         status: 'pending',
-        attempts: 0,
+        attemptBase: sql`${webhookDeliveries.attempts}`,
+        createdAt: now,
         nextAttemptAt: now,
         completedAt: null,
         lastAttemptAt: null,
@@ -5187,6 +5187,7 @@ export class DrizzleRepository implements Repository {
         id: webhookDeliveries.id,
         endpointId: webhookDeliveries.endpointId,
         attempts: webhookDeliveries.attempts,
+        attemptBase: webhookDeliveries.attemptBase,
         eventId: webhookOutbox.id,
         type: webhookOutbox.type,
         payloadJson: webhookOutbox.payloadJson,
@@ -5216,6 +5217,7 @@ export class DrizzleRepository implements Repository {
       id: row.id,
       endpointId: row.endpointId,
       attempts: row.attempts,
+      attemptBase: row.attemptBase,
       event: {
         id: row.eventId,
         type: row.type as WebhookSentType,
@@ -5320,7 +5322,7 @@ export class DrizzleRepository implements Repository {
     })
   }
 
-  /** Deletes deliveries made before `before`, then events no delivery needs any more. */
+  /** Deletes deliveries made, or last resent, before `before`, then events no delivery needs any more. */
   async pruneWebhookDeliveries(before: number) {
     const workspaceId = await this.workspace()
     const pruned = await this.database

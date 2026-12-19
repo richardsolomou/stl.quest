@@ -11,8 +11,7 @@ import {
   webhookStatusClass,
   WEBHOOK_DELIVERY_RETENTION_MS,
   WEBHOOK_TIMEOUT_MS,
-  MAX_WEBHOOK_ENDPOINTS,
-  type WebhookEndpoint,
+  type NewWebhookEndpoint,
 } from '../core/webhooks'
 import type { DrizzleRepository } from '../db/repository'
 import type { DueWebhookDelivery } from '../db/repository/webhooks'
@@ -34,14 +33,7 @@ const WEBHOOK_SWEEP_CONCURRENCY = 8
 
 type WorkspaceWebhooks = Pick<
   DrizzleRepository,
-  | 'listWebhookEndpoints'
-  | 'createWebhookEndpoint'
-  | 'updateWebhookEndpoint'
-  | 'deleteWebhookEndpoint'
-  | 'dueWebhookDeliveries'
-  | 'claimWebhookDelivery'
-  | 'recordWebhookAttempt'
-  | 'pruneWebhookDeliveries'
+  'dueWebhookDeliveries' | 'claimWebhookDelivery' | 'recordWebhookAttempt' | 'pruneWebhookDeliveries'
 >
 type RootWebhooks = {
   workspacesWithDueWebhookDeliveries(now: number): Promise<string[]>
@@ -51,7 +43,7 @@ type RootWebhooks = {
 /** Why an endpoint was refused; the settings form words each one in the reader's language. */
 export class WebhookEndpointError extends Error {
   status = 400
-  constructor(readonly reason: 'invalid_url' | 'private_address' | 'no_events' | 'too_many') {
+  constructor(readonly reason: 'invalid_url' | 'private_address' | 'no_events') {
     super(`webhook endpoint refused: ${reason}`)
   }
 }
@@ -101,35 +93,26 @@ function webhookEvents(values: unknown) {
  * A new endpoint ready to store: its checked URL and events, and a signing secret, which is shown this once and stored
  * only encrypted. Throws a `WebhookEndpointError` for a URL or events it refuses.
  */
-export function webhookEndpointInput(input: { url: string; events: unknown }, options: { publicOnly: boolean }) {
+export function webhookEndpointInput(
+  input: { url: string; events: unknown },
+  options: { publicOnly: boolean },
+): { endpoint: NewWebhookEndpoint; secret: string } {
   const url = webhookEndpointUrl(input.url, options.publicOnly)
   const events = webhookEvents(input.events)
   const secret = `whsec_${crypto.randomBytes(32).toString('base64url')}`
   return { endpoint: { id: crypto.randomUUID(), url, events, secretEncrypted: JSON.stringify(encryptSetting(secret)) }, secret }
 }
 
-/** The 400 the settings form shows for a refused endpoint, in the request's language. */
-export function webhookEndpointResponse(error: WebhookEndpointError) {
-  const text = serverMessages().server.webhooks
-  const message = {
-    invalid_url: text.invalidUrl,
-    private_address: text.privateAddress,
-    no_events: text.noEvents,
-    too_many: text.tooMany(MAX_WEBHOOK_ENDPOINTS),
-  }[error.reason]
-  return new Response(message, { status: error.reason === 'too_many' ? 409 : 400 })
-}
-
-/** Adds an endpoint and returns it with its signing secret. */
-export async function createWebhookEndpoint(
-  repository: Pick<WorkspaceWebhooks, 'listWebhookEndpoints' | 'createWebhookEndpoint'>,
-  input: { url: string; events: unknown },
-  options: { publicOnly: boolean; now?: number },
-): Promise<{ endpoint: WebhookEndpoint; secret: string }> {
-  const { endpoint: prepared, secret } = webhookEndpointInput(input, options)
-  if (!(await repository.createWebhookEndpoint(prepared, options.now ?? Date.now()))) throw new WebhookEndpointError('too_many')
-  const endpoint = (await repository.listWebhookEndpoints()).find((candidate) => candidate.id === prepared.id)!
-  return { endpoint, secret }
+/** `webhookEndpointInput` for the settings form, which shows a refused URL or event list as a 400 in the request's language. */
+export function webhookEndpointFormInput(input: { url: string; events: unknown }, options: { publicOnly: boolean }) {
+  try {
+    return webhookEndpointInput(input, options)
+  } catch (error) {
+    if (!(error instanceof WebhookEndpointError)) throw error
+    const text = serverMessages().server.webhooks
+    const message = { invalid_url: text.invalidUrl, private_address: text.privateAddress, no_events: text.noEvents }[error.reason]
+    throw new Response(message, { status: 400 })
+  }
 }
 
 export type WebhookDeliveryOptions = {
@@ -191,7 +174,10 @@ async function attemptDelivery(
   const claimedAt = options.now()
   const destination = await repository.claimWebhookDelivery(delivery.id, delivery.attempts, claimedAt, claimedAt + WEBHOOK_CLAIM_MS)
   if (!destination) return false
+  // Claims and records name the attempt by its lifetime count, which a resend never takes back; retries and the
+  // attempt limit count the run since the latest resend.
   const attempt = delivery.attempts + 1
+  const runAttempt = attempt - delivery.attemptBase
   let secret: string
   try {
     secret = decryptSetting<string>(JSON.parse(destination.secretEncrypted) as EncryptedSetting)
@@ -209,13 +195,13 @@ async function attemptDelivery(
   const body = webhookEventBody(delivery.event)
   const result = await options.send(destination.url, body, webhookHeaders(secret, delivery.event, body, options.now()))
   const finishedAt = options.now()
-  const outcome = webhookAttemptOutcome(result, attempt)
+  const outcome = webhookAttemptOutcome(result, runAttempt)
   const { switchedOff } = await repository.recordWebhookAttempt(
     delivery.id,
     attempt,
     {
       outcome,
-      ...(outcome === 'retry' && { retryAt: webhookRetryAt(attempt, finishedAt) }),
+      ...(outcome === 'retry' && { retryAt: webhookRetryAt(runAttempt, finishedAt) }),
       ...(result.kind === 'response' ? { responseStatus: result.status } : { error: result.kind }),
       durationMs: result.durationMs,
     },

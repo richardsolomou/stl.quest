@@ -24,7 +24,7 @@ import type { SlicerId } from './slicers'
 import type { Consumable } from './consumables'
 import type { Store } from './stores'
 import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView, StoreProvider } from './storeOrders'
-import type { WebhookDeliveryLogEntry, WebhookEndpoint, WebhookEventType, WebhookTestData } from './webhooks'
+import type { NewWebhookEndpoint, WebhookDeliveryLogEntry, WebhookEndpoint, WebhookEventType, WebhookTestData } from './webhooks'
 
 export type Role = 'admin' | 'requester'
 export type AccountRole = 'super_admin' | 'requester'
@@ -604,7 +604,7 @@ interface RepositoryShape {
   disconnectSpoolman(): void
   listWebhookEndpoints(): WebhookEndpoint[]
   /** False when the workspace already has the most endpoints it may. */
-  createWebhookEndpoint(endpoint: { id: string; url: string; events: WebhookEventType[]; secretEncrypted: string }, now: number): boolean
+  createWebhookEndpoint(endpoint: NewWebhookEndpoint, now: number): boolean
   updateWebhookEndpoint(id: string, changes: { events?: WebhookEventType[]; enabled?: boolean }, now: number): boolean
   deleteWebhookEndpoint(id: string): boolean
   listWebhookDeliveries(endpointId: string, limit: number): WebhookDeliveryLogEntry[]

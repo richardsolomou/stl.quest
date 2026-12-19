@@ -5,7 +5,10 @@ import type { webhookEndpoints } from '../schema'
 export type DueWebhookDelivery = {
   id: string
   endpointId: string
+  /** Every attempt it has had, resends included; a claim or a record names the attempt by this count. */
   attempts: number
+  /** The attempts made before its latest resend; the attempts since then are its current run. */
+  attemptBase: number
   event: { id: string; type: WebhookSentType; createdAt: number; data: unknown }
 }
 

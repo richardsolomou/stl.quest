@@ -98,6 +98,9 @@ export function webhookEventSelection(values: unknown): WebhookEventType[] | und
   return WEBHOOK_EVENT_TYPES.filter((type) => values.includes(type))
 }
 
+/** An endpoint the server has checked and given an encrypted signing secret, ready to store. */
+export type NewWebhookEndpoint = { id: string; url: string; events: WebhookEventType[]; secretEncrypted: string }
+
 export type WebhookEndpoint = {
   id: string
   url: string
@@ -166,16 +169,23 @@ export function webhookTestData(endpointId: string): WebhookTestData {
 /** One delivery as the delivery log shows it: its latest attempt and, while pending, when the next one is due. */
 export type WebhookDeliveryLogEntry = {
   id: string
-  eventId: string
   type: WebhookSentType
   status: 'pending' | 'succeeded' | 'failed'
+  /** The attempts since it was made or last resent. */
   attempts: number
   responseStatus?: number
   durationMs?: number
   error?: string
+  /** When it was made or last resent. */
   createdAt: number
-  lastAttemptAt?: number
   nextAttemptAt?: number
+}
+/**
+ * When the delivery log says a delivery's next attempt is: only while its endpoint is on, since an endpoint that is off
+ * sends nothing, and only while that time is still ahead, since a due attempt is about to be made.
+ */
+export function webhookNextAttemptAt(delivery: Pick<WebhookDeliveryLogEntry, 'nextAttemptAt'>, endpointEnabled: boolean, now: number) {
+  return endpointEnabled && delivery.nextAttemptAt !== undefined && delivery.nextAttemptAt > now ? delivery.nextAttemptAt : undefined
 }
 /** How many deliveries the log shows per endpoint, newest first. */
 export const WEBHOOK_DELIVERY_LOG_LIMIT = 100

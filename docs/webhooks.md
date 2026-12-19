@@ -10,7 +10,7 @@ Every delivery is a signed `POST` with a JSON body. Delivery is at least once: a
 2. Enter the URL to post to and choose the events it gets.
 3. Copy the **signing secret**. It is shown once, and STL Quest stores it encrypted. Your service uses it to check every delivery.
 
-**Send test event** posts a `webhook.test` event to that endpoint alone. The endpoint's **deliveries** list the last 30 days, newest first, with each delivery's status, response code, duration, and attempts. **Resend** sends a failed delivery again from its first attempt.
+**Send test event** posts a `webhook.test` event to that endpoint alone. The endpoint's **deliveries** list the last 30 days, newest first, with each delivery's status, response code, duration, and attempts. **Resend** sends a failed delivery again with a full run of attempts, and moves it to the top of the list.
 
 A workspace can have up to 10 endpoints. An endpoint's URL can't be changed, so its secret only ever goes to the receiver it was made for. To post somewhere else, add another endpoint and delete the old one.
 
@@ -137,4 +137,4 @@ An endpoint whose every attempt has failed for three days in a row is switched o
 
 STL Quest writes each event in the same database transaction as the change it describes, so a restart loses none. Two replicas never send one delivery at the same time. If a receiver accepts a delivery but STL Quest stops before recording that, the delivery is sent again with the same `id`.
 
-Deliveries are kept for 30 days, then deleted with any event no delivery needs.
+Deliveries are kept for 30 days after they were made or last resent, then deleted with any event no delivery needs.

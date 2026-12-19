@@ -344,6 +344,13 @@
       "when": 1797705304758,
       "tag": "0048_request_contacts",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797710741492,
+      "tag": "0049_webhook_resend_attempts",
+      "breakpoints": true
     }
   ]
 }

@@ -8,6 +8,7 @@ import {
   webhookAttemptOutcome,
   webhookEventBody,
   webhookEventSelection,
+  webhookNextAttemptAt,
   webhookRequest,
   webhookRetryAt,
   webhookStatusClass,
@@ -192,5 +193,15 @@ describe('webhook payloads', () => {
       created_at: '2026-01-03T00:00:00.000Z',
       data: { request: { id: 'r' } },
     })
+  })
+})
+
+describe('webhookNextAttemptAt', () => {
+  it('shows a pending delivery its next attempt only while the endpoint is on and the time is still ahead', () => {
+    expect(webhookNextAttemptAt({ nextAttemptAt: 2_000 }, true, 1_000)).toBe(2_000)
+    expect(webhookNextAttemptAt({ nextAttemptAt: 2_000 }, false, 1_000)).toBeUndefined()
+    expect(webhookNextAttemptAt({ nextAttemptAt: 1_000 }, true, 1_000)).toBeUndefined()
+    expect(webhookNextAttemptAt({ nextAttemptAt: 500 }, true, 1_000)).toBeUndefined()
+    expect(webhookNextAttemptAt({}, true, 1_000)).toBeUndefined()
   })
 })
