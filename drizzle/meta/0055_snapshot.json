@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "063c1a97-502b-489f-982b-8656bf0cb90f",
+  "id": "94b5ba8c-4eec-4521-bc9b-e3681a889713",
   "prevId": "f962df4f-13f7-4e82-baa2-74a9eab8e5ee",
   "tables": {
     "asset_generation_jobs": {
@@ -2554,6 +2554,105 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "copy_stage_changes": {
+      "name": "copy_stage_changes",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "from_status": {
+          "name": "from_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "to_status": {
+          "name": "to_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "copies": {
+          "name": "copies",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "changed_at": {
+          "name": "changed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "copy_stage_changes_changed": {
+          "name": "copy_stage_changes_changed",
+          "columns": [
+            "workspace_id",
+            "changed_at"
+          ],
+          "isUnique": false
+        },
+        "copy_stage_changes_request": {
+          "name": "copy_stage_changes_request",
+          "columns": [
+            "workspace_id",
+            "request_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "copy_stage_changes_workspace_id_organization_id_fk": {
+          "name": "copy_stage_changes_workspace_id_organization_id_fk",
+          "tableFrom": "copy_stage_changes",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "copy_stage_changes_copies_check": {
+          "name": "copy_stage_changes_copies_check",
+          "value": "\"copy_stage_changes\".\"copies\" > 0"
+        },
+        "copy_stage_changes_stage_check": {
+          "name": "copy_stage_changes_stage_check",
+          "value": "\"copy_stage_changes\".\"from_status\" IS NOT NULL OR \"copy_stage_changes\".\"to_status\" IS NOT NULL"
+        }
+      }
+    },
     "managed_storage_accounts": {
       "name": "managed_storage_accounts",
       "columns": {
@@ -3894,13 +3993,6 @@
         },
         "charged_currency": {
           "name": "charged_currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "material_id": {
-          "name": "material_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

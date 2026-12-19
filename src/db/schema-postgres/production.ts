@@ -107,6 +107,32 @@ export const requestStatuses = pgTable(
   ],
 )
 
+/**
+ * Every change to where a print's copies are, for the production report (see core/report): copies moved between
+ * stages, added to one (`from_status` null), or deleted from one (`to_status` null). Written in the transaction that
+ * changes `request_statuses`, and kept when the print is deleted.
+ */
+export const copyStageChanges = pgTable(
+  'copy_stage_changes',
+  {
+    id: text().primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    requestId: text('request_id').notNull(),
+    fromStatus: text('from_status'),
+    toStatus: text('to_status'),
+    copies: integer().notNull(),
+    changedAt: bigint('changed_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('copy_stage_changes_changed').on(table.workspaceId, table.changedAt),
+    index('copy_stage_changes_request').on(table.workspaceId, table.requestId),
+    check('copy_stage_changes_copies_check', sql`${table.copies} > 0`),
+    check('copy_stage_changes_stage_check', sql`${table.fromStatus} IS NOT NULL OR ${table.toStatus} IS NOT NULL`),
+  ],
+)
+
 export const printGroups = pgTable(
   'print_groups',
   {

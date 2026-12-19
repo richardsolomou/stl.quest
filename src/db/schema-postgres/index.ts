@@ -26,6 +26,7 @@ import {
   spoolmanSpools,
 } from './inventory'
 import {
+  copyStageChanges,
   managedStorageAccounts,
   managedStorageEntitlements,
   managedStorageUsage,
@@ -53,6 +54,7 @@ export const schema = {
   assetGenerationJobs,
   assetMigrations,
   consumables,
+  copyStageChanges,
   dataMigrations,
   deploymentSettings,
   equipment,

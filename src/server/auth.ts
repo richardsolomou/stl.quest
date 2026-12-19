@@ -27,6 +27,7 @@ import { copyRequest } from './copyRequest'
 import { hostedDeployment } from './hosted'
 import { stripeBillingPlugin } from './billing'
 import { OIDC_DISCOVERY_TIMEOUT_MS } from './integrations'
+import { nativeAuthToken } from './nativeAuthToken'
 import { additionalOrigins, publicOrigin, trustedOrigins } from './origins'
 import { requestLocale, serverMessages } from './locale'
 import { isLocale, messagesFor } from '../core/i18n'
@@ -263,7 +264,7 @@ export function createAuth(
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path === '/sign-in/social') {
+        if (ctx.path === '/sign-in/social' || ctx.path === '/native-auth-token/start') {
           const provider = (ctx.body as { provider?: string } | undefined)?.provider
           if (!provider || !auth.socialProviders.includes(provider as (typeof auth.socialProviders)[number])) {
             throw new APIError('FORBIDDEN', { message: serverMessages().server.auth.socialProviderNotEnabled })
@@ -298,6 +299,7 @@ export function createAuth(
       }),
       organizations,
       twoFactor({ issuer: 'STL Quest', allowPasswordless: true }),
+      nativeAuthToken(),
       ...(oidc ? [oidc] : []),
       ...(billing ? [billing] : []),
     ],

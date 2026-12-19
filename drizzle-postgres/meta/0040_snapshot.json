@@ -1,5 +1,5 @@
 {
-  "id": "2119588f-d7d2-442e-a45e-dcd322d27a24",
+  "id": "43c30b4d-9b75-4c96-88ee-578479eb552f",
   "prevId": "d6ce5cfb-af79-4085-8689-96e1f99ec9f7",
   "version": "7",
   "dialect": "postgresql",
@@ -2628,6 +2628,127 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.copy_stage_changes": {
+      "name": "copy_stage_changes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_status": {
+          "name": "from_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "to_status": {
+          "name": "to_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "copies": {
+          "name": "copies",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "changed_at": {
+          "name": "changed_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "copy_stage_changes_changed": {
+          "name": "copy_stage_changes_changed",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "changed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "copy_stage_changes_request": {
+          "name": "copy_stage_changes_request",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "copy_stage_changes_workspace_id_organization_id_fk": {
+          "name": "copy_stage_changes_workspace_id_organization_id_fk",
+          "tableFrom": "copy_stage_changes",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "copy_stage_changes_copies_check": {
+          "name": "copy_stage_changes_copies_check",
+          "value": "\"copy_stage_changes\".\"copies\" > 0"
+        },
+        "copy_stage_changes_stage_check": {
+          "name": "copy_stage_changes_stage_check",
+          "value": "\"copy_stage_changes\".\"from_status\" IS NOT NULL OR \"copy_stage_changes\".\"to_status\" IS NOT NULL"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.managed_storage_accounts": {
       "name": "managed_storage_accounts",
       "schema": "",
@@ -4005,12 +4126,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "material_id": {
-          "name": "material_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -4094,27 +4209,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "requests_material": {
-          "name": "requests_material",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "material_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -4151,21 +4245,6 @@
           "columnsFrom": [
             "workspace_id",
             "printer_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "requests_workspace_material_fk": {
-          "name": "requests_workspace_material_fk",
-          "tableFrom": "requests",
-          "tableTo": "consumables",
-          "columnsFrom": [
-            "workspace_id",
-            "material_id"
           ],
           "columnsTo": [
             "workspace_id",
