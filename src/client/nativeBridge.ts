@@ -1,4 +1,5 @@
 import {
+  nativePlatformFromUserAgent,
   parseNativeUserAgent,
   type AppPlatform,
   type NativeCapability,
@@ -18,14 +19,27 @@ function nativeShell(): NativeShell | null {
   return typeof navigator === 'undefined' ? null : parseNativeUserAgent(navigator.userAgent)
 }
 
+function nativePlatform() {
+  return typeof navigator === 'undefined' ? null : nativePlatformFromUserAgent(navigator.userAgent)
+}
+
 /** Where this page runs: the shell's platform, or `web` in an ordinary browser. */
 export function appPlatform(): AppPlatform {
-  return nativeShell()?.platform ?? 'web'
+  return nativePlatform() ?? 'web'
+}
+
+/**
+ * Whether this page runs inside the native app, for store policy such as hiding purchases and purchase links. It reads
+ * only the platform in the user agent, never a capability or the message channel, so every shell version counts, even one
+ * whose token this page cannot otherwise read. False during server rendering, so decide after hydration.
+ */
+export function isNativeShell() {
+  return nativePlatform() !== null
 }
 
 /**
  * Whether the shell around this page can do `capability`. False in an ordinary browser, even one whose user agent claims
- * the shell, because only the shell has the message channel.
+ * the shell, because only the shell has the message channel. Never use it for store policy; use `isNativeShell`.
  */
 export function supportsNative(capability: NativeCapability) {
   return typeof window !== 'undefined' && Boolean(window.ReactNativeWebView) && Boolean(nativeShell()?.capabilities.includes(capability))
