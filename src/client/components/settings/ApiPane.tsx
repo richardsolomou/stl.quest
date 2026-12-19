@@ -114,7 +114,7 @@ function TokenItem({ token, onRevoke }: { token: ApiToken; onRevoke: () => void 
   const date = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' })
   return (
     <Item variant="outline">
-      <ItemContent className="min-w-0">
+      <ItemContent className="min-w-48">
         <ItemTitle className="[overflow-wrap:anywhere]">{token.name}</ItemTitle>
         <ItemDescription>
           {copy.created(token.createdBy.name, date.format(token.createdAt))} ·{' '}

@@ -913,7 +913,7 @@ export const settings: typeof en = {
   api: {
     title: 'API',
     description:
-      'Laissez votre site web, vos scripts, votre domotique ou un agent IA lire et ajouter des demandes dans cet espace de travail. Chaque jeton agit au nom de l’administrateur qui le crée, et cesse de fonctionner si cette personne n’est plus propriétaire ou administratrice ici.',
+      'Laissez votre site web, vos scripts, votre domotique ou un agent IA travailler avec cet espace de travail. Chaque jeton agit au nom de l’administrateur qui le crée, et cesse de fonctionner si cette personne n’est plus propriétaire ou administratrice ici.',
     loading: 'Chargement des jetons d’API…',
     loadError: 'Impossible de charger les jetons d’API',
     tokens: {
@@ -940,7 +940,7 @@ export const settings: typeof en = {
       nameLabel: 'Nom',
       namePlaceholder: 'Formulaire de commande du site',
       scopeLabel: 'Accès',
-      scopeHint: 'Choisissez la lecture seule, sauf si l’outil doit ajouter des demandes ou déplacer des exemplaires.',
+      scopeHint: 'Choisissez la lecture seule, sauf si l’outil doit faire des modifications.',
       submit: 'Créer le jeton',
       error: 'Le jeton n’a pas pu être créé.',
       createdTitle: 'Copiez votre jeton',

@@ -908,7 +908,7 @@ export const settings: typeof en = {
   api: {
     title: 'API',
     description:
-      'Lassen Sie Ihre Website, Skripte, Hausautomation oder einen KI-Agenten Anfragen in diesem Arbeitsbereich lesen und hinzufügen. Jedes Token handelt als der Admin, der es erstellt, und funktioniert nicht mehr, sobald diese Person hier kein Eigentümer oder Admin mehr ist.',
+      'Lassen Sie Ihre Website, Skripte, Hausautomation oder einen KI-Agenten mit diesem Arbeitsbereich arbeiten. Jedes Token handelt als der Admin, der es erstellt, und funktioniert nicht mehr, sobald diese Person hier kein Eigentümer oder Admin mehr ist.',
     loading: 'API-Tokens werden geladen…',
     loadError: 'API-Tokens konnten nicht geladen werden',
     tokens: {
@@ -935,7 +935,7 @@ export const settings: typeof en = {
       nameLabel: 'Name',
       namePlaceholder: 'Bestellformular der Website',
       scopeLabel: 'Zugriff',
-      scopeHint: 'Wählen Sie „Nur lesen“, außer das Werkzeug muss Anfragen hinzufügen oder Exemplare verschieben.',
+      scopeHint: 'Wählen Sie „Nur lesen“, außer das Werkzeug muss Änderungen vornehmen.',
       submit: 'Token erstellen',
       error: 'Das Token konnte nicht erstellt werden.',
       createdTitle: 'Token kopieren',

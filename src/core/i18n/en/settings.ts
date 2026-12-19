@@ -889,7 +889,7 @@ export const settings = {
   api: {
     title: 'API',
     description:
-      'Let your website, scripts, home automation, or an AI agent read and add requests in this workspace. Each token acts as the admin who creates it, and stops working if they are no longer an owner or admin here.',
+      'Let your website, scripts, home automation, or an AI agent work with this workspace. Each token acts as the admin who creates it, and stops working if they are no longer an owner or admin here.',
     loading: 'Loading API tokens…',
     loadError: 'Could not load API tokens',
     tokens: {
@@ -915,7 +915,7 @@ export const settings = {
       nameLabel: 'Name',
       namePlaceholder: 'Website order form',
       scopeLabel: 'Access',
-      scopeHint: 'Choose read only unless the tool needs to add requests or move copies.',
+      scopeHint: 'Choose read only unless the tool needs to make changes.',
       submit: 'Create token',
       error: 'The token could not be created.',
       createdTitle: 'Copy your token',
