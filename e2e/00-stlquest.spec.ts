@@ -8,6 +8,7 @@ import { expect, test } from './fixtures/test'
 import { createAssetKey } from '../src/core/assetKeys'
 import { e2eContainer, e2eDataRoot } from './fixtures/environment'
 import { expectTablesFitWidth, expectWithinViewportWidth } from './fixtures/layout'
+import { expectShellRunsProviderSignIn } from './fixtures/nativeShell'
 import { slicedPlateFile } from './fixtures/slicedPlate'
 import { boxStl } from './fixtures/stl'
 
@@ -24,7 +25,7 @@ test.beforeAll(async () => {
   if (captureScreenshots) await fs.mkdir(screenshots, { recursive: true })
 })
 
-test('manages a fair print queue and assigns work to printers', async ({ page }) => {
+test('manages a fair print queue and assigns work to printers', async ({ browser, baseURL, page }) => {
   test.setTimeout(180_000)
   const multipleSelectionModifier = process.platform === 'darwin' ? 'Meta' : 'Control'
   const printerName = 'Resin Station With A Long Descriptive Name'
@@ -1652,6 +1653,7 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await expect(googleIntegration.getByText('Provider test rejected')).toBeVisible()
   await expect(googleIntegration.getByRole('button', { name: 'Test sign-in' })).toBeEnabled()
   await page.unroute('**/api/auth/link-social')
+  await expectShellRunsProviderSignIn(browser, page, baseURL!, password)
   await page.goto('/admin/integrations?authTest=oidc&authTestFailed=true&error=access_denied')
   await expect(
     page
