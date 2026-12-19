@@ -655,10 +655,7 @@ export function Board({
 
   const entriesOf = (status: StatusId) => statusEntries.get(status)?.entries ?? []
   const totalOf = (status: StatusId) => statusEntries.get(status)?.total ?? 0
-  const busyPrinters = new Set(
-    requests.flatMap((request) => (request.printer && countsOf(request).in_progress > 0 ? [request.printer.id] : [])),
-  )
-  const stations = boardStations(printers, entriesOf('in_progress'), entriesOf('up_next'), entriesOf('todo'), busyPrinters)
+  const stations = boardStations(printers, entriesOf('in_progress'), entriesOf('up_next'), entriesOf('todo'), { filtered })
   const stationPlates = platesOnStations(plates ?? [], requests, countsOf)
   const idlePrinters = stations.filter((station) => station.printer && station.entries.length === 0).length
   const readyPeople = new Set(entriesOf('done').map(({ request }) => request.requesterId)).size

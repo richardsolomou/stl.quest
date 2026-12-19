@@ -14,21 +14,21 @@ export type BoardStation<Entry> = {
  * The printing stage as the fleet sees it: one station per active printer in fleet order, each holding the copies
  * assigned to it and the print to offer it next, then any copies no active printer owns. The offer is the first up-next
  * entry waiting for the printer (bar the lead, which up next already offers), or else the first queued print assigned to
- * it, so a shop that starts prints straight from its queue still sees what each idle printer could take. A printer in
- * `busy` is printing something the board hides (a tag filter, say), so it gets no offer.
+ * it, so a shop that starts prints straight from its queue still sees what each idle printer could take. A filtered
+ * board offers nothing: it may hide the print a printer is running, so an idle-looking printer could be busy.
  */
 export function boardStations<Entry extends StationEntry>(
   printers: PrinterProfile[],
   printing: Entry[],
   upNext: Entry[],
   queue: Entry[] = [],
-  busy: ReadonlySet<string> = new Set(),
+  { filtered = false }: { filtered?: boolean } = {},
 ): BoardStation<Entry>[] {
   const active = printers.filter((printer) => !printer.archived)
   const stations: BoardStation<Entry>[] = active.map((printer) => {
     const assigned = (entry: Entry) => entry.request.printer?.id === printer.id
     const entries = printing.filter(assigned)
-    if (entries.length || busy.has(printer.id)) return { printer, entries }
+    if (entries.length || filtered) return { printer, entries }
     const waiting = upNext.slice(1).find(assigned)
     if (waiting) return { printer, entries, next: waiting, nextFrom: 'up_next' }
     const queued = queue.find(assigned)

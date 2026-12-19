@@ -64,15 +64,11 @@ describe('boardStations', () => {
     expect(station.next).toBeUndefined()
   })
 
-  it('offers nothing to a printer busy with a print the board hides', () => {
-    const [station] = boardStations(
-      [mars],
-      [],
-      [entry('lead', 'mars'), entry('second', 'mars')],
-      [entry('queued', 'mars')],
-      new Set(['mars']),
-    )
-    expect(station.next).toBeUndefined()
+  it('offers nothing on a filtered board, which may hide what a printer is running', () => {
+    const [station] = boardStations([mars], [], [entry('lead', 'mars'), entry('second', 'mars')], [entry('queued', 'mars')], {
+      filtered: true,
+    })
+    expect(station).toEqual({ printer: mars, entries: [] })
   })
 })
 
