@@ -1,5 +1,10 @@
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
-import { nativePlatformFromUserAgent, nativeUserAgent, parseNativeUserAgent } from './nativeBridge'
+import { NATIVE_CAPABILITIES, NATIVE_PLATFORMS, nativePlatformFromUserAgent, nativeUserAgent, parseNativeUserAgent } from './nativeBridge'
+
+// The bot filter of the installed posthog-js, which lives in its own dependency.
+const require = createRequire(import.meta.url)
+const { isBlockedUA } = createRequire(require.resolve('posthog-js'))('@posthog/core') as { isBlockedUA: (userAgent: string) => boolean }
 
 const SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
 
@@ -38,6 +43,16 @@ describe('the native user agent token', () => {
       expect(() => nativeUserAgent({ version: '1.0.0', platform: 'ios', capabilities: [capability] })).toThrow('Invalid native capability')
     },
   )
+})
+
+describe('the token analytics sees', () => {
+  it.each(NATIVE_PLATFORMS)('passes posthog-js bot filtering with every shipped capability on %s', (platform) => {
+    expect(isBlockedUA(nativeUserAgent({ version: '1.0.0', platform, capabilities: NATIVE_CAPABILITIES }))).toBe(false)
+  })
+
+  it('would catch a capability name that posthog-js treats as a bot', () => {
+    expect(isBlockedUA(nativeUserAgent({ version: '1.0.0', platform: 'ios', capabilities: ['prerender'] }))).toBe(true)
+  })
 })
 
 describe('the platform for store policy', () => {

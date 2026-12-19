@@ -44,7 +44,10 @@ export type NativeShell = { version: string; platform: NativePlatform; capabilit
 
 const VERSION = /^\d+(?:\.\d+){0,3}$/
 const CAPABILITY = /^[a-z][a-z-]{0,63}$/
-/** posthog-js drops events from a user agent containing one of these, so a capability name must not contain them. */
+/**
+ * The commonest of the substrings for which posthog-js drops every event from a user agent. The contract test checks the
+ * shipped capabilities against the installed SDK's whole list.
+ */
 const BOT_SUBSTRINGS = ['bot', 'crawl', 'spider', 'headless']
 
 function writableCapability(capability: string) {
