@@ -1837,7 +1837,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     ])
   })
 
-  it("logs a change no earlier than the print's latest, so a move timed before a concurrent one still replays after it", async () => {
+  it("logs a change after the print's latest, so a move timed before a concurrent one or in the same millisecond replays after it", async () => {
     const id = await repository.createRequest({
       name: 'late',
       fileName: 'late.stl',
@@ -1847,10 +1847,12 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     })
     await repository.moveCopies({ id, from: 'todo', to: 'in_progress', count: 1, movedAt: 2_000 })
     await repository.moveCopies({ id, from: 'in_progress', to: 'done', count: 1, movedAt: 1_000 })
+    await repository.moveCopies({ id, from: 'todo', to: 'in_progress', count: 1, movedAt: 2_001 })
 
     expect((await repository.copyStageHistory(0)).map(({ from, at }) => ({ from, at }))).toEqual([
       { from: 'todo', at: 2_000 },
       { from: 'in_progress', at: 2_001 },
+      { from: 'todo', at: 2_002 },
     ])
   })
 
