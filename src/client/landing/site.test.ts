@@ -26,6 +26,10 @@ describe('showsEnglishLandingPage', () => {
     expect(showsEnglishLandingPage({ hosted: true, identity: { id: 'user' } }, '/privacy')).toBe(true)
   })
 
+  it('treats the hosted account deletion page as English for a signed-out visitor', () => {
+    expect(showsEnglishLandingPage(visitor, '/delete-account')).toBe(true)
+  })
+
   it('treats the home alias as an English landing page', () => {
     expect(showsEnglishLandingPage(visitor, '/home')).toBe(true)
   })

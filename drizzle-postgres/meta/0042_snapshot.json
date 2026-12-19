@@ -1,5 +1,5 @@
 {
-  "id": "eaa4c01d-e1dc-4ad9-8b98-f87e3b9069f5",
+  "id": "d03f6e92-6adb-4ea7-a5a4-02dcb7f150c6",
   "prevId": "3a7050e5-5668-48db-82d0-1c9efb39d52f",
   "version": "7",
   "dialect": "postgresql",
@@ -680,6 +680,101 @@
           ]
         }
       },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.push_device": {
+      "name": "push_device",
+      "schema": "",
+      "columns": {
+        "token": {
+          "name": "token",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_seen_at": {
+          "name": "last_seen_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "push_device_user_idx": {
+          "name": "push_device_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "push_device_session_idx": {
+          "name": "push_device_session_idx",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "push_device_user_id_user_id_fk": {
+          "name": "push_device_user_id_user_id_fk",
+          "tableFrom": "push_device",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "push_device_session_id_session_id_fk": {
+          "name": "push_device_session_id_session_id_fk",
+          "tableFrom": "push_device",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -4284,341 +4379,6 @@
           "value": "(\"requests\".\"file_name\" IS NOT NULL AND \"requests\".\"file_path\" IS NOT NULL) OR (\"requests\".\"file_name\" IS NULL AND \"requests\".\"file_path\" IS NULL AND trim(coalesce(\"requests\".\"source_url\", '')) <> '')"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.store_connections": {
-      "name": "store_connections",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "shop": {
-          "name": "shop",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "credentials_json": {
-          "name": "credentials_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "webhook_id": {
-          "name": "webhook_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "received_at": {
-          "name": "received_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "store_connections_id": {
-          "name": "store_connections_id",
-          "columns": [
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "store_connections_workspace_id_organization_id_fk": {
-          "name": "store_connections_workspace_id_organization_id_fk",
-          "tableFrom": "store_connections",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "store_connections_workspace_id_id_pk": {
-          "name": "store_connections_workspace_id_id_pk",
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "store_connections_provider_check": {
-          "name": "store_connections_provider_check",
-          "value": "\"store_connections\".\"provider\" IN ('shopify')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.store_order_lines": {
-      "name": "store_order_lines",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "connection_id": {
-          "name": "connection_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "order_id": {
-          "name": "order_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "line_id": {
-          "name": "line_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "order_number": {
-          "name": "order_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "product_id": {
-          "name": "product_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "quantity": {
-          "name": "quantity",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "received_at": {
-          "name": "received_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "store_order_lines_product": {
-          "name": "store_order_lines_product",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "connection_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "product_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "store_order_lines_workspace_connection_fk": {
-          "name": "store_order_lines_workspace_connection_fk",
-          "tableFrom": "store_order_lines",
-          "tableTo": "store_connections",
-          "columnsFrom": [
-            "workspace_id",
-            "connection_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "store_order_lines_workspace_id_connection_id_order_id_line_id_pk": {
-          "name": "store_order_lines_workspace_id_connection_id_order_id_line_id_pk",
-          "columns": [
-            "workspace_id",
-            "connection_id",
-            "order_id",
-            "line_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.store_product_links": {
-      "name": "store_product_links",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "connection_id": {
-          "name": "connection_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "product_id": {
-          "name": "product_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "printed": {
-          "name": "printed",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "model_request_id": {
-          "name": "model_request_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "consumable_id": {
-          "name": "consumable_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "store_product_links_workspace_connection_fk": {
-          "name": "store_product_links_workspace_connection_fk",
-          "tableFrom": "store_product_links",
-          "tableTo": "store_connections",
-          "columnsFrom": [
-            "workspace_id",
-            "connection_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "store_product_links_workspace_request_fk": {
-          "name": "store_product_links_workspace_request_fk",
-          "tableFrom": "store_product_links",
-          "tableTo": "requests",
-          "columnsFrom": [
-            "workspace_id",
-            "model_request_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "store_product_links_workspace_consumable_fk": {
-          "name": "store_product_links_workspace_consumable_fk",
-          "tableFrom": "store_product_links",
-          "tableTo": "consumables",
-          "columnsFrom": [
-            "workspace_id",
-            "consumable_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "store_product_links_workspace_id_connection_id_product_id_pk": {
-          "name": "store_product_links_workspace_id_connection_id_product_id_pk",
-          "columns": [
-            "workspace_id",
-            "connection_id",
-            "product_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.upload_sessions": {

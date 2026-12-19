@@ -25,6 +25,11 @@ export const server: typeof en = {
     includedStorageFull: (workspaces, limit) =>
       `die anderen Eigentümer von ${workspaces.join(', ')} nutzen den inklusiven Speicher bereits für ${limit} Arbeitsbereiche. Verschieben Sie ${workspaces.length === 1 ? 'diesen Arbeitsbereich' : 'diese Arbeitsbereiche'} zuerst in einen anderen Speicher`,
     activeSubscription: 'diese Person hat ein aktives Abonnement. Kündigen Sie es zuerst in Stripe',
+    lastSuperAdmin:
+      'Sie sind der einzige Super-Administrator, daher könnte niemand sonst diese Installation verwalten. Löschen Sie zuerst die anderen Benutzer',
+    impersonatedDeletion: 'beenden Sie die Identitätsübernahme, bevor Sie ein Konto löschen',
+    subscriptionNotCancelled:
+      'Ihr Abonnement konnte nicht gekündigt werden, daher wurde nichts gelöscht. Versuchen Sie es in ein paar Minuten erneut',
     passwordAuthDisabled: 'die Anmeldung mit Passwort ist deaktiviert',
     alreadyHasPassword: 'dieses Konto hat bereits ein Passwort',
     passwordBeforeEmailChange: 'legen Sie ein Passwort fest, bevor Sie Ihre E-Mail-Adresse ändern',
@@ -183,5 +188,14 @@ export const server: typeof en = {
     invalidSlicedFile: 'sende die Bytes der geslicten Datei mit ?run_id=… und bei mehreren Druckplatten &plate=…',
     slicedUnreadable: 'das ist keine geslicte Bambu-Studio- oder OrcaSlicer-Datei mit benannten Objekten',
     slicedPlateUnknown: 'diese Datei enthält mehrere geslicte Druckplatten; sende die gedruckte mit &plate=…',
+  },
+  push: {
+    printReady: {
+      title: (copies) => (copies === 1 ? 'Ihr Druck ist fertig' : 'Ihre Drucke sind fertig'),
+      body: (copies) =>
+        copies === 1
+          ? 'Eine Kopie Ihrer Anfragen liegt zur Abholung bereit.'
+          : `${copies} Kopien Ihrer Anfragen liegen zur Abholung bereit.`,
+    },
   },
 }

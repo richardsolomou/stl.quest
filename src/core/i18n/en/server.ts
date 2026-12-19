@@ -23,6 +23,9 @@ export const server = {
     includedStorageFull: (workspaces: string[], limit: number) =>
       `the other owners of ${workspaces.join(', ')} already use included storage for ${limit} workspaces. Move ${workspaces.length === 1 ? 'that workspace' : 'those workspaces'} to other storage first`,
     activeSubscription: 'this user has an active subscription. Cancel it in Stripe first',
+    lastSuperAdmin: 'you are the only super admin, so nobody else could run this installation. Delete the other users first',
+    impersonatedDeletion: 'stop impersonating before deleting an account',
+    subscriptionNotCancelled: 'your subscription could not be cancelled, so nothing was deleted. Try again in a few minutes',
     passwordAuthDisabled: 'password authentication is disabled',
     alreadyHasPassword: 'this account already has a password',
     passwordBeforeEmailChange: 'create a password before changing your email address',
@@ -177,5 +180,13 @@ export const server = {
     invalidSlicedFile: 'send the sliced file’s bytes with ?run_id=…, and &plate=… for a file of several plates',
     slicedUnreadable: 'this is not a sliced Bambu Studio or OrcaSlicer file with labelled objects',
     slicedPlateUnknown: 'this file holds several sliced plates; send the plate that printed with &plate=…',
+  },
+  /** Shown on a lock screen, so it names no request, person, or workspace. */
+  push: {
+    printReady: {
+      title: (copies: number): string => (copies === 1 ? 'Your print is ready' : 'Your prints are ready'),
+      body: (copies: number) =>
+        copies === 1 ? 'A copy of your requests is ready to collect.' : `${copies} copies of your requests are ready to collect.`,
+    },
   },
 }

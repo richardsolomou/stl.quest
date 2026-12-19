@@ -63,7 +63,7 @@ test('manages profile details through the protected account surface', async ({ p
   await expect(page).not.toHaveURL(/\/account$/)
 
   await page.goto('/account')
-  await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
   const protectedEmail = page.getByRole('button', { name: 'Reveal email address' })
   const protectedEmailText = protectedEmail.locator('span').last()
   await expect(protectedEmailText).toHaveCSS('filter', /blur\(5px\)/)
@@ -103,14 +103,14 @@ test('manages profile details through the protected account surface', async ({ p
 
   await page.getByRole('combobox', { name: 'Interface language' }).click()
   await page.getByRole('option', { name: 'Français' }).click()
-  await expect(page.getByRole('heading', { name: 'Compte' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Compte', exact: true })).toBeVisible()
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Compte' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Compte', exact: true })).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('lang', 'fr')
   if (captureScreenshots) await page.screenshot({ path: path.join(screenshots, 'account-language-french.png'), fullPage: true })
   await page.getByRole('combobox', { name: 'Langue de l’interface' }).click()
   await page.getByRole('option', { name: /^Langue du navigateur/ }).click()
-  await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
 
   // A tab opened before a release keeps calling server functions by id, including ones the release removed.
   await page.route('**/_serverFn/*', (route) =>
