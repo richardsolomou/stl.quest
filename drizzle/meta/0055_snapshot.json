@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a89bb80a-8fb2-4fac-aafb-13a1688f37a5",
+  "id": "3ea468b8-d893-4b1b-bb43-c7fdc939cff9",
   "prevId": "f962df4f-13f7-4e82-baa2-74a9eab8e5ee",
   "tables": {
     "asset_generation_jobs": {
@@ -2590,13 +2590,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "measured_at": {
-          "name": "measured_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "width_mm": {

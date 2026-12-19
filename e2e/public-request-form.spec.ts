@@ -47,6 +47,19 @@ test('a signed-out visitor measures a model on the public form and sees the work
   await expect(estimate).toContainText(/^Estimate.*Estimate, final price confirmed by /)
   await screenshot(form, 'request-form-quoted')
 
+  // A model dropped on the picker replaces the one measured.
+  const dropped = await form.evaluateHandle(
+    (bytes) => {
+      const transfer = new DataTransfer()
+      transfer.items.add(new File([new Uint8Array(bytes)], 'plate.stl', { type: 'model/stl' }))
+      return transfer
+    },
+    [...boxStl('plate', 50, 40, 10)],
+  )
+  await form.getByText('40 × 30 × 20 mm').dispatchEvent('drop', { dataTransfer: dropped })
+  await expect(form.getByText('50 × 40 × 10 mm')).toBeVisible()
+  await expect(form.getByText('plate.stl')).toBeVisible()
+
   await form.getByLabel('Copies').fill('20')
   await form.getByLabel('Copies').blur()
   await expect(estimate).not.toContainText('minimum order')

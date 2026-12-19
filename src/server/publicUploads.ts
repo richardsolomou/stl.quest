@@ -9,12 +9,12 @@ import { PUBLIC_FORM_TOKEN_HEADER, PUBLIC_UPLOAD_LIMITS, PUBLIC_UPLOAD_PATH } fr
 import { InvalidMeshError } from '../core/mesh/stl'
 import { appPath } from '../basePath'
 import { UploadRequestLimiter, validSameOrigin } from './uploadGuards'
+import { uploadFailure } from './uploads'
 import { hostedStorageRequiresRemote } from './storagePolicy'
 import { clientAddress, publicUploadLimiter } from './publicRequestForm'
 import { serverMessages } from './locale'
 import { logger } from './logger'
 
-const GUEST_METADATA_KEY = 'stlQuestGuestWorkspaceId'
 type FormContext = NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof app>>['publicFormWorkspace']>>>
 const requestContexts = new WeakMap<object, FormContext>()
 const servers = new WeakMap<object, Server>()
@@ -110,20 +110,15 @@ function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<Return
     maxSize: PUBLIC_UPLOAD_LIMITS.maxBytes,
     relativeLocation: true,
     namingFunction: () => crypto.randomUUID(),
-    onResponseError: (_request, error) => {
-      const status = 'status_code' in error && typeof error.status_code === 'number' ? error.status_code : 500
-      if (status < 500) return undefined
-      logger.error({ err: error, event: 'guest_upload_failed', outcome: 'error', status }, 'guest upload failed')
-      return { status_code: status, body: 'upload failed' }
-    },
+    onResponseError: uploadFailure,
     onIncomingRequest: async (request, uploadId) => {
       try {
         const context = contextFor(request)
         if (request.method === 'POST') return
-        const upload = await store.getUpload(uploadId).catch(() => undefined)
-        if (upload?.metadata?.[GUEST_METADATA_KEY] !== context.workspace.id)
-          throw new GuestUploadError(404, serverMessages().server.publicUpload.expired)
+        // Every read goes through the token's workspace, so another workspace's upload answers as gone.
         if (request.method === 'DELETE') {
+          if (!(await context.repository.guestUpload(uploadId, Date.now())))
+            throw new GuestUploadError(404, serverMessages().server.publicUpload.expired)
           await context.service.removeGuestUpload(uploadId)
           return
         }
@@ -150,7 +145,7 @@ function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<Return
           bytes: upload.size,
           client: instance.guestClientKey(address),
         })
-        return { metadata: { ...upload.metadata, [GUEST_METADATA_KEY]: context.workspace.id } }
+        return {}
       } catch (error) {
         const refused = tusError(await asTusResponse(error))
         if (refused instanceof GuestUploadError && refused.status_code === 429)
@@ -164,10 +159,8 @@ function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<Return
     },
     onUploadFinish: async (request, upload) => {
       try {
-        const context = contextFor(request)
-        if (upload.metadata?.[GUEST_METADATA_KEY] !== context.workspace.id)
-          throw new GuestUploadError(404, serverMessages().server.publicUpload.expired)
-        await measure(store, upload, context)
+        // The PATCH that finished it already passed onIncomingRequest's check for this workspace.
+        await measure(store, upload, contextFor(request))
         return {}
       } catch (error) {
         throw tusError(await asTusResponse(error))

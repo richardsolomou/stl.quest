@@ -816,9 +816,9 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     const current = and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now))
     return await this.database.transaction(async (tx) => {
-      const row = await tx.select({ measuredAt: guestUploads.measuredAt }).from(guestUploads).where(current).get()
+      const row = await tx.select({ widthMm: guestUploads.widthMm }).from(guestUploads).where(current).get()
       if (!row) return false
-      if (row.measuredAt === null) await tx.update(guestUploads).set({ expiresAt }).where(current).run()
+      if (row.widthMm === null) await tx.update(guestUploads).set({ expiresAt }).where(current).run()
       return true
     })
   }
@@ -828,7 +828,6 @@ export class DrizzleRepository implements Repository {
     const updated = await this.database
       .update(guestUploads)
       .set({
-        measuredAt: now,
         expiresAt,
         widthMm: measurement.dimensions.widthMm,
         depthMm: measurement.dimensions.depthMm,
@@ -850,7 +849,7 @@ export class DrizzleRepository implements Repository {
       .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now)))
       .get()
     if (!row) return undefined
-    const measured = row.measuredAt !== null && row.widthMm !== null && row.depthMm !== null && row.heightMm !== null
+    const measured = row.widthMm !== null && row.depthMm !== null && row.heightMm !== null
     return {
       id: row.id,
       fileName: row.fileName,

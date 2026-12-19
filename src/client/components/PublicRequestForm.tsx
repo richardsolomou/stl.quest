@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleAlert, FileBox, Upload } from 'lucide-react'
+import { useDropzone } from 'react-dropzone'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { CardContent } from '@/components/ui/card'
@@ -8,9 +9,9 @@ import { Field, FieldLabel } from '@/components/ui/field'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { modelFormat } from '../../core/assetKeys'
+import { MODEL_FILE_TYPES, modelFormat } from '../../core/assetKeys'
 import { formatBytes } from '../../core/format'
-import { MAX_REQUEST_QUANTITY, MIN_REQUEST_QUANTITY } from '../../core/request'
+import { MAX_REQUEST_QUANTITY, MIN_REQUEST_QUANTITY, normalizeRequestQuantity } from '../../core/request'
 import {
   PUBLIC_FORM_TOKEN_HEADER,
   PUBLIC_UPLOAD_LIMITS,
@@ -19,12 +20,14 @@ import {
   type PublicQuoteRequest,
 } from '../../core/requestForm'
 import type { PrintType } from '../../core/types'
+import { isIOS } from '../device'
 import { printTypeLabel } from '../fleet'
 import { useI18n } from '../i18n'
 import { publicModelQuery, publicQuoteQuery, type PublicRequestFormView } from '../queries'
 import { uploadFile } from '../uploads'
 import { AuthTicket } from './AuthTicket'
 import { ColourSwatch } from './ColourSwatch'
+import { uploadResponse } from './uploadTransport'
 import { NumberInput } from './priceCalculator/fields'
 import { formatMoney } from './priceCalculator/format'
 
@@ -141,7 +144,7 @@ export function PublicRequestForm({ workspaceSlug, form }: { workspaceSlug: stri
             min={MIN_REQUEST_QUANTITY}
             max={MAX_REQUEST_QUANTITY}
             step={1}
-            onChange={(value) => setQuantity(Math.min(MAX_REQUEST_QUANTITY, Math.max(MIN_REQUEST_QUANTITY, Math.trunc(value) || 1)))}
+            onChange={(value) => setQuantity(normalizeRequestQuantity(value))}
           />
         </Field>
         {measurement.status === 'measured' && (
@@ -159,7 +162,7 @@ export function PublicRequestForm({ workspaceSlug, form }: { workspaceSlug: stri
 
 /** What to tell the visitor when their upload was refused or failed, from the status the server answered. */
 function uploadProblem(copy: ReturnType<typeof useI18n>['t']['requestForm']['page'], error: unknown) {
-  const status = (error as { originalResponse?: { getStatus(): number } | null }).originalResponse?.getStatus()
+  const status = uploadResponse(error)?.getStatus()
   if (status === 401) return copy.reload
   if (status === 413) return copy.tooLarge(formatBytes(PUBLIC_UPLOAD_LIMITS.maxBytes))
   if (status === 415) return copy.unsupported
@@ -172,8 +175,17 @@ function uploadProblem(copy: ReturnType<typeof useI18n>['t']['requestForm']['pag
 function ModelPicker({ measurement, onFile }: { measurement: Measurement; onFile: (file: File) => void }) {
   const { t, locale } = useI18n()
   const copy = t.requestForm.page
-  const input = useRef<HTMLInputElement>(null)
-  const [dragging, setDragging] = useState(false)
+  // Refused files still go to onFile, which tells the visitor why it cannot take them.
+  const dropzone = useDropzone({
+    multiple: false,
+    noClick: true,
+    noKeyboard: true,
+    accept: isIOS() ? undefined : MODEL_FILE_TYPES,
+    onDrop: (accepted, rejected) => {
+      const file = accepted[0] ?? rejected[0]?.file
+      if (file) onFile(file)
+    },
+  })
   const busy = measurement.status === 'uploading' || measurement.status === 'measuring'
   const chosen = busy || measurement.status === 'measured'
   const fileName = measurement.status === 'measured' ? measurement.model.fileName : chosen ? measurement.fileName : undefined
@@ -182,18 +194,9 @@ function ModelPicker({ measurement, onFile }: { measurement: Measurement; onFile
     <Field>
       <FieldLabel htmlFor="public-request-model">{copy.model}</FieldLabel>
       <div
-        className={`flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-4 ${dragging ? 'border-primary bg-primary/5' : 'border-input'}`}
-        onDragOver={(event) => {
-          event.preventDefault()
-          setDragging(true)
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(event) => {
-          event.preventDefault()
-          setDragging(false)
-          const file = event.dataTransfer.files[0]
-          if (file) onFile(file)
-        }}
+        {...dropzone.getRootProps({
+          className: `flex flex-wrap items-center gap-3 rounded-lg border border-dashed p-4 ${dropzone.isDragActive ? 'border-primary bg-primary/5' : 'border-input'}`,
+        })}
       >
         <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted">
           {busy ? <Spinner /> : <FileBox className="size-5" aria-hidden="true" />}
@@ -219,23 +222,11 @@ function ModelPicker({ measurement, onFile }: { measurement: Measurement; onFile
             <p className="text-sm text-muted-foreground">{copy.formats}</p>
           )}
         </div>
-        <Button type="button" variant={chosen ? 'outline' : 'default'} size="sm" disabled={busy} onClick={() => input.current?.click()}>
+        <Button type="button" variant={chosen ? 'outline' : 'default'} size="sm" disabled={busy} onClick={dropzone.open}>
           <Upload />
           {chosen ? copy.replace : copy.choose}
         </Button>
-        <input
-          ref={input}
-          id="public-request-model"
-          type="file"
-          accept=".stl,.3mf,.obj"
-          className="sr-only"
-          tabIndex={-1}
-          onChange={(event) => {
-            const file = event.target.files?.[0]
-            event.target.value = ''
-            if (file) onFile(file)
-          }}
-        />
+        <input {...dropzone.getInputProps({ id: 'public-request-model' })} />
       </div>
       {measurement.status === 'failed' && <Problem message={measurement.message} />}
     </Field>

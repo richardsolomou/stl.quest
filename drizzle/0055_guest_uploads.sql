@@ -4,7 +4,6 @@ CREATE TABLE `guest_uploads` (
 	`file_name` text NOT NULL,
 	`client` text NOT NULL,
 	`bytes` integer NOT NULL,
-	`measured_at` integer,
 	`width_mm` real,
 	`depth_mm` real,
 	`height_mm` real,

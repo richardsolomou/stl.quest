@@ -209,7 +209,6 @@ export const guestUploads = sqliteTable(
     client: text().notNull(),
     bytes: integer().notNull(),
     /** Set once the asset worker measured the finished upload; until then the upload is still arriving. */
-    measuredAt: integer('measured_at'),
     widthMm: real('width_mm'),
     depthMm: real('depth_mm'),
     heightMm: real('height_mm'),

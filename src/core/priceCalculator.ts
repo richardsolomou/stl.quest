@@ -263,7 +263,7 @@ export type PrintCost = ReturnType<typeof costPrint>
  * rounded cost to make, and the markup to the rounded price, which stays what the unrounded quote rounds to.
  */
 export function roundQuote(cost: PrintCost, currency: PriceCalculatorCurrency) {
-  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
+  const digits = currencyDigits(currency)
   const lines = [
     cost.material.cost,
     cost.printing.electricity,
@@ -307,6 +307,15 @@ function roundToTotal(values: number[], digits: number) {
     shortfall -= 1
   }
   return floors.map((unit) => unit / scale)
+}
+
+function currencyDigits(currency: PriceCalculatorCurrency) {
+  return new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
+}
+
+/** `value` in whole minor units of `currency`, after dropping floating-point noise. */
+export function roundToCurrency(value: number, currency: PriceCalculatorCurrency) {
+  return roundTo(value, currencyDigits(currency))
 }
 
 function roundTo(value: number, digits: number) {

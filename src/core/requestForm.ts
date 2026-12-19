@@ -4,11 +4,11 @@ import {
   PRICE_CALCULATOR_SETTING,
   priceRequest,
   roundQuote,
+  roundToCurrency,
   type PriceCalculatorCurrency,
   type PriceCalculatorSettings,
 } from './priceCalculator'
 import { automaticPrintEstimate } from './printEstimates'
-import { MAX_REQUEST_QUANTITY, MIN_REQUEST_QUANTITY } from './request'
 import type { ModelDimensions, PrintType } from './types'
 
 export const REQUEST_FORM_SETTING = 'request-form'
@@ -184,20 +184,13 @@ export function quotePublicRequest(
   if (!quote) return undefined
   const { currency } = workspace.rates
   const perCopy = roundUpToStep(roundQuote(quote.result, currency).suggestedPrice, workspace.form.priceRoundingStep, currency)
-  const quantity = Math.min(MAX_REQUEST_QUANTITY, Math.max(MIN_REQUEST_QUANTITY, Math.trunc(input.quantity)))
-  const copies = toCurrency(perCopy * quantity, currency)
-  const minimum = Math.max(0, workspace.form.minimumOrderPrice)
+  const copies = roundToCurrency(perCopy * input.quantity, currency)
+  const minimum = workspace.form.minimumOrderPrice
   return { currency, perCopy, total: Math.max(copies, minimum), minimumApplied: minimum > copies }
 }
 
 function roundUpToStep(price: number, step: number, currency: PriceCalculatorCurrency) {
   if (!(step > 0)) return price
   // Drops floating-point noise first, so 3 × 0.1 counts as 0.3 rather than rounding up to the next step.
-  return toCurrency(Math.ceil(Math.round((price / step) * 1e6) / 1e6) * step, currency)
-}
-
-function toCurrency(value: number, currency: PriceCalculatorCurrency) {
-  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
-  const scale = 10 ** digits
-  return Math.round(value * scale) / scale
+  return roundToCurrency(Math.ceil(Math.round((price / step) * 1e6) / 1e6) * step, currency)
 }

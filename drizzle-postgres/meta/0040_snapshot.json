@@ -1,5 +1,5 @@
 {
-  "id": "b7d4e886-8f9c-45c9-9fce-91183c79711b",
+  "id": "93942e6e-9619-46ed-9404-a2238fe29c30",
   "prevId": "d6ce5cfb-af79-4085-8689-96e1f99ec9f7",
   "version": "7",
   "dialect": "postgresql",
@@ -2661,12 +2661,6 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
-        },
-        "measured_at": {
-          "name": "measured_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         },
         "width_mm": {
           "name": "width_mm",

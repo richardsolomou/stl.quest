@@ -222,7 +222,6 @@ export const guestUploads = pgTable(
     client: text().notNull(),
     bytes: bigint({ mode: 'number' }).notNull(),
     /** Set once the asset worker measured the finished upload; until then the upload is still arriving. */
-    measuredAt: bigint('measured_at', { mode: 'number' }),
     widthMm: real('width_mm'),
     depthMm: real('depth_mm'),
     heightMm: real('height_mm'),
