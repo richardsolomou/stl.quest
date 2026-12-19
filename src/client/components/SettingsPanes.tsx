@@ -6,6 +6,7 @@ import { EmailPane } from './settings/EmailPane'
 import { EquipmentPane } from './settings/EquipmentPane'
 import { PricingPane } from './settings/PricingPane'
 import { PrintersPane } from './settings/PrintersPane'
+import { RequestFormPane } from './settings/RequestFormPane'
 import { SpoolmanPane } from './settings/SpoolmanPane'
 import { BambuddyPane } from './settings/BambuddyPane'
 import { OnlineStoresPane } from './settings/OnlineStoresPane'
@@ -37,6 +38,8 @@ export function SettingsPanes({
       return <PricingPane />
     case 'users':
       return <UsersPane me={me} />
+    case 'request-form':
+      return <RequestFormPane workspaceName={workspaceName} />
     case 'email':
       return <EmailPane workspaceName={workspaceName} />
     case 'storage':

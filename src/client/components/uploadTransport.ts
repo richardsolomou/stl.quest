@@ -108,7 +108,8 @@ export function uploadErrorMessage(error: unknown, t: Messages['requests']) {
   return errorMessage(error, t.transport.failed)
 }
 
-function uploadResponse(error: unknown) {
+/** The server's answer a failed tus upload carries, when it got one. */
+export function uploadResponse(error: unknown) {
   return (error as { originalResponse?: { getStatus(): number; getBody(): string } | null } | undefined)?.originalResponse
 }
 

@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.26.0
+
+### Minor Changes
+
+- 851fa99: Let requesters turn on notifications for their phone in the STL Quest app's notification settings, and open the right workspace when they tap a print-ready notification, so that they hear about finished prints without checking the board.
+
+## 2.25.1
+
+### Patch Changes
+
+- 1a1c4de: Hide plan prices and upgrade links inside the STL Quest phone app, so that the app meets the app stores' rules for selling outside their own billing.
+
+## 2.25.0
+
+### Minor Changes
+
+- 0502073: Open a public page at `/r/<workspace>` from **Settings → Request form** where anyone can upload a model and see an instant estimate from the workspace's pricing, with an optional minimum order and price rounding, so that customers know what a print costs before they ask. Uploaded models are measured on the server and deleted after two hours.
+
+## 2.24.0
+
+### Minor Changes
+
+- 79cf0ae: Let signed-in users delete their own account from Account settings, cancelling any paid plan at once, and add a public account deletion page to the hosted service so that app store reviewers and users without the app can find how to delete an account.
+
 ## 2.23.0
 
 ### Minor Changes

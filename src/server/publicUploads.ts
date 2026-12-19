@@ -1,0 +1,196 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Readable } from 'node:stream'
+import { Server, type DataStore, type Upload } from '@tus/server'
+import { z } from 'zod'
+import { app } from './app'
+import { SourceTooLargeError } from './assets/queue'
+import { PUBLIC_FORM_TOKEN_HEADER, PUBLIC_UPLOAD_LIMITS, PUBLIC_UPLOAD_PATH } from '../core/requestForm'
+import { InvalidMeshError } from '../core/mesh/stl'
+import { appPath } from '../basePath'
+import { UploadRequestLimiter, validSameOrigin } from './uploadGuards'
+import { uploadFailure } from './uploads'
+import { hostedStorageRequiresRemote } from './storagePolicy'
+import { clientAddress, publicUploadLimiter } from './publicRequestForm'
+import { serverMessages } from './locale'
+import { logger } from './logger'
+
+type FormContext = NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof app>>['publicFormWorkspace']>>>
+const requestContexts = new WeakMap<object, FormContext>()
+const servers = new WeakMap<object, Server>()
+const concurrentRequests = new UploadRequestLimiter(8, 2)
+const takeUpload = publicUploadLimiter()
+
+const metadataSchema = z.object({
+  filename: z
+    .string()
+    .max(255)
+    .transform((value) => path.basename(value)),
+})
+
+class GuestUploadError extends Error {
+  constructor(
+    readonly status_code: number,
+    readonly body: string,
+  ) {
+    super(body)
+  }
+}
+
+function tusError(error: unknown) {
+  if (error instanceof GuestUploadError) return error
+  if (error instanceof Response) return new GuestUploadError(error.status, error.statusText || 'upload rejected')
+  if (error instanceof z.ZodError) return new GuestUploadError(400, error.issues[0]?.message ?? 'invalid upload metadata')
+  return error instanceof Error ? error : new Error(String(error))
+}
+
+function contextFor(request: object) {
+  const context = requestContexts.get(request)
+  if (!context) throw new GuestUploadError(401, serverMessages().server.publicUpload.formTokenRequired)
+  return context
+}
+
+/** A Response's message travels in its body; tus answers with `statusText`, so the message moves there. */
+async function asTusResponse(error: unknown) {
+  if (!(error instanceof Response)) return error
+  const message = await error.text().catch(() => '')
+  return new Response(null, { status: error.status, statusText: message || error.statusText })
+}
+
+async function readUpload(store: DataStore, upload: Upload, maxBytes: number) {
+  if (upload.storage?.type === 'file' && upload.storage.path) return new Uint8Array(await fs.promises.readFile(upload.storage.path))
+  const readable = store as DataStore & { read?: (id: string) => Promise<Readable> | Readable }
+  if (!readable.read) throw new Error('upload store cannot read finished uploads')
+  const chunks: Buffer[] = []
+  let length = 0
+  for await (const chunk of await readable.read(upload.id)) {
+    length += (chunk as Buffer).byteLength
+    if (length > maxBytes) throw new GuestUploadError(413, 'upload is larger than it declared')
+    chunks.push(chunk as Buffer)
+  }
+  return new Uint8Array(Buffer.concat(chunks))
+}
+
+/**
+ * Measures a finished guest upload in the asset worker and records the result. A model the worker cannot read is
+ * removed with its record, so it holds none of the workspace's guest upload allowance.
+ */
+async function measure(store: DataStore, upload: Upload, context: FormContext) {
+  const messages = serverMessages().server.publicUpload
+  try {
+    if (!(await context.service.receivedGuestUpload(upload.id))) throw new GuestUploadError(410, messages.expired)
+    const size = upload.size ?? PUBLIC_UPLOAD_LIMITS.maxBytes
+    const measured = await context.assetQueue.measureModel(size, async () => await readUpload(store, upload, size))
+    const recorded = await context.service.measureGuestUpload(upload.id, {
+      dimensions: measured.modelDimensions,
+      volumeMm3: measured.modelVolumeMm3,
+      surfaceAreaMm2: measured.modelSurfaceAreaMm2,
+    })
+    if (!recorded) throw new GuestUploadError(410, messages.expired)
+  } catch (error) {
+    await context.service.removeGuestUpload(upload.id)
+    await store.remove(upload.id).catch(() => undefined)
+    if (error instanceof GuestUploadError) throw error
+    if (error instanceof InvalidMeshError) throw new GuestUploadError(422, messages.unreadable)
+    if (error instanceof SourceTooLargeError)
+      throw new GuestUploadError(413, messages.tooLarge(PUBLIC_UPLOAD_LIMITS.maxBytes / 1024 / 1024))
+    // A worker timeout or crash fails the same way on every try, so the visitor gets a final answer and the log the cause.
+    logger.error({ err: error, event: 'guest_upload_failed', outcome: 'error', status: 422 }, 'guest upload could not be measured')
+    throw new GuestUploadError(422, messages.unreadable)
+  }
+}
+
+function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<ReturnType<typeof app>>, 'uploadDatastore' | 'uploadLocker'>) {
+  const current = servers.get(store)
+  if (current) return current
+  store.extensions = store.extensions.filter((extension) => extension !== 'creation-defer-length')
+  const server = new Server({
+    path: appPath(PUBLIC_UPLOAD_PATH),
+    datastore: store,
+    locker: uploadLocker,
+    maxSize: PUBLIC_UPLOAD_LIMITS.maxBytes,
+    relativeLocation: true,
+    namingFunction: () => crypto.randomUUID(),
+    onResponseError: uploadFailure,
+    onIncomingRequest: async (request, uploadId) => {
+      try {
+        const context = contextFor(request)
+        if (request.method === 'POST') return
+        // Every read goes through the token's workspace, so another workspace's upload answers as gone.
+        if (request.method === 'DELETE') {
+          if (!(await context.repository.guestUpload(uploadId, Date.now())))
+            throw new GuestUploadError(404, serverMessages().server.publicUpload.expired)
+          await context.service.removeGuestUpload(uploadId)
+          return
+        }
+        // Each chunk that arrives gives an unfinished upload another idle period; one that stops arriving soon expires.
+        if (!(await context.service.keepGuestUploadAlive(uploadId)))
+          throw new GuestUploadError(404, serverMessages().server.publicUpload.expired)
+      } catch (error) {
+        throw tusError(await asTusResponse(error))
+      }
+    },
+    onUploadCreate: async (request, upload) => {
+      try {
+        const context = contextFor(request)
+        const { filename } = metadataSchema.parse(upload.metadata ?? {})
+        if (!upload.size) throw new GuestUploadError(400, 'upload length required')
+        const address = clientAddress(request)
+        const limit = takeUpload(address)
+        if (!limit.allowed) throw new GuestUploadError(429, serverMessages().server.publicUpload.tooMany)
+        const instance = await app()
+        await instance.staging.assertCapacity(upload.size)
+        await context.service.startGuestUpload({
+          id: upload.id,
+          fileName: filename,
+          bytes: upload.size,
+          client: instance.guestClientKey(address),
+        })
+        return {}
+      } catch (error) {
+        const refused = tusError(await asTusResponse(error))
+        if (refused instanceof GuestUploadError && refused.status_code === 429)
+          // An operator sees a form under pressure here: a busy workspace, or one address starting or holding too many.
+          logger.warn(
+            { event: 'guest_upload_refused', workspace_id: requestContexts.get(request)?.workspace.id, status: 429 },
+            'guest upload refused',
+          )
+        throw refused
+      }
+    },
+    onUploadFinish: async (request, upload) => {
+      try {
+        // The PATCH that finished it already passed onIncomingRequest's check for this workspace.
+        await measure(store, upload, contextFor(request))
+        return {}
+      } catch (error) {
+        throw tusError(await asTusResponse(error))
+      }
+    },
+  })
+  servers.set(store, server)
+  return server
+}
+
+/**
+ * Takes a visitor's model for a workspace's public form, before any request exists. Each request carries the token the
+ * form page issued, which names the workspace; the model is measured when it finishes and expires a few hours later.
+ */
+export async function handlePublicUpload(request: Request) {
+  const messages = serverMessages().server
+  if (!validSameOrigin(request)) return Response.json({ error: messages.upload.crossOrigin }, { status: 403 })
+  const instance = await app()
+  const context = await instance.publicFormWorkspace(request.headers.get(PUBLIC_FORM_TOKEN_HEADER) ?? '')
+  if (!context) return Response.json({ error: messages.publicUpload.formTokenRequired }, { status: 401 })
+  if (hostedStorageRequiresRemote(context.storage)) return Response.json({ error: messages.upload.remoteStorageRequired }, { status: 503 })
+  if (!context.storageReady) return Response.json({ error: messages.upload.storageNotReady }, { status: 503 })
+  const release = concurrentRequests.enter(clientAddress(request))
+  if (!release) return Response.json({ error: messages.publicUpload.tooMany }, { status: 429 })
+  requestContexts.set(request, context)
+  try {
+    return await serverFor(instance).handleWeb(request)
+  } finally {
+    requestContexts.delete(request)
+    release()
+  }
+}

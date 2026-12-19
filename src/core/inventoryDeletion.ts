@@ -4,14 +4,18 @@ import type { InventoryItems, InventoryKind } from './inventory'
 import type { DeletedItemKind, UsageEvent } from './usage'
 
 /**
- * What names an item, counted so deleting it says what loses the link: prints and plates lose their printer, usage
+ * What names an item, counted so deleting it says what loses the link: prints and plates lose their printer, prints
+ * made in a deleted material go back to the first active material of their print type, usage
  * and stock movements keep their cost under the item's name (see `keepsDeletedName`), equipment stops using a deleted
  * supply, wear parts bound to a deleted custom printer stay in the library, grouped under a printer that is gone, and
  * consumables bought from a deleted store name no store, and online store products printing in a deleted material print
  * in their print type's default material instead.
  */
 export type InventoryReferences = {
+  /** Prints assigned to the printer. */
   requests: number
+  /** Prints made in the material. */
+  materials: number
   plates: number
   /** Events recorded while printing or finishing. */
   usage: number
@@ -29,6 +33,7 @@ export type InventoryReferences = {
 
 export const NO_REFERENCES: InventoryReferences = {
   requests: 0,
+  materials: 0,
   plates: 0,
   usage: 0,
   stock: 0,

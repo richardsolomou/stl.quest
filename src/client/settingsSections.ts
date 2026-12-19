@@ -7,6 +7,7 @@ export const settingsSections = [
   'consumables',
   'pricing',
   'users',
+  'request-form',
   'email',
   'storage',
   'spoolman',
@@ -18,7 +19,7 @@ export type SettingsSection = (typeof settingsSections)[number]
 
 /** Workspace settings by the job they serve: who uses the workspace, what it prints with, and what it connects to. */
 export const settingsSectionGroups = [
-  { id: 'workspace', sections: ['board', 'users'] },
+  { id: 'workspace', sections: ['board', 'users', 'request-form'] },
   { id: 'production', sections: ['printers', 'equipment', 'consumables', 'pricing'] },
   { id: 'connections', sections: ['email', 'storage', 'spoolman', 'bambuddy', 'online-stores', 'api'] },
 ] as const satisfies { id: string; sections: SettingsSection[] }[]

@@ -47,6 +47,7 @@ import {
 import { managedStorageAvailable } from './managedStorage'
 import { storagePlans } from '../core/plans'
 import { billingAvailable } from './billing'
+import { nativePlatformFromUserAgent } from '../contracts/nativeBridge'
 import { workflow } from '../core/workflow'
 import { activeItems } from '../core/inventory'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, PRICE_CALCULATOR_SETTING } from '../core/priceCalculator'
@@ -151,6 +152,9 @@ import {
   telemetrySettingsSchema,
   selfSignupSettingsSchema,
   priceCalculatorSettingsSchema,
+  publicQuoteSchema,
+  publicUploadSchema,
+  requestFormSettingsSchema,
   onboardingUpdateSchema,
   notificationPreferenceSchema,
   pushDeviceSchema,
@@ -195,6 +199,8 @@ import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
 import { shopifyShop } from '../core/storeOrders'
 import { registerStore, unregisterStore } from './stores'
+import { clientAddress, publicFormLimiter } from './publicRequestForm'
+import { requestFormPath } from '../core/requestForm'
 import { API_TOKEN_PREFIX } from '../core/apiTokens'
 
 const INVITE_TTL = 7 * 24 * 60 * 60 * 1000
@@ -351,6 +357,10 @@ export const sessionInfo = createServerFn({ method: 'GET' })
           ? await context.repository.managedStorageEligible(workspaceOwnerId, HOSTED_OWNED_WORKSPACE_LIMIT)
           : false
       const managedStoragePlan = authenticated ? await instance.repository.managedStoragePlan(authenticated.id) : 'free'
+      // The native app's web view names its platform in every request's user agent, server rendering included. App store
+      // rules forbid selling plans outside their own billing, so the app offers none, though a plan bought on the web still counts.
+      const nativeApp = nativePlatformFromUserAgent(getRequest().headers.get('user-agent')) !== null
+      const sellsPlans = billingAvailable() && !nativeApp
       // Uploads are enforced against the entitlement owner's plan, so usage must be measured
       // against the same allowance rather than the signed-in user's own subscription.
       const managedStorageOwnerId = context ? await context.repository.managedStorageOwnerId() : undefined
@@ -399,12 +409,12 @@ export const sessionInfo = createServerFn({ method: 'GET' })
               },
         billing: authenticated
           ? {
-              available: billingAvailable(),
+              available: sellsPlans,
               plan: managedStoragePlan,
               plans: storagePlans,
               workspacePlan: workspaceStoragePlan,
               // Only the entitlement owner's subscription can raise this workspace's allowance.
-              canUpgrade: billingAvailable() && managedStorageOwnerId === authenticated.id,
+              canUpgrade: sellsPlans && managedStorageOwnerId === authenticated.id,
             }
           : undefined,
         managedStorageUnavailableReason:
@@ -424,6 +434,7 @@ export const sessionInfo = createServerFn({ method: 'GET' })
         ownRequestsOnly: context ? await memberSeesOnlyOwnRequests(context.repository, context.identity) : false,
         auth: await currentAuthCapabilities(instance),
         hosted: hostedDeployment(),
+        nativeApp,
         email: {
           configured: instance.authCapabilities.emailLinks,
           workspaceConfigured: await workspaceEmailConfigured(instance.emailCapabilities.configured, context?.repository),
@@ -1293,6 +1304,87 @@ export const savePriceCalculatorSettings = createServerFn({ method: 'POST' })
       return settings
     }),
   )
+
+export const getRequestFormSettings = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
+      return {
+        ...(await context.service.requestFormSettings(context.identity)),
+        url: publicUrl(getRequest(), requestFormPath(context.workspace.slug)),
+      }
+    }),
+  )
+
+export const saveRequestFormSettings = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(requestFormSettingsSchema))
+  .handler(async ({ data }) =>
+    mutationRpc(async () => {
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
+      const { workspaceSlug: _, ...settings } = data
+      return await context.service.saveRequestFormSettings(context.identity, settings)
+    }),
+  )
+
+// Public: the signed-out request form, or null, which the page answers with 404, for a workspace that does not exist or
+// keeps its form closed. Its token authorises the visitor's model uploads to this workspace's form.
+export const getPublicRequestForm = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) => rpc(async () => await publicRequestFormFor(await app(), data.workspaceSlug)))
+
+export async function publicRequestFormFor(instance: Awaited<ReturnType<typeof app>>, workspaceSlug: string) {
+  const context = await instance.publicFormBySlug(workspaceSlug)
+  if (!context) return null
+  const { workspace } = context
+  return {
+    workspaceName: workspace.name,
+    ...(await context.service.publicRequestForm()),
+    formToken: instance.signPublicFormToken(workspace.id),
+  }
+}
+
+/** The workspace at `slug` while its public form quotes visitors; otherwise the 404 of a workspace that does not exist. */
+async function publicForm(instance: Awaited<ReturnType<typeof app>>, workspaceSlug: string) {
+  const context = await instance.publicFormBySlug(workspaceSlug)
+  if (!context) throw new Response(errors().workspace.notFound, { status: 404 })
+  return context
+}
+
+const takePublicQuote = publicFormLimiter()
+
+// Public: the visitor's model as the asset worker measured it once their upload to the form finished, or null once it expired.
+export const getPublicModel = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(publicUploadSchema))
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await publicForm(await app(), data.workspaceSlug)
+      return await context.service.publicModel(data.uploadId)
+    }),
+  )
+
+// Public and read-only: it prices the visitor's measured upload with their choices, and stores nothing.
+export const quotePublicRequest = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(publicQuoteSchema))
+  .handler(async ({ data }) => rpc(async () => await quotePublicFormRequest(await app(), getRequest(), data)))
+
+/** Prices a visitor's upload unless the visitor or the workspace has used its share of quotes this minute. */
+export async function quotePublicFormRequest(
+  instance: Awaited<ReturnType<typeof app>>,
+  request: Request,
+  { workspaceSlug, ...input }: z.infer<typeof publicQuoteSchema> & { workspaceSlug: string },
+  take = takePublicQuote,
+) {
+  const workspace = await instance.repository.workspaceBySlug(workspaceSlug)
+  // Guessed slugs spend the visitor's share too, so a visitor over it gets the same answer for every slug and cannot tell
+  // which workspaces exist.
+  const limit = take(workspace?.id ?? 'unknown-workspace', clientAddress(request))
+  if (!limit.allowed) return { status: 'rate-limited' as const, retryAfterSeconds: limit.retryAfterSeconds }
+  const context = await publicForm(instance, workspaceSlug)
+  return await context.service.quotePublicRequest(input)
+}
 
 export const getEmailBranding = createServerFn({ method: 'GET' })
   .validator(workspaceInputSchema)

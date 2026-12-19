@@ -87,6 +87,15 @@ export const server: typeof en = {
     remoteStorageRequired: 'ein Administrator muss Cloud- oder S3-kompatiblen Speicher konfigurieren, bevor Uploads möglich sind',
     storageNotReady: 'der Speicher ist nicht bereit – ein Administrator muss zuerst Einstellungen → Speicher korrigieren',
   },
+  publicUpload: {
+    formTokenRequired: 'öffnen Sie das Anfrageformular erneut, um ein Modell hochzuladen',
+    tooLarge: (megabytes: number) => `über das Anfrageformular gesendete Modelle dürfen bis zu ${megabytes} MB groß sein`,
+    unsupported: 'nur .stl-, .3mf- und .obj-Dateien werden akzeptiert',
+    workspaceBusy: 'dieses Anfrageformular hat zu viele Modelle in Bearbeitung; versuchen Sie es später erneut',
+    tooMany: 'zu viele Uploads von dieser Adresse; versuchen Sie es später erneut',
+    expired: 'dieses Modell ist nicht mehr verfügbar; wählen Sie es erneut',
+    unreadable: 'dieses Modell konnte nicht gelesen oder vermessen werden',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `das Titelbild ist größer als ${megabytes} MB`,
     coverNotImage: 'das Titelbild muss ein PNG-, JPEG-, GIF-, WebP- oder AVIF-Bild sein',
@@ -112,6 +121,9 @@ export const server: typeof en = {
     printTypeNotOffered: 'dieser Arbeitsbereich druckt diese Druckart nicht',
     unknownPrinter: 'unbekannter Drucker',
     printerArchived: 'der Drucker ist archiviert',
+    materialUnknown: 'unbekanntes Material',
+    materialPrintType: 'wähle ein Harz oder Filament, das zur Druckart passt',
+    materialArchived: 'das Material ist archiviert',
   },
   inventory: {
     notFound: 'dieser Eintrag existiert nicht mehr; laden Sie die Seite neu',

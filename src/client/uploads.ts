@@ -4,6 +4,10 @@ import { appPath } from '../basePath'
 export type UploadProgress = { sent: number; total: number }
 
 export type UploadFileOptions = {
+  /** Where the tus server listens; members upload to `/api/upload`. */
+  endpoint?: string
+  /** Sent with every request of the upload, such as a public form's token. */
+  headers?: Record<string, string>
   /** Sent to the server as tus metadata; `acceptUpload` requires `filename`. */
   metadata?: Record<string, string>
   onProgress?: (progress: UploadProgress) => void
@@ -19,15 +23,19 @@ export type UploadFileOptions = {
 const chunkSize = 32 * 1024 * 1024
 
 /**
- * Uploads `file` to `/api/upload`, resuming an earlier interrupted upload of the same file. Resolves with the upload's URL,
+ * Uploads `file` to `endpoint`, `/api/upload` by default, resuming an earlier interrupted upload of the same file. Resolves with the upload's URL,
  * whose last segment is its id; rejects with an `AbortError` when `signal` aborts, or with tus-js-client's error, whose
  * `originalResponse` carries the server's status and message, or with the browser's read error when the file was moved or
  * changed on disk after it was picked. A failed upload is deleted, so retrying starts it over.
  */
-export async function uploadFile(file: File, { metadata = {}, onProgress, signal, fingerprint, shouldRetry }: UploadFileOptions = {}) {
+export async function uploadFile(
+  file: File,
+  { endpoint = '/api/upload', headers, metadata = {}, onProgress, signal, fingerprint, shouldRetry }: UploadFileOptions = {},
+) {
   if (signal?.aborted) throw abortError()
   const upload = new Upload(file, {
-    endpoint: appPath('/api/upload'),
+    endpoint: appPath(endpoint),
+    ...(headers ? { headers } : {}),
     metadata: { filename: file.name, filetype: file.type, ...metadata },
     chunkSize,
     retryDelays: [0, 1_000, 3_000, 5_000],

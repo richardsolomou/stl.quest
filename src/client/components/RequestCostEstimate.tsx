@@ -26,7 +26,7 @@ export function RequestCostEstimate({ request }: { request: PublicPrintRequest }
   const estimate = requestPrintEstimate(request)
   if (!request.printType || !estimate || !query.data?.saved) return null
   const { settings } = query.data
-  const input = { ...estimate, printType: request.printType, quantity: request.quantity }
+  const input = { ...estimate, printType: request.printType, quantity: request.quantity, materialId: request.material?.id }
   const assigned = printers.find((printer) => printer.id === request.printer?.id && printer.printType === request.printType)
   const quote = priceRequest({ rates: settings, consumables, printer: assigned, equipment, printerRuns }, input)
   if (!quote) return null
