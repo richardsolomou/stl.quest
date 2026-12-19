@@ -75,7 +75,7 @@ export const requests = pgTable(
     quoteJson: text('quote_json'),
     /** A hash of the secret in the confirmation link a public request's contact was emailed; cleared once they confirm. */
     confirmationTokenHash: text('confirmation_token_hash'),
-    /** When the contact confirmed their email for this request, or made it from an address they already confirmed. */
+    /** When the contact confirmed their email with this request's own link; a past confirmation never counts for a new request. */
     contactConfirmedAt: bigint('contact_confirmed_at', { mode: 'number' }),
   },
   (table) => [
