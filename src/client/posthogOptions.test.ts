@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+// @vitest-environment happy-dom
+import type { BeforeSendFn, CaptureResult } from 'posthog-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nativeUserAgent, type NativePlatform } from '../contracts/nativeBridge'
 import { postHogEnvironment, serviceName } from '../contracts/posthog'
 import { postHogOptions } from './posthogOptions'
 
@@ -55,5 +58,24 @@ describe('postHogOptions', () => {
 
   it('leaves console capture off', () => {
     expect(options.logs).not.toHaveProperty('captureConsoleLogs')
+  })
+})
+
+describe('app platform', () => {
+  const pageview = { uuid: 'test', event: '$pageview', properties: { $current_url: 'https://app.example/' } } as unknown as CaptureResult
+  const send = (event: CaptureResult) =>
+    [options.before_send].flat().reduce<CaptureResult | null>((sent, step) => (sent ? (step as BeforeSendFn)(sent) : sent), event)
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('tags an ordinary browser event with the web platform', () => {
+    expect(send(pageview)?.properties).toEqual({ $current_url: 'https://app.example/', app_platform: 'web' })
+  })
+
+  it.each<NativePlatform>(['ios', 'android'])('tags an event in the %s shell with its platform', (platform) => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(nativeUserAgent({ version: '1.0.0', platform, capabilities: [] }))
+    expect(send(pageview)?.properties).toMatchObject({ app_platform: platform })
   })
 })

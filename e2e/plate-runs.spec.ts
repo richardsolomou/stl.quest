@@ -233,6 +233,8 @@ test('runs a plate as one and sends it back to print again when Bambuddy reports
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await screenshot(page, 'plate-run-failed')
   await page.setViewportSize({ width: 320, height: 800 })
+  // Up next swaps its wide list for the narrow rail once the board measures the new width, so wait for the rail first.
+  await expect(upNext).toHaveAttribute('data-layout', 'rail')
   const flag = upNext.getByText(`Plate #${retried} failed`).first()
   await flag.scrollIntoViewIfNeeded()
   await expectWithinViewportWidth(page, flag)

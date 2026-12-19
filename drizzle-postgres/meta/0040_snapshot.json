@@ -1,5 +1,5 @@
 {
-  "id": "93942e6e-9619-46ed-9404-a2238fe29c30",
+  "id": "43c30b4d-9b75-4c96-88ee-578479eb552f",
   "prevId": "d6ce5cfb-af79-4085-8689-96e1f99ec9f7",
   "version": "7",
   "dialect": "postgresql",
@@ -2628,8 +2628,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.guest_uploads": {
-      "name": "guest_uploads",
+    "public.copy_stage_changes": {
+      "name": "copy_stage_changes",
       "schema": "",
       "columns": {
         "id": {
@@ -2644,70 +2644,40 @@
           "primaryKey": false,
           "notNull": true
         },
-        "file_name": {
-          "name": "file_name",
+        "request_id": {
+          "name": "request_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "client": {
-          "name": "client",
+        "from_status": {
+          "name": "from_status",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
-        "bytes": {
-          "name": "bytes",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "width_mm": {
-          "name": "width_mm",
-          "type": "real",
+        "to_status": {
+          "name": "to_status",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "depth_mm": {
-          "name": "depth_mm",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "height_mm": {
-          "name": "height_mm",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "volume_mm3": {
-          "name": "volume_mm3",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "surface_area_mm2": {
-          "name": "surface_area_mm2",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
+        "copies": {
+          "name": "copies",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true
         },
-        "expires_at": {
-          "name": "expires_at",
+        "changed_at": {
+          "name": "changed_at",
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
         }
       },
       "indexes": {
-        "guest_uploads_workspace_expiry": {
-          "name": "guest_uploads_workspace_expiry",
+        "copy_stage_changes_changed": {
+          "name": "copy_stage_changes_changed",
           "columns": [
             {
               "expression": "workspace_id",
@@ -2716,7 +2686,7 @@
               "nulls": "last"
             },
             {
-              "expression": "expires_at",
+              "expression": "changed_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2727,8 +2697,8 @@
           "method": "btree",
           "with": {}
         },
-        "guest_uploads_workspace_client": {
-          "name": "guest_uploads_workspace_client",
+        "copy_stage_changes_request": {
+          "name": "copy_stage_changes_request",
           "columns": [
             {
               "expression": "workspace_id",
@@ -2737,13 +2707,7 @@
               "nulls": "last"
             },
             {
-              "expression": "client",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "expires_at",
+              "expression": "request_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2756,9 +2720,9 @@
         }
       },
       "foreignKeys": {
-        "guest_uploads_workspace_id_organization_id_fk": {
-          "name": "guest_uploads_workspace_id_organization_id_fk",
-          "tableFrom": "guest_uploads",
+        "copy_stage_changes_workspace_id_organization_id_fk": {
+          "name": "copy_stage_changes_workspace_id_organization_id_fk",
+          "tableFrom": "copy_stage_changes",
           "tableTo": "organization",
           "columnsFrom": [
             "workspace_id"
@@ -2773,7 +2737,16 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "copy_stage_changes_copies_check": {
+          "name": "copy_stage_changes_copies_check",
+          "value": "\"copy_stage_changes\".\"copies\" > 0"
+        },
+        "copy_stage_changes_stage_check": {
+          "name": "copy_stage_changes_stage_check",
+          "value": "\"copy_stage_changes\".\"from_status\" IS NOT NULL OR \"copy_stage_changes\".\"to_status\" IS NOT NULL"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.managed_storage_accounts": {
