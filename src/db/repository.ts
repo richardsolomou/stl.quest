@@ -4879,8 +4879,8 @@ export class DrizzleRepository implements Repository {
   }
 
   /**
-   * Logs a change no earlier than the print's latest logged one, so a move whose time was read before a concurrent move
-   * committed still lands just after it and the print's log replays in order.
+   * Logs a change after the print's latest logged one, so its rows sort in the order they were written: a move whose
+   * time was read before a concurrent move committed, or a second change in the same millisecond, lands just after.
    */
   private async logCopyStageChange(db: DatabaseExecutor, change: CopyStageChange) {
     const workspaceId = await this.workspace()
@@ -4898,7 +4898,7 @@ export class DrizzleRepository implements Repository {
         fromStatus: change.from ?? null,
         toStatus: change.to ?? null,
         copies: change.copies,
-        changedAt: latest?.at !== undefined && change.at < latest.at ? latest.at + 1 : change.at,
+        changedAt: latest?.at !== undefined && change.at <= latest.at ? latest.at + 1 : change.at,
       })
       .run()
   }
