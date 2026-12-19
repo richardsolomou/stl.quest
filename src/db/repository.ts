@@ -144,6 +144,7 @@ import {
   requestEvent,
   type WebhookEventData,
   type WebhookEventType,
+  webhookSwitchOffDue,
 } from '../core/webhooks'
 import { mapWebhookEndpoint, webhookEndpointEvents, type DueWebhookDelivery, type WebhookAttemptRecord } from './repository/webhooks'
 
@@ -4457,19 +4458,20 @@ export class DrizzleRepository implements Repository {
 
   /**
    * Records attempt number `attempt` of a delivery, unless a later attempt has been claimed since, and keeps its
-   * endpoint's failing streak: a delivered event ends it, and a failed attempt starts it if none is running.
-   * `failingSince` is the streak's start after a failed attempt.
+   * endpoint's failing streak: a delivered event ends it, and a failed attempt starts it if none is running. A failed
+   * attempt that finds the streak long enough switches the endpoint off in the same transaction, so a delivery that
+   * succeeded meanwhile always wins; `switchedOff` is true only for the attempt that switched it off.
    */
   async recordWebhookAttempt(id: string, attempt: number, record: WebhookAttemptRecord, now: number) {
     const workspaceId = await this.workspace()
-    return await this.database.transaction(async (tx): Promise<{ failingSince?: number }> => {
+    return await this.database.transaction(async (tx): Promise<{ switchedOff: boolean }> => {
       const delivery = and(
         eq(webhookDeliveries.workspaceId, workspaceId),
         eq(webhookDeliveries.id, id),
         eq(webhookDeliveries.attempts, attempt),
       )
       const row = await tx.select({ endpointId: webhookDeliveries.endpointId }).from(webhookDeliveries).where(delivery).get()
-      if (!row) return {}
+      if (!row) return { switchedOff: false }
       const done = record.outcome !== 'retry'
       await tx
         .update(webhookDeliveries)
@@ -4486,7 +4488,7 @@ export class DrizzleRepository implements Repository {
       const endpoint = and(eq(webhookEndpoints.workspaceId, workspaceId), eq(webhookEndpoints.id, row.endpointId))
       if (record.outcome === 'succeeded') {
         await tx.update(webhookEndpoints).set({ failingSince: null }).where(endpoint).run()
-        return {}
+        return { switchedOff: false }
       }
       await tx
         .update(webhookEndpoints)
@@ -4494,18 +4496,14 @@ export class DrizzleRepository implements Repository {
         .where(endpoint)
         .run()
       const failing = await tx.select({ failingSince: webhookEndpoints.failingSince }).from(webhookEndpoints).where(endpoint).get()
-      return { failingSince: failing?.failingSince ?? undefined }
+      if (!failing?.failingSince || !webhookSwitchOffDue(failing.failingSince, now)) return { switchedOff: false }
+      const switched = await tx
+        .update(webhookEndpoints)
+        .set({ enabled: false, switchedOffAt: now, updatedAt: now })
+        .where(and(endpoint, eq(webhookEndpoints.enabled, true), eq(webhookEndpoints.failingSince, failing.failingSince)))
+        .run()
+      return { switchedOff: switched.changes === 1 }
     })
-  }
-
-  /** Switches an enabled endpoint off for failing; false when it was already off, so only one caller tells anyone. */
-  async switchOffWebhookEndpoint(id: string, now: number) {
-    const switched = await this.database
-      .update(webhookEndpoints)
-      .set({ enabled: false, switchedOffAt: now, updatedAt: now })
-      .where(and(eq(webhookEndpoints.workspaceId, await this.workspace()), eq(webhookEndpoints.id, id), eq(webhookEndpoints.enabled, true)))
-      .run()
-    return switched.changes === 1
   }
 
   /** Deletes deliveries made before `before`, then events no delivery needs any more. */

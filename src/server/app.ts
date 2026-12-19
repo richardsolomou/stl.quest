@@ -775,7 +775,6 @@ async function createApp() {
       spoolmanWorkspace,
       defaultWorkspaceRuntime,
       listWorkspaces: async (userId: string) => await repository!.listWorkspacesForUser(userId),
-      sweepWebhooks: async () => await webhookDelivery?.sweepNow(),
       close,
     }
   } catch (error) {

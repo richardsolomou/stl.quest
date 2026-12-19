@@ -283,6 +283,42 @@ describe('outbound webhooks', () => {
     expect((await repository.listWebhookEndpoints())[0]).toMatchObject({ enabled: true, failingSince: undefined, switchedOffAt: undefined })
   })
 
+  it('decides switch-off in the failed attempt’s own record, so a delivery that succeeded first keeps the endpoint on', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START })
+    const { endpoint: created } = await subscribe(['request.created'])
+    await linkedRequest()
+    await linkedRequest()
+    await linkedRequest()
+    const [first, second, third] = await repository.dueWebhookDeliveries(START, 10)
+    const fail = async (delivery: typeof first, attempts: number, now: number) => {
+      expect(await repository.claimWebhookDelivery(delivery.id, attempts, now, now + 60_000)).toBe(true)
+      return await repository.recordWebhookAttempt(
+        delivery.id,
+        attempts + 1,
+        { outcome: 'retry', retryAt: now, responseStatus: 500, durationMs: 1 },
+        now,
+      )
+    }
+    expect(await fail(first, 0, START)).toEqual({ switchedOff: false })
+
+    // Three days on, two workers finish together: the success is recorded first, then the failure.
+    const later = START + WEBHOOK_SWITCH_OFF_AFTER_MS
+    expect(await repository.claimWebhookDelivery(second.id, 0, later, later + 60_000)).toBe(true)
+    expect(
+      await repository.recordWebhookAttempt(second.id, 1, { outcome: 'succeeded', responseStatus: 204, durationMs: 1 }, later),
+    ).toEqual({
+      switchedOff: false,
+    })
+    expect(await fail(first, 1, later)).toEqual({ switchedOff: false })
+    expect((await repository.listWebhookEndpoints())[0]).toMatchObject({ id: created.id, enabled: true, failingSince: later })
+
+    // A failure recorded while the streak is three days old switches it off, and only that attempt reports it.
+    const offAt = later + WEBHOOK_SWITCH_OFF_AFTER_MS
+    expect(await fail(third, 0, offAt)).toEqual({ switchedOff: true })
+    expect(await fail(first, 2, offAt)).toEqual({ switchedOff: false })
+    expect((await repository.listWebhookEndpoints())[0]).toMatchObject({ enabled: false, switchedOffAt: offAt })
+  })
+
   it('fails a delivery the receiver refuses with a 4xx without retrying it', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: START })
     endpoint.state.status = 410

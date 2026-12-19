@@ -9,7 +9,6 @@ import {
   webhookEventSelection,
   webhookRetryAt,
   webhookStatusClass,
-  webhookSwitchOffDue,
   WEBHOOK_DELIVERY_RETENTION_MS,
   WEBHOOK_TIMEOUT_MS,
   type WebhookEndpoint,
@@ -40,7 +39,6 @@ type WorkspaceWebhooks = Pick<
   | 'dueWebhookDeliveries'
   | 'claimWebhookDelivery'
   | 'recordWebhookAttempt'
-  | 'switchOffWebhookEndpoint'
   | 'pruneWebhookDeliveries'
 >
 type RootWebhooks = {
@@ -180,14 +178,20 @@ async function attemptDelivery(
     secret = decryptSetting<string>(JSON.parse(delivery.secretEncrypted) as EncryptedSetting)
   } catch {
     // A secret that no longer decrypts cannot sign anything, so the delivery fails without being sent.
-    await repository.recordWebhookAttempt(delivery.id, attempt, { outcome: 'failed', durationMs: 0, error: 'signing' }, options.now())
+    const { switchedOff } = await repository.recordWebhookAttempt(
+      delivery.id,
+      attempt,
+      { outcome: 'failed', durationMs: 0, error: 'signing' },
+      options.now(),
+    )
+    if (switchedOff) await options.onSwitchedOff?.(workspaceId, delivery.endpointId)
     return true
   }
   const body = webhookEventBody(delivery.event)
   const result = await options.send(delivery.url, body, webhookHeaders(secret, delivery.event, body, options.now()))
   const finishedAt = options.now()
   const outcome = webhookAttemptOutcome(result, attempt)
-  const { failingSince } = await repository.recordWebhookAttempt(
+  const { switchedOff } = await repository.recordWebhookAttempt(
     delivery.id,
     attempt,
     {
@@ -199,9 +203,7 @@ async function attemptDelivery(
     finishedAt,
   )
   if (outcome !== 'retry') options.telemetry?.capture('server', 'webhook_delivery_completed', { status_class: webhookStatusClass(result) })
-  if (webhookSwitchOffDue(failingSince, finishedAt) && (await repository.switchOffWebhookEndpoint(delivery.endpointId, finishedAt))) {
-    await options.onSwitchedOff?.(workspaceId, delivery.endpointId)
-  }
+  if (switchedOff) await options.onSwitchedOff?.(workspaceId, delivery.endpointId)
   return true
 }
 

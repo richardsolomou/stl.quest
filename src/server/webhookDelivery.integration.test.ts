@@ -1,7 +1,7 @@
 import http from 'node:http'
 import Redis from 'ioredis'
 import postgres from 'postgres'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RedisLocker } from '../adapters/distributedUploads'
 import { PostgreSQLBackend } from '../db/backends/postgres'
 import { DrizzleRepository } from '../db/repository'
@@ -74,6 +74,14 @@ describeDistributed('webhook delivery across replicas', () => {
     }
   })
 
+  // Each scenario starts from a fresh endpoint with no deliveries, so either one runs alone.
+  beforeEach(async () => {
+    const [{ repository }] = replicas
+    for (const { id } of await repository.listWebhookEndpoints()) await repository.deleteWebhookEndpoint(id)
+    await createWebhookEndpoint(repository, { url, events: ['request.created'] }, { publicOnly: false })
+    received.length = 0
+  })
+
   async function recordEvents(count: number) {
     const [{ repository }] = replicas
     for (let index = 0; index < count; index++)
@@ -92,7 +100,6 @@ describeDistributed('webhook delivery across replicas', () => {
 
   it('never sends one delivery from both replicas at once while they run the leased sweep', async () => {
     const [first] = replicas
-    await createWebhookEndpoint(first.repository, { url, events: ['request.created'] }, { publicOnly: false })
     await recordEvents(EVENTS)
     const sweeps = replicas.map(({ repository, locker }) =>
       startLeasedSweep({
@@ -117,7 +124,6 @@ describeDistributed('webhook delivery across replicas', () => {
   }, 60_000)
 
   it('never sends one attempt twice even without the lease, since each attempt is claimed first', async () => {
-    received.length = 0
     await recordEvents(EVENTS)
     const send = webhookSender({ guarded: false })
     while (!(await settled())) await Promise.all(replicas.map(async ({ repository }) => await deliverDueWebhooks(repository, { send })))
