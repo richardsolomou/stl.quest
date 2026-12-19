@@ -470,6 +470,13 @@
       "when": 1797713550390,
       "tag": "0066_printer_pinned_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1797715167744,
+      "tag": "0067_woocommerce_stores",
+      "breakpoints": true
     }
   ]
 }

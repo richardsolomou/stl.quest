@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import paidOrder from '../adapters/stores/fixtures/shopify-orders-paid.json'
+import wooOrder from '../adapters/stores/fixtures/woocommerce-order-updated.json'
 
 const connectionId = 'shop-connection'
 const clientSecret = 'shpss_test-secret'
@@ -216,5 +217,176 @@ describe('Store webhook ingest', () => {
     const response = await receive(delivery(paidOrder, { topic: 'orders/create' }))
 
     expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 204, lines: [] })
+  })
+})
+
+describe('Store webhook ingest from WooCommerce', () => {
+  const wooConnection = 'woo-connection'
+  const webhookSecret = 'chosen-webhook-secret'
+  const wooDelivery = (
+    order: object | string = wooOrder,
+    { topic = 'order.updated', secret = webhookSecret, connection = wooConnection } = {},
+  ) => {
+    const body = typeof order === 'string' ? order : JSON.stringify(order)
+    return {
+      request: new Request(`http://localhost/api/stores/woocommerce/${connection}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-wc-webhook-topic': topic, 'x-wc-webhook-signature': sign(body, secret) },
+        body,
+      }),
+      provider: 'woocommerce',
+      connection,
+    }
+  }
+
+  beforeEach(async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-stores-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    const { DrizzleRepository } = await import('../db/repository')
+    const { user } = await import('../db/schema')
+    const { encryptSetting } = await import('./integrations')
+    const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    const now = new Date()
+    await seed.database
+      .insert(user)
+      .values({ ...owner, emailVerified: true, createdAt: now, updatedAt: now, role: 'requester' })
+      .run()
+    await seed.addWorkspaceMember(owner.id, 'owner')
+    await seed.createStoreConnection(
+      {
+        id: wooConnection,
+        provider: 'woocommerce',
+        shop: 'https://shop.example.com',
+        webhookId: '42',
+        credentialsJson: JSON.stringify(encryptSetting({ consumerKey: 'ck_test', consumerSecret: 'cs_test', webhookSecret })),
+      },
+      Date.now(),
+    )
+    await seed.close()
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    delete process.env.DATA_DIR
+    await (await import('./app')).resetApp()
+    vi.resetModules()
+    await fs.promises.rm(temporary, { recursive: true, force: true })
+  })
+
+  /** Holds the clock inside one minute, since the limiter's windows follow the clock and a test that crossed a minute would start a new one. */
+  function holdTheClock() {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-01T12:00:00Z'))
+  }
+
+  async function wooLines() {
+    const { app } = await import('./app')
+    const { repository } = (await (await app()).storeWebhookTarget(wooConnection))!.runtime
+    const { storeOrderLines } = await import('../db/schema')
+    const lines = await repository.database.select().from(storeOrderLines).all()
+    return lines
+      .map(({ orderId, lineId, orderNumber, productId, title, quantity }) => ({ orderId, lineId, orderNumber, productId, title, quantity }))
+      .sort((a, b) => a.title.localeCompare(b.title))
+  }
+
+  it('records each line of a paid order signed with the secret STL Quest chose', async () => {
+    const response = await receive(wooDelivery())
+
+    expect({ status: response.status, lines: await wooLines() }).toEqual({
+      status: 204,
+      lines: [
+        { orderId: '727', lineId: '315', orderNumber: '#727', productId: '93', title: 'Articulated Dragon - Red', quantity: 2 },
+        { orderId: '727', lineId: '316', orderNumber: '#727', productId: '94', title: 'Cable Clip Set', quantity: 3 },
+        { orderId: '727', lineId: '317', orderNumber: '#727', productId: '95', title: 'Sticker', quantity: 1 },
+      ],
+    })
+  })
+
+  it('records an order once, however many times it is updated after it was paid', async () => {
+    await receive(wooDelivery())
+
+    const completed = await receive(wooDelivery({ ...wooOrder, status: 'completed' }))
+
+    expect({ status: completed.status, lines: (await wooLines()).length }).toEqual({ status: 204, lines: 3 })
+  })
+
+  it('acknowledges and drops an order that is not paid yet', async () => {
+    const response = await receive(wooDelivery({ ...wooOrder, status: 'pending' }))
+
+    expect({ status: response.status, lines: await wooLines() }).toEqual({ status: 204, lines: [] })
+  })
+
+  it('acknowledges and drops a signed delivery of another topic', async () => {
+    const response = await receive(wooDelivery(wooOrder, { topic: 'order.created' }))
+
+    expect({ status: response.status, lines: await wooLines() }).toEqual({ status: 204, lines: [] })
+  })
+
+  it('refuses a delivery signed with another secret, or with the API key', async () => {
+    const statuses = [
+      (await receive(wooDelivery(wooOrder, { secret: 'someone-else' }))).status,
+      (await receive(wooDelivery(wooOrder, { secret: 'cs_test' }))).status,
+    ]
+
+    expect({ statuses, lines: await wooLines() }).toEqual({ statuses: [401, 401], lines: [] })
+  })
+
+  it('answers the unsigned ping WooCommerce sends when the webhook is saved, and only for its own webhook', async () => {
+    const ping = async (body: string) => {
+      const request = new Request(`http://localhost/api/stores/woocommerce/${wooConnection}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body,
+      })
+      return (await receive({ request, provider: 'woocommerce', connection: wooConnection })).status
+    }
+
+    expect({
+      statuses: [await ping('webhook_id=42'), await ping('webhook_id=43'), await ping('webhook_id=42&x=1')],
+      lines: await wooLines(),
+    }).toEqual({ statuses: [200, 401, 401], lines: [] })
+  })
+
+  it('takes every signed delivery of a busy minute, since WooCommerce never sends a refused one again', async () => {
+    const statuses = new Set<number>()
+    for (let update = 0; update < 130; update++) statuses.add((await receive(wooDelivery({ ...wooOrder, status: 'on-hold' }))).status)
+
+    const paid = await receive(wooDelivery())
+
+    expect({ statuses: [...statuses], paid: paid.status, lines: (await wooLines()).length }).toEqual({
+      statuses: [204],
+      paid: 204,
+      lines: 3,
+    })
+  })
+
+  it('turns deliveries away for the rest of the minute once a connection has refused too many', async () => {
+    holdTheClock()
+    for (let attempt = 0; attempt < 120; attempt++) await receive(wooDelivery(wooOrder, { secret: 'someone-else' }))
+
+    const response = await receive(wooDelivery())
+
+    expect({ status: response.status, retryAfter: Number(response.headers.get('retry-after')) > 0, lines: await wooLines() }).toEqual({
+      status: 429,
+      retryAfter: true,
+      lines: [],
+    })
+  })
+
+  it.each([
+    ['under another provider', () => ({ ...wooDelivery(), provider: 'shopify' })],
+    ['over the size limit', () => wooDelivery('x'.repeat(2 * 1024 * 1024 + 1))],
+    ['signed but not JSON', () => wooDelivery('not json')],
+  ])('counts each delivery %s as a refusal toward the limit', async (_kind, refused) => {
+    holdTheClock()
+    for (let attempt = 0; attempt < 120; attempt++) await receive(refused())
+
+    expect((await receive(wooDelivery())).status).toBe(429)
+  })
+
+  it('refuses a delivery for the connection under another provider', async () => {
+    const response = await receive({ ...wooDelivery(), provider: 'shopify' })
+
+    expect(response.status).toBe(401)
   })
 })

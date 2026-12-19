@@ -31,7 +31,7 @@ import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import { REQUEST_FORM_LIMITS, validAccentColor, validEmbedOrigins } from '../core/requestForm'
 import { MAX_SPOOLMAN_SPOOLS, type SpoolmanChange } from '../core/spoolman'
-import { STORE_PROVIDERS, type StoreProductLink } from '../core/storeOrders'
+import type { StoreProductLink } from '../core/storeOrders'
 import {
   MAX_PRINT_SKIPPED_OBJECTS,
   MAX_PRINT_SPOOLS,
@@ -875,13 +875,18 @@ export const bambuddySkipsSchema = z
     objects: objects.map((object): PrintSkippedObject => ({ id: String(object.id), ...(object.name && { name: object.name }) })),
   })) satisfies z.ZodType<PrintSkipsReport>
 const storeConnectionId = z.uuid()
-export const connectStoreSchema = z.object({
-  provider: z.enum(STORE_PROVIDERS),
-  shop: z.string().trim().min(1).max(255),
-  clientId: z.string().trim().min(1).max(255),
-  clientSecret: z.string().trim().min(1).max(255),
-  accessToken: z.string().trim().max(255).optional(),
-})
+const storeShop = z.string().trim().min(1).max(255)
+const storeKey = z.string().trim().min(1).max(255)
+export const connectStoreSchema = z.discriminatedUnion('provider', [
+  z.object({
+    provider: z.literal('shopify'),
+    shop: storeShop,
+    clientId: storeKey,
+    clientSecret: storeKey,
+    accessToken: z.string().trim().max(255).optional(),
+  }),
+  z.object({ provider: z.literal('woocommerce'), shop: storeShop, consumerKey: storeKey, consumerSecret: storeKey }),
+])
 export const storeConnectionIdSchema = z.object({ connectionId: storeConnectionId })
 export const linkStoreProductSchema = z.object({
   connectionId: storeConnectionId,

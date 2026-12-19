@@ -1,5 +1,5 @@
 /** Online stores whose paid orders arrive by webhook. */
-export const STORE_PROVIDERS = ['shopify'] as const
+export const STORE_PROVIDERS = ['shopify', 'woocommerce'] as const
 export type StoreProvider = (typeof STORE_PROVIDERS)[number]
 
 export function isStoreProvider(value: unknown): value is StoreProvider {
@@ -73,4 +73,30 @@ export function shopifyShop(input: string) {
   }
   if (!hostname.endsWith(SHOPIFY_DOMAIN)) return undefined
   return /^[a-z0-9][a-z0-9-]*$/.test(hostname.slice(0, -SHOPIFY_DOMAIN.length)) ? hostname : undefined
+}
+
+/**
+ * A WooCommerce site's `https://` address from what someone typed, with any subfolder WordPress lives in and no trailing
+ * slash. Plain http is undefined, since the REST API takes its keys over https only, and so is an address with
+ * credentials, a query or a fragment. A host without a dot, such as a site on a self-hosted install's own network, needs
+ * its `https://` typed, so a bare word is not taken for one.
+ */
+export function wooCommerceSite(input: string) {
+  const trimmed = input.trim()
+  if (!trimmed) return undefined
+  const typedScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+  let url: URL
+  try {
+    url = new URL(typedScheme ? trimmed : `https://${trimmed}`)
+  } catch {
+    return undefined
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return undefined
+  if (!typedScheme && !url.hostname.includes('.')) return undefined
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+}
+
+/** How a provider names a store from what someone typed, or undefined when it names none. */
+export function storeShop(provider: StoreProvider, input: string) {
+  return provider === 'shopify' ? shopifyShop(input) : wooCommerceSite(input)
 }
