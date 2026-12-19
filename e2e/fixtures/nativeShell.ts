@@ -18,7 +18,7 @@ async function openInShell(browser: Browser, baseURL: string) {
 
 /**
  * In the shell, every way to a provider (sign-in, an invite, and linking from the account page) asks the shell for its
- * system browser instead of redirecting the web view, which providers refuse. Needs Google set up for sign-in.
+ * system browser instead of redirecting the web view, which providers refuse. Needs Google enabled for sign-in, which the self-hosted e2e server takes from its environment.
  */
 export async function expectShellRunsProviderSignIn(browser: Browser, owner: Page, baseURL: string, password: string) {
   await owner.goto('/settings/users')
@@ -47,7 +47,7 @@ export async function expectShellRunsProviderSignIn(browser: Browser, owner: Pag
   await page.getByLabel('Email').fill('owner@example.com')
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await expect(page.getByRole('region', { name: 'Board filters' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0)
   await page.goto('/account')
   await page.getByRole('button', { name: 'Link Google' }).click()
   await expect

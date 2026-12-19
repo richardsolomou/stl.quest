@@ -1,7 +1,8 @@
 import { expectTablesFitWidth, expectWithinViewportWidth } from './fixtures/layout'
+import { expectShellRunsProviderSignIn } from './fixtures/nativeShell'
 import { expect, test } from './fixtures/test'
 
-test('signs in over direct self-hosted HTTP', async ({ page }) => {
+test('signs in over direct self-hosted HTTP', async ({ browser, baseURL, page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Set up STL Quest' }).click()
   await page.getByLabel('Name').fill('Owner with a long display name for workspace administration')
@@ -22,6 +23,7 @@ test('signs in over direct self-hosted HTTP', async ({ page }) => {
   await page.getByRole('button', { name: 'Sign in' }).click()
 
   await expect(page.getByRole('heading', { name: 'Choose where your models live' })).toBeVisible()
+  await expectShellRunsProviderSignIn(browser, page, baseURL!, 'correct-horse-battery-staple')
 
   await page.goto('/admin/users')
   const selfSignup = page.getByRole('switch', { name: 'Allow self-signup' })
