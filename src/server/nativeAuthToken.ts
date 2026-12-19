@@ -6,7 +6,7 @@ import { generateIdTokenNonce, getOAuthCallbackPath, handleOAuthUserInfo } from 
 import { z } from 'zod'
 import { appPath } from '../basePath'
 import { SOCIAL_AUTH_PROVIDERS } from '../core/auth'
-import { isNativeAuthNext, PKCE_VALUE } from '../contracts/nativeAuth'
+import { isNativeAuthNext, NATIVE_AUTH_ERROR_CODE, PKCE_VALUE } from '../contracts/nativeAuth'
 
 /** How long the shell has to collect a sign-in the provider's callback left for it. */
 const EXCHANGE_MINUTES = 3
@@ -196,14 +196,16 @@ async function answerShell(context: GenericEndpointContext, state: string) {
   }
 }
 
-const callbackQuery = z.object({ code: z.string().optional(), iss: z.string().optional() })
+const callbackQuery = z.object({ code: z.string().optional(), error: z.string().optional(), iss: z.string().optional() })
 
 /** Runs the checks Better Auth's own callback runs on the provider's answer, then signs the person in without a cookie. */
 async function answerStarted(context: GenericEndpointContext, started: Started) {
   const back = (answer: Parameters<typeof pageReturn>[2]) => pageReturn(context.context.baseURL, started, answer)
   const query = callbackQuery.parse(context.query)
   const provider = context.context.socialProviders.find((candidate) => candidate.id === started.provider)
-  if (!provider || !query.code) return back({ error: 'provider_refused' })
+  // A provider that sends back no code says why, such as `access_denied` when the person cancelled.
+  if (!query.code) return back({ error: query.error && NATIVE_AUTH_ERROR_CODE.test(query.error) ? query.error : 'provider_refused' })
+  if (!provider) return back({ error: 'provider_refused' })
   if (query.iss && provider.issuer && query.iss !== provider.issuer) return back({ error: 'issuer_mismatch' })
   if (provider.requiresIdTokenNonce && !started.idTokenNonce) return back({ error: 'provider_refused' })
   try {
@@ -228,6 +230,9 @@ async function answerStarted(context: GenericEndpointContext, started: Started) 
       source: { method: 'oauth', oauth: { providerId: provider.id, profile: { ...result.data } } },
     })
     if (signedIn.error || !signedIn.data) return back({ error: (signedIn.error ?? 'provider_refused').split(' ').join('_') })
+    const expiresAt = new Date(Date.now() + EXCHANGE_MINUTES * 60 * 1000)
+    // A session nobody collects lapses with its answer; collecting it gives it the deployment's usual lifetime.
+    await context.context.internalAdapter.updateSession(signedIn.data.session.token, { expiresAt })
     const record: ExchangeRecord = {
       action: started.action,
       challenge: started.challenge,
@@ -241,7 +246,7 @@ async function answerStarted(context: GenericEndpointContext, started: Started) 
     await context.context.internalAdapter.createVerificationValue({
       identifier: exchangeIdentifier(id, token),
       value: JSON.stringify(record),
-      expiresAt: new Date(Date.now() + EXCHANGE_MINUTES * 60 * 1000),
+      expiresAt,
     })
     return back({ id, token })
   } catch (error) {

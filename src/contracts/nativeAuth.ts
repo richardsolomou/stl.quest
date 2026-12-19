@@ -5,6 +5,9 @@ export const PKCE_VALUE = /^[\w-]{43}$/
 export const NATIVE_AUTH_SUCCESS_QUERY = '__native_auth'
 export const NATIVE_AUTH_ERROR_QUERY = '__native_auth_error'
 
+/** A refusal as the shell is told it: a short machine-readable code, such as a provider's `access_denied`. */
+export const NATIVE_AUTH_ERROR_CODE = /^[a-z0-9_]{1,100}$/
+
 const NEXT_MAX_LENGTH = 2048
 const PROBE_ORIGIN = 'https://native-auth.invalid'
 
