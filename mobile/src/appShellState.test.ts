@@ -104,6 +104,10 @@ describe('the application shell', () => {
         navigationType: 'reload',
       },
     ],
+    [
+      'an Android load at an address with a fragment',
+      { platform: 'android', loading: true, url: 'https://stl.quest/#docker', previousUrl: 'https://stl.quest/#docker' },
+    ],
   ])('treats %s as a new document', (_, start: WebLoadStart) => {
     expect(isHistoryOnlyStart(start)).toBe(false)
   })
