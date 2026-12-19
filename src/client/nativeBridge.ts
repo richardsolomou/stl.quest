@@ -9,6 +9,7 @@ import {
   type NativePushAnswer,
   type NativeShell,
 } from '../contracts/nativeBridge'
+import { createId } from './id'
 
 declare global {
   interface Window {
@@ -61,7 +62,7 @@ export function postNative(capability: NativeCapability, message: NativeMessage)
  */
 export function requestNativePush(prompt: boolean, timeoutMs = prompt ? 120_000 : 10_000): Promise<NativePushAnswer | null> {
   if (!supportsNative('push')) return Promise.resolve(null)
-  const id = pushQuestionId()
+  const id = createId()
   return new Promise((resolve) => {
     const finish = (answer: NativePushAnswer | null) => {
       clearTimeout(timer)
@@ -76,10 +77,4 @@ export function requestNativePush(prompt: boolean, timeoutMs = prompt ? 120_000 
     window.addEventListener(NATIVE_EVENTS.push, listener)
     postNative('push', { type: 'push-token', prompt, id })
   })
-}
-
-/** A fresh id for one push question. `getRandomValues` works on the plain-HTTP pages a development shell loads. */
-function pushQuestionId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
