@@ -6,6 +6,7 @@ import {
   initialAppShellState,
   isHistoryOnlyStart,
   navigationRequested,
+  webDownloadStarted,
   webLoadFailed,
   webLoadFinished,
   webNavigationChanged,
@@ -115,6 +116,20 @@ describe('the application shell', () => {
   it('ignores a stale finish from a web view it replaced', () => {
     const remounted = webViewRemounted(load(initialAppShellState()))
     expect(confirmWebLoadSucceeded(webLoadFinished(remounted, 'https://stl.quest/')).ready).toBe(false)
+  })
+
+  it('undoes the load start of a download, which no load finish follows', () => {
+    const ready = navigationRequested(load(initialAppShellState()), 'https://stl.quest/w/farm')
+    const started = webNavigationChanged(webNavigationStarted(ready), 'https://stl.quest/api/files/r1')
+    const restored = webDownloadStarted(started, ready)
+    expect(restored).toMatchObject({ ready: true, loadStarted: false, lastInternalUrl: 'https://stl.quest/' })
+    expect(drainAppShell(restored).command).toEqual({ kind: 'navigation', url: 'https://stl.quest/w/farm' })
+  })
+
+  it('keeps work queued since the download started', () => {
+    const ready = load(initialAppShellState())
+    const queued = navigationRequested(webNavigationStarted(ready), 'https://stl.quest/w/farm')
+    expect(webDownloadStarted(queued, ready).pendingNavigation).toBe('https://stl.quest/w/farm')
   })
 
   it('keeps a failed load failed through later load starts until a remount', () => {

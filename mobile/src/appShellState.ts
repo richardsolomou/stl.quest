@@ -74,6 +74,15 @@ export function webNavigationStarted(state: AppShellState): AppShellState {
   return { ...state, ready: false, loadStarted: true }
 }
 
+/**
+ * A load start that turned into a download. iOS reports the download's load start and then cancels it for the shell's
+ * download handler, and no load finish follows, so the shell goes back to the document it was showing, as `before` the
+ * start, and keeps any work queued since.
+ */
+export function webDownloadStarted(state: AppShellState, before: AppShellState): AppShellState {
+  return { ...state, ready: before.ready, loadStarted: before.loadStarted, lastInternalUrl: before.lastInternalUrl }
+}
+
 function restoreDelivery(state: AppShellState): AppShellState {
   if (!state.delivering) return state
   return { ...state, pendingNavigation: state.pendingNavigation ?? state.delivering.url, delivering: null }
