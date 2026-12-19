@@ -74,6 +74,7 @@ export function copyValue(request: PrintRequest, currency: PriceCalculatorCurren
 export type ReportPrinter = { id: string; name: string; archived: boolean }
 
 export type ReportInput = {
+  /** Every live request with a change in `changes`, archived ones included: a change of an unlisted request counts as a deleted print's. */
   requests: ReportRequest[]
   /** Every logged change of each request, in the order they happened. */
   changes: CopyStageChange[]
