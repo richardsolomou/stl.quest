@@ -355,7 +355,9 @@ function nativeAuthProofRequest(request: Request, baseURL: string) {
   const named = Boolean(origin && origin !== 'null')
   // The shell's own HTTP client names no origin. A page the WebView loads itself may say `null`, but a sandboxed frame
   // on another site says the same, so `null` passes only with the browser's word that no other site started it.
-  const foreign = named ? !isSameOriginRequest(request) : site ? site !== 'same-origin' && site !== 'none' : origin === 'null'
+  // A browser that sends neither, such as Firefox before 70, may still name the page that posted the form.
+  const referred = request.headers.has('referer') && !isSameOriginRequest(request, { allowReferer: true })
+  const foreign = named ? !isSameOriginRequest(request) : site ? site !== 'same-origin' && site !== 'none' : origin === 'null' || referred
   if (foreign) return new Response('cross-site request rejected', { status: 403 })
   if (named) return request
   const headers = new Headers(request.headers)
