@@ -33,6 +33,10 @@ describe('mobile application configuration', () => {
     expect(packageMetadata.version).toBe(appConfig.expo.version)
   })
 
+  it("explains the camera, which iOS's file picker offers for an upload and closes the app over without a reason", () => {
+    expect(appConfig.expo.ios.infoPlist).toHaveProperty('NSCameraUsageDescription', expect.stringMatching(/\S/))
+  })
+
   it('names the app by the identity the hosted service publishes, from one source', () => {
     expect([resolved.ios?.bundleIdentifier, resolved.android?.package]).toEqual([mobileAppId, mobileAppId])
     expect(appConfig.expo.ios).not.toHaveProperty('bundleIdentifier')
