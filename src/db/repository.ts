@@ -818,9 +818,14 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     const current = and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now))
     return await this.database.transaction(async (tx) => {
-      const row = await tx.select({ widthMm: guestUploads.widthMm }).from(guestUploads).where(current).get()
+      const row = await tx
+        .select({ widthMm: guestUploads.widthMm, expiresAt: guestUploads.expiresAt })
+        .from(guestUploads)
+        .where(current)
+        .get()
       if (!row) return false
-      if (row.widthMm === null) await tx.update(guestUploads).set({ expiresAt }).where(current).run()
+      // Never sooner: a finished upload waiting to be measured holds a longer expiry than a retry's idle window.
+      if (row.widthMm === null && expiresAt > row.expiresAt) await tx.update(guestUploads).set({ expiresAt }).where(current).run()
       return true
     })
   }

@@ -350,6 +350,9 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     const measureModel = context.assetQueue.measureModel.bind(context.assetQueue)
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.spyOn(context.assetQueue, 'measureModel').mockImplementation(async (size, read) => {
+      // A proxy cuts the long final PATCH, and the browser's retry asks where the upload stands, as a HEAD does.
+      vi.setSystemTime(Date.now() + 60_000)
+      expect(await context.service.keepGuestUploadAlive(location.split('/').at(-1)!)).toBe(true)
       // Other jobs hold the worker's byte budget past the idle window before this model's turn comes.
       vi.setSystemTime(Date.now() + PUBLIC_UPLOAD_LIMITS.idleMs + 60_000)
       return await measureModel(size, read)

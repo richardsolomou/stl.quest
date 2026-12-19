@@ -452,7 +452,7 @@ interface RepositoryShape {
     upload: Omit<GuestUpload, 'measurement'> & { client: string },
     limits: { uploads: number; bytes: number; perClient: number },
   ): GuestUploadReservation
-  /** Moves an unmeasured upload's expiry to `expiresAt`; false when it expired or was removed. A measured one keeps its own. */
+  /** Moves an unmeasured upload's expiry out to `expiresAt`, never sooner; false when it expired or was removed. A measured one keeps its own. */
   keepGuestUploadAlive(id: string, now: number, expiresAt: number): boolean
   /** Stores what the asset worker measured and its new expiry; false when the upload expired or was removed meanwhile. */
   measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now: number, expiresAt: number): boolean

@@ -257,12 +257,13 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect((await repository.expireGuestUploads(200)).toSorted()).toEqual(['a', 'late'])
     })
 
-    it('gives an upload still arriving more time, and leaves a measured one its own expiry', async () => {
+    it('gives an upload still arriving more time, never less, and leaves a measured one its own expiry', async () => {
       await repository.reserveGuestUpload(upload('arriving'), roomy)
       await repository.reserveGuestUpload(upload('measured'), roomy)
       await repository.measureGuestUpload('measured', measurement, 10, 150)
 
       expect(await repository.keepGuestUploadAlive('arriving', 50, 300)).toBe(true)
+      expect(await repository.keepGuestUploadAlive('arriving', 60, 250)).toBe(true)
       expect(await repository.keepGuestUploadAlive('measured', 50, 300)).toBe(true)
       expect(await repository.guestUpload('arriving', 200)).toEqual({ ...stored(upload('arriving')), expiresAt: 300 })
       expect(await repository.guestUpload('measured', 200)).toBeUndefined()
