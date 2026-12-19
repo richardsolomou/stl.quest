@@ -196,12 +196,7 @@ async function answerShell(context: GenericEndpointContext, state: string) {
   }
 }
 
-const callbackQuery = z.object({
-  code: z.string().optional(),
-  device_id: z.string().optional(),
-  iss: z.string().optional(),
-  user: z.string().optional(),
-})
+const callbackQuery = z.object({ code: z.string().optional(), iss: z.string().optional() })
 
 /** Runs the checks Better Auth's own callback runs on the provider's answer, then signs the person in without a cookie. */
 async function answerStarted(context: GenericEndpointContext, started: Started) {
@@ -215,18 +210,13 @@ async function answerStarted(context: GenericEndpointContext, started: Started) 
     const tokens = await provider.validateAuthorizationCode({
       code: query.code,
       codeVerifier: started.codeVerifier,
-      deviceId: query.device_id,
       redirectURI: `${context.context.baseURL}${getOAuthCallbackPath(provider)}`,
     })
-    const user = z
-      .string()
-      .transform((value) => JSON.parse(value) as unknown)
-      .safeParse(query.user).data
-    const result = tokens && (await provider.getUserInfo({ ...tokens, expectedIdTokenNonce: started.idTokenNonce, user } as never))
+    const result = tokens && (await provider.getUserInfo({ ...tokens, expectedIdTokenNonce: started.idTokenNonce }))
     if (!tokens || !result?.user) return back({ error: 'provider_refused' })
-    const accountId = String(await provider.accountSubject({ tokens, profile: result.data })).trim()
-    // Better Auth's own callback refuses a subject that is no identity at all.
-    if (!accountId || accountId === 'undefined' || accountId === 'null') return back({ error: 'provider_refused' })
+    // Kept exactly as the provider names it, as Better Auth's own callback does, so it matches the account a web sign-in linked.
+    const accountId = String(await provider.accountSubject({ tokens, profile: result.data }))
+    if (!accountId.trim() || accountId === 'undefined' || accountId === 'null') return back({ error: 'provider_refused' })
     if (!result.user.email) return back({ error: 'email_not_found' })
     const account = { providerId: provider.id, accountId, ...tokens, scope: tokens.scopes?.join(',') }
     const signedIn = await handleOAuthUserInfo(context, {

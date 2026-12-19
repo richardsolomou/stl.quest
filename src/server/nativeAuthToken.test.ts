@@ -15,13 +15,15 @@ const hashToken = (token: string) => crypto.createHash('sha256').update(token).d
 type Identity = { sub: string; email: string; name?: string }
 
 /**
- * Plays Google, Discord, and an OpenID Connect issuer for the server: each answers its token exchange for whoever `signsIn`
- * names, and `held` makes the token endpoints wait until released, as a slow provider does.
+ * Plays Google, Discord, and an OpenID Connect issuer for the server: each answers the token exchange of the sign-in it was
+ * last sent to (`authorized`) for whoever `signsIn` names, refusing a wrong redirect address or PKCE verifier as a real
+ * provider does, and `hold` makes the token endpoints wait until released, as a slow provider does.
  */
 function providers() {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
-  const identity: Identity & { nonce?: string } = { sub: '', email: '' }
+  const identity: Identity = { sub: '', email: '' }
+  const authorization = { nonce: '', challenge: '' }
   let held: Promise<void> | undefined
   let release = () => {}
   const exchanged: string[] = []
@@ -34,7 +36,7 @@ function providers() {
       email: identity.email,
       email_verified: true,
       name: identity.name ?? 'Native User',
-      ...(identity.nonce ? { nonce: identity.nonce } : {}),
+      ...(authorization.nonce ? { nonce: authorization.nonce } : {}),
       iat: now,
       exp: now + 300,
     })}`
@@ -43,7 +45,7 @@ function providers() {
   const tokens = (id_token?: string) => Response.json({ access_token: 'access', token_type: 'Bearer', expires_in: 300, id_token })
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input))
       const jwks = { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'key', alg: 'RS256', use: 'sig' }] }
       if (url.href === `${ISSUER}/.well-known/openid-configuration`)
@@ -67,6 +69,14 @@ function providers() {
         })
       exchanged.push(url.href)
       await held
+      const asked = new URLSearchParams(init?.body instanceof URLSearchParams || typeof init?.body === 'string' ? init.body : '')
+      const callback = `${ORIGIN}/api/auth/callback/${{ [`${ISSUER}/token`]: 'oidc', 'https://discord.com/api/oauth2/token': 'discord' }[url.href] ?? 'google'}`
+      const verifier = asked.get('code_verifier')
+      // Discord's sign-in asks for no PKCE challenge, so its exchange carries no verifier.
+      const proven = verifier
+        ? crypto.createHash('sha256').update(verifier).digest('base64url') === authorization.challenge
+        : !authorization.challenge
+      if (asked.get('redirect_uri') !== callback || !proven) return Response.json({ error: 'invalid_grant' }, { status: 400 })
       if (url.href === `${ISSUER}/token`) return tokens(idToken(ISSUER, 'oidc-id'))
       if (url.href === 'https://oauth2.googleapis.com/token') return tokens(idToken('https://accounts.google.com', 'google-id'))
       if (url.href === 'https://discord.com/api/oauth2/token') return tokens()
@@ -75,7 +85,9 @@ function providers() {
   )
   return {
     exchanged,
-    signsIn: (next: Identity & { nonce?: string }) => Object.assign(identity, { nonce: undefined, name: undefined }, next),
+    authorized: (url: URL) =>
+      Object.assign(authorization, { nonce: url.searchParams.get('nonce') ?? '', challenge: url.searchParams.get('code_challenge') ?? '' }),
+    signsIn: (next: Identity) => Object.assign(identity, { name: undefined }, next),
     hold: () => {
       held = new Promise((resolve) => (release = resolve))
       return () => {
@@ -121,14 +133,16 @@ async function nativeAuth(options: { selfSignup?: boolean; oidcAllowSignup?: boo
   const authorize = async (name: SocialAuthProvider, extra: Record<string, unknown> = {}) => {
     const started = await start(name, extra)
     expect(started.status).toBe(200)
-    return new URL(((await started.json()) as { url: string }).url)
+    const url = new URL(((await started.json()) as { url: string }).url)
+    provider.authorized(url)
+    return url
   }
   /** The provider sending the system browser back, which holds no cookie of this site. */
   const callback = async (name: SocialAuthProvider, authorization: URL, code = 'code') =>
     await auth.handler(new Request(`${ORIGIN}/api/auth/callback/${name}?code=${code}&state=${authorization.searchParams.get('state')}`))
   const signIn = async (name: SocialAuthProvider, identity: Identity, extra: Record<string, unknown> = {}) => {
     const authorization = await authorize(name, extra)
-    provider.signsIn({ ...identity, nonce: authorization.searchParams.get('nonce') ?? undefined })
+    provider.signsIn(identity)
     return await callback(name, authorization)
   }
   /** Who the answer a callback left for the shell signs in, read from the stored exchange and the session it names. */
@@ -230,6 +244,16 @@ describe('native sign-in through the system browser', () => {
       next: '/requests?view=queue',
       provider: name,
     })
+  })
+
+  it('finds an OpenID Connect account by its exact subject', async () => {
+    const native = await open()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'oidc', `${ISSUER}#1001 `)
+
+    const response = await native.signIn('oidc', { sub: '1001 ', email: 'member@example.com' })
+
+    expect(await native.answered(response)).toMatchObject({ email: 'member@example.com' })
   })
 
   it('keeps a provider the deployment has not enabled out of native sign-in', async () => {
@@ -378,7 +402,8 @@ describe('native sign-in through the system browser', () => {
     await native.linkAccount('member@example.com', 'google', 'member')
     const started = await native.auth.api.signInSocial({ body: { provider: 'google', callbackURL: '/' }, returnHeaders: true })
     const authorization = new URL(started.response.url!)
-    native.signsIn({ sub: 'member', email: 'member@example.com', nonce: authorization.searchParams.get('nonce') ?? undefined })
+    native.authorized(authorization)
+    native.signsIn({ sub: 'member', email: 'member@example.com' })
     const cookies = started.headers
       .getSetCookie()
       .map((cookie) => cookie.split(';')[0])
