@@ -13,7 +13,7 @@ import {
   type EmailTemplates,
 } from '../core/email'
 import { messagesFor, type Locale } from '../core/i18n'
-import { inviteEmail, printReadyEmail } from '../core/notifications'
+import { inviteEmail, printReadyEmail, requestConfirmationEmail } from '../core/notifications'
 import type { Notifier, Repository, Telemetry } from '../core/types'
 import { decryptSetting, type EncryptedSetting } from './integrations'
 import { serverMessages } from './locale'
@@ -58,6 +58,28 @@ export async function sendInviteEmail(
     to: invite.to,
     ...brandedMessage(
       inviteEmail({ t: serverMessages().email, workspaceName: invite.workspaceName, logoSrc, url: invite.url, template }),
+      parts,
+    ),
+  })
+}
+
+/** Written in the language the visitor used the public form in, the only one known for a contact. */
+export async function sendRequestConfirmationEmail(
+  mailer: WorkspaceMailer,
+  branding: EmailBranding,
+  confirmation: { to: string; workspaceName: string; requestName: string; url: string },
+) {
+  const { logoSrc, ...parts } = brandedEmailParts(branding, mailer.relayed)
+  await mailer.delivery.send({
+    to: confirmation.to,
+    ...brandedMessage(
+      requestConfirmationEmail({
+        t: serverMessages().email,
+        workspaceName: confirmation.workspaceName,
+        logoSrc,
+        requestName: confirmation.requestName,
+        url: confirmation.url,
+      }),
       parts,
     ),
   })

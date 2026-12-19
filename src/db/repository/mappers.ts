@@ -1,6 +1,7 @@
 import type { OrderLine, OrderVendor } from '../../core/orders/orderEmail'
 import type { PendingOrder } from '../../core/orders/pendingOrders'
 import type { PriceCalculatorCurrency } from '../../core/priceCalculator'
+import { storedQuote } from '../../core/requestForm'
 import type { AssetGenerationJob, Invite, OperationPayload, PrintRequest } from '../../core/types'
 import type { Plate } from '../../core/plates'
 import type { PrintJob, PrintSkips, PrintSpoolUsage } from '../../core/printJobs'
@@ -207,6 +208,11 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
       row.chargedCurrency !== null && {
         charged: { amount: row.chargedAmount, currency: row.chargedCurrency as PriceCalculatorCurrency },
       }),
+    ...(row.intake === 'public_form' && {
+      intake: row.intake,
+      contactConfirmed: row.contactConfirmedAt !== null,
+      ...(row.quoteJson !== null && { quote: storedQuote(parseJson(row.quoteJson)) }),
+    }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     counts: Object.fromEntries(states.map((state) => [state.statusId, state.quantity])),
@@ -221,5 +227,13 @@ export function mapStoreProductLink(row: typeof storeProductLinks.$inferSelect):
     printed: row.printed,
     ...(row.modelRequestId !== null && { modelRequestId: row.modelRequestId }),
     ...(row.consumableId !== null && { consumableId: row.consumableId }),
+  }
+}
+
+function parseJson(value: string): unknown {
+  try {
+    return JSON.parse(value)
+  } catch {
+    return undefined
   }
 }

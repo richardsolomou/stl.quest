@@ -156,6 +156,10 @@ describe('dropTrackingPages', () => {
     expect(dropTrackingPages(pageview('https://print.example/track/abc'))).toBeNull()
   })
 
+  it('drops anything captured on a confirmation page, whose URL holds its token too', () => {
+    expect(dropTrackingPages(pageview('https://print.example/confirm/abc'))).toBeNull()
+  })
+
   it('keeps events from the rest of the app', () => {
     const event = pageview('https://print.example/requests/track')
     expect(dropTrackingPages(event)).toBe(event)

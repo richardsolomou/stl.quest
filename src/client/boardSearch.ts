@@ -16,6 +16,7 @@ export type BoardSearch = {
   hasSource?: boolean
   hasThumbnail?: boolean
   hasPreview?: boolean
+  fromForm?: boolean
   printType?: PrintType
   printer?: string
   tag?: string
@@ -67,6 +68,7 @@ export function validateRequestSearch(input: Record<string, unknown>): BoardSear
     hasSource: boolean(input.hasSource),
     hasThumbnail: boolean(input.hasThumbnail),
     hasPreview: boolean(input.hasPreview),
+    fromForm: boolean(input.fromForm),
     printType: isPrintType(input.printType) ? input.printType : undefined,
     printer: text(input.printer, 100),
     tag: text(input.tag, 100),
@@ -99,6 +101,7 @@ export function filtersFromSearch(search: BoardSearch, defaultSort: RequestSort 
     hasSource: search.hasSource,
     hasThumbnail: search.hasThumbnail,
     hasPreview: search.hasPreview,
+    fromForm: search.fromForm,
     printType: search.printType,
     printerId: search.printer === 'unassigned' ? null : search.printer,
     sort: search.sort === 'round-robin' ? defaultSort : (search.sort ?? defaultSort),

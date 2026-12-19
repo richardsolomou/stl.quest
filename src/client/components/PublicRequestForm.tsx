@@ -1,17 +1,31 @@
-import { useRef, useState, type CSSProperties } from 'react'
+import { useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleAlert, FileBox, Upload } from 'lucide-react'
+import { useServerFn } from '@tanstack/react-start'
+import { CircleAlert, CircleCheck, FileBox, Send, Upload } from 'lucide-react'
 import { useDropzone } from 'react-dropzone'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { CardContent } from '@/components/ui/card'
-import { Field, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { MODEL_FILE_TYPES, modelFormat } from '../../core/assetKeys'
 import { formatBytes } from '../../core/format'
-import { MAX_REQUEST_QUANTITY, MIN_REQUEST_QUANTITY, normalizeRequestQuantity } from '../../core/request'
+import { errorMessage } from '../../core/error'
+import { MAX_USER_NAME_LENGTH } from '../../core/identity'
+import {
+  MAX_REQUEST_NOTES_LENGTH,
+  MAX_REQUEST_QUANTITY,
+  MAX_REQUEST_SOURCE_URL_LENGTH,
+  MIN_REQUEST_QUANTITY,
+  normalizeRequestQuantity,
+  validSourceUrl,
+} from '../../core/request'
+import { requestContact } from '../../core/tracking'
+import { submitPublicRequest } from '../../server/fns'
 import {
   accentForeground,
   PUBLIC_FORM_TOKEN_HEADER,
@@ -19,6 +33,7 @@ import {
   PUBLIC_UPLOAD_PATH,
   type PublicModel,
   type PublicQuoteRequest,
+  type PublicRequestModel,
 } from '../../core/requestForm'
 import type { PrintType } from '../../core/types'
 import { isIOS } from '../device'
@@ -28,6 +43,7 @@ import { publicModelQuery, publicQuoteQuery, type PublicRequestFormView } from '
 import { uploadFile } from '../uploads'
 import { AuthTicket } from './AuthTicket'
 import { ColourSwatch } from './ColourSwatch'
+import { Turnstile } from './Turnstile'
 import { uploadResponse } from './uploadTransport'
 import { NumberInput } from './priceCalculator/fields'
 import { formatMoney } from './priceCalculator/format'
@@ -39,16 +55,85 @@ type Measurement =
   | { status: 'measured'; uploadId: string; model: PublicModel }
   | { status: 'failed'; message: string }
 
-/** The signed-out estimate form: a model the server measures, the choices the workspace offers, and its price. */
+type Sent = { email: string; confirmation: 'sent' | 'notNeeded' | 'unavailable' }
+
+/**
+ * The signed-out request form: a model the server measures or a link to one, the choices the workspace offers, its price
+ * when the workspace shows prices, and the visitor's details, sent as a request.
+ */
 export function PublicRequestForm({ workspaceSlug, form }: { workspaceSlug: string; form: PublicRequestFormView }) {
   const { t } = useI18n()
   const copy = t.requestForm.page
+  const [sent, setSent] = useState<Sent>()
+  // A new key gives the next request a fresh form, keeping nothing of the one sent.
+  const [round, setRound] = useState(0)
+  const accent = form.accentColor
+    ? ({
+        '--primary': form.accentColor,
+        '--primary-foreground': accentForeground(form.accentColor),
+        '--ring': form.accentColor,
+      } as CSSProperties)
+    : undefined
+  const hours = PUBLIC_UPLOAD_LIMITS.ttlMs / 3_600_000
+  return (
+    // The workspace's accent replaces the application's red on the form's buttons, focus rings, and choices.
+    <div style={accent}>
+      <AuthTicket
+        title={
+          <span className="flex items-center gap-3">
+            {form.logo && <img src={form.logo} alt="" className="size-10 shrink-0 rounded-[3px] object-contain" />}
+            <span className="min-w-0">{copy.title(form.workspaceName)}</span>
+          </span>
+        }
+        description={sent ? undefined : form.showPrices ? copy.descriptionPriced(hours) : copy.description(hours)}
+      >
+        {sent ? (
+          <SentNotice
+            sent={sent}
+            workspaceName={form.workspaceName}
+            onAnother={() => {
+              setSent(undefined)
+              setRound(round + 1)
+            }}
+          />
+        ) : (
+          <RequestFields key={round} workspaceSlug={workspaceSlug} form={form} onSent={setSent} />
+        )}
+      </AuthTicket>
+    </div>
+  )
+}
+
+function RequestFields({
+  workspaceSlug,
+  form,
+  onSent,
+}: {
+  workspaceSlug: string
+  form: PublicRequestFormView
+  onSent: (sent: Sent) => void
+}) {
+  const { t } = useI18n()
+  const copy = t.requestForm.page
   const [measurement, setMeasurement] = useState<Measurement>({ status: 'idle' })
+  const [source, setSource] = useState<'file' | 'link'>('file')
   const [printType, setPrintType] = useState<PrintType>(form.printTypes[0])
   const materials = form.materials.filter((material) => material.printType === printType)
   const [chosenMaterialId, setMaterialId] = useState<string>()
   const materialId = materials.find(({ id }) => id === chosenMaterialId)?.id ?? materials[0]?.id
   const [quantity, setQuantity] = useState(1)
+  const [sourceUrl, setSourceUrl] = useState('')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [notes, setNotes] = useState('')
+  const [website, setWebsite] = useState('')
+  const [captchaToken, setCaptchaToken] = useState<string>()
+  const [captchaRound, setCaptchaRound] = useState(0)
+  const [captchaUnavailable, setCaptchaUnavailable] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [problem, setProblem] = useState<string>()
+  const [invalid, setInvalid] = useState<'sourceUrl' | 'contact'>()
+  const callSubmit = useServerFn(submitPublicRequest)
 
   const queryClient = useQueryClient()
   const previous = useRef<AbortController>(undefined)
@@ -98,85 +183,240 @@ export function PublicRequestForm({ workspaceSlug, form }: { workspaceSlug: stri
     }
   }
 
-  // The workspace's accent replaces the application's red on the form's buttons, focus rings, and choices.
-  const accent = form.accentColor
-    ? ({
-        '--primary': form.accentColor,
-        '--primary-foreground': accentForeground(form.accentColor),
-        '--ring': form.accentColor,
-      } as CSSProperties)
-    : undefined
+  const model: PublicRequestModel | undefined =
+    source === 'link' ? { sourceUrl: sourceUrl.trim() } : measurement.status === 'measured' ? { uploadId: measurement.uploadId } : undefined
+  const needsCaptcha = Boolean(form.captchaSiteKey)
+
+  const send = async (event: FormEvent) => {
+    event.preventDefault()
+    setProblem(undefined)
+    if (!model) return
+    if ('sourceUrl' in model && !validSourceUrl(model.sourceUrl)) return setInvalid('sourceUrl')
+    if (!requestContact(name, email)) return setInvalid('contact')
+    setInvalid(undefined)
+    setSending(true)
+    try {
+      const result = await callSubmit({
+        data: {
+          workspaceSlug,
+          model,
+          printType,
+          materialId,
+          quantity,
+          notes: notes.trim() || undefined,
+          contact: { name, email },
+          website: website || undefined,
+          captchaToken,
+        },
+      })
+      if (result.status === 'submitted') {
+        // The request keeps the upload now, so leaving or replacing the model no longer deletes it.
+        finished.current = undefined
+        return onSent({ email: email.trim(), confirmation: result.confirmation })
+      }
+      if (result.status === 'rate-limited') setProblem(copy.sendRateLimited(result.retryAfterSeconds))
+      else if (result.status === 'captcha') setProblem(copy.captcha)
+      else if (result.status === 'dailyLimit') setProblem(copy.dailyLimit(form.workspaceName))
+      else if (result.status === 'unconfirmed') setProblem(copy.unconfirmed)
+      else setMeasurement({ status: 'failed', message: copy.expired })
+    } catch (error) {
+      setProblem(errorMessage(error, copy.sendFailed))
+    } finally {
+      setSending(false)
+      // The server spends a check's token on every attempt, so the next one needs a new check.
+      if (needsCaptcha) setCaptchaRound((value) => value + 1)
+    }
+  }
 
   return (
-    <div style={accent}>
-      <AuthTicket
-        title={
-          <span className="flex items-center gap-3">
-            {form.logo && <img src={form.logo} alt="" className="size-10 shrink-0 rounded-[3px] object-contain" />}
-            <span className="min-w-0">{copy.title(form.workspaceName)}</span>
-          </span>
-        }
-        description={copy.description(PUBLIC_UPLOAD_LIMITS.ttlMs / 3_600_000)}
-      >
-        <CardContent className="flex flex-col gap-5">
+    <form onSubmit={(event) => void send(event)} noValidate>
+      <CardContent className="flex flex-col gap-5">
+        <Field>
+          <SegmentedControl
+            legend={copy.source}
+            value={source}
+            options={[
+              { value: 'file', label: copy.sourceFile },
+              { value: 'link', label: copy.sourceLink },
+            ]}
+            onChange={setSource}
+          />
+        </Field>
+        {source === 'file' ? (
           <ModelPicker measurement={measurement} onFile={(file) => void measure(file)} />
-          {form.printTypes.length > 1 && (
-            <Field>
-              <SegmentedControl
-                legend={copy.printType}
-                value={printType}
-                options={form.printTypes.map((value) => ({ value, label: printTypeLabel(t, value) }))}
-                onChange={setPrintType}
-              />
-            </Field>
-          )}
-          {materials.length > 1 && (
-            <Field>
-              <FieldLabel htmlFor="public-request-material">{copy.material}</FieldLabel>
-              <Select
-                items={materials.map(({ id, name }) => ({ value: id, label: name }))}
-                value={materialId}
-                onValueChange={(id) => id && setMaterialId(id)}
-              >
-                <SelectTrigger id="public-request-material" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {materials.map((material) => (
-                    <SelectItem key={material.id} value={material.id}>
-                      <span className="flex min-w-0 items-center gap-2">
-                        {material.colourHex && <ColourSwatch hex={material.colourHex} />}
-                        <span className="truncate">{material.name}</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          )}
+        ) : (
+          <Field data-invalid={invalid === 'sourceUrl' || undefined}>
+            <FieldLabel htmlFor="public-request-source">{copy.sourceUrl}</FieldLabel>
+            <Input
+              id="public-request-source"
+              type="url"
+              inputMode="url"
+              autoComplete="url"
+              spellCheck={false}
+              placeholder="https://"
+              maxLength={MAX_REQUEST_SOURCE_URL_LENGTH}
+              value={sourceUrl}
+              aria-invalid={invalid === 'sourceUrl' || undefined}
+              onChange={(event) => {
+                setSourceUrl(event.target.value)
+                if (invalid === 'sourceUrl') setInvalid(undefined)
+              }}
+            />
+            {invalid === 'sourceUrl' ? (
+              <FieldError>{copy.invalidSourceUrl}</FieldError>
+            ) : (
+              <FieldDescription>{copy.sourceUrlHint}</FieldDescription>
+            )}
+          </Field>
+        )}
+        {form.printTypes.length > 1 && (
           <Field>
-            <FieldLabel htmlFor="public-request-quantity">{copy.quantity}</FieldLabel>
-            <NumberInput
-              id="public-request-quantity"
-              className="w-28"
-              value={quantity}
-              min={MIN_REQUEST_QUANTITY}
-              max={MAX_REQUEST_QUANTITY}
-              step={1}
-              onChange={(value) => setQuantity(normalizeRequestQuantity(value))}
+            <SegmentedControl
+              legend={copy.printType}
+              value={printType}
+              options={form.printTypes.map((value) => ({ value, label: printTypeLabel(t, value) }))}
+              onChange={setPrintType}
             />
           </Field>
-          {measurement.status === 'measured' && (
-            <Estimate
-              workspaceSlug={workspaceSlug}
-              workspaceName={form.workspaceName}
-              priceNote={form.priceNote}
-              choices={{ uploadId: measurement.uploadId, printType, materialId, quantity }}
+        )}
+        {materials.length > 1 && (
+          <Field>
+            <FieldLabel htmlFor="public-request-material">{copy.material}</FieldLabel>
+            <Select
+              items={materials.map(({ id, name }) => ({ value: id, label: name }))}
+              value={materialId}
+              onValueChange={(id) => id && setMaterialId(id)}
+            >
+              <SelectTrigger id="public-request-material" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {materials.map((material) => (
+                  <SelectItem key={material.id} value={material.id}>
+                    <span className="flex min-w-0 items-center gap-2">
+                      {material.colourHex && <ColourSwatch hex={material.colourHex} />}
+                      <span className="truncate">{material.name}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        )}
+        <Field>
+          <FieldLabel htmlFor="public-request-quantity">{copy.quantity}</FieldLabel>
+          <NumberInput
+            id="public-request-quantity"
+            className="w-28"
+            value={quantity}
+            min={MIN_REQUEST_QUANTITY}
+            max={MAX_REQUEST_QUANTITY}
+            step={1}
+            onChange={(value) => setQuantity(normalizeRequestQuantity(value))}
+          />
+        </Field>
+        {form.showPrices && source === 'file' && measurement.status === 'measured' && (
+          <Estimate
+            workspaceSlug={workspaceSlug}
+            workspaceName={form.workspaceName}
+            priceNote={form.priceNote}
+            choices={{ uploadId: measurement.uploadId, printType, materialId, quantity }}
+          />
+        )}
+        <Field>
+          <FieldLabel htmlFor="public-request-notes">{copy.notes}</FieldLabel>
+          <Textarea
+            id="public-request-notes"
+            rows={3}
+            maxLength={MAX_REQUEST_NOTES_LENGTH}
+            placeholder={copy.notesPlaceholder}
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+          />
+        </Field>
+        <fieldset className="flex flex-col gap-3 border-t border-dashed border-ticket-foreground/20 pt-5">
+          <legend className="float-left mb-1 font-heading text-xs font-bold tracking-[0.015em] uppercase">{copy.details}</legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field data-invalid={(invalid === 'contact' && !name.trim()) || undefined}>
+              <FieldLabel htmlFor="public-request-name">{copy.name}</FieldLabel>
+              <Input
+                id="public-request-name"
+                autoComplete="name"
+                maxLength={MAX_USER_NAME_LENGTH}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </Field>
+            <Field data-invalid={invalid === 'contact' || undefined}>
+              <FieldLabel htmlFor="public-request-email">{copy.email}</FieldLabel>
+              <Input
+                id="public-request-email"
+                type="email"
+                autoComplete="email"
+                spellCheck={false}
+                maxLength={320}
+                value={email}
+                aria-invalid={invalid === 'contact' || undefined}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </Field>
+          </div>
+          {invalid === 'contact' ? <FieldError>{copy.invalidContact}</FieldError> : <FieldDescription>{copy.emailHint}</FieldDescription>}
+          {/* Off screen and out of the tab order, so only a bot that fills in every field fills this in. */}
+          <div aria-hidden="true" className="absolute -left-[10000px] size-px overflow-hidden">
+            <label htmlFor="public-request-website">{copy.website}</label>
+            <input
+              id="public-request-website"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              value={website}
+              onChange={(event) => setWebsite(event.target.value)}
             />
-          )}
-        </CardContent>
-      </AuthTicket>
-    </div>
+          </div>
+        </fieldset>
+        {form.captchaSiteKey &&
+          (captchaUnavailable ? (
+            <Problem message={copy.captchaFailed} />
+          ) : (
+            <Turnstile
+              siteKey={form.captchaSiteKey}
+              round={captchaRound}
+              onToken={setCaptchaToken}
+              onUnavailable={() => setCaptchaUnavailable(true)}
+            />
+          ))}
+        {problem && <Problem message={problem} />}
+        <Button
+          type="submit"
+          className="self-start"
+          disabled={!model || sending || (needsCaptcha && !captchaToken) || (source === 'link' && !sourceUrl.trim())}
+        >
+          {sending ? <Spinner /> : <Send />}
+          {sending ? copy.sending : copy.send}
+        </Button>
+      </CardContent>
+    </form>
+  )
+}
+
+/** What the visitor sees once their request is in: where to confirm it, or that the workspace will be in touch. */
+function SentNotice({ sent, workspaceName, onAnother }: { sent: Sent; workspaceName: string; onAnother: () => void }) {
+  const { t } = useI18n()
+  const copy = t.requestForm.page
+  return (
+    <CardContent className="flex flex-col items-start gap-4">
+      <output className="flex items-start gap-3">
+        <CircleCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+        <span className="flex flex-col gap-1">
+          <span className="font-heading text-lg font-bold">{copy.sent}</span>
+          <span className="text-sm">{sent.confirmation === 'sent' ? copy.checkEmail(sent.email) : copy.received(workspaceName)}</span>
+        </span>
+      </output>
+      <Button type="button" variant="outline" size="sm" onClick={onAnother}>
+        {copy.another}
+      </Button>
+    </CardContent>
   )
 }
 

@@ -22,9 +22,12 @@ export function trackingPath(token: string) {
   return `/track/${encodeURIComponent(token)}`
 }
 
-/** Whether an app path (without the base path) is a tracking page, whose URL is the link's secret. */
-export function isTrackingPage(pathname: string) {
-  return pathname.startsWith('/track/')
+/**
+ * Whether an app path (without the base path) is a page whose URL is a link's secret: a request's tracking page, or the
+ * page a public request's confirmation email opens.
+ */
+export function isSecretLinkPage(pathname: string) {
+  return pathname.startsWith('/track/') || pathname.startsWith('/confirm/')
 }
 
 const TRACKING_TOKEN_BYTES = 32

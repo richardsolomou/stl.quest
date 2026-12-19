@@ -26,7 +26,6 @@ test('a signed-out visitor measures a model on the public form and sees the work
   await page.getByRole('link', { name: 'Request form', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Request form', level: 1 })).toBeVisible()
   await page.getByRole('switch', { name: 'Open the page' }).click()
-  await expect(page.getByText('The page opens once prices are on')).toBeVisible()
   await page.getByRole('switch', { name: 'Show prices' }).click()
   await page.getByLabel(/^Minimum order \(/).fill('25')
   await expect(autosaveStatus(page)).toHaveText('Saved')
@@ -37,7 +36,7 @@ test('a signed-out visitor measures a model on the public form and sees the work
   const visitor = await browser.newContext()
   const form = await visitor.newPage()
   await form.goto(link)
-  await expect(form.getByRole('heading', { name: /^Get an estimate from / })).toBeVisible()
+  await expect(form.getByRole('heading', { name: /^Request a print from / })).toBeVisible()
   await screenshot(form, 'request-form-empty')
   await form.locator('#public-request-model').setInputFiles({
     name: 'bracket.stl',
@@ -122,7 +121,7 @@ test('a site the workspace lists frames the form, sized to fit, and any other si
   const shop = await visitor.newPage()
   await shop.goto(shopSite.origin)
   const framed = shop.frameLocator('iframe')
-  await expect(framed.getByRole('heading', { name: /^Get an estimate from / })).toBeVisible()
+  await expect(framed.getByRole('heading', { name: /^Request a print from / })).toBeVisible()
   // The shop's own page shows through around the ticket.
   expect(
     await framed
@@ -152,9 +151,101 @@ test('a site the workspace lists frames the form, sized to fit, and any other si
   await elsewhere.goto(elsewhereSite.origin)
   // The browser refuses to render the framed page for the form's framing policy, and shows its own error document instead.
   await expect.poll(() => refusals.find((text) => text.includes('frame-ancestors'))).toContain(shopSite.origin)
-  await expect(elsewhere.frameLocator('iframe').getByRole('heading', { name: /^Get an estimate from / })).toHaveCount(0)
+  await expect(elsewhere.frameLocator('iframe').getByRole('heading', { name: /^Request a print from / })).toHaveCount(0)
   await visitor.close()
   await Promise.all([shopSite.close(), elsewhereSite.close()])
+})
+
+test('a signed-out visitor sends a priced request and the operator finds it in Queue with their contact and estimate', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  if (ownerSession) await page.context().addCookies(ownerSession)
+  else await enterAdminWorkspace(page)
+  await page.goto('/settings/pricing')
+  await page.getByLabel(/^Labour \(/).fill('20')
+  await expect(autosaveStatus(page)).toHaveText('Saved')
+
+  await page.goto('/settings/request-form')
+  for (const name of ['Open the page', 'Show prices']) {
+    const toggle = page.getByRole('switch', { name })
+    if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click()
+  }
+  await expect(page.getByRole('heading', { name: 'Spam protection' })).toBeVisible()
+  await expect(autosaveStatus(page)).toHaveText('Saved')
+  await screenshot(page, 'request-form-protection-settings')
+  const link = (await page.getByText(/\/r\//).first().textContent())!.trim()
+
+  // Names unique to this run, so a retried or repeated run never finds an earlier request or a held address.
+  const run = Date.now().toString(36)
+  const model = `form-bracket-${run}`
+  const email = `visitor-${run}@example.com`
+  const visitor = await browser.newContext()
+  const form = await visitor.newPage()
+  await form.goto(link)
+  await expect(form.getByRole('heading', { name: /^Request a print from / })).toBeVisible()
+  const send = form.getByRole('button', { name: 'Send request' })
+  await expect(send).toBeDisabled()
+  await form.locator('#public-request-model').setInputFiles({
+    name: `${model}.stl`,
+    mimeType: 'model/stl',
+    buffer: boxStl(model, 40, 30, 20),
+  })
+  await expect(form.getByText('40 × 30 × 20 mm')).toBeVisible()
+  await form.getByLabel('Copies').fill('2')
+  await form.getByLabel('Copies').blur()
+  const total = form.getByRole('region', { name: 'Estimate' }).getByTestId('public-quote-total')
+  await expect(total).toBeVisible()
+  await expect.poll(async () => amount(await total.textContent())).toBeGreaterThan(0)
+  const quoted = amount(await total.textContent())
+
+  await form.getByLabel('Your name').fill('Morgan Visitor')
+  await form.getByLabel('Your email').fill('morgan@example')
+  await send.click()
+  await expect(form.getByText('Enter your name and an email address.')).toBeVisible()
+  await form.getByLabel('Your email').fill(email)
+  await screenshot(form, 'request-form-filled')
+  await send.click()
+  // Without email delivery the form cannot send a confirmation link, so it says the workspace has the request.
+  await expect(form.getByText(/ has your request and will get back to you by email\.$/)).toBeVisible({ timeout: 30_000 })
+  await screenshot(form, 'request-form-sent')
+  await form.setViewportSize({ width: 320, height: 720 })
+  await expectFitsWidth(form)
+  await screenshot(form, 'request-form-sent-phone')
+
+  // The request waits in Queue, named after its model, with the visitor's contact and the estimate they saw.
+  await page.goto('/')
+  const card = page.locator(`[data-status="todo"] button.card[data-request-name="${model}"]`)
+  await expect(card).toBeVisible({ timeout: 30_000 })
+  await expect(card.getByLabel('Requested by Morgan Visitor')).toBeVisible()
+  await card.click()
+  const details = page.getByRole('dialog', { name: model })
+  await expect(details.getByText(`No account · ${email}`)).toBeVisible()
+  await expect(details.getByText('Sent through the request form · Email not confirmed yet')).toBeVisible()
+  const estimate = details.getByTestId('request-form-quote')
+  await expect(estimate).toContainText('for 2 copies')
+  expect(amount((await estimate.textContent())!.split(' for ')[0])).toBeCloseTo(quoted, 2)
+  await screenshot(page, 'request-form-in-queue')
+  await page.keyboard.press('Escape')
+
+  // With prices off, the form measures the model but shows no price at all.
+  await page.goto('/settings/request-form')
+  await page.getByRole('switch', { name: 'Show prices' }).click()
+  // The header may still read Saved from the last change, so wait for the page to drop its priced wording.
+  await expect.poll(async () => (await visitor.request.get(link)).text()).not.toContain('to see what printing it would cost')
+  await form.goto(link)
+  await form.locator('#public-request-model').setInputFiles({
+    name: 'unpriced.stl',
+    mimeType: 'model/stl',
+    buffer: boxStl('unpriced', 40, 30, 20),
+  })
+  await expect(form.getByText('40 × 30 × 20 mm')).toBeVisible()
+  await expect(form.getByRole('region', { name: 'Estimate' })).toHaveCount(0)
+  await expect(form.getByText(/per copy|minimum order/i)).toHaveCount(0)
+  await screenshot(form, 'request-form-unpriced-phone')
+  await visitor.close()
 })
 
 /** A website on this machine at its own origin, serving whatever page `serve` last set. */

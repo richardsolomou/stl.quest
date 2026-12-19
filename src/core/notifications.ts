@@ -136,6 +136,30 @@ export function inviteEmail(input: { t: EmailMessages; workspaceName: string; lo
 }
 
 /**
+ * Asks the contact of a request taken through the public form to confirm their address, in the language they used the
+ * form in. The print's name, which the visitor chose, appears only as an escaped item.
+ */
+export function requestConfirmationEmail(input: {
+  t: EmailMessages
+  workspaceName: string
+  logoSrc?: string
+  requestName: string
+  url: string
+}) {
+  const { t } = input
+  return renderEmail({
+    workspaceName: input.workspaceName,
+    logoSrc: input.logoSrc,
+    subject: t.requestConfirmation.subject(input.workspaceName),
+    intro: t.requestConfirmation.intro(input.workspaceName),
+    items: [input.requestName],
+    action: { label: t.requestConfirmation.action, url: input.url },
+    note: t.requestConfirmation.note,
+    footer: t.footer(input.workspaceName),
+  })
+}
+
+/**
  * The standard layout with placeholders in place and one tag per line, as a starting point for a custom template.
  * The standard emails and the default templates share their wording, so a new template starts from what recipients already get.
  */

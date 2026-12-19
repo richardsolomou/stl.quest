@@ -18,6 +18,7 @@ import { StatusDot } from './StatusDot'
 import { AgeStamp } from './AgeStamp'
 import { useUsageTracking } from '../workspace'
 import { RequestTrackingLink } from './RequestTrackingLink'
+import { formatMoney } from './priceCalculator/format'
 
 export function RequestDetails({
   request,
@@ -32,7 +33,7 @@ export function RequestDetails({
   showCost: boolean
   isAdmin: boolean
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const usageTracking = useUsageTracking()
   const stages = workflow.statuses.filter(({ id }) => (request.counts[id] ?? 0) > 0)
   return (
@@ -79,11 +80,30 @@ export function RequestDetails({
                 {t.tracking.link.noAccount} · {request.contact.email}
               </p>
             )}
+            {request.intake === 'public_form' && (
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t.requests.details.fromForm}
+                {request.contactConfirmed !== undefined &&
+                  ` · ${request.contactConfirmed ? t.requests.details.emailConfirmed : t.requests.details.emailUnconfirmed}`}
+              </p>
+            )}
           </DetailRow>
         )}
         {request.trackingToken && (
           <DetailRow label={t.tracking.link.label}>
             <RequestTrackingLink requestId={request.id} token={request.trackingToken} canRotate={isAdmin} />
+          </DetailRow>
+        )}
+        {request.quote && (
+          <DetailRow label={t.requests.details.formQuote}>
+            <span className="tabular-nums" data-testid="request-form-quote">
+              {t.requests.details.formQuoteValue(
+                formatMoney(request.quote.total, request.quote.currency, locale),
+                request.quote.quantity,
+                formatMoney(request.quote.perCopy, request.quote.currency, locale),
+              )}
+            </span>
+            {request.quote.minimumApplied && <p className="mt-0.5 text-xs text-muted-foreground">{t.requests.details.formQuoteMinimum}</p>}
           </DetailRow>
         )}
         <PrintEstimateDetails request={request} />

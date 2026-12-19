@@ -16,6 +16,13 @@ export const email: typeof en = {
     templateSubject: (workspaceName) => `Vos impressions sont prêtes dans ${workspaceName}`,
     templateIntro: (name, workspaceName) => `Bonjour ${name}, vos impressions sont prêtes à être récupérées dans ${workspaceName} :`,
   },
+  requestConfirmation: {
+    subject: (workspaceName) => `Confirmez votre demande d’impression à ${workspaceName}`,
+    intro: (workspaceName) =>
+      `Confirmez votre adresse e-mail pour que ${workspaceName} puisse prendre en charge cette demande d’impression :`,
+    action: 'Confirmer votre demande',
+    note: 'Si vous n’avez pas demandé cette impression, vous pouvez ignorer cet e-mail.',
+  },
   invite: {
     subject: (workspaceName) => `Vous êtes invité à rejoindre ${workspaceName} sur STL Quest`,
     intro: (workspaceName) => `Vous avez été invité à envoyer des demandes d’impression à ${workspaceName} sur STL Quest.`,

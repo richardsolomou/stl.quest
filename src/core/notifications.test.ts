@@ -11,6 +11,7 @@ import {
   printReadyEmail,
   printReadyPush,
   readyPrintsByRequester,
+  requestConfirmationEmail,
 } from './notifications'
 import { messagesFor } from './i18n'
 
@@ -112,6 +113,23 @@ describe('invite email', () => {
 
   it('includes the single-use link in the plain-text body', () => {
     expect(inviteEmail({ t, workspaceName: 'Lab', url: 'https://print.example/invite/t' }).text).toContain('https://print.example/invite/t')
+  })
+})
+
+describe('request confirmation email', () => {
+  const email = (requestName: string) =>
+    requestConfirmationEmail({ t, workspaceName: 'Lab', requestName, url: 'https://print.example/confirm/token' })
+
+  it('names the workspace and the request, with the link to confirm it', () => {
+    const message = email('Wall hook')
+    expect(message.subject).toContain('Lab')
+    expect(message.text).toContain('Wall hook')
+    expect(message.text).toContain('https://print.example/confirm/token')
+    expect(message.html).toContain('href="https://print.example/confirm/token"')
+  })
+
+  it('escapes a request name the visitor chose', () => {
+    expect(email('<img src=x onerror=alert(1)>').html).not.toContain('<img src=x')
   })
 })
 

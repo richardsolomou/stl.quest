@@ -15,9 +15,16 @@ import {
   requestFormMaterials,
   requestFormPath,
   storedRequestFormSettings,
+  confirmationPath,
+  openRequestForm,
+  publicRequestName,
+  storedQuote,
+  validCaptchaKey,
   validRequestFormSettings,
   type QuoteInput,
 } from './requestForm'
+import { PRICE_CALCULATOR_SETTING } from './priceCalculator'
+import { REQUEST_FORM_SETTING } from './requestForm'
 
 const rates = { ...DEFAULT_PRICE_CALCULATOR_SETTINGS, currency: 'GBP' as const }
 const pla: FilamentConsumable = {
@@ -148,6 +155,13 @@ describe('public request form settings limits', () => {
     expect(validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, minimumOrderPrice: 15, priceRoundingStep: 0.5 })).toBe(true)
   })
 
+  it('refuses a daily limit below one, above its maximum, or not whole', () => {
+    expect(validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, dailySubmissionLimit: 1 })).toBe(true)
+    expect(validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, dailySubmissionLimit: 0 })).toBe(false)
+    expect(validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, dailySubmissionLimit: 1_001 })).toBe(false)
+    expect(validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, dailySubmissionLimit: 2.5 })).toBe(false)
+  })
+
   it('refuses negative amounts and a note past its length', () => {
     expect(validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, minimumOrderPrice: -1 })).toBe(false)
     expect(validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, priceRoundingStep: Number.NaN })).toBe(false)
@@ -275,5 +289,59 @@ describe('embed snippet', () => {
 
     post('https://print.example', form, { type: EMBED_HEIGHT_MESSAGE, height: 812.2 })
     expect(frames.map((frame) => frame.style.height)).toEqual(['813px', '200px'])
+  })
+})
+
+describe('an open public request form', () => {
+  const settings = (values: Record<string, unknown>) => ({ getSetting: async <T>(key: string) => values[key] as T | undefined })
+
+  it('is closed until the workspace turns it on', async () => {
+    expect(await openRequestForm(settings({}))).toBeUndefined()
+    expect(await openRequestForm(settings({ [REQUEST_FORM_SETTING]: { enabled: false, showPrices: true } }))).toBeUndefined()
+  })
+
+  it('takes requests with or without prices, and quotes only once the workspace saved its pricing', async () => {
+    const on = { enabled: true, showPrices: true }
+    expect(await openRequestForm(settings({ [REQUEST_FORM_SETTING]: { enabled: true } }))).toMatchObject({ quotes: false })
+    expect(await openRequestForm(settings({ [REQUEST_FORM_SETTING]: on }))).toMatchObject({ quotes: false })
+    expect(await openRequestForm(settings({ [REQUEST_FORM_SETTING]: on, [PRICE_CALCULATOR_SETTING]: rates }))).toMatchObject({
+      quotes: true,
+    })
+  })
+})
+
+describe('a public request', () => {
+  it('is named after its file, or the last part of its link, or the link’s host', () => {
+    expect(publicRequestName({ fileName: 'Wall hook v2.stl' })).toBe('Wall hook v2')
+    expect(publicRequestName({ fileName: '.stl' })).toBe('.stl')
+    expect(publicRequestName({ sourceUrl: 'https://models.example/things/wall%20hook/' })).toBe('wall hook')
+    expect(publicRequestName({ sourceUrl: 'https://models.example/%E0%A4%A' })).toBe('%E0%A4%A')
+    expect(publicRequestName({ sourceUrl: 'https://models.example' })).toBe('models.example')
+    expect(publicRequestName({ fileName: `${'x'.repeat(500)}.stl` }).length).toBeLessThan(500)
+  })
+
+  it('reads back only a whole stored quote', () => {
+    const quote = { currency: 'GBP', perCopy: 4, total: 8, minimumApplied: false, quantity: 2 }
+    expect(storedQuote(quote)).toEqual(quote)
+    expect(storedQuote({ ...quote, total: Number.NaN })).toBeUndefined()
+    expect(storedQuote({ ...quote, quantity: undefined })).toBeUndefined()
+    expect(storedQuote({ ...quote, minimumApplied: 'no' })).toBeUndefined()
+    expect(storedQuote(null)).toBeUndefined()
+    expect(storedQuote('quote')).toBeUndefined()
+  })
+
+  it('is confirmed on a page under its token', () => {
+    expect(confirmationPath('abc_DEF-123')).toBe('/confirm/abc_DEF-123')
+  })
+})
+
+describe('captcha keys', () => {
+  it('takes keys as Turnstile issues them and nothing that could break out of a header or a page', () => {
+    expect(validCaptchaKey('0x4AAAAAAABkMYinukE8nzY')).toBe(true)
+    expect(validCaptchaKey('1x0000000000000000000000000000000AA')).toBe(true)
+    expect(validCaptchaKey('')).toBe(false)
+    expect(validCaptchaKey('key with spaces')).toBe(false)
+    expect(validCaptchaKey('key"><script>')).toBe(false)
+    expect(validCaptchaKey('x'.repeat(201))).toBe(false)
   })
 })

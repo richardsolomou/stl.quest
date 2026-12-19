@@ -87,6 +87,13 @@ export const requests = {
     copyCount: (count: number) => `${count} ${count === 1 ? 'copy' : 'copies'}`,
     openSourceLink: 'Open source link',
     linkOnly: 'Link only — no model file is stored.',
+    fromForm: 'Sent through the request form',
+    emailConfirmed: 'Email confirmed',
+    emailUnconfirmed: 'Email not confirmed yet',
+    formQuote: 'Form estimate',
+    formQuoteValue: (total: string, quantity: number, perCopy: string) =>
+      `${total} for ${quantity} ${quantity === 1 ? 'copy' : 'copies'} (${perCopy} each)`,
+    formQuoteMinimum: 'The minimum order set this total.',
   },
   modelField: {
     chooseReplacement: 'Choose the model that replaces it',

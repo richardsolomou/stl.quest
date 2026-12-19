@@ -80,6 +80,8 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 | `print_sliced_file_received`      | `outcome`, `object_count`, `matched_count`, `cut`, `recorded`                                                                                                                    |
 | `print_attached`                  | `target` (`plate` or `request`), `outcome`                                                                                                                                       |
 | `public_quote_shown`              | `print_type`, `quantity`, `minimum_applied`                                                                                                                                      |
+| `public_request_submitted`        | `has_upload`, `print_type`, `quote_shown`                                                                                                                                        |
+| `public_request_confirmed`        | —                                                                                                                                                                                |
 | `print_marked_personal`           | `personal`                                                                                                                                                                       |
 | `print_charge_recorded`           | `has_amount`                                                                                                                                                                     |
 | `equipment_saved`                 | `equipment_count`, `catalogue_count`, `with_supplies_count`                                                                                                                      |
@@ -147,6 +149,10 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 `interface_language_changed.locale` is `en` or `fr` for a chosen language, or `browser` when the account goes back to following the browser's languages.
 
 `public_quote_shown` records that the public request form showed a visitor an estimate. It uses the fixed ID `server` because the visitor is signed out, and carries the chosen `print_type`, the `quantity` of copies, and whether the workspace's minimum order set the total (`minimum_applied`). It never sends the model, its measurements, or the price.
+
+`public_request_submitted` records that a visitor sent a request through the public request form. It uses the fixed ID `server`, and carries whether the visitor uploaded a model (`has_upload`) rather than linking one, the chosen `print_type`, and whether the form priced it (`quote_shown`). It never sends the visitor's name, email, notes, link, model, or price.
+
+`public_request_confirmed` records that a visitor confirmed their email address from the link the form sent them. It uses the fixed ID `server` and carries no properties.
 
 `price_calculator_settings_saved.currency` is the ISO 4217 code of the calculator's display currency, such as `EUR` or `CAD`.
 

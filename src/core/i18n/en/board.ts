@@ -279,6 +279,7 @@ export const board = {
       hasSource: 'Source link',
       hasThumbnail: 'Thumbnail',
       hasPreview: '3D preview',
+      fromForm: 'Request form',
     },
     active: {
       minQuantity: (value: number) => `Qty ≥ ${value}`,
@@ -294,12 +295,14 @@ export const board = {
         hasSource: 'Has source link',
         hasThumbnail: 'Has thumbnail',
         hasPreview: 'Has 3d preview',
+        fromForm: 'From the request form',
       },
       missing: {
         hasNotes: 'Missing notes',
         hasSource: 'Missing source link',
         hasThumbnail: 'Missing thumbnail',
         hasPreview: 'Missing 3d preview',
+        fromForm: 'Not from the request form',
       },
     },
   },

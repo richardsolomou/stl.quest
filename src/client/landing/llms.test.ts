@@ -40,4 +40,8 @@ describe('llmsText', () => {
   it('says usage and stock tracking is off until turned on', () => {
     expect(llmsText()).toContain('Usage and stock, off until an admin turns it on')
   })
+
+  it('describes the public request form as off until an admin opens it', () => {
+    expect(llmsText()).toContain('Public request form, off until an admin opens it')
+  })
 })

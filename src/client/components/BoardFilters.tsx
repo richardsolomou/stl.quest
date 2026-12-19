@@ -148,6 +148,7 @@ export function BoardFilters({
       hasSource: undefined,
       hasThumbnail: undefined,
       hasPreview: undefined,
+      fromForm: undefined,
       printType: undefined,
       printer: undefined,
       tag: undefined,

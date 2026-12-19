@@ -11,17 +11,50 @@ export const PUBLIC_QUOTES_PER_WORKSPACE_PER_MINUTE = 300
 
 export type PublicLimit = { allowed: true } | { allowed: false; retryAfterSeconds: number }
 
+/** Requests one visitor address may submit in ten minutes, across every form: a few corrections, never a flood. */
+export const PUBLIC_SUBMISSIONS_PER_CLIENT = 5
+/** Requests one workspace's form takes in ten minutes from everyone together, ahead of its own daily limit. */
+export const PUBLIC_SUBMISSIONS_PER_WORKSPACE = 30
+const SUBMISSION_WINDOW_MS = 10 * 60_000
+
 /**
  * Limits the public form per visitor address and per workspace. It counts in memory, so each replica holds its own
  * share; a visitor over its limit does not use up the workspace's.
  */
-export function publicFormLimiter(now: () => number = Date.now) {
-  const perClient = fixedWindowLimiter(PUBLIC_QUOTES_PER_CLIENT_PER_MINUTE, 60_000, now)
-  const perWorkspace = fixedWindowLimiter(PUBLIC_QUOTES_PER_WORKSPACE_PER_MINUTE, 60_000, now)
+export function publicFormLimiter(
+  now: () => number = Date.now,
+  limits = { perClient: PUBLIC_QUOTES_PER_CLIENT_PER_MINUTE, perWorkspace: PUBLIC_QUOTES_PER_WORKSPACE_PER_MINUTE, windowMs: 60_000 },
+) {
+  const perClient = fixedWindowLimiter(limits.perClient, limits.windowMs, now)
+  const perWorkspace = fixedWindowLimiter(limits.perWorkspace, limits.windowMs, now)
   return (workspaceId: string, client: string): PublicLimit => {
     const byClient = perClient(client)
     return byClient.allowed ? perWorkspace(workspaceId) : byClient
   }
+}
+
+/** Limits submissions to public forms, per visitor address and per workspace. */
+export function publicSubmissionLimiter(now: () => number = Date.now) {
+  return publicFormLimiter(now, {
+    perClient: PUBLIC_SUBMISSIONS_PER_CLIENT,
+    perWorkspace: PUBLIC_SUBMISSIONS_PER_WORKSPACE,
+    windowMs: SUBMISSION_WINDOW_MS,
+  })
+}
+
+/** Where a Turnstile widget's token is checked, from the server, with the workspace's secret key. */
+export const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
+
+/** Whether a captcha token a visitor's widget produced is genuine and unused, checked with the workspace's secret key. */
+export type CaptchaVerifier = (secretKey: string, token: string, remoteIp: string) => Promise<boolean>
+
+export const turnstileVerifier: CaptchaVerifier = async (secretKey, token, remoteIp) => {
+  const body = new URLSearchParams({ secret: secretKey, response: token })
+  if (remoteIp !== 'unknown') body.set('remoteip', remoteIp)
+  const response = await fetch(TURNSTILE_VERIFY_URL, { method: 'POST', body, signal: AbortSignal.timeout(10_000) })
+  if (!response.ok) return false
+  const result = (await response.json().catch(() => undefined)) as { success?: unknown } | undefined
+  return result?.success === true
 }
 
 /**

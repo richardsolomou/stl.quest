@@ -14,6 +14,12 @@ export const email = {
     templateSubject: (workspaceName: string) => `Your prints are ready in ${workspaceName}`,
     templateIntro: (name: string, workspaceName: string) => `Hi ${name}, your prints are ready to collect in ${workspaceName}:`,
   },
+  requestConfirmation: {
+    subject: (workspaceName: string) => `Confirm your print request to ${workspaceName}`,
+    intro: (workspaceName: string) => `Confirm your email so ${workspaceName} can take this print request:`,
+    action: 'Confirm your request',
+    note: 'If you did not ask for this print, you can ignore this email.',
+  },
   invite: {
     subject: (workspaceName: string) => `You are invited to ${workspaceName} on STL Quest`,
     intro: (workspaceName: string) => `You have been invited to send print requests to ${workspaceName} on STL Quest.`,

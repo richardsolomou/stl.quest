@@ -97,6 +97,9 @@ export const server: typeof en = {
   },
   requestForm: {
     invalidSettings: 'réglages du formulaire de demande invalides',
+    invalidSubmission: 'vérifiez le formulaire de demande et réessayez',
+    materialNotOffered: 'ce formulaire ne propose pas ce matériau',
+    storageFull: 'cet espace de travail n’a plus de place pour un autre modèle pour le moment ; réessayez plus tard',
   },
   request: {
     coverTooLarge: (megabytes: number) => `l’image de couverture dépasse ${megabytes} Mo`,

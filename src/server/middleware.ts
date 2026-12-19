@@ -1,6 +1,6 @@
 import { createCsrfMiddleware, createMiddleware } from '@tanstack/react-start'
 import { messagesFor } from '../core/i18n'
-import { contentSecurityPolicy } from './contentSecurityPolicy'
+import { captchaSources, contentSecurityPolicy } from './contentSecurityPolicy'
 import { acceptedOrigins } from './origins'
 import { withServerFunction } from './serverFunction'
 
@@ -18,12 +18,19 @@ const securityHeaders: Record<string, string> = {
 }
 
 /**
- * The headers for a page the listed origins may frame: the same policy with only `frame-ancestors` opened to them, and no
- * `X-Frame-Options`, which cannot name origins and which browsers ignore once `frame-ancestors` is set.
+ * The headers for a public request form's page: the same policy with its captcha's sources added, and, when its workspace
+ * lists sites that may frame it, `frame-ancestors` opened to them and no `X-Frame-Options`, which cannot name origins and
+ * which browsers ignore once `frame-ancestors` is set.
  */
-export function framedSecurityHeaders(frameAncestors: string[]): Record<string, string> {
+export function formPageSecurityHeaders(frameAncestors?: string[]): Record<string, string> {
+  const sources = {
+    ...contentSecurityPolicy,
+    'script-src': [...(contentSecurityPolicy['script-src'] ?? []), ...captchaSources],
+    'frame-src': ["'self'", ...captchaSources],
+  }
+  if (!frameAncestors) return { ...securityHeaders, 'content-security-policy': policy(sources) }
   const { 'x-frame-options': _refused, ...headers } = securityHeaders
-  return { ...headers, 'content-security-policy': policy({ ...contentSecurityPolicy, 'frame-ancestors': frameAncestors }) }
+  return { ...headers, 'content-security-policy': policy({ ...sources, 'frame-ancestors': frameAncestors }) }
 }
 
 function addSecurityHeaders(headers: Headers, values: Record<string, string>) {
@@ -33,12 +40,14 @@ function addSecurityHeaders(headers: Headers, values: Record<string, string>) {
 /** Adds `securityHeaders` to every response Start renders, keeping any a route set itself. */
 export const securityHeadersMiddleware = createMiddleware({ type: 'request' }).server(async ({ request, pathname, handlerType, next }) => {
   const result = await next()
-  // Only a public request form's page may be framed, by the sites its workspace lists.
-  const ancestors =
+  // Only a public request form's page may load its captcha, and be framed, by the sites its workspace lists.
+  const formPage =
     handlerType === 'router' && request.method === 'GET'
-      ? await import('./embedFraming').then(({ formFrameAncestors }) => formFrameAncestors(pathname))
+      ? await import('./embedFraming').then(async ({ isFormPage, formFrameAncestors }) =>
+          isFormPage(pathname) ? { ancestors: await formFrameAncestors(pathname) } : undefined,
+        )
       : undefined
-  const values = ancestors ? framedSecurityHeaders(ancestors) : securityHeaders
+  const values = formPage ? formPageSecurityHeaders(formPage.ancestors) : securityHeaders
   try {
     addSecurityHeaders(result.response.headers, values)
     return result

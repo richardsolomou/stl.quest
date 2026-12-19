@@ -3,7 +3,7 @@ import type { RequestFacets } from '../core/types'
 import type { BoardSearch } from './boardSearch'
 import { printTypeLabel } from './fleet'
 
-export const BOARD_METADATA_FILTERS = ['hasNotes', 'hasSource', 'hasThumbnail', 'hasPreview'] as const
+export const BOARD_METADATA_FILTERS = ['hasNotes', 'hasSource', 'hasThumbnail', 'hasPreview', 'fromForm'] as const
 
 export function activeBoardFilters(t: Messages, search: BoardSearch, facets: RequestFacets, tagLabel?: string) {
   const active = t.board.filters.active
