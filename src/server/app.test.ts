@@ -1418,10 +1418,12 @@ describe('app initialization', () => {
   describe('with Stripe billing', () => {
     const cancelledInStripe: string[] = []
     let stripeFails = false
+    let stripeFailsFor: string | undefined
 
     beforeEach(() => {
       cancelledInStripe.length = 0
       stripeFails = false
+      stripeFailsFor = undefined
       vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_secret')
       vi.stubEnv('STRIPE_WEBHOOK_SECRET', 'whsec_secret')
       vi.stubEnv('STRIPE_SUPPORTER_PRICE_ID', 'price_supporter')
@@ -1431,7 +1433,7 @@ describe('app initialization', () => {
         Stripe: class {
           subscriptions = {
             cancel: async (id: string) => {
-              if (stripeFails) throw new Error('Stripe is unreachable')
+              if (stripeFails || id === stripeFailsFor) throw new Error('Stripe is unreachable')
               cancelledInStripe.push(id)
               return { id, status: 'canceled' }
             },
@@ -1478,6 +1480,30 @@ describe('app initialization', () => {
       expect(cancelledInStripe).toEqual(['sub_supporter'])
       expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: identity.id }))
       expect(await instance.repository.hasBillableSubscription(identity.id)).toBe(false)
+    })
+
+    it('keeps a plan Stripe already cancelled from looking billable when a later cancellation fails', async () => {
+      const { instance, headers, identity } = await subscriber('delete-own-subscriber-partial-cancel')
+      const now = new Date()
+      await instance.repository.database
+        .insert(subscription)
+        .values({
+          id: 'subscriber-pro',
+          plan: 'pro',
+          referenceId: identity.id,
+          stripeSubscriptionId: 'sub_pro',
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      stripeFailsFor = 'sub_pro'
+
+      await expect(instance.deleteOwnAccount(headers)).rejects.toMatchObject({ status: 502 })
+
+      expect(await instance.repository.listBillableSubscriptions(identity.id)).toEqual([
+        { id: 'subscriber-pro', stripeSubscriptionId: 'sub_pro' },
+      ])
     })
 
     it('deletes nothing and keeps the user signed in when Stripe cannot cancel the subscription', async () => {

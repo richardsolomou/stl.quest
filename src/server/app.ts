@@ -675,17 +675,16 @@ async function createApp() {
     }
 
     const cancelSubscriptionsNow = async (userId: string) => {
-      const subscriptions = await repository!.listBillableSubscriptions(userId)
-      try {
-        await cancelStripeSubscriptionsNow(subscriptions.flatMap(({ stripeSubscriptionId }) => stripeSubscriptionId ?? []))
-      } catch (error) {
-        logger.error({ err: error, event: 'subscription_cancel_failed' }, 'could not cancel a subscription for account deletion')
-        throw new Response(serverMessages().server.account.subscriptionNotCancelled, { status: 502 })
+      // Each row is marked as soon as Stripe cancels it, so a failure partway leaves no cancelled plan looking billable.
+      for (const { id, stripeSubscriptionId } of await repository!.listBillableSubscriptions(userId)) {
+        try {
+          await cancelStripeSubscriptionsNow(stripeSubscriptionId ? [stripeSubscriptionId] : [])
+        } catch (error) {
+          logger.error({ err: error, event: 'subscription_cancel_failed' }, 'could not cancel a subscription for account deletion')
+          throw new Response(serverMessages().server.account.subscriptionNotCancelled, { status: 502 })
+        }
+        await repository!.markSubscriptionsCanceled([id], new Date())
       }
-      await repository!.markSubscriptionsCanceled(
-        subscriptions.map(({ id }) => id),
-        new Date(),
-      )
     }
 
     // Every account deletion, this one and a super admin's, ends in onUserDeleting, which runs the cleanup.

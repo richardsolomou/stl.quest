@@ -179,7 +179,7 @@ export const account: typeof en = {
     heading: 'Ihr Konto löschen',
     irreversible: 'Dies kann nicht rückgängig gemacht werden.',
     blocked: (workspaces: string) =>
-      `Sie sind der einzige Eigentümer von ${workspaces}, das andere Personen nutzen. Machen Sie jemand anderen zum Eigentümer oder entfernen Sie die anderen Mitglieder, bevor Sie Ihr Konto löschen.`,
+      `Sie sind alleiniger Eigentümer von Arbeitsbereichen, die andere Personen nutzen: ${workspaces}. Machen Sie jemand anderen zum Eigentümer oder entfernen Sie die anderen Mitglieder, bevor Sie Ihr Konto löschen.`,
     checking: 'Es wird geprüft, was das Löschen Ihres Kontos ändert…',
     checkFailed: 'Es konnte nicht geprüft werden, was das Löschen Ihres Kontos ändert',
     lastSuperAdmin:

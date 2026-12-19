@@ -3635,12 +3635,7 @@ export class DrizzleRepository implements Repository {
   }
 
   async hasBillableSubscription(userId: string) {
-    const row = await this.database
-      .select({ id: subscription.id })
-      .from(subscription)
-      .where(and(eq(subscription.referenceId, userId), inArray(subscription.status, BILLABLE_SUBSCRIPTION_STATUSES)))
-      .get()
-    return row !== undefined
+    return (await this.listBillableSubscriptions(userId)).length > 0
   }
 
   async otherAccountCounts(userId: string) {
@@ -3657,6 +3652,7 @@ export class DrizzleRepository implements Repository {
       .select({ id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId })
       .from(subscription)
       .where(and(eq(subscription.referenceId, userId), inArray(subscription.status, BILLABLE_SUBSCRIPTION_STATUSES)))
+      .orderBy(subscription.id)
       .all()
   }
 
