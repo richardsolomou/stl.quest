@@ -686,7 +686,7 @@ async function createApp() {
         workspaceSlug: found.workspace.slug,
       }
       setRequestIdentity(apiIdentity)
-      return { ...(await runtime(found.workspace)), identity: apiIdentity, token: { id: found.id, scope: found.scope } }
+      return { ...(await runtime(found.workspace)), identity: apiIdentity, token: { scope: found.scope } }
     }
 
     const defaultWorkspaceRuntime = async () => {

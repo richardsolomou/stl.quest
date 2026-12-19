@@ -10,7 +10,7 @@ import { withRequestContext } from './requestContext'
 const takeRequest = fixedWindowLimiter(120, 60_000)
 
 export type ApiContext = NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof app>>['apiWorkspace']>>>
-type ApiHandler = (context: ApiContext, input: { request: Request; params: Record<string, string> }) => Promise<Response>
+type ApiHandler = (context: ApiContext, input: { request: Request }) => Promise<Response>
 
 export function apiError(code: ApiErrorCode, message: string, headers?: Record<string, string>) {
   return Response.json({ error: { code, message } }, { status: API_ERROR_CODES[code], headers })
@@ -41,7 +41,6 @@ async function apiProblem(error: unknown) {
     logger.error({ err: error, event: 'api_request_failed' }, 'API request failed')
     return apiError('internal', serverMessages().server.unknownError)
   }
-  if (error.headers.get('content-type')?.startsWith('application/json')) return error
   return apiError(apiErrorCode(error.status), await error.text())
 }
 
@@ -50,13 +49,13 @@ async function apiProblem(error: unknown) {
  * status. Every failure answers in the API's error shape. `endpoint` is the route as documented, never the requested path, so no ID reaches telemetry.
  */
 export function apiRoute(endpoint: string, scope: ApiTokenScope, handle: ApiHandler) {
-  return ({ request, params = {} }: { request: Request; params?: Record<string, string> }) =>
+  return ({ request }: { request: Request }) =>
     withRequestContext(request, async () => {
       try {
         const context = await apiWorkspace(request)
         if (context instanceof Response) return context
         const response = apiScopeAllows(context.token.scope, scope)
-          ? await handle(context, { request, params }).catch(apiProblem)
+          ? await handle(context, { request }).catch(apiProblem)
           : apiError('forbidden', serverMessages().server.api.readOnly)
         context.service.apiRequestCompleted(context.identity, endpoint, response.status)
         return response

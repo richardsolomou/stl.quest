@@ -32,18 +32,15 @@ Every error has the same shape. Branch on `code`, which is stable; `message` is 
 { "error": { "code": "unauthorized", "message": "send a valid STL Quest API token as a Bearer token" } }
 ```
 
-| Status | `code`                   | Meaning                                                                            |
-| ------ | ------------------------ | ---------------------------------------------------------------------------------- |
-| 400    | `invalid_request`        | The request is malformed or a field is invalid.                                    |
-| 401    | `unauthorized`           | The token is missing, unknown, or revoked, or its creator is no longer an admin.   |
-| 403    | `forbidden`              | A read-only token called an endpoint that changes things.                          |
-| 404    | `not_found`              | The endpoint, or what it names, does not exist in the token's workspace.           |
-| 405    | `method_not_allowed`     | The endpoint does not take that method; the `Allow` header lists the ones it does. |
-| 409    | `conflict`               | The change conflicts with the workspace's current state.                           |
-| 413    | `payload_too_large`      | The body is over the endpoint's size limit.                                        |
-| 415    | `unsupported_media_type` | The body is not in a format the endpoint accepts.                                  |
-| 429    | `rate_limited`           | The token made too many requests this minute.                                      |
-| 500    | `internal`               | Something went wrong in STL Quest. The response's `x-request-id` header names it.  |
+| Status | `code`               | Meaning                                                                            |
+| ------ | -------------------- | ---------------------------------------------------------------------------------- |
+| 400    | `invalid_request`    | The request is malformed or a field is invalid.                                    |
+| 401    | `unauthorized`       | The token is missing, unknown, or revoked, or its creator is no longer an admin.   |
+| 403    | `forbidden`          | A read-only token called an endpoint that changes things.                          |
+| 404    | `not_found`          | The endpoint, or what it names, does not exist in the token's workspace.           |
+| 405    | `method_not_allowed` | The endpoint does not take that method; the `Allow` header lists the ones it does. |
+| 429    | `rate_limited`       | The token made too many requests this minute.                                      |
+| 500    | `internal`           | Something went wrong in STL Quest. The response's `x-request-id` header names it.  |
 
 ## Endpoints
 

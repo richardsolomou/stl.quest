@@ -12,7 +12,7 @@ export const listMaterials = apiRoute('GET /api/v1/materials', 'read', async ({ 
 )
 
 const API_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
-type ApiEndpointHandler = (context: { request: Request; params?: Record<string, string> }) => Promise<Response>
+type ApiEndpointHandler = (context: { request: Request }) => Promise<Response>
 
 /** An endpoint's handlers, with every other method refused in the API's error shape rather than with the app's page. */
 export function apiHandlers(handlers: Partial<Record<(typeof API_METHODS)[number], ApiEndpointHandler>>) {
