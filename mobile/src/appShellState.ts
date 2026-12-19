@@ -61,6 +61,11 @@ export type WebLoadStart = { platform: string; loading: boolean; url: string; pr
 export function isHistoryOnlyStart({ platform, loading, url, previousUrl, navigationType }: WebLoadStart) {
   if (platform === 'android') return !loading
   if (navigationType === 'reload') return false
+  return isFragmentMove(url, previousUrl)
+}
+
+/** Whether going from `previousUrl` to `url` only follows a fragment of the same document, so no document loads. */
+function isFragmentMove(url: string, previousUrl: string | null) {
   const next = URL.parse(url)
   const previous = previousUrl === null ? null : URL.parse(previousUrl)
   if (!next?.hash || !previous) return false
@@ -88,10 +93,19 @@ export function documentBeforeLoadStart(saved: DocumentSnapshot | null, state: A
 /**
  * A load start that turned into a download. iOS reports the download's load start and then cancels it for the shell's
  * download handler, and no load finish follows, so the shell goes back to the document it was showing, as `before` the
- * start, and keeps any work queued since.
+ * start, and keeps any work queued since. A failure since then keeps the error screen and its queued work.
  */
 export function webDownloadStarted(state: AppShellState, before: AppShellState): AppShellState {
-  return { ...state, ready: before.ready, loadStarted: before.loadStarted, lastInternalUrl: before.lastInternalUrl }
+  const ready = before.ready && !state.loadFailed
+  return { ...state, ready, loadStarted: before.loadStarted, lastInternalUrl: before.lastInternalUrl }
+}
+
+/**
+ * What Android Back does: go back in the page, or leave it to the system, which leaves the app. The error screen stays
+ * until a remount whatever loads behind it, so Back there leaves the app as it does on the first page.
+ */
+export function backPressAction(state: AppShellState, canGoBack: boolean): 'web-back' | 'system' {
+  return canGoBack && !state.loadFailed ? 'web-back' : 'system'
 }
 
 function restoreDelivery(state: AppShellState): AppShellState {
@@ -114,11 +128,15 @@ export function confirmWebLoadSucceeded(state: AppShellState): AppShellState {
   return { ...state, ready: true, loadStarted: false, delivering: null }
 }
 
-/** Takes the next piece of queued work once the page is ready and nothing else is on its way. */
+/**
+ * Takes the next piece of queued work once the page is ready and nothing else is on its way. A move to a fragment of the
+ * page on screen loads no document, so no load finish would end its delivery, and the next work need not wait for it.
+ */
 export function drainAppShell(state: AppShellState): { state: AppShellState; command: AppShellCommand | null } {
   if (!state.ready || state.delivering || !state.pendingNavigation) return { state, command: null }
   const command: AppShellCommand = { kind: 'navigation', url: state.pendingNavigation }
-  return { state: { ...state, pendingNavigation: null, delivering: command }, command }
+  const delivering = isFragmentMove(command.url, state.lastInternalUrl) ? null : command
+  return { state: { ...state, pendingNavigation: null, delivering }, command }
 }
 
 /** Mounts a fresh web view at the last address inside the app, after a crash, a failed load, or a retry. */

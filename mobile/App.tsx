@@ -22,6 +22,7 @@ import appConfig from './app.json'
 import { appLinkTarget } from './src/appLinks'
 import {
   appShellRenderChanged,
+  backPressAction,
   confirmWebLoadSucceeded,
   documentBeforeLoadStart,
   drainAppShell,
@@ -48,6 +49,7 @@ import {
   requestDecision,
 } from './src/navigation'
 import { shareDownload } from './src/downloads'
+import { oneAtATime } from './src/oneAtATime'
 import { shellUserAgent } from './src/shell'
 
 /** The web application's `--background` in each theme, so the safe areas continue its header and the splash hands over to it. */
@@ -78,7 +80,8 @@ async function openExternal(url: string) {
   Alert.alert('Could not open link', 'No application on this device can open that link.')
 }
 
-async function downloadFile(url: string) {
+/** One download at a time: a second tap while one runs would open a second share sheet, which iOS refuses. */
+const downloadFile = oneAtATime(async (url: string) => {
   const download = nativeDownloadUrl(url)
   if (!download) return openExternal(url)
   try {
@@ -86,7 +89,7 @@ async function downloadFile(url: string) {
   } catch {
     Alert.alert('Could not download', 'The file could not be saved. Try again.')
   }
-}
+})
 
 function LoadingView({ colors }: { colors: Colors }) {
   const insets = useSafeAreaInsets()
@@ -220,9 +223,9 @@ function AppShell() {
     }
     void Linking.getInitialURL().then(openAppLink, () => undefined)
     const links = Linking.addEventListener('url', ({ url }) => openAppLink(url))
-    // Back leaves the app only from its first page.
+    // Back leaves the app only from its first page or the error screen.
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!canGoBack.current) return false
+      if (backPressAction(shellRef.current, canGoBack.current) === 'system') return false
       webView.current?.goBack()
       return true
     })

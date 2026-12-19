@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   appShellRenderChanged,
+  backPressAction,
   confirmWebLoadSucceeded,
   documentBeforeLoadStart,
   drainAppShell,
@@ -141,6 +142,33 @@ describe('the application shell', () => {
     const ready = load(initialAppShellState())
     const queued = navigationRequested(webNavigationStarted(ready), 'https://stl.quest/w/farm')
     expect(webDownloadStarted(queued, ready).pendingNavigation).toBe('https://stl.quest/w/farm')
+  })
+
+  it('keeps the error screen when a download undoes a load start after a failure', () => {
+    const ready = navigationRequested(load(initialAppShellState()), 'https://stl.quest/w/farm')
+    const restored = webDownloadStarted(webLoadFailed(webNavigationStarted(ready)), ready)
+    expect(restored).toMatchObject({ ready: false, loadFailed: true })
+    expect(drainAppShell(restored).command).toBeNull()
+  })
+
+  it('sends a move to a fragment of the page on screen without waiting for a load that never comes', () => {
+    const ready = webNavigationChanged(load(initialAppShellState()), 'https://stl.quest/w/farm')
+    const fragment = drainAppShell(navigationRequested(ready, 'https://stl.quest/w/farm#plates'))
+    const next = drainAppShell(navigationRequested(fragment.state, 'https://stl.quest/w/farm/board'))
+    expect([fragment.command, next.command]).toEqual([
+      { kind: 'navigation', url: 'https://stl.quest/w/farm#plates' },
+      { kind: 'navigation', url: 'https://stl.quest/w/farm/board' },
+    ])
+  })
+
+  it('goes back in the page on Android Back, and leaves Back to the system on the first page or the error screen', () => {
+    const ready = load(initialAppShellState())
+    const failed = webLoadFailed(webNavigationStarted(ready))
+    expect([backPressAction(ready, true), backPressAction(ready, false), backPressAction(failed, true)]).toEqual([
+      'web-back',
+      'system',
+      'system',
+    ])
   })
 
   it('keeps a failed load failed through later load starts until a remount', () => {
