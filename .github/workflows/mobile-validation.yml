@@ -21,6 +21,7 @@ on:
       - scripts/mobileDelivery.ts
       - scripts/mobileDeliveryPlan.ts
       - src/contracts/**
+      - src/core/socialAuthProviders.ts
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}

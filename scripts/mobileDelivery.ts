@@ -21,7 +21,14 @@ export const DELIVERY_TOOLING = [
 ]
 
 /** What the app ships: the shell, the shared source it imports, and the manifests and lockfiles. The planner digests these alone. */
-export const SHIPPED_INPUTS = ['mobile/', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'src/contracts/']
+export const SHIPPED_INPUTS = [
+  'mobile/',
+  'package.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'src/contracts/',
+  'src/core/socialAuthProviders.ts',
+]
 /** Everything that can change what the app ships or how CI delivers it. PR validation starts for each, so `mobile-validation.yml` lists exactly these. */
 export const MOBILE_INPUTS = [
   ...SHIPPED_INPUTS,

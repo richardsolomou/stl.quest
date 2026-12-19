@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process'
 import { generateKeyPairSync, verify } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { appStoreVersions, checkIosAppVersion, deliveryMatrix, MOBILE_INPUTS, REQUIRED_SECRETS } from './mobileDelivery'
+import { appStoreVersions, checkIosAppVersion, deliveryMatrix, MOBILE_INPUTS, REQUIRED_SECRETS, SHIPPED_INPUTS } from './mobileDelivery'
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
 type Step = { name?: string; uses?: string; run?: string; if?: string; env?: Record<string, string>; with?: Record<string, string> }
@@ -244,7 +244,41 @@ describe('appStoreVersions', () => {
   })
 })
 
+/** Every file outside `mobile/` that the app's source reaches through relative imports, as repository paths. */
+function sharedSourceTheAppImports() {
+  const repository = path.resolve(import.meta.dirname, '..')
+  const sources = (directory: string): string[] =>
+    readdirSync(directory).flatMap((name) => {
+      const file = path.join(directory, name)
+      if (['node_modules', 'ios', 'android'].includes(name) || name.startsWith('.')) return []
+      return statSync(file).isDirectory() ? sources(file) : /\.(tsx?|js)$/.test(name) && !/\.test\./.test(name) ? [file] : []
+    })
+  const resolve = (from: string, specifier: string) =>
+    ['', '.ts', '.tsx', '.js', '/index.ts']
+      .map((extension) => path.resolve(path.dirname(from), specifier) + extension)
+      .find((file) => existsSync(file) && statSync(file).isFile())
+  const queue = sources(path.join(repository, 'mobile'))
+  const seen = new Set<string>()
+  for (let file = queue.pop(); file; file = queue.pop()) {
+    if (seen.has(file)) continue
+    seen.add(file)
+    for (const [, specifier] of readFileSync(file, 'utf8').matchAll(/(?:from|import)\s*\(?\s*'(\.{1,2}\/[^']+)'/g)) {
+      const imported = specifier && resolve(file, specifier)
+      if (imported) queue.push(imported)
+    }
+  }
+  return [...seen].map((file) => path.relative(repository, file)).filter((file) => !file.startsWith('mobile/'))
+}
+
 describe('delivery workflows', () => {
+  it('digests every shared source file the app bundles, so a change to one publishes an update', () => {
+    const shared = sharedSourceTheAppImports()
+    expect(shared).toContain('src/contracts/nativeBridge.ts')
+    expect(
+      shared.filter((file) => !SHIPPED_INPUTS.some((input) => (input.endsWith('/') ? file.startsWith(input) : file === input))),
+    ).toEqual([])
+  })
+
   it('starts PR validation for every mobile input and nothing else', () => {
     const paths = workflow('mobile-validation.yml').on.pull_request?.paths
     expect(paths).toEqual(MOBILE_INPUTS.map((input) => (input.endsWith('/') ? `${input}**` : input)))
