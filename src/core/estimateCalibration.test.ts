@@ -6,8 +6,9 @@ import {
   recordedPrints,
   type CalibrationPrinter,
   type PrintGeometry,
+  type RecordedPlateItem,
 } from './estimateCalibration'
-import type { Plate, PlateItem, PlateRecording } from './plates'
+import type { PlateItem, PlateRecording } from './plates'
 import { automaticPrintEstimate, DEFAULT_MATERIAL_ESTIMATE_SETTINGS, modelMaterial } from './printEstimates'
 
 const settings = DEFAULT_MATERIAL_ESTIMATE_SETTINGS
@@ -26,35 +27,24 @@ const models: Record<string, PrintGeometry> = Object.fromEntries(
     ]
   }),
 )
-const geometry = new Map(Object.entries(models))
-
 let plateNumber = 0
+/** A recorded plate's prints as the repository reads them, each beside its model's geometry. */
 function plate(
   items: PlateItem[],
-  recording: Partial<PlateRecording> & Pick<PlateRecording, 'minutes'>,
+  recording: Partial<Pick<PlateRecording, 'method' | 'unit' | 'otherAmount'>> = {},
   printerId?: string,
-  otherStuff = false,
-): Plate {
+): RecordedPlateItem[] {
   plateNumber += 1
-  return {
-    id: `plate-${plateNumber}`,
-    number: plateNumber,
+  return items.map((item) => ({
+    plateId: `plate-${plateNumber}`,
     printerId,
-    otherStuff,
-    items,
-    recording: {
-      transactionId: `tx-${plateNumber}`,
-      source: 'file',
-      method: 'measured',
-      unit: 'g',
-      otherAmount: 0,
-      overheadAmount: 0,
-      recordedAt: plateNumber,
-      ...recording,
-    },
-    createdAt: plateNumber,
-    updatedAt: plateNumber,
-  }
+    method: 'measured',
+    unit: 'g',
+    otherAmount: 0,
+    ...recording,
+    ...item,
+    ...models[item.requestId],
+  }))
 }
 
 /**
@@ -65,24 +55,24 @@ function slicedOn(printerId: string, gramsPerHour: number, wastePercent: number,
   return Array.from({ length: count }, (_, index) => {
     const requestId = `model-${index % 12}`
     const grams = modelMaterial({ ...models[requestId], printType: 'filament' }, settings)! * (1 + wastePercent / 100) * copies
-    return plate([{ requestId, copies, amount: grams, minutes: (grams / gramsPerHour) * 60 }], { minutes: 0 }, printerId)
-  })
+    return plate([{ requestId, copies, amount: grams, minutes: (grams / gramsPerHour) * 60 }], {}, printerId)
+  }).flat()
 }
 
 describe('recorded prints', () => {
   it('takes each print a slicer file measured, per copy', () => {
-    const [print] = recordedPrints(slicedOn('fast', 120, 10, 1, 4), geometry)
+    const [print] = recordedPrints(slicedOn('fast', 120, 10, 1, 4))
 
     expect(print).toMatchObject({ printerId: 'fast', printType: 'filament', ...models['model-0'] })
-    const single = recordedPrints(slicedOn('fast', 120, 10, 1, 1), geometry)[0]
+    const single = recordedPrints(slicedOn('fast', 120, 10, 1, 1))[0]
     expect(print.amount).toBeCloseTo(single.amount)
     expect(print.minutes).toBeCloseTo(single.minutes)
   })
 
   it('takes the only print on a plate of typed totals, which had the whole plate', () => {
-    const typed = plate([{ requestId: 'model-1', copies: 1, amount: 30, minutes: 50 }], { source: 'totals', method: 'volume', minutes: 50 })
+    const typed = plate([{ requestId: 'model-1', copies: 1, amount: 30, minutes: 50 }], { method: 'volume' })
 
-    expect(recordedPrints([typed], geometry)).toHaveLength(1)
+    expect(recordedPrints(typed)).toHaveLength(1)
   })
 
   it('ignores prints whose share of a plate was split by estimate, volume, or copies rather than measured', () => {
@@ -92,66 +82,53 @@ describe('recorded prints', () => {
           { requestId: 'model-1', copies: 1, amount: 30, minutes: 50 },
           { requestId: 'model-2', copies: 1, amount: 40, minutes: 60 },
         ],
-        { source: 'totals', method, minutes: 110 },
+        { method },
       )
-    const withOthers = plate([{ requestId: 'model-1', copies: 1, amount: 30, minutes: 50 }], {
-      method: 'estimate',
-      minutes: 70,
-      otherAmount: 10,
-    })
+    const withOthers = plate([{ requestId: 'model-1', copies: 1, amount: 30, minutes: 50 }], { method: 'estimate', otherAmount: 10 })
 
-    expect(recordedPrints([shared('estimate'), shared('volume'), shared('even'), withOthers], geometry)).toEqual([])
+    expect(recordedPrints([...shared('estimate'), ...shared('volume'), ...shared('even'), ...withOthers])).toEqual([])
   })
 
-  it('ignores plates not recorded yet, prints without geometry, and prints with no amount or time', () => {
-    const planned: Plate = { ...slicedOn('fast', 120, 10, 1)[0], recording: undefined }
-    const unknown = plate([{ requestId: 'gone', copies: 1, amount: 30, minutes: 50 }], { minutes: 50 })
-    const untimed = plate([{ requestId: 'model-1', copies: 1, amount: 30, minutes: 0 }], { minutes: 0 })
-    const empty = plate([{ requestId: 'model-1', copies: 1, amount: 0, minutes: 30 }], { minutes: 30 })
+  it('ignores prints with no amount or time', () => {
+    const untimed = plate([{ requestId: 'model-1', copies: 1, amount: 30, minutes: 0 }])
+    const empty = plate([{ requestId: 'model-1', copies: 1, amount: 0 }])
 
-    expect(recordedPrints([planned, unknown, untimed, empty], geometry)).toEqual([])
+    expect(recordedPrints([...untimed, ...empty])).toEqual([])
   })
 
   it('reads a resin plate as resin', () => {
-    const resin = plate([{ requestId: 'model-1', copies: 1, amount: 12, minutes: 90 }], { unit: 'ml', minutes: 90 }, 'resin')
+    const resin = plate([{ requestId: 'model-1', copies: 1, amount: 12, minutes: 90 }], { unit: 'ml' }, 'resin')
 
-    expect(recordedPrints([resin], geometry)[0]).toMatchObject({ printType: 'resin', amount: 12 })
+    expect(recordedPrints(resin)[0]).toMatchObject({ printType: 'resin', amount: 12 })
   })
 })
 
 describe('calibrating estimates', () => {
   it('fits a printer with five recorded prints to the grams per hour it laid down', () => {
-    const calibration = calibrateEstimates(recordedPrints(slicedOn('fast', 120, 10, 5), geometry), [fast], settings)
+    const calibration = calibrateEstimates(recordedPrints(slicedOn('fast', 120, 10, 5)), [fast], settings)
 
     expect(calibration.printers.fast).toMatchObject({ source: 'calibrated', prints: 5 })
     expect(calibration.printers.fast.gramsPerHour).toBeCloseTo(120)
   })
 
   it('keeps the default curve for a printer with fewer than five recorded prints, counting them', () => {
-    const calibration = calibrateEstimates(recordedPrints(slicedOn('slow', 25, 10, 4), geometry), [slow], settings)
+    const calibration = calibrateEstimates(recordedPrints(slicedOn('slow', 25, 10, 4)), [slow], settings)
 
     expect(calibration.printers.slow).toEqual({ source: 'default', prints: 4 })
   })
 
   it('lets a pinned rate win over the fitted one', () => {
-    const calibration = calibrateEstimates(
-      recordedPrints(slicedOn('fast', 120, 10, 8), geometry),
-      [{ ...fast, pinnedGramsPerHour: 60 }],
-      settings,
-    )
+    const calibration = calibrateEstimates(recordedPrints(slicedOn('fast', 120, 10, 8)), [{ ...fast, pinnedGramsPerHour: 60 }], settings)
 
     expect(calibration.printers.fast).toEqual({ source: 'pinned', gramsPerHour: 60, prints: 8 })
   })
 
   it('fits each printer from its own prints only, and leaves resin printers to the height model', () => {
-    const prints = recordedPrints(
-      [
-        ...slicedOn('fast', 120, 10, 6),
-        ...slicedOn('slow', 25, 10, 6),
-        plate([{ requestId: 'model-1', copies: 1, amount: 12, minutes: 90 }], { unit: 'ml', minutes: 90 }, 'resin'),
-      ],
-      geometry,
-    )
+    const prints = recordedPrints([
+      ...slicedOn('fast', 120, 10, 6),
+      ...slicedOn('slow', 25, 10, 6),
+      ...plate([{ requestId: 'model-1', copies: 1, amount: 12, minutes: 90 }], { unit: 'ml' }, 'resin'),
+    ])
     const calibration = calibrateEstimates(prints, [fast, slow, resinPrinter], settings)
 
     expect(calibration.printers.fast.gramsPerHour).toBeCloseTo(120)
@@ -159,15 +136,30 @@ describe('calibrating estimates', () => {
     expect(calibration.printers.resin).toBeUndefined()
   })
 
+  it('leaves out of a printer’s rate the prints whose layer cooling, not extrusion, set their time', () => {
+    // 8 g figurines 100 mm tall: 500 layers at 8 s each hold every one at about 67 minutes, whatever the printer's speed.
+    const figurine = { modelVolumeMm3: 5_000, modelSurfaceAreaMm2: 3_000, modelHeightMm: 100 }
+    const tall = Array.from({ length: 6 }, (_, index) =>
+      plate([{ requestId: `figurine-${index}`, copies: 1, amount: 8, minutes: 67 }], {}, 'fast').map((item) => ({ ...item, ...figurine })),
+    ).flat()
+
+    const onlyTall = calibrateEstimates(recordedPrints(tall), [fast], settings)
+    const mixed = calibrateEstimates(recordedPrints([...tall, ...slicedOn('fast', 120, 10, 5)]), [fast], settings)
+
+    expect(onlyTall.printers.fast).toEqual({ source: 'default', prints: 0 })
+    expect(mixed.printers.fast).toMatchObject({ source: 'calibrated', prints: 5 })
+    expect(mixed.printers.fast.gramsPerHour).toBeCloseTo(120)
+  })
+
   it('fits the supports-and-waste allowance of a print type from ten recorded prints', () => {
-    const calibration = calibrateEstimates(recordedPrints(slicedOn('fast', 120, 8, 10), geometry), [fast], settings)
+    const calibration = calibrateEstimates(recordedPrints(slicedOn('fast', 120, 8, 10)), [fast], settings)
 
     expect(calibration.supportsAndWastePercent.filament?.prints).toBe(10)
     expect(calibration.supportsAndWastePercent.filament?.percent).toBeCloseTo(8)
   })
 
   it('keeps the configured allowance below ten recorded prints', () => {
-    const calibration = calibrateEstimates(recordedPrints(slicedOn('fast', 120, 8, 9), geometry), [fast], settings)
+    const calibration = calibrateEstimates(recordedPrints(slicedOn('fast', 120, 8, 9)), [fast], settings)
 
     expect(calibration.supportsAndWastePercent.filament).toBeUndefined()
   })
@@ -176,22 +168,22 @@ describe('calibrating estimates', () => {
     const resin = Array.from({ length: 10 }, (_, index) => {
       const requestId = `model-${index}`
       const ml = (models[requestId].modelVolumeMm3! / 1_000) * 1.4 + settings.resinPerPartMl
-      return plate([{ requestId, copies: 1, amount: ml, minutes: 90 }], { unit: 'ml', minutes: 90 }, 'resin')
-    })
-    const calibration = calibrateEstimates(recordedPrints(resin, geometry), [resinPrinter], settings)
+      return plate([{ requestId, copies: 1, amount: ml, minutes: 90 }], { unit: 'ml' }, 'resin')
+    }).flat()
+    const calibration = calibrateEstimates(recordedPrints(resin), [resinPrinter], settings)
 
     expect(calibration.supportsAndWastePercent.resin?.percent).toBeCloseTo(40)
   })
 
   it('keeps a fitted allowance within what the setting allows', () => {
-    const calibration = calibrateEstimates(recordedPrints(slicedOn('fast', 120, 900, 10), geometry), [fast], settings)
+    const calibration = calibrateEstimates(recordedPrints(slicedOn('fast', 120, 900, 10)), [fast], settings)
 
     expect(calibration.supportsAndWastePercent.filament?.percent).toBe(200)
   })
 })
 
 describe('calibrated estimates', () => {
-  const prints = recordedPrints([...slicedOn('fast', 120, 8, 10), ...slicedOn('slow', 25, 8, 2)], geometry)
+  const prints = recordedPrints([...slicedOn('fast', 120, 8, 10), ...slicedOn('slow', 25, 8, 2)])
   const calibration = calibrateEstimates(prints, [fast, slow], settings)
 
   it('times a print at its calibrated printer’s rate and says so', () => {
@@ -232,7 +224,7 @@ describe('calibrated estimates', () => {
 describe('estimate error', () => {
   it('measures the calibrated estimate closer to recorded plates than the uncalibrated one', () => {
     const plates = [...slicedOn('fast', 140, 6, 12), ...slicedOn('slow', 22, 6, 12)]
-    const prints = recordedPrints(plates, geometry)
+    const prints = recordedPrints(plates)
     const calibration = calibrateEstimates(prints, [fast, slow], settings)
     const uncalibrated = calibrateEstimates([], [fast, slow], settings)
 
@@ -247,7 +239,7 @@ describe('estimate error', () => {
   })
 
   it('gives the median and 90th percentile of the relative errors', () => {
-    const prints = recordedPrints(slicedOn('fast', 120, 10, 10), geometry).map((print, index) => ({
+    const prints = recordedPrints(slicedOn('fast', 120, 10, 10)).map((print, index) => ({
       ...print,
       minutes: print.minutes * (1 + (index + 1) / 100),
     }))

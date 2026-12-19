@@ -2899,27 +2899,51 @@ export class DrizzleRepository implements Repository {
     return await this.platesWith(this.database, await this.workspace())
   }
 
-  async platePrintGeometry() {
+  async recordedPlateItems() {
     const workspaceId = await this.workspace()
     const rows = await this.database
-      .selectDistinct({
-        requestId: requests.id,
+      .select({
+        plateId: plates.id,
+        printerId: plates.printerId,
+        method: plates.method,
+        unit: plates.unit,
+        otherAmount: plates.otherAmount,
+        requestId: plateItems.requestId,
+        copies: plateItems.copies,
+        amount: plateItems.amount,
+        minutes: plateItems.minutes,
         modelVolumeMm3: requests.modelVolumeMm3,
         modelSurfaceAreaMm2: requests.modelSurfaceAreaMm2,
         modelHeightMm: requests.modelHeightMm,
         materialId: requests.materialId,
       })
       .from(plateItems)
+      .innerJoin(plates, and(eq(plates.workspaceId, plateItems.workspaceId), eq(plates.id, plateItems.plateId)))
       .innerJoin(requests, and(eq(requests.workspaceId, plateItems.workspaceId), eq(requests.id, plateItems.requestId)))
-      .where(eq(plateItems.workspaceId, workspaceId))
+      .where(
+        and(eq(plateItems.workspaceId, workspaceId), isNotNull(plates.unit), or(eq(plates.method, 'measured'), eq(plates.otherAmount, 0))),
+      )
       .all()
-    return rows.map(({ requestId, modelVolumeMm3, modelSurfaceAreaMm2, modelHeightMm, materialId }) => ({
-      requestId,
-      ...(modelVolumeMm3 !== null && { modelVolumeMm3 }),
-      ...(modelSurfaceAreaMm2 !== null && { modelSurfaceAreaMm2 }),
-      ...(modelHeightMm !== null && { modelHeightMm }),
-      ...(materialId !== null && { materialId }),
-    }))
+    return rows.flatMap(
+      ({ method, unit, otherAmount, printerId, amount, minutes, modelVolumeMm3, modelSurfaceAreaMm2, modelHeightMm, materialId, ...row }) =>
+        method && unit
+          ? [
+              {
+                ...row,
+                method,
+                unit,
+                otherAmount: otherAmount ?? 0,
+                ...(printerId !== null && { printerId }),
+                ...(amount !== null && { amount }),
+                ...(minutes !== null && { minutes }),
+                ...(modelVolumeMm3 !== null && { modelVolumeMm3 }),
+                ...(modelSurfaceAreaMm2 !== null && { modelSurfaceAreaMm2 }),
+                ...(modelHeightMm !== null && { modelHeightMm }),
+                ...(materialId !== null && { materialId }),
+              },
+            ]
+          : [],
+    )
   }
 
   private async platesWith(database: DatabaseExecutor, workspaceId: string, id?: string) {

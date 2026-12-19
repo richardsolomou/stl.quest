@@ -101,6 +101,11 @@ export function perPartMaterial(printType: PrintType, settings: Pick<MaterialEst
   return printType === 'resin' ? settings.resinPerPartMl : 0
 }
 
+/** The floor a filament print's time never drops below however fast it extrudes: each layer's minimum cooling time. */
+export function filamentLayerMinutes(heightMm?: number) {
+  return positive(heightMm) ? (heightMm / FILAMENT_LAYER_HEIGHT_MM) * (FILAMENT_MINIMUM_LAYER_SECONDS / 60) : undefined
+}
+
 /** A measured rate already covers the printer's warm-up, so only the curve adds it. */
 function filamentMinutes(material?: number, heightMm?: number, measuredGramsPerHour?: number) {
   const measured = positive(measuredGramsPerHour)
@@ -111,7 +116,7 @@ function filamentMinutes(material?: number, heightMm?: number, measuredGramsPerH
         (FILAMENT_MAX_GRAMS_PER_HOUR - FILAMENT_MIN_GRAMS_PER_HOUR) * (1 - Math.exp(-material / FILAMENT_THROUGHPUT_TRANSITION_G))
       : undefined
   const extrusionMinutes = positive(material) && gramsPerHour ? (material / gramsPerHour) * 60 : undefined
-  const layerMinutes = positive(heightMm) ? (heightMm / FILAMENT_LAYER_HEIGHT_MM) * (FILAMENT_MINIMUM_LAYER_SECONDS / 60) : undefined
+  const layerMinutes = filamentLayerMinutes(heightMm)
   const printingMinutes = Math.max(extrusionMinutes ?? 0, layerMinutes ?? 0)
   return printingMinutes ? (measured ? 0 : FILAMENT_STARTUP_MINUTES) + printingMinutes : undefined
 }

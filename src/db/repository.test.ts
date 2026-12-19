@@ -49,6 +49,10 @@ async function stock<Kind extends InventoryKind>(
   await repository.changeInventory(kind, (current) => [...current, ...items])
 }
 
+function sortBy<T>(items: T[], key: (item: T) => string) {
+  return [...items].sort((left, right) => key(left).localeCompare(key(right)))
+}
+
 const contractBackends = process.env.POSTGRES_TEST_URL ? (['sqlite', 'postgres'] as const) : (['sqlite'] as const)
 
 describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => {
@@ -1062,8 +1066,8 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     )
   })
 
-  describe('plate print geometry', () => {
-    async function measuredPrint(target: DrizzleRepository, name: string, plateId: string) {
+  describe('recorded plate items', () => {
+    async function print(target: DrizzleRepository, name: string) {
       const requestId = await target.createRequest({
         name,
         fileName: `${name}.stl`,
@@ -1072,31 +1076,55 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         ownerUserId: 'owner',
       })
       await target.setModelDimensions(requestId, { widthMm: 40, depthMm: 40, heightMm: 12 }, 9000, 4200)
-      await target.createPlate({ id: plateId, otherStuff: false, items: [{ requestId, copies: 2 }], createdAt: 1 })
       return requestId
     }
 
-    it('reads the model of each print on a plate once', async () => {
-      const onPlate = await measuredPrint(repository, 'bracket', 'plate')
-      await repository.createPlate({ id: 'again', otherStuff: false, items: [{ requestId: onPlate, copies: 1 }], createdAt: 2 })
-      await repository.createRequest({
-        name: 'Loose',
-        fileName: 'loose.stl',
-        filePath: 'todo/loose.stl',
-        quantity: 1,
-        ownerUserId: 'owner',
-      })
+    async function recordedPlate(
+      target: DrizzleRepository,
+      id: string,
+      requestIds: string[],
+      recording?: { method: 'measured' | 'volume' | 'estimate' | 'even'; otherAmount: number },
+    ) {
+      await target.createPlate({ id, otherStuff: false, items: requestIds.map((requestId) => ({ requestId, copies: 2 })), createdAt: 1 })
+      if (!recording) return
+      await target.recordPlate(id, 2, () => ({
+        recording: { transactionId: `tx-${id}`, source: 'file', unit: 'g', minutes: 90, overheadAmount: 0, recordedAt: 2, ...recording },
+        items: requestIds.map((requestId) => ({ requestId, copies: 2, amount: 24, minutes: 45 })),
+        events: [],
+        superseded: [],
+      }))
+    }
 
-      expect(await repository.platePrintGeometry()).toEqual([
-        { requestId: onPlate, modelVolumeMm3: 9000, modelSurfaceAreaMm2: 4200, modelHeightMm: 12 },
-      ])
+    it('reads each print on a recorded plate whose figures may be its own, with its recording and model', async () => {
+      const bracket = await print(repository, 'bracket')
+      const hook = await print(repository, 'hook')
+      const clip = await print(repository, 'clip')
+      const knob = await print(repository, 'knob')
+      const spare = await print(repository, 'spare')
+      await recordedPlate(repository, 'measured', [bracket, hook], { method: 'measured', otherAmount: 0 })
+      await recordedPlate(repository, 'alone', [clip], { method: 'volume', otherAmount: 0 })
+      await recordedPlate(repository, 'shared', [knob], { method: 'estimate', otherAmount: 8 })
+      await recordedPlate(repository, 'planned', [spare])
+
+      const model = { modelVolumeMm3: 9000, modelSurfaceAreaMm2: 4200, modelHeightMm: 12 }
+      const figures = { copies: 2, amount: 24, minutes: 45, unit: 'g', otherAmount: 0 }
+      expect(sortBy(await repository.recordedPlateItems(), ({ requestId }) => requestId)).toEqual(
+        sortBy(
+          [
+            { plateId: 'measured', requestId: bracket, method: 'measured', ...figures, ...model },
+            { plateId: 'measured', requestId: hook, method: 'measured', ...figures, ...model },
+            { plateId: 'alone', requestId: clip, method: 'volume', ...figures, ...model },
+          ],
+          ({ requestId }) => requestId,
+        ),
+      )
     })
 
     it("never reads another workspace's plates", async () => {
       const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
-      await measuredPrint(other, 'theirs', 'their-plate')
+      await recordedPlate(other, 'their-plate', [await print(other, 'theirs')], { method: 'measured', otherAmount: 0 })
 
-      expect(await repository.platePrintGeometry()).toEqual([])
+      expect(await repository.recordedPlateItems()).toEqual([])
     })
   })
 
