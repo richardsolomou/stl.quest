@@ -198,6 +198,61 @@ describe('the shell signing in with a provider', () => {
     expect(native.openAuthSessionAsync).not.toHaveBeenCalled()
   })
 
+  it.each<[string, () => void]>([
+    ['the connection drops', () => native.webView.props.onError?.({ nativeEvent: {} })],
+    [
+      'a proxy answers 502',
+      () => {
+        const exchange = new URL('api/auth/native-auth-token/exchange', APP_URL).href
+        native.webView.props.onLoadStart?.({ nativeEvent: { url: exchange, loading: true, navigationType: 'formSubmit' } })
+        native.webView.props.onLoad?.({ nativeEvent: { url: exchange } })
+        native.webView.props.onHttpError?.({ nativeEvent: { url: exchange, statusCode: 502 } })
+      },
+    ],
+    [
+      'the rate limit answers 429',
+      () => {
+        const exchange = new URL('api/auth/native-auth-token/exchange', APP_URL).href
+        native.webView.props.onLoadStart?.({ nativeEvent: { url: exchange, loading: true, navigationType: 'formSubmit' } })
+        native.webView.props.onHttpError?.({ nativeEvent: { url: exchange, statusCode: 429 } })
+        native.webView.props.onLoad?.({ nativeEvent: { url: exchange } })
+      },
+    ],
+  ])('posts the answer again after a retry when %s during the post, and spends nothing meanwhile', async (_, fail) => {
+    native.openAuthSessionAsync.mockImplementation(answering({ id: ID, token: TOKEN }))
+    await openShell()
+    await askForProvider()
+
+    act(fail)
+    await settle()
+    act(() => native.webView.props.onContentProcessDidTerminate?.({ nativeEvent: {} }))
+    await loadPage(APP_URL)
+    expect(injected()).toEqual([
+      expect.stringContaining('native-auth-token/exchange'),
+      expect.stringContaining('native-auth-token/exchange'),
+    ])
+    expect(stored()?.answer?.id).toBe(ID)
+  })
+
+  it('spends the answer once when the page it lands on fails, however the shell recovers', async () => {
+    native.openAuthSessionAsync.mockImplementation(answering({ id: ID, token: TOKEN }))
+    await openShell()
+    await askForProvider()
+
+    act(() => {
+      native.webView.props.onLoadStart?.({ nativeEvent: { url: APP_URL, loading: true, navigationType: 'other' } })
+      native.webView.props.onLoad?.({ nativeEvent: { url: APP_URL } })
+      native.webView.props.onHttpError?.({ nativeEvent: { url: APP_URL, statusCode: 502 } })
+    })
+    await settle()
+    act(() => native.webView.props.onContentProcessDidTerminate?.({ nativeEvent: {} }))
+    await loadPage(APP_URL)
+    expect(injected()).toEqual([
+      expect.stringContaining('native-auth-token/exchange'),
+      expect.stringContaining('native-auth-token/consume'),
+    ])
+  })
+
   it('collects an answer stored before the system stopped the app, once the page loads', async () => {
     const pending = { ...request, challenge: 'c'.repeat(43), verifier: 'v'.repeat(43), expiresAt: Date.now() + 60_000 }
     native.store.set(

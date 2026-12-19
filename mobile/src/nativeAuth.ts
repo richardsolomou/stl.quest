@@ -153,6 +153,11 @@ function apiPath(path: string, appUrl: string) {
   return new URL(`api/auth/native-auth-token/${path}`, appUrl).pathname
 }
 
+/** Whether the web view loaded the exchange endpoint itself, which only an error page there does: the post landed nowhere. */
+export function isNativeAuthExchange(url: string, appUrl = APP_URL) {
+  return URL.parse(url)?.pathname === apiPath('exchange', appUrl)
+}
+
 /**
  * Collects the answer with a top-level form post from the web view, so the web view stores the session cookie the server
  * sets and lands where the sign-in started, or back on sign-in with the refusal.

@@ -36,6 +36,7 @@ import {
 } from './src/navigation'
 import {
   isNativeAuthCallback,
+  isNativeAuthExchange,
   nativeAuthConsumeScript,
   nativeAuthExchangeScript,
   nativeAuthLanding,
@@ -215,7 +216,7 @@ function AppShell() {
   /** Settles an answer on the first page that loads after its form post: spends it, or says the server refused it. */
   const settleCollecting = (url: string) => {
     const answer = collecting.current
-    if (!answer) return
+    if (!answer || isNativeAuthExchange(url)) return
     collecting.current = null
     commit(authSettled(shellRef.current, answer.id))
     void forgetSignIn()
@@ -270,7 +271,11 @@ function AppShell() {
     cancelScheduledDrain()
     // A fresh web view has reported nothing yet, so its first load start always counts as a new document.
     mainFrameUrl.current = null
-    commit(webViewRemounted(shellRef.current))
+    // An answer still collecting never reached a page that settles it, so the fresh web view posts it again.
+    const uncollected = collecting.current
+    collecting.current = null
+    const remounted = webViewRemounted(shellRef.current)
+    commit(uncollected ? authReceived(remounted, uncollected) : remounted)
   }
 
   const openWindow = (url: string) => {

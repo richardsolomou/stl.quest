@@ -4,6 +4,7 @@ import { nativeAuthCallback } from '../../src/contracts/nativeAuth.ts'
 import {
   base64url,
   isNativeAuthCallback,
+  isNativeAuthExchange,
   nativeAuthConsumeScript,
   nativeAuthExchangeScript,
   nativeAuthLanding,
@@ -200,6 +201,14 @@ describe('collecting the answer in the web view', () => {
     ['https://stl.quest/', 'collected'],
   ])('reads where %s landed', (url, landing) => {
     expect(nativeAuthLanding(url, answer)).toBe(landing)
+  })
+
+  it.each([
+    ['https://print.example/stlquest/api/auth/native-auth-token/exchange', true],
+    ['https://print.example/stlquest/api/auth/native-auth-token/consume', false],
+    ['https://print.example/stlquest/', false],
+  ])('knows whether %s is the exchange endpoint itself', (url, exchange) => {
+    expect(isNativeAuthExchange(url, 'https://print.example/stlquest/')).toBe(exchange)
   })
 
   it('spends the answer, then reloads without the outcome in the address', async () => {
