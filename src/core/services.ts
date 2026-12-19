@@ -189,8 +189,10 @@ import {
   type GuestUploadMeasurement,
   type PublicModel,
   type PublicQuoteRequest,
+  type QuoteInput,
   type RequestFormSettings,
 } from './requestForm'
+import { quotePrint, type PrintQuote } from './printQuote'
 import {
   MAX_SPOOLMAN_RESTOCKS,
   restockFilament,
@@ -406,6 +408,70 @@ export class STLQuestService {
 
   async getRequest(id: string) {
     return await this.repository.getRequest(id)
+  }
+
+  /** One request as the board lists it for this identity, archived or not. */
+  async listedRequest(id: string, identity: Identity) {
+    const request = await this.requiredRequest(id)
+    const { requests } = await this.listRequests(identity, false, { archived: Boolean(request.archivedAt) })
+    const listed = requests.find((candidate) => candidate.id === id)
+    if (!listed) throw new Response(this.text.access.notFound, { status: 404 })
+    return listed
+  }
+
+  /**
+   * Prices a print without making or changing a request, as the request estimate prices it (`quotePrint`): an existing
+   * request on its printer, in its material, at its quantity; or a measured model, unassigned, with the choices given.
+   */
+  async quote(
+    subject:
+      | { requestId: string }
+      | (Omit<QuoteInput, 'geometry'> & { model: Pick<PrintRequest, 'modelVolumeMm3' | 'modelSurfaceAreaMm2' | 'modelDimensions'> }),
+    identity: Identity,
+  ) {
+    this.requireAdmin(identity)
+    // A request another workspace holds is one that does not exist, whether or not this one has saved its pricing.
+    const request = 'requestId' in subject ? await this.listedRequest(subject.requestId, identity) : undefined
+    if (!(await this.pricingSaved())) throw new Response(this.text.api.pricingNotSet, { status: 409 })
+    const rates = await this.rates()
+    const workspace = {
+      rates,
+      consumables: await this.pricedConsumables(),
+      equipment: await this.repository.listInventory('equipment'),
+      printerRuns: printerRunCounts(await this.repository.listPrintJobs()),
+    }
+    let quote: PrintQuote | undefined
+    if (request) {
+      const estimate = requestPrintEstimate(request)
+      const printer = (await this.repository.listInventory('printers')).find(
+        ({ id, printType }) => id === request.printer?.id && printType === request.printType,
+      )
+      quote =
+        request.printType && estimate
+          ? quotePrint(
+              { ...workspace, printer },
+              { printType: request.printType, estimate, quantity: request.quantity, materialId: request.material?.id },
+            )
+          : undefined
+    } else if (!('requestId' in subject)) {
+      // Estimated and priced as a new request with this model would be now: on the printer it would be given, with
+      // calibration and the material's density, so a model's quote and the quote of the request it becomes agree. The
+      // target is resolved first, so a print type the workspace does not offer is refused before its material.
+      const { printerId } = await this.resolveTarget(subject.printType, undefined, undefined, subject.model.modelDimensions)
+      const materialId = await this.checkedMaterial(subject.printType, subject.materialId)
+      const printer = (await this.repository.listInventory('printers')).find(({ id }) => id === printerId)
+      const fields = this.estimateFields(await this.estimateBasis(), { ...subject.model, materialId, printerId }, subject.printType)
+      const estimate = fields.estimatedMaterialUnit && {
+        material: fields.automaticEstimatedMaterial,
+        materialUnit: fields.estimatedMaterialUnit,
+        minutes: fields.automaticEstimatedPrintMinutes,
+      }
+      quote =
+        estimate &&
+        quotePrint({ ...workspace, printer }, { printType: subject.printType, estimate, quantity: subject.quantity, materialId })
+    }
+    if (!quote) throw new Response(this.text.api.noEstimate, { status: 422 })
+    return quote
   }
 
   /** What a request's public tracking page shows, or undefined once the workspace no longer has the request. */

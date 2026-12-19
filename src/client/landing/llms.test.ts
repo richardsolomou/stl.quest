@@ -37,6 +37,11 @@ describe('llmsText', () => {
     expect(OUTSIDE_THE_PRODUCT.every(({ clause }) => llmsText().includes(clause))).toBe(true)
   })
 
+  it('describes the API as far as it ships and links its guide', () => {
+    expect(llmsText()).toContain('move its copies between stages, and price a model or a request without creating one')
+    expect(llmsText()).toMatch(/\[API guide\]\(https:\/\/\S+\/api\.md\)/)
+  })
+
   it('says usage and stock tracking is off until turned on', () => {
     expect(llmsText()).toContain('Usage and stock, off until an admin turns it on')
   })
