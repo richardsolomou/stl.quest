@@ -46,11 +46,20 @@ export const PAGES: readonly SitePage[] = [
     description: 'Terms governing use of the STL Quest website and hosted service.',
   },
   { path: '/privacy', title: 'Privacy Policy — STL Quest', description: 'How STL Quest collects, uses, and protects information.' },
+  {
+    path: '/delete-account',
+    title: 'Delete your account — STL Quest',
+    description: 'How to delete your STL Quest account and what deleting it removes.',
+  },
 ]
 
-/** The hosted service greets signed-out visitors with the landing page; a self-hosted install shows its sign-in and setup screen. */
-export const showsLanding = (session: { hosted: boolean; identity: unknown }) => session.hosted && !session.identity
+/**
+ * The hosted service greets signed-out visitors with the landing page; a self-hosted install shows its sign-in and setup
+ * screen, and so does the native app, because the landing page lists plan prices.
+ */
+export const showsLanding = (session: { hosted: boolean; identity: unknown; nativeApp: boolean }) =>
+  session.hosted && !session.identity && !session.nativeApp
 
 /** The marketing and legal pages are written only in English, so they keep `<html lang="en">` whatever the visitor's language. */
-export const showsEnglishLandingPage = (session: { hosted: boolean; identity: unknown }, pathname: string) =>
+export const showsEnglishLandingPage = (session: { hosted: boolean; identity: unknown; nativeApp: boolean }, pathname: string) =>
   pathname === '/' ? showsLanding(session) : session.hosted && (pathname === '/home' || PAGES.some((page) => page.path === pathname))

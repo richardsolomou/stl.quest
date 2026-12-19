@@ -22,6 +22,7 @@ import { MAX_USER_NAME_LENGTH, normalizeEmail } from '../core/identity'
 import { MAX_PRINT_GROUP_NAME_LENGTH } from '../core/printGroups'
 import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
+import { REQUEST_FORM_LIMITS } from '../core/requestForm'
 import { MAX_SPOOLMAN_SPOOLS, type SpoolmanChange } from '../core/spoolman'
 import {
   MAX_PRINT_SKIPPED_OBJECTS,
@@ -263,6 +264,23 @@ export const boardSettingsSchema = z
   .refine(
     (value) => value.privateRequests !== undefined || value.autoArchiveDays !== undefined || value.manualPrinterAssignment !== undefined,
   )
+
+export const requestFormSettingsSchema = z.object({
+  enabled: z.boolean(),
+  showPrices: z.boolean(),
+  minimumOrderPrice: z.number().min(REQUEST_FORM_LIMITS.minimumOrderPrice.min).max(REQUEST_FORM_LIMITS.minimumOrderPrice.max),
+  priceRoundingStep: z.number().min(REQUEST_FORM_LIMITS.priceRoundingStep.min).max(REQUEST_FORM_LIMITS.priceRoundingStep.max),
+  priceNote: z.string().trim().max(REQUEST_FORM_LIMITS.priceNoteLength),
+})
+
+export const publicQuoteSchema = z.object({
+  printType: z.enum(PRINT_TYPES),
+  materialId: z.string().min(1).max(100).optional(),
+  quantity: z.number().int().min(MIN_REQUEST_QUANTITY).max(MAX_REQUEST_QUANTITY),
+  uploadId: z.string().uuid(),
+})
+
+export const publicUploadSchema = z.object({ uploadId: z.string().uuid() })
 
 export const printTypeChoiceSchema = z.object({ choice: z.enum(PRINT_TYPE_CHOICES) })
 
@@ -676,6 +694,7 @@ export const updateRequestSchema = z.object({
   sourceUrl: optionalSourceUrl.optional(),
   requestedPrintType: z.enum(PRINT_TYPES).optional(),
   printerId: id.nullable().optional(),
+  materialId: id.nullable().optional(),
   estimatedMaterialOverride: z.number().positive().max(1_000_000).nullable().optional(),
   estimatedPrintMinutesOverride: z.number().positive().max(1_000_000).nullable().optional(),
 })

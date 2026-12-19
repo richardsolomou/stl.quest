@@ -2119,6 +2119,47 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menuitem', { name: 'Assign printer' })).toHaveCount(0)
+  // An admin picks the filament a print is made in, and its card shows that filament's colour.
+  await requestCard(page, 'plate-hull').click()
+  const hullDialog = page.getByRole('dialog', { name: 'plate-hull' })
+  await expect(hullDialog.getByRole('definition').filter({ hasText: 'Prusament PLA · Galaxy Silver (default)' })).toBeVisible()
+  await hullDialog.getByRole('button', { name: 'Edit' }).click()
+  const filamentChoice = hullDialog.getByRole('combobox', { name: 'Filament', exact: true })
+  await expect(filamentChoice).toContainText('Prusament PLA · Galaxy Silver (default)')
+  await filamentChoice.click()
+  await expect(page.getByRole('option', { name: 'Prusament PLA · Lipstick Red', exact: true })).toBeVisible()
+  await screenshotThemes(page, 'request-material-picker')
+  // At phone width the long material names still fit the open list; resizing closes it, so it opens again.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('option', { name: 'Prusament PLA · Lipstick Red', exact: true })).toHaveCount(0)
+  await filamentChoice.click()
+  await expect(page.getByRole('option', { name: 'Prusament PLA · Lipstick Red', exact: true })).toBeInViewport()
+  await screenshot(page, 'request-material-picker-narrow')
+  await page.getByRole('option', { name: 'Prusament PLA · Lipstick Red', exact: true }).click()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(filamentChoice).toContainText('Prusament PLA · Lipstick Red')
+  await screenshotThemes(page, 'request-material-chosen')
+  // A filament is no material for resin, so moving the print to a resin printer clears it, and so does changing the print type.
+  const hullPrinter = hullDialog.getByRole('combobox', { name: 'Printer', exact: true })
+  await choose(hullPrinter, 'Elegoo Mars 3')
+  await choose(hullPrinter, 'Bambu Lab X1 Carbon')
+  await expect(filamentChoice).toContainText('Prusament PLA · Galaxy Silver (default)')
+  await choose(filamentChoice, 'Prusament PLA · Lipstick Red')
+  const hullPrintType = hullDialog.getByRole('combobox', { name: 'Print type', exact: true })
+  await choose(hullPrintType, 'Resin')
+  await choose(hullPrintType, 'Filament')
+  await expect(filamentChoice).toContainText('Prusament PLA · Galaxy Silver (default)')
+  await choose(hullPrinter, 'Bambu Lab X1 Carbon')
+  await choose(filamentChoice, 'Prusament PLA · Lipstick Red')
+  await hullDialog.getByRole('button', { name: 'Save changes' }).click()
+  await expect(hullDialog).toBeHidden()
+  await expect(requestCard(page, 'plate-hull').getByTitle('Made in Prusament PLA · Lipstick Red')).toBeVisible()
+  await screenshotThemes(page, 'request-material-card')
+  await requestCard(page, 'plate-hull').click()
+  await expect(hullDialog.getByRole('definition').filter({ hasText: 'Prusament PLA · Lipstick Red' })).toBeVisible()
+  await screenshotThemes(page, 'request-material-details')
+  await page.keyboard.press('Escape')
+  await expect(hullDialog).toBeHidden()
   await selectRequestCards(page, ['plate-hull', 'plate-turret'], multipleSelectionModifier)
   // Less frequent actions wait in More, so the bar stays the same size.
   await page.getByRole('toolbar', { name: 'Selection actions' }).getByRole('button', { name: 'More' }).click()
@@ -2827,6 +2868,15 @@ async function longPress(card: Locator) {
 async function screenshot(page: Page, name: string) {
   if (!captureScreenshots) return
   await page.screenshot({ path: path.join(screenshots, `${name}.png`), fullPage: true })
+}
+
+/** The light screenshot, then the same state in the dark theme the journey runs in. */
+async function screenshotThemes(page: Page, name: string) {
+  if (!captureScreenshots) return
+  await page.emulateMedia({ colorScheme: 'light' })
+  await screenshot(page, name)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await screenshot(page, `${name}-dark`)
 }
 
 async function writeStoredModel(modelPath: string, contents: Buffer) {

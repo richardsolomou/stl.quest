@@ -12,6 +12,7 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
+        "NSCameraUsageDescription": "STL Quest uses the camera only when you take a photo to attach.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         }
@@ -59,7 +60,8 @@
           }
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-notifications"
     ]
   }
 }

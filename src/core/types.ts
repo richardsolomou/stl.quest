@@ -9,6 +9,7 @@ import type { StockTotal, UsageEvent, UsageFilters } from './usage'
 import type { InventoryItems, InventoryKind } from './inventory'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
+import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from './requestForm'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
@@ -131,6 +132,8 @@ export type PrintRequest = {
   requestedPrintType?: PrintType
   printerId?: string
   automaticPrinterAssignment?: boolean
+  /** The resin or filament it is made in (see `requestMaterial`); without one, the first active material of its print type. */
+  materialId?: string
   modelDimensions?: ModelDimensions
   modelVolumeMm3?: number
   modelSurfaceAreaMm2?: number
@@ -198,6 +201,7 @@ export type PublicPrintRequest = Omit<
   | 'modelDimensions'
   | 'modelVolumeMm3'
   | 'modelSurfaceAreaMm2'
+  | 'materialId'
 > & {
   requesterId: string
   requesterImage?: string
@@ -213,6 +217,8 @@ export type PublicPrintRequest = Omit<
   printType?: PrintType
   requestedPrintType?: PrintType
   printer?: PrinterSummary
+  /** The material the request names; null means the first active material of its print type. */
+  material: { id: string } | null
   fitState?: 'pending' | 'selected_printer' | 'another_compatible_printer' | 'none'
   automaticEstimatedMaterial?: number
   automaticEstimatedPrintMinutes?: number
@@ -328,6 +334,7 @@ export type NewPrintRequest = Pick<
   | 'printerId'
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'
+  | 'materialId'
 >
 
 export type MoveOperation = {
@@ -444,6 +451,23 @@ interface RepositoryShape {
     limits: { count: number; bytes: number; managedBytes?: number },
   ): boolean
   expireUploads(now: number): string[]
+  /**
+   * Records a visitor's upload to the public form, unless the workspace already holds `limits` of unexpired ones, or
+   * `client` already holds `limits.perClient` of them.
+   */
+  reserveGuestUpload(
+    upload: Omit<GuestUpload, 'measurement'> & { client: string },
+    limits: { uploads: number; bytes: number; perClient: number },
+  ): GuestUploadReservation
+  /** Moves an unmeasured upload's expiry out to `expiresAt`, never sooner; false when it expired or was removed. A measured one keeps its own. */
+  keepGuestUploadAlive(id: string, now: number, expiresAt: number): boolean
+  /** Stores what the asset worker measured and its new expiry; false when the upload expired or was removed meanwhile. */
+  measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now: number, expiresAt: number): boolean
+  /** The visitor's upload while it has not expired. */
+  guestUpload(id: string, now: number): GuestUpload | undefined
+  removeGuestUpload(id: string): void
+  /** Deletes the workspace's expired guest uploads and returns their ids, so their files can be removed. */
+  expireGuestUploads(now: number): string[]
   activeUploadIds(now: number): Set<string>
   hasActiveUploads(now: number): boolean
   incompleteUploadStats(now: number): { count: number; bytes: number }
@@ -483,6 +507,7 @@ interface RepositoryShape {
       requestedPrintType?: PrintType | null
       printerId?: string | null
       automaticPrinterAssignment?: boolean
+      materialId?: string | null
       estimatedMaterialOverride?: number | null
       estimatedPrintMinutesOverride?: number | null
     },

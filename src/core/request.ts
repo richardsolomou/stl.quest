@@ -6,6 +6,7 @@ export const MAX_REQUEST_NAME_LENGTH = 120
 export const MAX_REQUEST_NOTES_LENGTH = 2_000
 export const MAX_REQUEST_SOURCE_URL_LENGTH = 500
 export const MAX_REQUEST_PRINTER_ID_LENGTH = 100
+export const MAX_REQUEST_MATERIAL_ID_LENGTH = 100
 
 export type RequestUpdateFields = {
   name?: string
@@ -15,6 +16,8 @@ export type RequestUpdateFields = {
   sourceImageUrl?: string | null
   requestedPrintType?: PrintType | null
   printerId?: string | null
+  /** Only an admin changes it; null goes back to the first active material of the print type. */
+  materialId?: string | null
   estimatedMaterialOverride?: number | null
   estimatedPrintMinutesOverride?: number | null
 }
@@ -79,6 +82,9 @@ export function validRequestUpdate(fields: unknown): fields is RequestUpdateFiel
     (update.printerId === undefined ||
       update.printerId === null ||
       (typeof update.printerId === 'string' && update.printerId.length <= MAX_REQUEST_PRINTER_ID_LENGTH)) &&
+    (update.materialId === undefined ||
+      update.materialId === null ||
+      (typeof update.materialId === 'string' && update.materialId.length <= MAX_REQUEST_MATERIAL_ID_LENGTH)) &&
     (update.quantity === undefined || validRequestQuantity(update.quantity)) &&
     validOptionalEstimate(update.estimatedMaterialOverride) &&
     validOptionalEstimate(update.estimatedPrintMinutesOverride)

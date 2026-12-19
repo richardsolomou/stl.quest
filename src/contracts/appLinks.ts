@@ -14,12 +14,12 @@ export type AppLinkPath = { path: string } | { prefix: `${string}/` }
 
 /**
  * Pages that open the app instead of the browser: the signed-in app and the links its emails send. Anything else stays in
- * the browser, above all sign-in, provider and storage callbacks, which finish only where the sign-in started. Explicit
- * paths, not a catch-all with exclusions, because Android 14 and earlier ignore a server's exclusions.
+ * the browser, above all sign-in, provider and storage callbacks, which finish only where the sign-in started, and the
+ * plan page, which the app does not show and where Stripe returns a buyer. Explicit paths, not a catch-all with
+ * exclusions, because Android 14 and earlier ignore a server's exclusions.
  */
 export const appLinkPaths: readonly AppLinkPath[] = [
   { path: '/' },
-  { path: '/plan' },
   { path: '/archive' },
   { path: '/calculator' },
   { path: '/settings' },

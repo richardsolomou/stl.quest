@@ -111,6 +111,7 @@ import { modelFormat, sourceImageKey } from './assetKeys'
 import { imageContentType, MAX_COVER_BYTES } from './coverImage'
 import { automaticEstimateFields, requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
 import { consumablesOfKind, withConsumablePrice, type Consumable } from './consumables'
+import { validateRequestMaterial } from './requestMaterial'
 import type { ParsedOrder } from './orders/orderEmail'
 import type { OrderRestockInput } from './orders/orderRestock'
 import { pendingOrderCutoff } from './orders/pendingOrders'
@@ -154,6 +155,18 @@ import {
 import { SPOOLMAN_CATALOGUE } from './spoolmanCatalogue'
 import { apiTokenName, MAX_API_TOKENS, type ApiTokenScope } from './apiTokens'
 import {
+  PUBLIC_UPLOAD_LIMITS,
+  quotePublicRequest,
+  quotingRequestForm,
+  REQUEST_FORM_SETTING,
+  requestFormMaterials,
+  storedRequestFormSettings,
+  type GuestUploadMeasurement,
+  type PublicModel,
+  type PublicQuoteRequest,
+  type RequestFormSettings,
+} from './requestForm'
+import {
   MAX_SPOOLMAN_RESTOCKS,
   restockFilament,
   SPOOLMAN_RESTOCK_BATCH,
@@ -167,7 +180,15 @@ export type NewUploadedRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'fil
 }
 export type NewLinkedRequestInput = Pick<
   NewPrintRequest,
-  'name' | 'quantity' | 'notes' | 'sourceUrl' | 'sourceImageUrl' | 'printerId' | 'requestedPrintType' | 'automaticPrinterAssignment'
+  | 'name'
+  | 'quantity'
+  | 'notes'
+  | 'sourceUrl'
+  | 'sourceImageUrl'
+  | 'printerId'
+  | 'requestedPrintType'
+  | 'automaticPrinterAssignment'
+  | 'materialId'
 > & { sourceUrl: string; cover?: Uint8Array }
 type CopyMoveInput = Pick<CopyMove, 'id' | 'from' | 'to' | 'count' | 'tagIds' | 'order'>
 /** What a finished print's run printed: its plate's prints with any copies sent back, those skipped, and those sent back. */
@@ -260,6 +281,7 @@ export class STLQuestService {
         previewPath,
         requestedPrintType,
         automaticPrinterAssignment: _automaticPrinterAssignment,
+        materialId,
         modelDimensions,
         modelVolumeMm3,
         modelSurfaceAreaMm2,
@@ -295,6 +317,7 @@ export class STLQuestService {
           printType,
           requestedPrintType,
           printer,
+          material: materialId ? { id: materialId } : null,
           fitState,
           ...automaticEstimateFields({ modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }, printType, estimateSettings),
           estimateGeometryStatus: geometryStatus,
@@ -343,12 +366,13 @@ export class STLQuestService {
   async createRequest(input: NewRequestInput, identity: Identity) {
     await this.assertAssetsMutable()
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
+    const printType = await this.requestPrintType(target)
     const id = await this.repository.createRequest({
       ...input,
       ownerUserId: identity.id,
       ...target,
+      materialId: await this.checkedMaterial(printType, input.materialId),
     })
-    const printType = await this.requestPrintType(target)
     this.changed('request.created')
     this.capture(identity.id, 'request_created', {
       print_type: printType,
@@ -373,6 +397,7 @@ export class STLQuestService {
     }
     if (input.cover) await this.assertCover(input.cover)
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
+    const printType = await this.requestPrintType(target)
     const id = await this.repository.createRequest({
       name,
       quantity: input.quantity,
@@ -381,12 +406,12 @@ export class STLQuestService {
       sourceUrl,
       sourceImageUrl: input.sourceImageUrl,
       ...target,
+      materialId: await this.checkedMaterial(printType, input.materialId),
     })
     if (input.cover) {
       await this.repository.recordSourceImagePath(id, await this.writeCover(id, input.cover))
       this.capture(identity.id, 'request_cover_added', { replaced: false })
     }
-    const printType = await this.requestPrintType(target)
     this.changed('request.created')
     this.capture(identity.id, 'request_created', {
       print_type: printType,
@@ -430,12 +455,13 @@ export class STLQuestService {
     const completed = await this.repository.getCompletedUpload(uploadId, identity.id)
     if (completed) return completed
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
+    const printType = await this.requestPrintType(target)
     const request: Omit<NewPrintRequest, 'filePath' | 'previewPath' | 'thumbnailPath'> & { fileName: string } = {
       ...input,
       ownerUserId: identity.id,
       ...target,
+      materialId: await this.checkedMaterial(printType, input.materialId),
     }
-    const printType = await this.requestPrintType(request)
     const requestId = crypto.randomUUID()
     const filePath = this.assets.createPath(requestId, request.fileName)
     const operation: UploadOperation = {
@@ -521,6 +547,7 @@ export class STLQuestService {
     if (!validRequestUpdate({ quantity })) throw new Response(this.text.request.invalidQuantity, { status: 400 })
     const source = await this.requiredRequest(id)
     if (identity.role !== 'admin' && source.ownerUserId !== identity.id) throw new Response(this.text.access.forbidden, { status: 403 })
+    const materialId = await this.keptMaterial(source)
     if (!source.fileName || !source.filePath) {
       const repeatedId = await this.repository.createRequest({
         name: source.name,
@@ -532,6 +559,7 @@ export class STLQuestService {
         printerId: source.printerId,
         requestedPrintType: source.requestedPrintType,
         automaticPrinterAssignment: source.automaticPrinterAssignment,
+        materialId,
       })
       // Each print keeps its own cover, so a supplied one would otherwise stay behind with the original.
       const cover = await this.cachedSourceImage(source)
@@ -564,6 +592,7 @@ export class STLQuestService {
         printerId: source.printerId,
         requestedPrintType: source.requestedPrintType,
         automaticPrinterAssignment: source.automaticPrinterAssignment,
+        materialId,
       },
     }
     const operationId = crypto.randomUUID()
@@ -847,7 +876,7 @@ export class STLQuestService {
     if (!request.filePath && fields.sourceUrl !== undefined && !fields.sourceUrl.trim()) {
       throw new Response(this.text.request.sourceUrlRequired, { status: 400 })
     }
-    if (identity.role !== 'admin' && fields.printerId !== undefined) {
+    if (identity.role !== 'admin' && (fields.printerId !== undefined || fields.materialId !== undefined)) {
       throw new Response(this.text.access.forbidden, { status: 403 })
     }
     const previousPrintType = await this.requestPrintType(request)
@@ -887,8 +916,15 @@ export class STLQuestService {
         estimatedPrintMinutesOverride: fields.estimatedPrintMinutesOverride,
       }
     }
+    const materialId =
+      fields.materialId !== undefined
+        ? ((await this.checkedMaterial(printType, fields.materialId)) ?? null)
+        : printTypeChanged && request.materialId
+          ? null
+          : undefined
     await this.repository.updateRequest(id, {
       ...fields,
+      materialId,
       name: fields.name?.trim(),
       notes: fields.notes?.trim(),
       sourceUrl: fields.sourceUrl?.trim(),
@@ -2824,6 +2860,7 @@ export class STLQuestService {
       equipment_count: references.supplies,
       part_count: references.parts,
       consumable_count: references.bought,
+      material_count: references.materials,
     })
     return items
   }
@@ -2990,6 +3027,138 @@ export class STLQuestService {
     return { transactionId, events }
   }
 
+  /** The public request form's settings, with whether the workspace has priced its work so the form can show prices. */
+  async requestFormSettings(identity: Identity) {
+    this.requireAdmin(identity)
+    return { settings: await this.storedRequestForm(), pricingSaved: await this.pricingSaved() }
+  }
+
+  async saveRequestFormSettings(identity: Identity, settings: RequestFormSettings) {
+    this.requireAdmin(identity)
+    await this.repository.setSetting(REQUEST_FORM_SETTING, settings)
+    this.changed('settings.changed')
+    return settings
+  }
+
+  /**
+   * What the public request form shows a signed-out visitor: what the workspace prints, in which materials, and how its
+   * estimate reads. Until the form takes requests it only quotes, so a closed form and one without prices both answer as
+   * a workspace that does not exist, and reveal nothing.
+   */
+  async publicRequestForm() {
+    const form = await this.quotingRequestForm()
+    const printTypes = await storedWorkspacePrintTypes(this.repository)
+    return { printTypes, materials: requestFormMaterials(await this.consumables(), printTypes), priceNote: form.priceNote }
+  }
+
+  /**
+   * Starts a visitor's model upload to the public form, before any request exists: the form must be open, the model must be
+   * a format and size the form takes, and the workspace and the visitor (`client`, an opaque key for their address) must
+   * hold fewer guest uploads than their caps. The upload expires once it stops arriving, and a few hours after it is
+   * measured whether or not a request takes it.
+   */
+  async startGuestUpload(upload: { id: string; fileName: string; bytes: number; client: string }, now = Date.now()) {
+    await this.quotingRequestForm()
+    if (!modelFormat(upload.fileName)) throw new Response(this.text.publicUpload.unsupported, { status: 415 })
+    if (!(upload.bytes > 0) || upload.bytes > PUBLIC_UPLOAD_LIMITS.maxBytes)
+      throw new Response(this.text.publicUpload.tooLarge(PUBLIC_UPLOAD_LIMITS.maxBytes / 1024 / 1024), { status: 413 })
+    const reservation = await this.repository.reserveGuestUpload(
+      { ...upload, createdAt: now, expiresAt: now + PUBLIC_UPLOAD_LIMITS.idleMs },
+      { ...PUBLIC_UPLOAD_LIMITS.perWorkspace, perClient: PUBLIC_UPLOAD_LIMITS.perClient.held },
+    )
+    if (reservation === 'workspaceFull') throw new Response(this.text.publicUpload.workspaceBusy, { status: 429 })
+    if (reservation === 'clientFull') throw new Response(this.text.publicUpload.tooMany, { status: 429 })
+  }
+
+  /** Gives a guest upload still arriving another idle period as its next chunk starts; false once it expired or is gone. */
+  async keepGuestUploadAlive(id: string, now = Date.now()) {
+    return await this.repository.keepGuestUploadAlive(id, now, now + PUBLIC_UPLOAD_LIMITS.idleMs)
+  }
+
+  /**
+   * Holds a guest upload whose last byte arrived as long as a measured one, so a busy asset queue cannot expire it while it
+   * waits to be measured; false when it expired before it finished.
+   */
+  async receivedGuestUpload(id: string, now = Date.now()) {
+    return await this.repository.keepGuestUploadAlive(id, now, now + PUBLIC_UPLOAD_LIMITS.ttlMs)
+  }
+
+  /** Records what the asset worker measured of a finished guest upload; false when it expired meanwhile. */
+  async measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now = Date.now()) {
+    return await this.repository.measureGuestUpload(id, measurement, now, now + PUBLIC_UPLOAD_LIMITS.ttlMs)
+  }
+
+  async removeGuestUpload(id: string) {
+    await this.repository.removeGuestUpload(id)
+  }
+
+  /** A visitor's measured model, as the public form shows it back; null once it expired or before it is measured. */
+  async publicModel(uploadId: string, now = Date.now()): Promise<PublicModel | null> {
+    await this.quotingRequestForm()
+    const upload = await this.measuredGuestUpload(uploadId, now)
+    return upload ? { fileName: upload.fileName, dimensions: upload.measurement.dimensions } : null
+  }
+
+  /**
+   * The estimate the public form shows for a visitor's measured upload and their choices: `expired` once the upload is
+   * gone, and a null quote for a model with no closed volume to price.
+   */
+  async quotePublicRequest(input: PublicQuoteRequest, now = Date.now()) {
+    const form = await this.quotingRequestForm()
+    if (!(await storedWorkspacePrintTypes(this.repository)).includes(input.printType))
+      throw new Response(this.text.request.printTypeNotOffered, { status: 400 })
+    const upload = await this.measuredGuestUpload(input.uploadId, now)
+    if (!upload) return { status: 'expired' as const }
+    const { measurement } = upload
+    const quote =
+      measurement.volumeMm3 === undefined
+        ? undefined
+        : quotePublicRequest(
+            {
+              rates: await this.rates(),
+              consumables: await this.pricedConsumables(),
+              equipment: await this.repository.listInventory('equipment'),
+              form,
+            },
+            {
+              printType: input.printType,
+              materialId: input.materialId,
+              quantity: input.quantity,
+              geometry: {
+                volumeMm3: measurement.volumeMm3,
+                surfaceAreaMm2: measurement.surfaceAreaMm2,
+                heightMm: measurement.dimensions.heightMm,
+              },
+            },
+          )
+    if (quote)
+      this.capture('server', 'public_quote_shown', {
+        print_type: input.printType,
+        quantity: input.quantity,
+        minimum_applied: quote.minimumApplied,
+      })
+    return { status: 'quoted' as const, quote: quote ?? null }
+  }
+
+  private async measuredGuestUpload(uploadId: string, now: number) {
+    const upload = await this.repository.guestUpload(uploadId, now)
+    return upload?.measurement ? { ...upload, measurement: upload.measurement } : undefined
+  }
+
+  private async storedRequestForm() {
+    return storedRequestFormSettings(await this.repository.getSetting<Partial<RequestFormSettings>>(REQUEST_FORM_SETTING))
+  }
+
+  private async quotingRequestForm() {
+    const form = await quotingRequestForm(this.repository)
+    if (!form) throw new Response(this.text.workspace.notFound, { status: 404 })
+    return form
+  }
+
+  private async pricingSaved() {
+    return (await this.repository.getSetting(PRICE_CALCULATOR_SETTING)) !== undefined
+  }
+
   private async pastPrintUsage() {
     return usageBackfill(await this.repository.listRequests(), {
       rates: await this.rates(),
@@ -3013,6 +3182,26 @@ export class STLQuestService {
 
   private async printer(id: string) {
     return (await this.repository.listInventory('printers')).find((printer) => printer.id === id)
+  }
+
+  /** The material a request may be made or changed to name, refused unless `validateRequestMaterial` accepts it. */
+  private async checkedMaterial(printType: PrintType | undefined, materialId: string | null | undefined) {
+    const check = validateRequestMaterial({ consumables: await this.consumables() }, printType, materialId)
+    if (check.ok) return check.material?.id
+    const message = {
+      unknown: this.text.request.materialUnknown,
+      printType: this.text.request.materialPrintType,
+      archived: this.text.request.materialArchived,
+    }
+    throw new Response(message[check.reason], { status: 400 })
+  }
+
+  /** A repeat keeps the material of the print it repeats while that material may still be chosen. */
+  private async keptMaterial(source: PrintRequest) {
+    const printType = await this.requestPrintType(source)
+    return validateRequestMaterial({ consumables: await this.consumables() }, printType, source.materialId).ok
+      ? source.materialId
+      : undefined
   }
 
   private async resolveTarget(

@@ -94,6 +94,7 @@ export const settings: typeof en = {
     equipment: 'Équipement',
     pricing: 'Tarifs',
     users: 'Membres',
+    'request-form': 'Formulaire de demande',
     email: 'E-mail',
     storage: 'Stockage',
     spoolman: 'Spoolman',
@@ -1357,6 +1358,8 @@ export const settings: typeof en = {
     countFailed: 'Impossible de vérifier ce qui l’utilise.',
     used: 'La suppression modifie aussi :',
     requests: (count: number) => (count <= 1 ? `${count} impression perd son imprimante` : `${count} impressions perdent leur imprimante`),
+    materials: (count: number) =>
+      count <= 1 ? `${count} impression repasse au matériau par défaut` : `${count} impressions repassent au matériau par défaut`,
     plates: (count: number) => (count <= 1 ? `${count} plateau perd son imprimante` : `${count} plateaux perdent leur imprimante`),
     usage: (count: number) =>
       count <= 1

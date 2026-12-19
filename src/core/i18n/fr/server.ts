@@ -25,6 +25,10 @@ export const server: typeof en = {
     includedStorageFull: (workspaces, limit) =>
       `les autres propriétaires de ${workspaces.join(', ')} utilisent déjà le stockage inclus pour ${limit} espaces de travail. Déplacez d’abord ${workspaces.length <= 1 ? 'cet espace de travail' : 'ces espaces de travail'} vers un autre stockage`,
     activeSubscription: 'cet utilisateur a un abonnement actif. Résiliez-le d’abord dans Stripe',
+    lastSuperAdmin:
+      'vous êtes le seul super administrateur : personne d’autre ne pourrait gérer cette installation. Supprimez d’abord les autres utilisateurs',
+    impersonatedDeletion: 'arrêtez l’usurpation d’identité avant de supprimer un compte',
+    subscriptionNotCancelled: 'votre abonnement n’a pas pu être résilié, donc rien n’a été supprimé. Réessayez dans quelques minutes',
     passwordAuthDisabled: 'l’authentification par mot de passe est désactivée',
     alreadyHasPassword: 'ce compte a déjà un mot de passe',
     passwordBeforeEmailChange: 'créez un mot de passe avant de modifier votre adresse e-mail',
@@ -82,6 +86,15 @@ export const server: typeof en = {
       'un administrateur doit configurer un stockage cloud ou compatible S3 avant que les téléversements soient autorisés',
     storageNotReady: 'le stockage n’est pas prêt — un administrateur doit d’abord corriger Paramètres → Stockage',
   },
+  publicUpload: {
+    formTokenRequired: 'ouvrez de nouveau le formulaire de demande pour téléverser un modèle',
+    tooLarge: (megabytes: number) => `les modèles envoyés par le formulaire de demande peuvent faire jusqu’à ${megabytes} Mo`,
+    unsupported: 'seuls les fichiers .stl, .3mf et .obj sont acceptés',
+    workspaceBusy: 'ce formulaire de demande a trop de modèles en cours ; réessayez plus tard',
+    tooMany: 'trop de téléversements depuis cette adresse ; réessayez plus tard',
+    expired: 'ce modèle n’est plus disponible ; choisissez-le de nouveau',
+    unreadable: 'ce modèle n’a pas pu être lu ni mesuré',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `l’image de couverture dépasse ${megabytes} Mo`,
     coverNotImage: 'la couverture doit être une image PNG, JPEG, GIF, WebP ou AVIF',
@@ -107,6 +120,9 @@ export const server: typeof en = {
     printTypeNotOffered: 'cet espace de travail n’imprime pas ce type',
     unknownPrinter: 'imprimante inconnue',
     printerArchived: 'l’imprimante est archivée',
+    materialUnknown: 'matériau inconnu',
+    materialPrintType: 'choisissez une résine ou un filament adapté à ce type d’impression',
+    materialArchived: 'le matériau est archivé',
   },
   inventory: {
     notFound: 'cet élément n’existe plus ; actualisez la page',

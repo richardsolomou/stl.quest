@@ -73,6 +73,15 @@ export const requests: typeof en = {
     discardDescription: 'Ihre nicht gespeicherten Änderungen gehen verloren.',
     discard: 'Verwerfen',
   },
+  material: {
+    defaultChoice: (name: string) => `${name} (Standard)`,
+    defaultUnnamed: 'Standardmaterial',
+    archived: 'Archiviert · wie das Standardmaterial berechnet',
+    madeIn: (name: string) => `Aus ${name}`,
+    archivedChoice: (name: string) => `${name} (archiviert)`,
+    loading: 'Materialien werden geladen…',
+    loadFailed: 'Die Materialien konnten nicht geladen werden',
+  },
   details: {
     anyCompatiblePrinter: 'Beliebiger kompatibler Drucker',
     decideLater: 'Später entscheiden',

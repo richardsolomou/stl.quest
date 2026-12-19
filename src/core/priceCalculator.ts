@@ -1,5 +1,4 @@
 import {
-  consumablesOfKind,
   partCostPerHour,
   partCostPerPlate,
   wearPartsFor,
@@ -11,6 +10,7 @@ import { defaultFinishing, supplyUnitPrice, type EquipmentItem } from './equipme
 import { printingPower } from './equipmentPresets'
 import { DEFAULT_MATERIAL_ESTIMATE_SETTINGS, validMaterialEstimateSettings, type MaterialEstimateSettings } from './printEstimates'
 import type { PrinterRunCount } from './printJobs'
+import { requestMaterial } from './requestMaterial'
 import type { PrinterProfile, PrintType } from './types'
 
 export const PRICE_CALCULATOR_SETTING = 'price_calculator'
@@ -263,7 +263,7 @@ export type PrintCost = ReturnType<typeof costPrint>
  * rounded cost to make, and the markup to the rounded price, which stays what the unrounded quote rounds to.
  */
 export function roundQuote(cost: PrintCost, currency: PriceCalculatorCurrency) {
-  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
+  const digits = currencyDigits(currency)
   const lines = [
     cost.material.cost,
     cost.printing.electricity,
@@ -307,6 +307,15 @@ function roundToTotal(values: number[], digits: number) {
     shortfall -= 1
   }
   return floors.map((unit) => unit / scale)
+}
+
+function currencyDigits(currency: PriceCalculatorCurrency) {
+  return new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
+}
+
+/** `value` in whole minor units of `currency`, after dropping floating-point noise. */
+export function roundToCurrency(value: number, currency: PriceCalculatorCurrency) {
+  return roundTo(value, currencyDigits(currency))
 }
 
 function roundTo(value: number, digits: number) {
@@ -370,20 +379,24 @@ export type RequestPriceInput = {
   materialUnit: PriceCalculatorJob['materialUnit']
   minutes?: number
   quantity: number
+  /** The material the request names; without one, or once it is archived, the first active material of its print type. */
+  materialId?: string
 }
 
 /**
- * Prices every copy on its own plate with no hands-on time, on the printer given, the material the calculator offers
- * first, and the workspace's own wash and cure; a partial estimate prices nothing rather than understating it.
+ * Prices every copy on its own plate with no hands-on time, on the printer given, in the material given or else the
+ * request's own (see `requestMaterial`), and with the workspace's own wash and cure; a partial estimate prices nothing rather than
+ * understating it.
  */
 export function priceRequest(
   {
     rates,
     consumables,
     printer,
+    material: chosen,
     equipment = [],
     printerRuns,
-  }: Pick<PrintCostInput, 'rates' | 'consumables' | 'printer' | 'equipment' | 'printerRuns'>,
+  }: Pick<PrintCostInput, 'rates' | 'consumables' | 'printer' | 'material' | 'equipment' | 'printerRuns'>,
   request: RequestPriceInput,
 ) {
   if (request.material === undefined || request.minutes === undefined) return undefined
@@ -394,7 +407,7 @@ export function priceRequest(
     plates: request.quantity,
     handsOnMinutes: 0,
   }
-  const material = consumablesOfKind(consumables, request.printType)[0]
+  const material = chosen?.kind === request.printType ? chosen : requestMaterial(consumables, request.printType, request.materialId)
   return {
     job,
     result: costPrint({

@@ -23,6 +23,9 @@ export const server = {
     includedStorageFull: (workspaces: string[], limit: number) =>
       `the other owners of ${workspaces.join(', ')} already use included storage for ${limit} workspaces. Move ${workspaces.length === 1 ? 'that workspace' : 'those workspaces'} to other storage first`,
     activeSubscription: 'this user has an active subscription. Cancel it in Stripe first',
+    lastSuperAdmin: 'you are the only super admin, so nobody else could run this installation. Delete the other users first',
+    impersonatedDeletion: 'stop impersonating before deleting an account',
+    subscriptionNotCancelled: 'your subscription could not be cancelled, so nothing was deleted. Try again in a few minutes',
     passwordAuthDisabled: 'password authentication is disabled',
     alreadyHasPassword: 'this account already has a password',
     passwordBeforeEmailChange: 'create a password before changing your email address',
@@ -78,6 +81,15 @@ export const server = {
     remoteStorageRequired: 'an admin must configure cloud or S3-compatible storage before uploads are allowed',
     storageNotReady: 'storage is not ready — an admin needs to fix Settings → Storage first',
   },
+  publicUpload: {
+    formTokenRequired: 'open the request form again to upload a model',
+    tooLarge: (megabytes: number) => `models sent through the request form can be up to ${megabytes} MB`,
+    unsupported: 'only .stl, .3mf, and .obj files are accepted',
+    workspaceBusy: 'this request form has too many models in progress; try again later',
+    tooMany: 'too many uploads from this address; try again later',
+    expired: 'this model is no longer available; choose it again',
+    unreadable: 'this model could not be read or measured',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `the cover image is larger than ${megabytes} MB`,
     coverNotImage: 'the cover must be a PNG, JPEG, GIF, WebP, or AVIF image',
@@ -103,6 +115,9 @@ export const server = {
     printTypeNotOffered: 'this workspace does not print that type',
     unknownPrinter: 'unknown printer',
     printerArchived: 'printer is archived',
+    materialUnknown: 'unknown material',
+    materialPrintType: 'choose a resin or filament that matches this print’s type',
+    materialArchived: 'material is archived',
   },
   inventory: {
     notFound: 'this item no longer exists; refresh the page',

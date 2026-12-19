@@ -9,6 +9,14 @@ export function isStorageScaffoldFolder(relativePath: string) {
 
 export const MODEL_FORMATS = ['stl', '3mf', 'obj'] as const
 export type ModelFormat = (typeof MODEL_FORMATS)[number]
+
+/** What a file picker or drop zone accepts as a model, by MIME type and extension. */
+export const MODEL_FILE_TYPES: Record<string, string[]> = {
+  'model/stl': ['.stl'],
+  'application/sla': ['.stl'],
+  'application/vnd.ms-package.3dmanufacturing-3dmodel+xml': ['.3mf'],
+  'model/obj': ['.obj'],
+}
 const MODEL_EXTENSION = new RegExp(`\\.(${MODEL_FORMATS.join('|')})$`, 'i')
 
 export function modelFormat(fileName: string) {

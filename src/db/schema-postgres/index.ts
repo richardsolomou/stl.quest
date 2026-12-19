@@ -39,6 +39,7 @@ import {
   printJobs,
   requests,
   requestStatuses,
+  guestUploads,
   uploadSessions,
   usageEvents,
 } from './production'
@@ -62,6 +63,7 @@ export const schema = {
   dataMigrations,
   deploymentSettings,
   equipment,
+  guestUploads,
   invites,
   invitation,
   member,

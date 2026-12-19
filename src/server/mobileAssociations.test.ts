@@ -33,6 +33,8 @@ const signInPaths = [
   '/api/auth/oauth2/callback/oidc',
   '/api/storage/google-drive/callback',
 ]
+// The plan page, which the app does not show, and where Stripe returns a buyer who paid in the browser.
+const purchasePaths = ['/plan']
 // Links people receive by email or share, which open the app.
 const sharedPaths = [
   '/',
@@ -40,7 +42,6 @@ const sharedPaths = [
   '/reset-password',
   '/api/auth/reset-password/abc',
   '/api/auth/verify-email',
-  '/plan',
   '/archive',
   '/calculator',
   '/settings',
@@ -65,6 +66,12 @@ describe('Apple app site association', () => {
     const components = await appleComponents()
     expect(sharedPaths.filter((path) => !opensApp(components, path))).toEqual([])
     expect(signInPaths.filter((path) => opensApp(components, path))).toEqual([])
+  })
+
+  it('leaves the plan page to the browser, since the app sells no plans', async () => {
+    hosted()
+    const components = await appleComponents()
+    expect(purchasePaths.filter((path) => opensApp(components, path))).toEqual([])
   })
 
   it('claims each page exactly, not every page that starts with its name', async () => {

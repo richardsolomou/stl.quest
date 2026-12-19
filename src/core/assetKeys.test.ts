@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assetContentType, createAssetKey, modelFormat, previewKey, thumbnailKey } from './assetKeys'
+import { assetContentType, createAssetKey, MODEL_FILE_TYPES, MODEL_FORMATS, modelFormat, previewKey, thumbnailKey } from './assetKeys'
 
 describe('preview asset keys', () => {
   it('uses the current quantized preview extension', () => {
@@ -34,5 +34,11 @@ describe('modelFormat', () => {
 
   it('has no format for an unsupported file', () => {
     expect(modelFormat('notes.txt')).toBeUndefined()
+  })
+})
+
+describe('model file types', () => {
+  it('lets pickers and drop zones accept every model format, and nothing else', () => {
+    expect(new Set(Object.values(MODEL_FILE_TYPES).flat())).toEqual(new Set(MODEL_FORMATS.map((format) => `.${format}`)))
   })
 })
