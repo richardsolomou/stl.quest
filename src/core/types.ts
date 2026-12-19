@@ -9,6 +9,7 @@ import type { InventoryItems, InventoryKind } from './inventory'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
+import type { PlatePrintGeometry } from './estimateCalibration'
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
@@ -614,6 +615,8 @@ interface RepositoryShape {
   /** Every printing use of the prints, undone events included, so a plate can tell which of them it replaced. */
   printingUsage(requestIds: string[]): UsageEvent[]
   listPlates(): Plate[]
+  /** The model geometry and material of every print on a plate, which calibrating estimates reads against what the plates recorded. */
+  platePrintGeometry(): PlatePrintGeometry[]
   /** The live material each of these plate transactions used, summed per print and material. */
   plateMaterialUse(transactionIds: string[]): PlateMaterialUse[]
   /**

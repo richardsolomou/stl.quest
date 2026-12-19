@@ -109,9 +109,11 @@ import {
 } from './request'
 import { modelFormat, sourceImageKey } from './assetKeys'
 import { imageContentType, MAX_COVER_BYTES } from './coverImage'
-import { automaticEstimateFields, requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
+import { requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
+import { automaticEstimateFields, calibrateEstimates, recordedPrints, type EstimateCalibration } from './estimateCalibration'
+import { filamentDensity } from './filamentDensity'
 import { consumablesOfKind, withConsumablePrice, type Consumable } from './consumables'
-import { validateRequestMaterial } from './requestMaterial'
+import { requestMaterial, validateRequestMaterial } from './requestMaterial'
 import type { ParsedOrder } from './orders/orderEmail'
 import type { OrderRestockInput } from './orders/orderRestock'
 import { pendingOrderCutoff } from './orders/pendingOrders'
@@ -254,7 +256,7 @@ export class STLQuestService {
     const geometryJobs = new Map(
       (await this.repository.listAssetGenerationJobs('geometry')).map((job) => [job.requestId, job.status] as const),
     )
-    const estimateSettings = await this.rates()
+    const estimates = await this.estimates()
     const mappedRequests = result.requests.map(
       ({
         fileName: _fileName,
@@ -306,7 +308,10 @@ export class STLQuestService {
           printer,
           material: materialId ? { id: materialId } : null,
           fitState,
-          ...automaticEstimateFields({ modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }, printType, estimateSettings),
+          ...estimates.fields(
+            { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2, printerId: request.printerId, materialId },
+            printType,
+          ),
           estimateGeometryStatus: geometryStatus,
           groups: allGroups.flatMap((group) => {
             return group.items
@@ -1390,10 +1395,11 @@ export class STLQuestService {
     const equipment = unique(input.equipmentIds ?? []).map((id) => items.find((item) => item.id === id))
     if (equipment.some((item) => !item)) throw new Response(this.text.usage.unknownEquipment, { status: 400 })
     const rates = await this.rates()
+    const estimates = await this.estimates()
     const drafts = stepUsageDrafts(input, {
       rates,
       printer,
-      estimate: requestPrintEstimate({ ...request, printType, ...automaticEstimateFields(request, printType, rates) }),
+      estimate: requestPrintEstimate({ ...request, printType, ...estimates.fields(request, printType) }),
       material,
       equipment: equipment.filter((item): item is EquipmentItem => item !== undefined),
       consumables,
@@ -2115,6 +2121,7 @@ export class STLQuestService {
   ) {
     const { split, drafts } = await this.plateRunUsage(plate, printType, input, minutes, materials, run)
     const { transactionId, events } = await this.stampUsage(drafts, identity)
+    const calibratedBefore = await this.calibratedPrinters()
     const at = Date.now()
     const recorded = await this.repository.recordPlate(
       plate.id,
@@ -2148,7 +2155,18 @@ export class STLQuestService {
       when,
       printJobId,
     )
+    if (recorded) {
+      const calibrated = await this.calibratedPrinters()
+      if (calibrated > calibratedBefore)
+        this.capture(identity?.id ?? 'server', 'estimate_calibration_applied', { printer_count: calibrated })
+    }
     return { split, recorded }
+  }
+
+  /** How many printers time their estimates by their own recorded plates. */
+  private async calibratedPrinters() {
+    const { printers } = await this.calibration(await this.rates(), await this.consumables())
+    return Object.values(printers).filter(({ source }) => source === 'calibrated').length
   }
 
   /**
@@ -2972,12 +2990,55 @@ export class STLQuestService {
   }
 
   private async pastPrintUsage() {
+    const estimates = await this.estimates()
     return usageBackfill(await this.repository.listRequests(), {
-      rates: await this.rates(),
+      rates: estimates.settings,
+      estimateFields: estimates.fields,
       printers: await this.repository.listInventory('printers'),
       consumables: await this.pricedConsumables(),
       recorded: new Set(await this.repository.usageRequestIds()),
     })
+  }
+
+  /**
+   * How every print is estimated now: the workspace's estimate settings calibrated by its recorded plates, on the
+   * print's assigned printer, in the density of the material it is made in.
+   */
+  private async estimates() {
+    const settings = await this.rates()
+    const consumables = await this.consumables()
+    const calibration = await this.calibration(settings, consumables)
+    const density = (printType: PrintType | undefined, materialId: string | undefined) =>
+      printType === 'filament' ? filamentDensity(requestMaterial(consumables, printType, materialId)) : undefined
+    return {
+      settings,
+      calibration,
+      fields: (
+        request: Pick<PrintRequest, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2' | 'printerId' | 'materialId'>,
+        printType: PrintType | undefined,
+      ) =>
+        automaticEstimateFields(
+          { ...request, densityGramsPerCm3: density(printType, request.materialId) },
+          printType,
+          settings,
+          calibration,
+        ),
+    }
+  }
+
+  /** Fits the estimate to what the workspace's recorded plates measured (see core/estimateCalibration). */
+  private async calibration(settings: MaterialEstimateSettings, consumables: Consumable[]): Promise<EstimateCalibration> {
+    const geometry = new Map(
+      (await this.repository.platePrintGeometry()).map(({ requestId, materialId, ...model }) => [
+        requestId,
+        { ...model, densityGramsPerCm3: filamentDensity(requestMaterial(consumables, 'filament', materialId)) },
+      ]),
+    )
+    return calibrateEstimates(
+      recordedPrints(await this.repository.listPlates(), geometry),
+      await this.repository.listInventory('printers'),
+      settings,
+    )
   }
 
   /** The business rates usage is priced at now. */

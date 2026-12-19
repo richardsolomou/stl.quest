@@ -1,7 +1,7 @@
 import { DEFAULT_LOCALE, type Locale, type Messages } from './i18n'
-import { PRINT_TYPES, type PrintRequest, type PrintType, type PublicPrintRequest } from './types'
+import { PRINT_TYPES, type PrintType, type PublicPrintRequest } from './types'
 
-const FILAMENT_DENSITY_G_PER_CM3 = 1.24
+export const DEFAULT_FILAMENT_DENSITY_G_PER_CM3 = 1.24
 const FILAMENT_LINE_WIDTH_MM = 0.45
 const FILAMENT_MIN_GRAMS_PER_HOUR = 30
 const FILAMENT_MAX_GRAMS_PER_HOUR = 45
@@ -53,75 +53,67 @@ export function validMaterialEstimateSettings(settings: MaterialEstimateSettings
   )
 }
 
-/** Filament time follows the grams extruded, supports and purge included; resin time follows height alone. */
+export type EstimateGeometry = { modelVolumeMm3?: number; modelSurfaceAreaMm2?: number; modelHeightMm?: number }
+
+/**
+ * Filament time follows the grams extruded, supports and purge included: at the printer's measured `gramsPerHour` when
+ * it has one, which already covers its warm-up, else on a curve that speeds up with larger prints. Resin time follows
+ * height alone. `densityGramsPerCm3` is the filament's own, when known.
+ */
 export function automaticPrintEstimate(
-  input: {
-    printType?: PrintType
-    modelVolumeMm3?: number
-    modelSurfaceAreaMm2?: number
-    modelHeightMm?: number
-  },
+  input: EstimateGeometry & { printType?: PrintType; gramsPerHour?: number; densityGramsPerCm3?: number },
   settings: MaterialEstimateSettings,
 ): PrintEstimate | undefined {
   if (!input.printType) return undefined
   const allowance = 1 + settings.supportsAndWastePercent[input.printType] / 100
-  const volumeMl = positive(input.modelVolumeMm3) ? input.modelVolumeMm3 / 1_000 : undefined
+  const modelled = modelMaterial({ ...input, printType: input.printType }, settings)
+  const material = modelled === undefined ? undefined : modelled * allowance + perPartMaterial(input.printType, settings)
   if (input.printType === 'resin') {
     return {
-      material: volumeMl === undefined ? undefined : volumeMl * allowance + settings.resinPerPartMl,
+      material,
       materialUnit: 'ml',
       minutes: positive(input.modelHeightMm) ? RESIN_STARTUP_MINUTES + input.modelHeightMm * RESIN_MINUTES_PER_MM : undefined,
     }
   }
-  const sliced = filamentMaterial(settings, volumeMl, input.modelSurfaceAreaMm2)
-  const material = sliced === undefined ? undefined : sliced * allowance
-  return {
-    material,
-    materialUnit: 'g',
-    minutes: filamentMinutes(material, input.modelHeightMm),
+  return { material, materialUnit: 'g', minutes: filamentMinutes(material, input.modelHeightMm, input.gramsPerHour) }
+}
+
+/**
+ * The material the model itself takes before the supports-and-waste allowance: the shell and infill grams a filament
+ * slicer lays down, or a resin model's volume in millilitres.
+ */
+export function modelMaterial(
+  input: EstimateGeometry & { printType: PrintType; densityGramsPerCm3?: number },
+  settings: Pick<MaterialEstimateSettings, 'filamentWalls' | 'filamentInfillPercent'>,
+) {
+  if (!positive(input.modelVolumeMm3)) return undefined
+  const volumeMl = input.modelVolumeMm3 / 1_000
+  if (input.printType === 'resin') return volumeMl
+  const density = positive(input.densityGramsPerCm3) ? input.densityGramsPerCm3 : DEFAULT_FILAMENT_DENSITY_G_PER_CM3
+  if (!positive(input.modelSurfaceAreaMm2)) return volumeMl * density
+  const shellMm3 = Math.min(input.modelVolumeMm3, input.modelSurfaceAreaMm2 * settings.filamentWalls * FILAMENT_LINE_WIDTH_MM)
+  const printedMm3 = shellMm3 + (input.modelVolumeMm3 - shellMm3) * (settings.filamentInfillPercent / 100)
+  return (printedMm3 / 1_000) * density
+}
+
+/** The fixed amount every part takes on top of its model, whatever its size: resin's support and raft. */
+export function perPartMaterial(printType: PrintType, settings: Pick<MaterialEstimateSettings, 'resinPerPartMl'>) {
+  return printType === 'resin' ? settings.resinPerPartMl : 0
+}
+
+function filamentMinutes(material?: number, heightMm?: number, measuredGramsPerHour?: number) {
+  const layerMinutes = positive(heightMm) ? (heightMm / FILAMENT_LAYER_HEIGHT_MM) * (FILAMENT_MINIMUM_LAYER_SECONDS / 60) : undefined
+  if (positive(measuredGramsPerHour)) {
+    const minutes = Math.max(positive(material) ? (material / measuredGramsPerHour) * 60 : 0, layerMinutes ?? 0)
+    return minutes || undefined
   }
-}
-
-function filamentMaterial(settings: MaterialEstimateSettings, volumeMl?: number, surfaceAreaMm2?: number) {
-  if (!positive(volumeMl)) return undefined
-  if (!positive(surfaceAreaMm2)) return volumeMl * FILAMENT_DENSITY_G_PER_CM3
-  const volumeMm3 = volumeMl * 1_000
-  const shellMm3 = Math.min(volumeMm3, surfaceAreaMm2 * settings.filamentWalls * FILAMENT_LINE_WIDTH_MM)
-  const printedMm3 = shellMm3 + (volumeMm3 - shellMm3) * (settings.filamentInfillPercent / 100)
-  return (printedMm3 / 1_000) * FILAMENT_DENSITY_G_PER_CM3
-}
-
-function filamentMinutes(material?: number, heightMm?: number) {
   const gramsPerHour = positive(material)
     ? FILAMENT_MIN_GRAMS_PER_HOUR +
       (FILAMENT_MAX_GRAMS_PER_HOUR - FILAMENT_MIN_GRAMS_PER_HOUR) * (1 - Math.exp(-material / FILAMENT_THROUGHPUT_TRANSITION_G))
     : undefined
   const extrusionMinutes = positive(material) && gramsPerHour ? (material / gramsPerHour) * 60 : undefined
-  const layerMinutes = positive(heightMm) ? (heightMm / FILAMENT_LAYER_HEIGHT_MM) * (FILAMENT_MINIMUM_LAYER_SECONDS / 60) : undefined
   const printingMinutes = Math.max(extrusionMinutes ?? 0, layerMinutes ?? 0)
   return printingMinutes ? FILAMENT_STARTUP_MINUTES + printingMinutes : undefined
-}
-
-/** The automatic estimate a listed print carries, in the print type it resolves to, worked out on every read so settings apply at once. */
-export function automaticEstimateFields(
-  request: Pick<PrintRequest, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2'>,
-  printType: PrintType | undefined,
-  settings: MaterialEstimateSettings,
-) {
-  const estimate = automaticPrintEstimate(
-    {
-      printType,
-      modelVolumeMm3: request.modelVolumeMm3,
-      modelSurfaceAreaMm2: request.modelSurfaceAreaMm2,
-      modelHeightMm: request.modelDimensions?.heightMm,
-    },
-    settings,
-  )
-  return {
-    automaticEstimatedMaterial: estimate?.material,
-    automaticEstimatedPrintMinutes: estimate?.minutes,
-    estimatedMaterialUnit: estimate?.materialUnit,
-  }
 }
 
 /** A print's estimate per copy: the admin's adjustments where set, otherwise the automatic estimate. */

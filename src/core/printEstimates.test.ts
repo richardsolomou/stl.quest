@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { messagesFor } from './i18n'
+import { automaticEstimateFields } from './estimateCalibration'
 import {
-  automaticEstimateFields,
   automaticPrintEstimate,
   DEFAULT_MATERIAL_ESTIMATE_SETTINGS,
   estimatePending,
