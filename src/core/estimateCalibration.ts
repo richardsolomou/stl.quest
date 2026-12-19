@@ -19,6 +19,8 @@ import { PRINT_TYPES, type PrintRequest, type PrintType } from './types'
 
 /** Recorded prints a printer needs before its own rate replaces the default curve. */
 export const CALIBRATED_PRINTER_MIN_PRINTS = 5
+/** The grams per hour an operator may pin on a filament printer. */
+export const PINNED_GRAMS_PER_HOUR_LIMITS = { min: 1, max: 2_000 } as const
 /** Recorded prints of a print type needed before its fitted allowance replaces the configured one. */
 export const CALIBRATED_WASTE_MIN_PRINTS = 10
 /**
@@ -167,6 +169,7 @@ export function automaticEstimateFields(
   return {
     automaticEstimatedMaterial: estimate?.material,
     automaticEstimatedPrintMinutes: estimate?.minutes,
+    automaticEstimateTimeSource: estimate?.minutes === undefined ? undefined : estimate.timeSource,
     estimatedMaterialUnit: estimate?.materialUnit,
   }
 }
@@ -205,6 +208,37 @@ export function estimateError(
   const minutes = spread(errors.flatMap((error) => (error.minutes === undefined ? [] : [error.minutes])))
   const material = spread(errors.flatMap((error) => (error.material === undefined ? [] : [error.material])))
   return { prints: prints.length, ...(minutes && { minutes }), ...(material && { material }) }
+}
+
+/** A filament printer's line in Settings → Pricing: the rate its estimates use, and what its plates measured beside a pin. */
+export type PrinterCalibration = PrinterThroughput & { id: string; name: string; measured: PrinterThroughput }
+
+export type CalibrationReport = {
+  printers: PrinterCalibration[]
+  supportsAndWastePercent: EstimateCalibration['supportsAndWastePercent']
+  /** How close the calibrated estimate lands on the recorded prints, and how close the default would have. */
+  error: { calibrated: EstimateError; uncalibrated: EstimateError }
+}
+
+/** What Settings → Pricing shows of the calibration, for the active filament printers. */
+export function calibrationReport(
+  prints: RecordedPrint[],
+  printers: (CalibrationPrinter & { name: string; archived?: boolean })[],
+  settings: MaterialEstimateSettings,
+): CalibrationReport {
+  const calibration = calibrateEstimates(prints, printers, settings)
+  const measured = calibrateEstimates(
+    prints,
+    printers.map((printer) => ({ ...printer, pinnedGramsPerHour: undefined })),
+    settings,
+  )
+  return {
+    printers: printers
+      .filter(({ printType, archived }) => printType === 'filament' && !archived)
+      .map(({ id, name }) => ({ id, name, ...calibration.printers[id], measured: measured.printers[id] })),
+    supportsAndWastePercent: calibration.supportsAndWastePercent,
+    error: { calibrated: estimateError(prints, settings, calibration), uncalibrated: estimateError(prints, settings, UNCALIBRATED) },
+  }
 }
 
 function spread(values: number[]): ErrorSpread | undefined {
