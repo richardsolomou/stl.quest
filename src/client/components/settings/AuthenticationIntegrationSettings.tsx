@@ -173,6 +173,8 @@ export function ProviderDialog({
   const [scopes, setScopes] = useState((current.scopes ?? OIDC_DEFAULT_SCOPES).join(' '))
   const [buttonName, setButtonName] = useState(current.name ?? '')
   const [allowSignup, setAllowSignup] = useState(current.allowSignup ?? true)
+  const [teamId, setTeamId] = useState(current.teamId ?? '')
+  const [keyId, setKeyId] = useState(current.keyId ?? '')
   const clearTestResult = useClearProviderTestResult()
   const mutation = useMutation({
     mutationFn: useServerFn(saveSocialProvider),
@@ -187,6 +189,22 @@ export function ProviderDialog({
   const name = SOCIAL_PROVIDER_SETTINGS[provider].name
   const callbackUrl = `${origin}${appPath(`/api/auth/callback/${provider}`)}`
   const oidc = provider === 'oidc'
+  // Apple has no client secret to copy: STL Quest signs one with the key, so the secret field takes the .p8 private key.
+  const apple = provider === 'apple'
+  const secretField = (
+    <Field>
+      <FieldLabel htmlFor="provider-client-secret">{apple ? copy.privateKey : copy.clientSecret}</FieldLabel>
+      <Input
+        id="provider-client-secret"
+        type="password"
+        value={clientSecret}
+        autoComplete="off"
+        onChange={(event) => setClientSecret(event.target.value)}
+        placeholder={current.secretConfigured ? (apple ? copy.privateKeyKeep : copy.secretKeep) : ''}
+      />
+      {apple && <FieldDescription>{copy.privateKeyHint}</FieldDescription>}
+    </Field>
+  )
   return (
     <DialogShell open title={copy.title(name)} className="sm:max-w-[640px]" onClose={onDone}>
       <div className="space-y-5 pr-1">
@@ -195,21 +213,46 @@ export function ProviderDialog({
           <FieldLegend>{copy.credentials}</FieldLegend>
           <div className="flex flex-col gap-3 sm:flex-row [&>[data-slot=field]]:flex-1">
             <Field>
-              <FieldLabel htmlFor="provider-client-id">{copy.clientId}</FieldLabel>
-              <Input id="provider-client-id" value={clientId} autoComplete="off" onChange={(event) => setClientId(event.target.value)} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="provider-client-secret">{copy.clientSecret}</FieldLabel>
+              <FieldLabel htmlFor="provider-client-id">{apple ? copy.servicesId : copy.clientId}</FieldLabel>
               <Input
-                id="provider-client-secret"
-                type="password"
-                value={clientSecret}
+                id="provider-client-id"
+                value={clientId}
                 autoComplete="off"
-                onChange={(event) => setClientSecret(event.target.value)}
-                placeholder={current.secretConfigured ? copy.secretKeep : ''}
+                placeholder={apple ? 'com.example.stlquest' : undefined}
+                onChange={(event) => setClientId(event.target.value)}
               />
             </Field>
+            {!apple && secretField}
           </div>
+          {apple && (
+            <>
+              <div className="flex flex-col gap-3 sm:flex-row [&>[data-slot=field]]:flex-1">
+                <Field>
+                  <FieldLabel htmlFor="provider-team-id">{copy.teamId}</FieldLabel>
+                  <Input
+                    id="provider-team-id"
+                    value={teamId}
+                    maxLength={10}
+                    autoComplete="off"
+                    placeholder="ABCDE12345"
+                    onChange={(event) => setTeamId(event.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="provider-key-id">{copy.keyId}</FieldLabel>
+                  <Input
+                    id="provider-key-id"
+                    value={keyId}
+                    maxLength={10}
+                    autoComplete="off"
+                    placeholder="FGHIJ67890"
+                    onChange={(event) => setKeyId(event.target.value)}
+                  />
+                </Field>
+              </div>
+              {secretField}
+            </>
+          )}
           {oidc && (
             <>
               <Field>
@@ -274,10 +317,12 @@ export function ProviderDialog({
             disabled={
               !clientId ||
               (oidc && !issuer) ||
+              (apple && (!teamId || !keyId || (!current.secretConfigured && !clientSecret))) ||
               mutation.isPending ||
               (current.configured &&
                 clientId === current.clientId &&
                 clientSecret === '' &&
+                (!apple || (teamId === (current.teamId ?? '') && keyId === (current.keyId ?? ''))) &&
                 (!oidc ||
                   (issuer === (current.issuer ?? '') &&
                     scopes === (current.scopes ?? OIDC_DEFAULT_SCOPES).join(' ') &&
@@ -289,7 +334,9 @@ export function ProviderDialog({
                 data:
                   provider === 'oidc'
                     ? { provider, clientId, clientSecret, issuer, scopes, name: buttonName, allowSignup }
-                    : { provider, clientId, clientSecret },
+                    : provider === 'apple'
+                      ? { provider, clientId, clientSecret, teamId, keyId }
+                      : { provider, clientId, clientSecret },
               })
             }
           >
