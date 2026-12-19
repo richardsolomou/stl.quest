@@ -37,10 +37,7 @@ export const webhookOutbox = pgTable(
     payloadJson: text('payload_json').notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.id] }),
-    index('webhook_outbox_created').on(table.workspaceId, table.createdAt),
-  ],
+  (table) => [primaryKey({ columns: [table.workspaceId, table.id] })],
 )
 
 /** One event's delivery to one endpoint: pending until it succeeds or runs out of attempts, then kept as the delivery log. */

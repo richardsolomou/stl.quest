@@ -37,10 +37,7 @@ export const webhookOutbox = sqliteTable(
     payloadJson: text('payload_json').notNull(),
     createdAt: integer('created_at').notNull(),
   },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.id] }),
-    index('webhook_outbox_created').on(table.workspaceId, table.createdAt),
-  ],
+  (table) => [primaryKey({ columns: [table.workspaceId, table.id] })],
 )
 
 /** One event's delivery to one endpoint: pending until it succeeds or runs out of attempts, then kept as the delivery log. */

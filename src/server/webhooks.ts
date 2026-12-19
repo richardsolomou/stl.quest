@@ -2,7 +2,6 @@ import crypto from 'node:crypto'
 import { assertPublicEndpoint } from '../adapters/outbound'
 import type { Telemetry } from '../core/types'
 import {
-  MAX_WEBHOOK_ENDPOINTS,
   parseWebhookUrl,
   webhookAttemptOutcome,
   webhookEventBody,
@@ -103,25 +102,24 @@ export async function createWebhookEndpoint(
 ): Promise<{ endpoint: WebhookEndpoint; secret: string }> {
   const url = webhookEndpointUrl(input.url, options.publicOnly)
   const events = webhookEvents(input.events)
-  if ((await repository.listWebhookEndpoints()).length >= MAX_WEBHOOK_ENDPOINTS) {
-    throw new WebhookEndpointError('too_many')
-  }
   const id = crypto.randomUUID()
   const secret = `whsec_${crypto.randomBytes(32).toString('base64url')}`
   const now = options.now ?? Date.now()
-  await repository.createWebhookEndpoint({ id, url, events, secretEncrypted: JSON.stringify(encryptSetting(secret)) }, now)
+  if (!(await repository.createWebhookEndpoint({ id, url, events, secretEncrypted: JSON.stringify(encryptSetting(secret)) }, now))) {
+    throw new WebhookEndpointError('too_many')
+  }
   const endpoint = (await repository.listWebhookEndpoints()).find((candidate) => candidate.id === id)!
   return { endpoint, secret }
 }
 
+/** Changes an endpoint's events or switch. A new URL means a new endpoint, with its own secret. */
 export async function updateWebhookEndpoint(
   repository: Pick<WorkspaceWebhooks, 'updateWebhookEndpoint'>,
   id: string,
-  changes: { url?: string; events?: unknown; enabled?: boolean },
-  options: { publicOnly: boolean; now?: number },
+  changes: { events?: unknown; enabled?: boolean },
+  options: { now?: number } = {},
 ) {
-  const update: { url?: string; events?: WebhookEventType[]; enabled?: boolean } = {}
-  if (changes.url !== undefined) update.url = webhookEndpointUrl(changes.url, options.publicOnly)
+  const update: { events?: WebhookEventType[]; enabled?: boolean } = {}
   if (changes.events !== undefined) update.events = webhookEvents(changes.events)
   if (changes.enabled !== undefined) update.enabled = changes.enabled
   return await repository.updateWebhookEndpoint(id, update, options.now ?? Date.now())
@@ -137,30 +135,43 @@ export type WebhookDeliveryOptions = {
 }
 
 /**
- * Attempts every due delivery once, workspace by workspace through each one's scoped repository. Each attempt is
- * claimed before it is sent, so two sweeps never send the same attempt, and a sweep that dies mid-attempt leaves the
- * delivery due again once its claim lapses: delivery is at least once, and receivers dedupe on the event ID.
+ * Attempts every due delivery once. Each workspace's due deliveries are read through its scoped repository, then all of
+ * them share one pool of senders, taken in turn from each workspace, so a receiver that times out holds up only its
+ * own share. Each attempt is claimed before it is sent, so two sweeps never send the same attempt, and a sweep that
+ * dies mid-attempt leaves the delivery due again once its claim lapses: delivery is at least once, and receivers dedupe
+ * on the event ID.
  */
 export async function deliverDueWebhooks(root: RootWebhooks, options: WebhookDeliveryOptions) {
   const now = options.now ?? Date.now
-  let attempted = 0
+  type Batch = { workspaceId: string; repository: WorkspaceWebhooks; telemetry?: Telemetry; due: DueWebhookDelivery[] }
+  const batches: Batch[] = []
   for (const workspaceId of await root.workspacesWithDueWebhookDeliveries(now())) {
     try {
       const repository = await root.scoped(workspaceId)
       const due = await repository.dueWebhookDeliveries(now(), WEBHOOK_SWEEP_BATCH)
       const telemetry = options.telemetry && withTelemetryContext(options.telemetry, { workspace_id: workspaceId })
-      const queue = [...due]
-      await Promise.all(
-        Array.from({ length: Math.min(WEBHOOK_SWEEP_CONCURRENCY, queue.length) }, async () => {
-          for (let delivery = queue.shift(); delivery; delivery = queue.shift()) {
-            if (await attemptDelivery(repository, delivery, { ...options, now, telemetry }, workspaceId)) attempted++
-          }
-        }),
-      )
+      batches.push({ workspaceId, repository, telemetry, due })
     } catch (error) {
       options.onError?.(error, workspaceId)
     }
   }
+  const queue: (Batch & { delivery: DueWebhookDelivery })[] = []
+  for (let index = 0; batches.some(({ due }) => index < due.length); index++) {
+    for (const batch of batches) if (index < batch.due.length) queue.push({ ...batch, delivery: batch.due[index] })
+  }
+  let attempted = 0
+  await Promise.all(
+    Array.from({ length: Math.min(WEBHOOK_SWEEP_CONCURRENCY, queue.length) }, async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        try {
+          if (await attemptDelivery(next.repository, next.delivery, { ...options, now, telemetry: next.telemetry }, next.workspaceId))
+            attempted++
+        } catch (error) {
+          options.onError?.(error, next.workspaceId)
+        }
+      }
+    }),
+  )
   return attempted
 }
 
@@ -171,11 +182,12 @@ async function attemptDelivery(
   workspaceId: string,
 ) {
   const claimedAt = options.now()
-  if (!(await repository.claimWebhookDelivery(delivery.id, delivery.attempts, claimedAt, claimedAt + WEBHOOK_CLAIM_MS))) return false
+  const destination = await repository.claimWebhookDelivery(delivery.id, delivery.attempts, claimedAt, claimedAt + WEBHOOK_CLAIM_MS)
+  if (!destination) return false
   const attempt = delivery.attempts + 1
   let secret: string
   try {
-    secret = decryptSetting<string>(JSON.parse(delivery.secretEncrypted) as EncryptedSetting)
+    secret = decryptSetting<string>(JSON.parse(destination.secretEncrypted) as EncryptedSetting)
   } catch {
     // A secret that no longer decrypts cannot sign anything, so the delivery fails without being sent.
     const { switchedOff } = await repository.recordWebhookAttempt(
@@ -188,7 +200,7 @@ async function attemptDelivery(
     return true
   }
   const body = webhookEventBody(delivery.event)
-  const result = await options.send(delivery.url, body, webhookHeaders(secret, delivery.event, body, options.now()))
+  const result = await options.send(destination.url, body, webhookHeaders(secret, delivery.event, body, options.now()))
   const finishedAt = options.now()
   const outcome = webhookAttemptOutcome(result, attempt)
   const { switchedOff } = await repository.recordWebhookAttempt(

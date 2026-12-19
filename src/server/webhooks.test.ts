@@ -9,6 +9,7 @@ import { UploadStaging } from '../adapters/staging'
 import { STLQuestService } from '../core/services'
 import type { Identity, Telemetry } from '../core/types'
 import {
+  MAX_WEBHOOK_ENDPOINTS,
   WEBHOOK_DELIVERY_RETENTION_MS,
   WEBHOOK_RETRY_DELAYS_MS,
   WEBHOOK_SWITCH_OFF_AFTER_MS,
@@ -192,6 +193,37 @@ describe('outbound webhooks', () => {
     expect(endpoint.received).toEqual([])
   })
 
+  it('reports the printer a change leaves requests on: starting a plate, and deleting the printer they were on', async () => {
+    await service.createInventoryItem('printers', { id: 'saturn', name: 'Saturn', printType: 'resin' }, admin)
+    await subscribe(['request.updated', 'copies.moved'])
+    const id = await linkedRequest(2)
+    await repository.createPlate(
+      {
+        id: 'plate-1',
+        printerId: 'saturn',
+        otherStuff: false,
+        items: [{ requestId: id, copies: 2 }],
+        stage: 'in_progress',
+        createdAt: Date.now(),
+      },
+      [{ id, from: 'todo', to: 'in_progress', count: 2 }],
+    )
+    await repository.movePlate('plate-1', [{ id, from: 'in_progress', to: 'post_processing', count: 2 }], 'post_processing', Date.now())
+    await service.setInventoryItemArchived('printers', 'saturn', true, admin)
+    await service.deleteInventoryItem('printers', 'saturn', admin)
+
+    const events = (await repository.database.select().from(webhookOutbox).all()).map((event) => [
+      event.type,
+      JSON.parse(event.payloadJson).request.printer_id,
+    ])
+    expect(events).toEqual([
+      ['request.updated', 'saturn'],
+      ['copies.moved', 'saturn'],
+      ['copies.moved', 'saturn'],
+      ['request.updated', null],
+    ])
+  })
+
   it('finishes a plate that leaves Printing forward and fails one sent back to print again', async () => {
     await subscribe(['plate.finished', 'plate.failed'])
     const id = await linkedRequest(4)
@@ -291,7 +323,7 @@ describe('outbound webhooks', () => {
     await linkedRequest()
     const [first, second, third] = await repository.dueWebhookDeliveries(START, 10)
     const fail = async (delivery: typeof first, attempts: number, now: number) => {
-      expect(await repository.claimWebhookDelivery(delivery.id, attempts, now, now + 60_000)).toBe(true)
+      expect(await repository.claimWebhookDelivery(delivery.id, attempts, now, now + 60_000)).toBeDefined()
       return await repository.recordWebhookAttempt(
         delivery.id,
         attempts + 1,
@@ -303,7 +335,7 @@ describe('outbound webhooks', () => {
 
     // Three days on, two workers finish together: the success is recorded first, then the failure.
     const later = START + WEBHOOK_SWITCH_OFF_AFTER_MS
-    expect(await repository.claimWebhookDelivery(second.id, 0, later, later + 60_000)).toBe(true)
+    expect(await repository.claimWebhookDelivery(second.id, 0, later, later + 60_000)).toBeDefined()
     expect(
       await repository.recordWebhookAttempt(second.id, 1, { outcome: 'succeeded', responseStatus: 204, durationMs: 1 }, later),
     ).toEqual({
@@ -312,11 +344,98 @@ describe('outbound webhooks', () => {
     expect(await fail(first, 1, later)).toEqual({ switchedOff: false })
     expect((await repository.listWebhookEndpoints())[0]).toMatchObject({ id: created.id, enabled: true, failingSince: later })
 
-    // A failure recorded while the streak is three days old switches it off, and only that attempt reports it.
+    // A failure recorded while the streak is three days old switches it off, and nothing more is claimed for it.
     const offAt = later + WEBHOOK_SWITCH_OFF_AFTER_MS
     expect(await fail(third, 0, offAt)).toEqual({ switchedOff: true })
-    expect(await fail(first, 2, offAt)).toEqual({ switchedOff: false })
+    expect(await repository.claimWebhookDelivery(first.id, 2, offAt, offAt + 60_000)).toBeUndefined()
     expect((await repository.listWebhookEndpoints())[0]).toMatchObject({ enabled: false, switchedOffAt: offAt })
+  })
+
+  it('sends nothing an endpoint switched off after the sweep read its deliveries, and resumes once it is back on', async () => {
+    const { endpoint: created } = await subscribe(['request.created'])
+    await linkedRequest()
+    const [due] = await repository.dueWebhookDeliveries(Date.now(), 10)
+    await repository.updateWebhookEndpoint(created.id, { enabled: false }, Date.now())
+    expect(await repository.claimWebhookDelivery(due.id, 0, Date.now(), Date.now() + 60_000)).toBeUndefined()
+
+    await repository.updateWebhookEndpoint(created.id, { enabled: true }, Date.now())
+    expect(await deliver()).toBe(1)
+    expect(endpoint.received).toHaveLength(1)
+  })
+
+  it('ignores the result of an attempt whose claim lapsed, the endpoint’s failing streak included', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START })
+    await subscribe(['request.created'])
+    await linkedRequest()
+    const [due] = await repository.dueWebhookDeliveries(START, 10)
+    expect(await repository.claimWebhookDelivery(due.id, 0, START, START + 60_000)).toBeDefined()
+    expect(
+      await repository.recordWebhookAttempt(due.id, 1, { outcome: 'retry', retryAt: START, responseStatus: 500, durationMs: 1 }, START),
+    ).toEqual({
+      switchedOff: false,
+    })
+    // Attempt two is claimed and lapses, attempt three is claimed, and only then does attempt two's success arrive.
+    expect(await repository.claimWebhookDelivery(due.id, 1, START, START + 60_000)).toBeDefined()
+    expect(await repository.claimWebhookDelivery(due.id, 2, START + 60_000, START + 120_000)).toBeDefined()
+    await repository.recordWebhookAttempt(due.id, 2, { outcome: 'succeeded', responseStatus: 204, durationMs: 1 }, START + 61_000)
+
+    expect((await repository.database.select().from(webhookDeliveries).all())[0]).toMatchObject({ status: 'pending', attempts: 3 })
+    expect((await repository.listWebhookEndpoints())[0]).toMatchObject({ failingSince: START })
+  })
+
+  it('holds a workspace to its endpoint limit when two endpoints are saved at once', async () => {
+    for (let index = 0; index < MAX_WEBHOOK_ENDPOINTS - 1; index++) await subscribe(['request.created'])
+    const saved = await Promise.allSettled([subscribe(['request.created']), subscribe(['request.created'])])
+    expect(saved.map(({ status }) => status).toSorted()).toEqual(['fulfilled', 'rejected'])
+    expect(await repository.listWebhookEndpoints()).toHaveLength(MAX_WEBHOOK_ENDPOINTS)
+  })
+
+  it('sends one workspace’s deliveries while another’s receiver hangs, since every workspace shares the senders', async () => {
+    await repository.listWebhookEndpoints()
+    await repository.database
+      .insert(organization)
+      .values({ id: 'other-workspace', name: 'Other', slug: 'other', createdAt: new Date() })
+      .run()
+    const hanging = 'http://127.0.0.1:9/hangs'
+    await subscribe(['request.created'], hanging)
+    for (let index = 0; index < 20; index++) await linkedRequest()
+    const other = await repository.scoped('other-workspace')
+    await createWebhookEndpoint(other, { url: endpoint.url, events: ['request.created'] }, { publicOnly: false })
+    await other.database
+      .insert(user)
+      .values({
+        id: 'other-owner',
+        name: 'Other',
+        email: 'other@example.com',
+        emailVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        role: 'requester',
+      })
+      .run()
+    await other.createRequest({
+      name: 'Elsewhere',
+      quantity: 1,
+      ownerUserId: 'other-owner',
+      sourceUrl: 'https://models.example.com/elsewhere',
+    })
+
+    let release = () => {}
+    const released = new Promise<void>((resolve) => (release = resolve))
+    const sending = deliver({
+      send: async (url, body, headers) => {
+        if (url === hanging) {
+          await released
+          return { kind: 'timeout', durationMs: 1 }
+        }
+        const result = await send(url, body, headers)
+        release()
+        return result
+      },
+    })
+    await sending
+    expect(endpoint.received).toHaveLength(1)
+    expect(JSON.parse(endpoint.received[0].body).data.request.name).toBe('Elsewhere')
   })
 
   it('fails a delivery the receiver refuses with a 4xx without retrying it', async () => {
@@ -346,7 +465,7 @@ describe('outbound webhooks', () => {
     await open()
     const [due] = await repository.dueWebhookDeliveries(Date.now(), 10)
     // A sender claims the attempt, then dies mid-send.
-    expect(await repository.claimWebhookDelivery(due.id, 0, Date.now(), Date.now() + 60_000)).toBe(true)
+    expect(await repository.claimWebhookDelivery(due.id, 0, Date.now(), Date.now() + 60_000)).toMatchObject({ url: endpoint.url })
     await repository.close()
     await open()
 

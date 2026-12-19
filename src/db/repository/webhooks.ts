@@ -1,15 +1,16 @@
 import { isWebhookEventType, type WebhookEndpoint, type WebhookEventType } from '../../core/webhooks'
 import type { webhookEndpoints } from '../schema'
 
-/** A pending delivery whose attempt is due, with what sending it needs. */
+/** A pending delivery whose attempt is due, with the event it sends; where it goes comes with its claim. */
 export type DueWebhookDelivery = {
   id: string
   endpointId: string
-  url: string
-  secretEncrypted: string
   attempts: number
   event: { id: string; type: WebhookEventType; createdAt: number; data: unknown }
 }
+
+/** Where a claimed attempt goes, read when it is claimed so a switched-off or deleted endpoint gets nothing. */
+export type WebhookDestination = { url: string; secretEncrypted: string }
 
 /** What an attempt did to its delivery: delivered, to be retried at `retryAt`, or failed for good. */
 export type WebhookAttemptRecord = {

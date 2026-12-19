@@ -45,5 +45,3 @@ CREATE TABLE `webhook_outbox` (
 	PRIMARY KEY(`workspace_id`, `id`),
 	FOREIGN KEY (`workspace_id`) REFERENCES `organization`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE INDEX `webhook_outbox_created` ON `webhook_outbox` (`workspace_id`,`created_at`);

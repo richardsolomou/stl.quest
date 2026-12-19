@@ -1,5 +1,5 @@
 {
-  "id": "e376224f-c041-4b76-9440-3b5af8537c4f",
+  "id": "011cfa41-fefd-4b2c-a0ea-835902b93a9f",
   "prevId": "d6ce5cfb-af79-4085-8689-96e1f99ec9f7",
   "version": "7",
   "dialect": "postgresql",
@@ -5268,29 +5268,7 @@
           "notNull": true
         }
       },
-      "indexes": {
-        "webhook_outbox_created": {
-          "name": "webhook_outbox_created",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "webhook_outbox_workspace_id_organization_id_fk": {
           "name": "webhook_outbox_workspace_id_organization_id_fk",

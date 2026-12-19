@@ -142,11 +142,18 @@ import {
   plateMoveEvent,
   requestDeletedEvent,
   requestEvent,
+  MAX_WEBHOOK_ENDPOINTS,
   type WebhookEventData,
   type WebhookEventType,
   webhookSwitchOffDue,
 } from '../core/webhooks'
-import { mapWebhookEndpoint, webhookEndpointEvents, type DueWebhookDelivery, type WebhookAttemptRecord } from './repository/webhooks'
+import {
+  mapWebhookEndpoint,
+  webhookEndpointEvents,
+  type DueWebhookDelivery,
+  type WebhookAttemptRecord,
+  type WebhookDestination,
+} from './repository/webhooks'
 
 type DatabaseTransaction = Parameters<Parameters<STLQuestDatabase['transaction']>[0]>[0]
 type DatabaseExecutor = STLQuestDatabase | DatabaseTransaction
@@ -2978,22 +2985,23 @@ export class DrizzleRepository implements Repository {
         .insert(plateItems)
         .values(plate.items.map(({ requestId, copies }) => ({ workspaceId, plateId: plate.id, requestId, copies })))
         .run()
+      // A running plate's prints print on its printer, so the board shows them on its station. Assigned before the
+      // copies move, so the move's webhook events carry the printer the change leaves them on.
+      if (plate.stage && plate.printerId) {
+        const plated = and(
+          eq(requests.workspaceId, workspaceId),
+          inArray(
+            requests.id,
+            plate.items.map(({ requestId }) => requestId),
+          ),
+        )
+        const reassigned = (await tx.select({ id: requests.id, printerId: requests.printerId }).from(requests).where(plated).all())
+          .filter((request) => request.printerId !== plate.printerId)
+          .map(({ id }) => id)
+        await tx.update(requests).set({ printerId: plate.printerId, automaticPrinterAssignment: false }).where(plated).run()
+        for (const id of reassigned) await this.recordRequestEvent(tx, 'request.updated', id)
+      }
       await this.moveCards(tx, moves, 'invalid move')
-      // A running plate's prints print on its printer, so the board shows them on its station.
-      if (plate.stage && plate.printerId)
-        await tx
-          .update(requests)
-          .set({ printerId: plate.printerId, automaticPrinterAssignment: false })
-          .where(
-            and(
-              eq(requests.workspaceId, workspaceId),
-              inArray(
-                requests.id,
-                plate.items.map(({ requestId }) => requestId),
-              ),
-            ),
-          )
-          .run()
       return (await this.platesWith(tx, workspaceId, plate.id))[0]
     })
   }
@@ -3323,11 +3331,14 @@ export class DrizzleRepository implements Repository {
       if (kind !== 'stores') await this.unlinkUsage(tx, workspaceId, kind, item)
       if (kind === 'printers') {
         const { printType } = item as PrinterProfile
+        const assigned = and(eq(requests.workspaceId, workspaceId), eq(requests.printerId, id))
+        const unassigned = await tx.select({ id: requests.id }).from(requests).where(assigned).all()
         await tx
           .update(requests)
           .set({ printerId: null, printType: sql`coalesce(${requests.printType}, ${printType})` })
-          .where(and(eq(requests.workspaceId, workspaceId), eq(requests.printerId, id)))
+          .where(assigned)
           .run()
+        for (const request of unassigned) await this.recordRequestEvent(tx, 'request.updated', request.id)
         await tx
           .update(plates)
           .set({ printerId: null })
@@ -4331,28 +4342,42 @@ export class DrizzleRepository implements Repository {
     return rows.map(mapWebhookEndpoint)
   }
 
+  /** Adds an endpoint unless the workspace already has the most it may; false when it has, checked under the workspace lock. */
   async createWebhookEndpoint(endpoint: { id: string; url: string; events: WebhookEventType[]; secretEncrypted: string }, now: number) {
-    await this.database
-      .insert(webhookEndpoints)
-      .values({
-        workspaceId: await this.workspace(),
-        id: endpoint.id,
-        url: endpoint.url,
-        eventsJson: JSON.stringify(endpoint.events),
-        enabled: true,
-        secretEncrypted: endpoint.secretEncrypted,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .run()
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const existing = await tx
+        .select({ id: webhookEndpoints.id })
+        .from(webhookEndpoints)
+        .where(eq(webhookEndpoints.workspaceId, workspaceId))
+        .all()
+      if (existing.length >= MAX_WEBHOOK_ENDPOINTS) return false
+      await tx
+        .insert(webhookEndpoints)
+        .values({
+          workspaceId,
+          id: endpoint.id,
+          url: endpoint.url,
+          eventsJson: JSON.stringify(endpoint.events),
+          enabled: true,
+          secretEncrypted: endpoint.secretEncrypted,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      return true
+    })
   }
 
-  /** Changes an endpoint; turning it on starts its failing streak afresh and clears an automatic switch-off. */
-  async updateWebhookEndpoint(id: string, changes: { url?: string; events?: WebhookEventType[]; enabled?: boolean }, now: number) {
+  /**
+   * Changes an endpoint's events or switch; turning it on starts its failing streak afresh and clears an automatic
+   * switch-off. Its URL never changes, so its signing secret is only ever shared with the receiver it was made for.
+   */
+  async updateWebhookEndpoint(id: string, changes: { events?: WebhookEventType[]; enabled?: boolean }, now: number) {
     const updated = await this.database
       .update(webhookEndpoints)
       .set({
-        ...(changes.url === undefined ? {} : { url: changes.url }),
         ...(changes.events === undefined ? {} : { eventsJson: JSON.stringify(changes.events) }),
         ...(changes.enabled === undefined ? {} : { enabled: changes.enabled, failingSince: null, switchedOffAt: null }),
         updatedAt: now,
@@ -4393,8 +4418,6 @@ export class DrizzleRepository implements Repository {
         id: webhookDeliveries.id,
         endpointId: webhookDeliveries.endpointId,
         attempts: webhookDeliveries.attempts,
-        url: webhookEndpoints.url,
-        secretEncrypted: webhookEndpoints.secretEncrypted,
         eventId: webhookOutbox.id,
         type: webhookOutbox.type,
         payloadJson: webhookOutbox.payloadJson,
@@ -4423,8 +4446,6 @@ export class DrizzleRepository implements Repository {
     return rows.map((row) => ({
       id: row.id,
       endpointId: row.endpointId,
-      url: row.url,
-      secretEncrypted: row.secretEncrypted,
       attempts: row.attempts,
       event: {
         id: row.eventId,
@@ -4436,24 +4457,47 @@ export class DrizzleRepository implements Repository {
   }
 
   /**
-   * Takes a due delivery's next attempt, unless another sweep took it first: counts the attempt and holds the delivery
-   * until `heldUntil`, so a sender that dies mid-attempt leaves it due again then instead of losing it.
+   * Takes a due delivery's next attempt, unless another sweep took it first or its endpoint is off: counts the attempt,
+   * holds the delivery until `heldUntil`, so a sender that dies mid-attempt leaves it due again then instead of losing
+   * it, and returns where to send it. The endpoint's row is locked first, so switching it off either lands before the
+   * claim, which then fails, or waits until the claim is made.
    */
-  async claimWebhookDelivery(id: string, attempts: number, now: number, heldUntil: number) {
-    const claimed = await this.database
-      .update(webhookDeliveries)
-      .set({ attempts: attempts + 1, nextAttemptAt: heldUntil, lastAttemptAt: now })
-      .where(
-        and(
-          eq(webhookDeliveries.workspaceId, await this.workspace()),
-          eq(webhookDeliveries.id, id),
-          eq(webhookDeliveries.status, 'pending'),
-          eq(webhookDeliveries.attempts, attempts),
-          lte(webhookDeliveries.nextAttemptAt, now),
-        ),
-      )
-      .run()
-    return claimed.changes === 1
+  async claimWebhookDelivery(id: string, attempts: number, now: number, heldUntil: number): Promise<WebhookDestination | undefined> {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      const delivery = await tx
+        .select({ endpointId: webhookDeliveries.endpointId })
+        .from(webhookDeliveries)
+        .where(and(eq(webhookDeliveries.workspaceId, workspaceId), eq(webhookDeliveries.id, id)))
+        .get()
+      if (!delivery) return undefined
+      const endpoint = and(eq(webhookEndpoints.workspaceId, workspaceId), eq(webhookEndpoints.id, delivery.endpointId))
+      const enabled = await tx
+        .update(webhookEndpoints)
+        .set({ updatedAt: sql`${webhookEndpoints.updatedAt}` })
+        .where(and(endpoint, eq(webhookEndpoints.enabled, true)))
+        .run()
+      if (enabled.changes !== 1) return undefined
+      const claimed = await tx
+        .update(webhookDeliveries)
+        .set({ attempts: attempts + 1, nextAttemptAt: heldUntil, lastAttemptAt: now })
+        .where(
+          and(
+            eq(webhookDeliveries.workspaceId, workspaceId),
+            eq(webhookDeliveries.id, id),
+            eq(webhookDeliveries.status, 'pending'),
+            eq(webhookDeliveries.attempts, attempts),
+            lte(webhookDeliveries.nextAttemptAt, now),
+          ),
+        )
+        .run()
+      if (claimed.changes !== 1) return undefined
+      return await tx
+        .select({ url: webhookEndpoints.url, secretEncrypted: webhookEndpoints.secretEncrypted })
+        .from(webhookEndpoints)
+        .where(endpoint)
+        .get()
+    })
   }
 
   /**
@@ -4473,7 +4517,7 @@ export class DrizzleRepository implements Repository {
       const row = await tx.select({ endpointId: webhookDeliveries.endpointId }).from(webhookDeliveries).where(delivery).get()
       if (!row) return { switchedOff: false }
       const done = record.outcome !== 'retry'
-      await tx
+      const recorded = await tx
         .update(webhookDeliveries)
         .set({
           status: record.outcome === 'retry' ? 'pending' : record.outcome,
@@ -4485,6 +4529,7 @@ export class DrizzleRepository implements Repository {
         })
         .where(delivery)
         .run()
+      if (recorded.changes !== 1) return { switchedOff: false }
       const endpoint = and(eq(webhookEndpoints.workspaceId, workspaceId), eq(webhookEndpoints.id, row.endpointId))
       if (record.outcome === 'succeeded') {
         await tx.update(webhookEndpoints).set({ failingSince: null }).where(endpoint).run()

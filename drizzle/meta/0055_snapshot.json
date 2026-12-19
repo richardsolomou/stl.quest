@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "399a363d-cf55-4ce6-a11b-af7a6f6a34de",
+  "id": "73ec73a1-8947-4a7b-81c7-f17505d4eafa",
   "prevId": "f962df4f-13f7-4e82-baa2-74a9eab8e5ee",
   "tables": {
     "asset_generation_jobs": {
@@ -5025,16 +5025,7 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "webhook_outbox_created": {
-          "name": "webhook_outbox_created",
-          "columns": [
-            "workspace_id",
-            "created_at"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "webhook_outbox_workspace_id_organization_id_fk": {
           "name": "webhook_outbox_workspace_id_organization_id_fk",
