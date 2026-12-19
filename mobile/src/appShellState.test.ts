@@ -184,7 +184,12 @@ describe('a sign-in answer from the system browser', () => {
     const delivering = drainAppShell(authReceived(load(initialAppShellState()), answer)).state
     const failedFirst = authSettled(webLoadFailed(delivering), answer.id)
     const settledFirst = webLoadFailed(authSettled(delivering, answer.id))
-    expect([failedFirst.pendingAuth, failedFirst.delivering, settledFirst.pendingAuth, settledFirst.delivering]).toEqual([null, null, null, null])
+    expect([failedFirst.pendingAuth, failedFirst.delivering, settledFirst.pendingAuth, settledFirst.delivering]).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ])
   })
 
   it('settles only the answer that landed', () => {

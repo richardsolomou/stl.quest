@@ -223,7 +223,10 @@ describe('collecting the answer in the web view', () => {
 
   it('leaves a page the shell moved to meanwhile where it is', async () => {
     let spent!: (response: Response) => void
-    vi.stubGlobal('fetch', vi.fn<typeof window.fetch>(() => new Promise((resolve) => (spent = resolve))))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof window.fetch>(() => new Promise((resolve) => (spent = resolve))),
+    )
     const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => undefined)
     window.history.replaceState(null, '', `/plan?__native_auth=${answer.id}`)
 
