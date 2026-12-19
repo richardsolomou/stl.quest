@@ -29,7 +29,7 @@ import {
   type PriceCalculatorSettings,
 } from '../src/core/priceCalculator'
 import { getPrinterPreset } from '../src/core/printerPresets'
-import { automaticEstimateFields } from '../src/core/estimateCalibration'
+import { automaticEstimateFields, UNCALIBRATED } from '../src/core/estimateCalibration'
 import { automaticPrintEstimate, requestPrintEstimate } from '../src/core/printEstimates'
 import { findPreset } from '../src/core/presets'
 import type { ResinPreset } from '../src/core/resinPresets'
@@ -604,7 +604,7 @@ for (const [index, spec] of specs.entries()) {
   const estimate = requestPrintEstimate({
     ...request,
     printType: spec.printType,
-    ...automaticEstimateFields(request, spec.printType, calculator),
+    ...automaticEstimateFields(request, spec.printType, calculator, UNCALIBRATED),
   })
   const minutes = estimate?.minutes ?? 60
 

@@ -4547,6 +4547,22 @@ describe('STLQuestService crash recovery', () => {
           expect(listed.automaticEstimatedPrintMinutes).toBeLessThan(uncalibrated / 2)
         })
 
+        it('times a printing step on the calibrated printer it ran on, not the one the print is assigned to', async () => {
+          for (let index = 0; index < 5; index++) await recordAt120GramsPerHour(await squarePrint())
+          const stepped = await squarePrint()
+          await repository.updateRequest(stepped, { printerId: null })
+
+          await service.recordStepUsage(
+            { requestId: stepped, stage: 'printing', copies: 1, printerId: fdm.id, consumableId: filament.id },
+            admin,
+          )
+          const events = await printing(stepped)
+
+          const grams = events.find(({ unit }) => unit === 'g')!.amount
+          const minutes = events.find(({ unit }) => unit === 'minute')!.amount
+          expect(minutes).toBeCloseTo((grams / 120) * 60)
+        })
+
         it('weighs a listed print in the density of the catalogued filament it is made in', async () => {
           const abs: Consumable = { id: 'abs', kind: 'filament', name: 'ABS', filamentPresetId: 'filament-3dhojor-abs', pricePerKg: 25 }
           await stock('consumables', [abs])
