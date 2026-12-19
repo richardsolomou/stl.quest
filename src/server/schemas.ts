@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { API_TOKEN_SCOPES, MAX_API_TOKEN_NAME_LENGTH } from '../core/apiTokens'
 import { isSlicerFor, SLICER_IDS } from '../core/slicers'
 import { notificationKinds, type NotificationKind } from '../core/notifications'
 import { onboardingTaskIds } from '../core/onboarding'
@@ -757,6 +758,10 @@ export const spoolmanRestockResultSchema = z.union([
   z.object({ id, error: z.string().trim().min(1).max(512) }),
 ]) satisfies z.ZodType<SpoolmanRestockResult>
 export const spoolmanRestockIdSchema = z.object({ id })
+export const createApiTokenSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_API_TOKEN_NAME_LENGTH),
+  scope: z.enum(API_TOKEN_SCOPES),
+})
 /** The query of a sliced file the bridge sends: the Bambuddy run it printed, and which plate of the file did. */
 export const bambuddySlicedFileSchema = z
   .object({
