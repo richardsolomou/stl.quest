@@ -21,6 +21,7 @@ describe('wooCommerceSite', () => {
     ['HTTPS://Shop.Example.com/', 'https://shop.example.com'],
     ['https://example.com/store/', 'https://example.com/store'],
     ['https://example.com:8443/store', 'https://example.com:8443/store'],
+    ['https://wordpress:8443', 'https://wordpress:8443'],
   ])('reads %s as %s', (input, site) => {
     expect(wooCommerceSite(input)).toBe(site)
   })
@@ -31,6 +32,7 @@ describe('wooCommerceSite', () => {
     'shop',
     'https://user:pass@shop.example.com',
     'https://shop.example.com/?a=1',
+    'https://shop.example.com/#top',
     'ftp://shop.example.com',
   ])('refuses %j', (input) => {
     expect(wooCommerceSite(input)).toBeUndefined()

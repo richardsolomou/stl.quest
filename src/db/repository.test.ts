@@ -1223,13 +1223,13 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect((await repository.listStoreProducts())[0]?.link).toEqual({ productId: 'dragon', printed: true })
     })
 
-    it('finds a connection by its webhook ID from any workspace, and keeps it to its own', async () => {
+    it('finds a connection by its webhook URL from any workspace, with the store’s webhook ID, and keeps it to its own', async () => {
       await repository.createStoreConnection(shop, 1)
       const other = await repository.scoped((await repository.createWorkspace({ id: 'maker' }, 'Second farm')).id)
 
       expect(await other.storeConnectionForWebhook(shop.id)).toEqual({
         workspace: { id: 'test-workspace', name: expect.any(String), slug: expect.any(String) },
-        connection: { id: shop.id, provider: 'shopify', shop: shop.shop, credentialsJson: shop.credentialsJson },
+        connection: { id: shop.id, provider: 'shopify', shop: shop.shop, credentialsJson: shop.credentialsJson, webhookId: shop.webhookId },
       })
       expect(await other.storeConnectionForWebhook('6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b02')).toBeUndefined()
       expect([

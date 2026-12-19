@@ -2406,10 +2406,12 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   // A WooCommerce site is reached by its REST API key, which it sends only over https.
   await connectStoreDialog.getByRole('button', { name: 'WooCommerce' }).click()
   await expect(connectStoreDialog.getByLabel('Admin API access token')).toHaveCount(0)
+  // Nothing typed for Shopify carries over, so a Shopify secret is never sent to the site.
+  await expect(connectStoreDialog.getByLabel('Consumer secret')).toHaveValue('')
   await connectStoreDialog.getByLabel('Site address').fill('http://shop.example.com')
   await connectStoreDialog.getByLabel('Consumer key').fill('ck_key')
   await expect(connectStoreDialog.getByRole('alert')).toHaveText(
-    'Enter the site’s https:// address; WooCommerce sends keys only over https.',
+    'Enter the site’s https:// address, with no query, #fragment or login in it; WooCommerce takes keys only over https.',
   )
   await expect(connectStoreDialog.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
   await screenshot(page, 'online-stores-connect-woocommerce')

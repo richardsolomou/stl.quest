@@ -4,14 +4,18 @@ import { app } from './app'
 import { ingestProblem } from './ingest'
 import { logger } from './logger'
 import { serverMessages } from './locale'
-import { fixedWindowLimiter } from './rateLimit'
+import { failureWindowLimiter } from './rateLimit'
 import { readLimitedBody } from './readLimitedBody'
 import { storeCredentials } from './stores'
 
 /** A store order with hundreds of lines stays well under this. */
 const MAX_ORDER_BYTES = 2 * 1024 * 1024
-/** Stores send one delivery per paid order, and retry; this leaves room for a sale. */
-const takeDelivery = fixedWindowLimiter(120, 60_000)
+/**
+ * Only refused deliveries count against a connection's limit. A signed delivery comes from the store and records each
+ * line once, so it is never turned away: WooCommerce does not retry a refused delivery, and turns the webhook off after
+ * a few refusals in a row.
+ */
+const refusedDeliveries = failureWindowLimiter(120, 60_000)
 
 /**
  * Receives a store's webhook for the connection its URL names. Only a delivery the store signed with the connection's
@@ -21,19 +25,25 @@ const takeDelivery = fixedWindowLimiter(120, 60_000)
  */
 export async function receiveStoreWebhook(request: Request, provider: string, connectionId: string) {
   const text = serverMessages().server.stores
-  const limit = takeDelivery(connectionId)
-  if (!limit.allowed) return ingestProblem(429, text.rateLimited, { 'Retry-After': String(limit.retryAfterSeconds) })
+  const blocked = refusedDeliveries.blocked(connectionId)
+  if (blocked) return ingestProblem(429, text.rateLimited, { 'Retry-After': String(blocked.retryAfterSeconds) })
+  const refuse = (status: number, message: string) => {
+    refusedDeliveries.fail(connectionId)
+    return ingestProblem(status, message)
+  }
   const target = isStoreProvider(provider) ? await (await app()).storeWebhookTarget(connectionId) : undefined
-  if (!target || target.connection.provider !== provider) return ingestProblem(401, text.invalidSignature)
+  if (!target || target.connection.provider !== provider) return refuse(401, text.invalidSignature)
   const body = await readLimitedBody(request, MAX_ORDER_BYTES)
-  if (!body) return ingestProblem(413, text.tooLarge(MAX_ORDER_BYTES / 1024 / 1024))
+  if (!body) return refuse(413, text.tooLarge(MAX_ORDER_BYTES / 1024 / 1024))
   const adapter = storeAdapters[target.connection.provider]
-  if (!adapter.verify(request.headers, body, storeCredentials(target.connection))) return ingestProblem(401, text.invalidSignature)
+  const { webhookId } = target.connection
+  if (webhookId && adapter.ping?.(body, webhookId)) return new Response(null, { status: 200 })
+  if (!adapter.verify(request.headers, body, storeCredentials(target.connection))) return refuse(401, text.invalidSignature)
   let json: unknown
   try {
     json = JSON.parse(new TextDecoder().decode(body))
   } catch {
-    return ingestProblem(400, text.invalid)
+    return refuse(400, text.invalid)
   }
   if (!adapter.paid(request.headers, json)) return new Response(null, { status: 204 })
   const order = adapter.order(json)

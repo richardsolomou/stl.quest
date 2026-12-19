@@ -211,8 +211,13 @@ function ConnectDialog({ workspaceSlug, onDone }: { workspaceSlug: string; onDon
           value={provider}
           options={STORE_PROVIDERS.map((value) => ({ value, label: copy.dialog.providers[value] }))}
           onChange={(next) => {
+            // The fields name different things on each platform, so nothing typed for one is sent to the other.
             setProvider(next)
+            setShop('')
             setShopTouched(false)
+            setClientId('')
+            setClientSecret('')
+            setAccessToken('')
             connect.reset()
           }}
         />

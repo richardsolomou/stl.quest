@@ -1,12 +1,12 @@
 import crypto from 'node:crypto'
-import http from 'node:http'
 import https from 'node:https'
 import { z } from 'zod'
 import type { StoreOrder } from '../../core/storeOrders'
-import type { OutboundAgents } from '../outbound'
-import { StoreRequestError, type StoreAdapter } from './adapter'
+import { StoreRequestError, storeText as text, type StoreAdapter, type StoreAgents } from './adapter'
 
 const TIMEOUT_MS = 10_000
+/** A webhook reply is a few KB; a site that sends more is not one STL Quest keeps reading. */
+const MAX_REPLY_BYTES = 256 * 1024
 
 /**
  * A WooCommerce site's REST API keys, and the secret STL Quest chose to sign the webhook it set up. The keys only reach
@@ -18,16 +18,10 @@ export type WooCommerceCredentials = { consumerKey: string; consumerSecret: stri
 const PAID_STATUSES = new Set(['processing', 'completed'])
 
 const id = z.union([z.number().int().nonnegative(), z.string().regex(/^\d{1,20}$/)]).transform(String)
-const text = (max: number) =>
-  z
-    .string()
-    .nullish()
-    .transform((value) => value?.trim().slice(0, max) ?? '')
 
 const orderSchema = z.object({
   id,
   number: text(64),
-  status: z.string().max(64),
   line_items: z.array(
     z.object({
       id,
@@ -68,6 +62,11 @@ export function wooCommercePaid(headers: Headers, json: unknown) {
   return typeof status === 'string' && PAID_STATUSES.has(status)
 }
 
+/** Whether the body is the unsigned ping WooCommerce sends the webhook when it is saved: `webhook_id=` and its ID. */
+export function wooCommercePing(body: Uint8Array, webhookId: string) {
+  return new TextDecoder().decode(body) === `webhook_id=${webhookId}`
+}
+
 /** Whether WooCommerce signed the body with the webhook's secret, as its `X-WC-Webhook-Signature` header says. */
 export function verifyWooCommerceWebhook(headers: Headers, body: Uint8Array, { webhookSecret }: WooCommerceCredentials) {
   if (!webhookSecret) return false
@@ -76,24 +75,28 @@ export function verifyWooCommerceWebhook(headers: Headers, body: Uint8Array, { w
   return signature.length === expected.length && crypto.timingSafeEqual(signature, expected)
 }
 
-/** One REST API call, authenticated with the keys over Basic auth, which WooCommerce takes over https. */
+/**
+ * One REST API call, authenticated with the keys over Basic auth, which WooCommerce takes only over https. The whole call
+ * ends within `timeoutMs` and reads at most `MAX_REPLY_BYTES`, so a site that answers slowly or without end costs nothing.
+ */
 function send(
   site: string,
   path: string,
   credentials: WooCommerceCredentials,
   init: { method: string; body?: object },
-  agents?: OutboundAgents,
+  agents: StoreAgents | undefined,
+  timeoutMs: number,
 ) {
   const url = new URL(`${site}/wp-json/wc/v3${path}`)
-  const secure = url.protocol === 'https:'
+  if (url.protocol !== 'https:') return Promise.reject(new StoreRequestError('the site must be an https:// address'))
   const body = init.body && JSON.stringify(init.body)
   return new Promise<Record<string, unknown>>((resolve, reject) => {
-    const request = (secure ? https : http).request(
+    const request = https.request(
       url,
       {
         method: init.method,
-        agent: secure ? agents?.httpsAgent : agents?.httpAgent,
-        timeout: TIMEOUT_MS,
+        agent: agents?.httpsAgent,
+        signal: AbortSignal.timeout(timeoutMs),
         headers: {
           accept: 'application/json',
           authorization: `Basic ${Buffer.from(`${credentials.consumerKey}:${credentials.consumerSecret}`).toString('base64')}`,
@@ -102,7 +105,12 @@ function send(
       },
       (response) => {
         const chunks: Buffer[] = []
-        response.on('data', (chunk: Buffer) => chunks.push(chunk))
+        let size = 0
+        response.on('data', (chunk: Buffer) => {
+          size += chunk.length
+          if (size > MAX_REPLY_BYTES) return request.destroy(new Error(`the site answered with more than ${MAX_REPLY_BYTES / 1024} KB`))
+          chunks.push(chunk)
+        })
         response.on('error', (error) => reject(new StoreRequestError(error.message)))
         response.on('end', () => {
           let json: Record<string, unknown> | undefined
@@ -118,14 +126,17 @@ function send(
         })
       },
     )
-    request.on('timeout', () => request.destroy(new Error(`no answer within ${TIMEOUT_MS / 1000} seconds`)))
-    request.on('error', (error) => reject(new StoreRequestError(error.message)))
+    request.on('error', (error) =>
+      reject(new StoreRequestError(error.name === 'AbortError' ? `no answer within ${timeoutMs / 1000} seconds` : error.message)),
+    )
     request.end(body)
   })
 }
 
-export function wooCommerceAdapter(): StoreAdapter<WooCommerceCredentials> {
+/** `timeoutMs` bounds each whole call to the site. */
+export function wooCommerceAdapter({ timeoutMs = TIMEOUT_MS } = {}): StoreAdapter<WooCommerceCredentials> {
   return {
+    ping: wooCommercePing,
     verify: verifyWooCommerceWebhook,
     paid: wooCommercePaid,
     order: wooCommerceOrder,
@@ -140,12 +151,13 @@ export function wooCommerceAdapter(): StoreAdapter<WooCommerceCredentials> {
           body: { name: 'STL Quest paid orders', topic: 'order.updated', delivery_url: url, secret: webhookSecret, status: 'active' },
         },
         agents,
+        timeoutMs,
       )
       if (typeof webhook.id !== 'number' && typeof webhook.id !== 'string') throw new StoreRequestError('WooCommerce sent no webhook')
       return { webhookId: String(webhook.id), credentials: { ...credentials, webhookSecret } }
     },
     async unregister(site, credentials, webhookId, agents) {
-      await send(site, `/webhooks/${encodeURIComponent(webhookId)}?force=true`, credentials, { method: 'DELETE' }, agents)
+      await send(site, `/webhooks/${encodeURIComponent(webhookId)}?force=true`, credentials, { method: 'DELETE' }, agents, timeoutMs)
     },
   }
 }

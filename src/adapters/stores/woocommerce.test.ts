@@ -1,20 +1,25 @@
 import crypto from 'node:crypto'
 import http from 'node:http'
+import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { guardedAgents } from '../outbound'
-import { StoreRequestError } from './adapter'
+import { StoreRequestError, type StoreAgents } from './adapter'
+import { selfSignedCertificate } from './fixtures/tls'
 import updatedOrder from './fixtures/woocommerce-order-updated.json'
 import { verifyWooCommerceWebhook, wooCommerceAdapter, wooCommerceOrder, wooCommercePaid } from './woocommerce'
 
 const keys = { consumerKey: 'ck_test', consumerSecret: 'cs_test' }
 const basic = `Basic ${Buffer.from(`${keys.consumerKey}:${keys.consumerSecret}`).toString('base64')}`
+const tls = selfSignedCertificate()
+/** Agents that trust the fake site's certificate and nothing else special. */
+const trusted: StoreAgents = { httpsAgent: new https.Agent({ ca: tls.cert }) }
 
-/** A WooCommerce site's REST API as it answers webhook requests, keeping the webhooks it holds, under `prefix`. */
+/** A WooCommerce site's REST API over https as it answers webhook requests, keeping the webhooks it holds, under `prefix`. */
 function fakeWooCommerce(prefix = '') {
   const webhooks = new Map<string, { name: string; topic: string; delivery_url: string; secret: string; status: string }>()
   let next = 1
-  const server = http.createServer(async (request, response) => {
+  const server = https.createServer(tls, async (request, response) => {
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks).toString()
@@ -49,9 +54,9 @@ function fakeWooCommerce(prefix = '') {
   return { server, webhooks }
 }
 
-async function listen(server: http.Server) {
+async function listen(server: https.Server) {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return `https://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
 describe('WooCommerce adapter', () => {
@@ -70,7 +75,7 @@ describe('WooCommerce adapter', () => {
   })
 
   it('points the site’s order webhook at the connection, signed with a secret it chose and keeps', async () => {
-    const { webhookId, credentials } = await adapter.register(site, keys, delivery)
+    const { webhookId, credentials } = await adapter.register(site, keys, delivery, trusted)
 
     const webhook = fake.webhooks.get(webhookId)
     expect(webhook).toMatchObject({ topic: 'order.updated', delivery_url: delivery, status: 'active' })
@@ -79,16 +84,16 @@ describe('WooCommerce adapter', () => {
   })
 
   it('chooses a new secret for each connection', async () => {
-    const first = await adapter.register(site, keys, delivery)
-    const second = await adapter.register(site, keys, delivery)
+    const first = await adapter.register(site, keys, delivery, trusted)
+    const second = await adapter.register(site, keys, delivery, trusted)
 
     expect(first.credentials?.webhookSecret).not.toBe(second.credentials?.webhookSecret)
   })
 
   it('removes the webhook it set up', async () => {
-    const { webhookId, credentials } = await adapter.register(site, keys, delivery)
+    const { webhookId, credentials } = await adapter.register(site, keys, delivery, trusted)
 
-    await adapter.unregister(site, credentials!, webhookId)
+    await adapter.unregister(site, credentials!, webhookId, trusted)
 
     expect(fake.webhooks.size).toBe(0)
   })
@@ -98,25 +103,25 @@ describe('WooCommerce adapter', () => {
     fake = fakeWooCommerce('/store')
     site = `${await listen(fake.server)}/store`
 
-    const { webhookId } = await adapter.register(site, keys, delivery)
+    const { webhookId } = await adapter.register(site, keys, delivery, trusted)
 
     expect(fake.webhooks.has(webhookId)).toBe(true)
   })
 
   it('says what WooCommerce said when it refuses the keys', async () => {
-    await expect(adapter.register(site, { ...keys, consumerSecret: 'cs_wrong' }, delivery)).rejects.toThrow(
+    await expect(adapter.register(site, { ...keys, consumerSecret: 'cs_wrong' }, delivery, trusted)).rejects.toThrow(
       new StoreRequestError('401 Sorry, you are not allowed to create resources.'),
     )
   })
 
   it('says what WooCommerce said when it refuses the webhook', async () => {
-    await expect(adapter.register(site, keys, 'http://stlquest.example.com/api')).rejects.toThrow(
+    await expect(adapter.register(site, keys, 'http://stlquest.example.com/api', trusted)).rejects.toThrow(
       new StoreRequestError('400 Webhook delivery URL must be a valid URL.'),
     )
   })
 
   it('says a site that answers with something other than its API is not one', async () => {
-    await expect(adapter.register(`${site}/elsewhere`, keys, delivery)).rejects.toThrow(
+    await expect(adapter.register(`${site}/elsewhere`, keys, delivery, trusted)).rejects.toThrow(
       new StoreRequestError('404 No route was found matching the URL and request method.'),
     )
   })
@@ -125,7 +130,58 @@ describe('WooCommerce adapter', () => {
     await new Promise((resolve) => fake.server.close(resolve))
     fake = fakeWooCommerce()
 
-    await expect(adapter.register(site, keys, delivery)).rejects.toBeInstanceOf(StoreRequestError)
+    await expect(adapter.register(site, keys, delivery, trusted)).rejects.toBeInstanceOf(StoreRequestError)
+  })
+
+  it('never sends the keys to a site that is not https', async () => {
+    let reached = false
+    const plain = http.createServer((_request, response) => {
+      reached = true
+      response.end('{}')
+    })
+    const address = await new Promise<string>((resolve) =>
+      plain.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(plain.address() as AddressInfo).port}`)),
+    )
+
+    await expect(adapter.register(address, keys, delivery, trusted)).rejects.toThrow(
+      new StoreRequestError('the site must be an https:// address'),
+    )
+    await new Promise((resolve) => plain.close(resolve))
+    expect(reached).toBe(false)
+  })
+
+  it('stops reading a site that answers with more than a webhook reply', async () => {
+    const endless = https.createServer(tls, (_request, response) => {
+      response.writeHead(201, { 'content-type': 'application/json' })
+      const chunk = Buffer.alloc(64 * 1024, ' ')
+      const write = () => {
+        while (response.write(chunk));
+        response.once('drain', write)
+      }
+      write()
+    })
+    const address = await listen(endless)
+
+    await expect(adapter.register(address, keys, delivery, trusted)).rejects.toThrow(
+      new StoreRequestError('the site answered with more than 256 KB'),
+    )
+    endless.closeAllConnections()
+    await new Promise((resolve) => endless.close(resolve))
+  })
+
+  it('gives up on a site that keeps answering too slowly to finish in time', async () => {
+    const slow = https.createServer(tls, (_request, response) => {
+      response.writeHead(201, { 'content-type': 'application/json' })
+      const drip = setInterval(() => response.write(' '), 20)
+      response.on('close', () => clearInterval(drip))
+    })
+    const address = await listen(slow)
+
+    await expect(wooCommerceAdapter({ timeoutMs: 300 }).register(address, keys, delivery, trusted)).rejects.toThrow(
+      new StoreRequestError('no answer within 0.3 seconds'),
+    )
+    slow.closeAllConnections()
+    await new Promise((resolve) => slow.close(resolve))
   })
 
   it('reaches a site only through the agents it is given, which refuse a private network', async () => {

@@ -1,20 +1,22 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import http from 'node:http'
+import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { selfSignedCertificate } from '../adapters/stores/fixtures/tls'
 import type { StoreConnectionRecord } from '../core/types'
 
 const keys = { consumerKey: 'ck_test', consumerSecret: 'cs_test' }
 const request = new Request('https://stlquest.example.com/settings/stores')
 const refused = (detail: string) => `refused: ${detail}`
+const tls = selfSignedCertificate()
 
-/** A WooCommerce site that keeps the webhooks STL Quest makes and removes. */
+/** A WooCommerce site over https that keeps the webhooks STL Quest makes and removes. */
 function fakeSite() {
   const webhooks = new Map<string, { delivery_url: string; secret: string }>()
-  const server = http.createServer(async (incoming, response) => {
+  const server = https.createServer(tls, async (incoming, response) => {
     const chunks: Buffer[] = []
     for await (const chunk of incoming) chunks.push(chunk as Buffer)
     const send = (status: number, json: object) =>
@@ -42,10 +44,13 @@ describe('store registration', () => {
     vi.stubEnv('DATA_DIR', temporary)
     site = fakeSite()
     await new Promise<void>((resolve) => site.server.listen(0, '127.0.0.1', resolve))
-    address = `http://127.0.0.1:${(site.server.address() as AddressInfo).port}`
+    address = `https://127.0.0.1:${(site.server.address() as AddressInfo).port}`
+    // A self-hosted install reaches the site through Node's default agent, here trusting the fake site's certificate.
+    https.globalAgent.options.ca = tls.cert
   })
 
   afterEach(async () => {
+    delete https.globalAgent.options.ca
     vi.unstubAllEnvs()
     vi.resetModules()
     await new Promise((resolve) => site.server.close(resolve))

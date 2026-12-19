@@ -1020,11 +1020,12 @@ export const settings = {
         intro:
           'Add a REST API key with Read/Write permissions in WooCommerce, then copy it here. STL Quest adds a webhook for paid orders with it.',
         site: 'Site address',
-        siteHint: 'Its https:// address, with the folder WordPress runs in, such as https://shop.example.com.',
-        siteInvalid: 'Enter the site’s https:// address; WooCommerce sends keys only over https.',
+        siteHint: 'Its https:// address, with any folder WordPress runs in, such as https://shop.example.com or https://example.com/store.',
+        siteInvalid: 'Enter the site’s https:// address, with no query, #fragment or login in it; WooCommerce takes keys only over https.',
         consumerKey: 'Consumer key',
         consumerSecret: 'Consumer secret',
-        consumerSecretHint: 'STL Quest chooses the secret that signs each order WooCommerce sends.',
+        consumerSecretHint:
+          'WooCommerce shows it once, when you generate the key. Orders are signed with a separate secret STL Quest chooses.',
         notConnectedHint: 'Check the address and key, and that the key has Read/Write permissions.',
       },
     },

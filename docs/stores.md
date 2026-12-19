@@ -68,9 +68,9 @@ The REST API needs pretty permalinks (**Settings → Permalinks**, anything but 
 3. Enter the consumer key and consumer secret.
 4. Choose **Connect**. STL Quest adds an active webhook named **STL Quest paid orders** for the `order.updated` topic at `https://<your STL Quest>/api/stores/woocommerce/<connection>`, including any `BASE_PATH`, signed with a secret it chose. Nothing is kept when the site refuses; the dialog shows what WooCommerce said.
 
-WooCommerce sends an order update each time an order changes. STL Quest reads an order once it is **Processing** or **Completed**, the statuses WooCommerce gives a paid order, so a cash-on-delivery order counts once it is marked processing. WooCommerce disables a webhook after several deliveries fail in a row, so STL Quest must be reachable from the internet at its public URL; turn the webhook back on under **WooCommerce → Settings → Advanced → Webhooks** after an outage.
+WooCommerce sends an order update each time an order changes. STL Quest reads an order once it is **Processing** or **Completed**, the statuses WooCommerce gives a paid order, so a cash-on-delivery order counts once it is marked processing. WooCommerce never sends a failed delivery again, and disables the webhook after several fail in a row. So STL Quest must be reachable from the internet at its public URL, and WordPress only delivers to a public address on port 443, 80 or 8080. After an outage, turn the webhook back on under **WooCommerce → Settings → Advanced → Webhooks**.
 
-When the hosted service connects to a site, it refuses an address on a private network. A self-hosted install can reach a site on its own network.
+When the hosted service connects to a site, it refuses an address on a private network. A self-hosted install can reach a site on its own network; type its `https://` to name a host without a dot, such as `https://wordpress:8443`.
 
 **Disconnect** deletes the webhook from the site and forgets the store, its products, and what they print as. If the site cannot be reached, STL Quest forgets it anyway; delete the webhook under **WooCommerce → Settings → Advanced → Webhooks** yourself.
 
@@ -84,9 +84,9 @@ The **Products** list shows each product that a paid order named, with how many 
 
 ## How deliveries are checked
 
-- STL Quest reads at most 2 MB of each delivery, then checks its signature before it parses anything: Shopify's `X-Shopify-Hmac-Sha256` against the client secret, and WooCommerce's `X-WC-Webhook-Signature` against the webhook secret. A bad or missing signature, an unknown connection, or a provider that does not match the URL gets 401 and nothing is recorded. The unsigned ping WooCommerce sends when STL Quest adds the webhook gets 401 too; WooCommerce does not act on it.
+- STL Quest reads at most 2 MB of each delivery, then checks its signature before it parses anything: Shopify's `X-Shopify-Hmac-Sha256` against the client secret, and WooCommerce's `X-WC-Webhook-Signature` against the webhook secret. A bad or missing signature, an unknown connection, or a provider that does not match the URL gets 401 and nothing is recorded. WooCommerce checks the webhook with an unsigned ping each time it is saved: a body of `webhook_id=` and the webhook's ID gets 200 and records nothing. The first ping, sent before the connection is kept, gets 401, which WooCommerce ignores.
 - Only paid orders are read: Shopify's `orders/paid` deliveries, and WooCommerce's `order.updated` deliveries of an order that is processing or completed. Anything else the store sends is acknowledged with 204 and dropped, so the store stops retrying it. A signed paid order that does not have the shape STL Quest expects is acknowledged too, and the server logs a `store_order_unreadable` warning.
 - Each order line is recorded once, by its order and line ID, so a delivery the store retries or replays, or a later update of the same order, records nothing new.
-- Each connection takes at most 120 deliveries a minute, on each replica; more get 429 and the store retries them later.
+- Each connection takes at most 120 refused deliveries a minute, on each replica; past that, every delivery gets 429 until the minute ends. A signed delivery never counts, since WooCommerce never sends a refused one again.
 
 A reverse proxy must let `POST /api/stores/` through without an origin check or a login wall, as for [the other integrations](deployment.md).

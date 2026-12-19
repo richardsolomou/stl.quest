@@ -1047,11 +1047,14 @@ export const settings: typeof en = {
         intro:
           'Ajoutez dans WooCommerce une clé d’API REST avec les droits lecture/écriture, puis copiez-la ici. STL Quest s’en sert pour ajouter un webhook des commandes payées.',
         site: 'Adresse du site',
-        siteHint: 'Son adresse https://, avec le dossier où tourne WordPress, par exemple https://shop.example.com.',
-        siteInvalid: 'Saisissez l’adresse https:// du site ; WooCommerce n’envoie les clés qu’en https.',
+        siteHint:
+          'Son adresse https://, avec le dossier où tourne WordPress s’il y en a un, par exemple https://shop.example.com ou https://example.com/store.',
+        siteInvalid:
+          'Saisissez l’adresse https:// du site, sans requête, #fragment ni identifiants ; WooCommerce n’accepte les clés qu’en https.',
         consumerKey: 'Clé client',
         consumerSecret: 'Secret client',
-        consumerSecretHint: 'STL Quest choisit le secret avec lequel WooCommerce signe chaque commande qu’il envoie.',
+        consumerSecretHint:
+          'WooCommerce ne l’affiche qu’une fois, quand vous générez la clé. Les commandes sont signées avec un autre secret, choisi par STL Quest.',
         notConnectedHint: 'Vérifiez l’adresse et la clé, et que la clé a les droits lecture/écriture.',
       },
     },

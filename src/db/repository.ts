@@ -4650,14 +4650,18 @@ export class DrizzleRepository implements Repository {
         provider: storeConnections.provider,
         shop: storeConnections.shop,
         credentialsJson: storeConnections.credentialsJson,
+        webhookId: storeConnections.webhookId,
       })
       .from(storeConnections)
       .innerJoin(organization, eq(organization.id, storeConnections.workspaceId))
       .where(eq(storeConnections.id, id))
       .get()
     if (!row) return undefined
-    const { provider, shop, credentialsJson, ...workspace } = row
-    return { workspace, connection: { id, provider, shop, credentialsJson } satisfies StoreConnectionRecord }
+    const { provider, shop, credentialsJson, webhookId, ...workspace } = row
+    return {
+      workspace,
+      connection: { id, provider, shop, credentialsJson, webhookId: webhookId ?? undefined } satisfies StoreConnectionRecord,
+    }
   }
 
   async deleteStoreConnection(id: string) {

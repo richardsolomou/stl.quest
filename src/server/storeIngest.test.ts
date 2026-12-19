@@ -257,6 +257,7 @@ describe('Store webhook ingest from WooCommerce', () => {
         id: wooConnection,
         provider: 'woocommerce',
         shop: 'https://shop.example.com',
+        webhookId: '42',
         credentialsJson: JSON.stringify(encryptSetting({ consumerKey: 'ck_test', consumerSecret: 'cs_test', webhookSecret })),
       },
       Date.now(),
@@ -323,16 +324,45 @@ describe('Store webhook ingest from WooCommerce', () => {
     expect({ statuses, lines: await wooLines() }).toEqual({ statuses: [401, 401], lines: [] })
   })
 
-  it('refuses the unsigned ping WooCommerce sends when the webhook is made', async () => {
-    const request = new Request(`http://localhost/api/stores/woocommerce/${wooConnection}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: 'webhook_id=42',
+  it('answers the unsigned ping WooCommerce sends when the webhook is saved, and only for its own webhook', async () => {
+    const ping = async (body: string) => {
+      const request = new Request(`http://localhost/api/stores/woocommerce/${wooConnection}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body,
+      })
+      return (await receive({ request, provider: 'woocommerce', connection: wooConnection })).status
+    }
+
+    expect({
+      statuses: [await ping('webhook_id=42'), await ping('webhook_id=43'), await ping('webhook_id=42&x=1')],
+      lines: await wooLines(),
+    }).toEqual({ statuses: [200, 401, 401], lines: [] })
+  })
+
+  it('takes every signed delivery of a busy minute, since WooCommerce never sends a refused one again', async () => {
+    const statuses = new Set<number>()
+    for (let update = 0; update < 130; update++) statuses.add((await receive(wooDelivery({ ...wooOrder, status: 'on-hold' }))).status)
+
+    const paid = await receive(wooDelivery())
+
+    expect({ statuses: [...statuses], paid: paid.status, lines: (await wooLines()).length }).toEqual({
+      statuses: [204],
+      paid: 204,
+      lines: 3,
     })
+  })
 
-    const response = await receive({ request, provider: 'woocommerce', connection: wooConnection })
+  it('turns deliveries away for the rest of the minute once a connection has refused too many', async () => {
+    for (let attempt = 0; attempt < 120; attempt++) await receive(wooDelivery(wooOrder, { secret: 'someone-else' }))
 
-    expect(response.status).toBe(401)
+    const response = await receive(wooDelivery())
+
+    expect({ status: response.status, retryAfter: Number(response.headers.get('retry-after')) > 0, lines: await wooLines() }).toEqual({
+      status: 429,
+      retryAfter: true,
+      lines: [],
+    })
   })
 
   it('refuses a delivery for the connection under another provider', async () => {

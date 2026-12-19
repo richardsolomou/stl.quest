@@ -1,5 +1,16 @@
+import { z } from 'zod'
 import type { StoreOrder } from '../../core/storeOrders'
-import type { OutboundAgents } from '../outbound'
+import type { Agent } from 'node:https'
+
+/** A text field of a store's order, trimmed and cut to `max` characters; a missing one reads as empty. */
+export const storeText = (max: number) =>
+  z
+    .string()
+    .nullish()
+    .transform((value) => value?.trim().slice(0, max) ?? '')
+
+/** How STL Quest reaches a store's API: the hosted service passes agents that refuse private networks. */
+export type StoreAgents = { httpsAgent: Agent }
 
 /** A store's API refused or could not be reached; `message` is what it said, for the person connecting it. */
 export class StoreRequestError extends Error {}
@@ -10,6 +21,11 @@ export class StoreRequestError extends Error {}
  * a hosted workspace cannot point STL Quest at a private network.
  */
 export type StoreAdapter<Credentials> = {
+  /**
+   * Whether an unsigned delivery is the store checking that the connection's webhook `webhookId` answers, as it does when
+   * the webhook is saved. It is answered 200 and nothing is recorded.
+   */
+  ping?(body: Uint8Array, webhookId: string): boolean
   /** Whether the store signed this delivery with the connection's secret. */
   verify(headers: Headers, body: Uint8Array, credentials: Credentials): boolean
   /** Whether a signed delivery is a paid order; any other delivery is acknowledged and dropped. */
@@ -24,7 +40,7 @@ export type StoreAdapter<Credentials> = {
     shop: string,
     credentials: Credentials,
     url: string,
-    agents?: OutboundAgents,
+    agents?: StoreAgents,
   ): Promise<{ webhookId: string; credentials?: Credentials }>
-  unregister(shop: string, credentials: Credentials, webhookId: string, agents?: OutboundAgents): Promise<void>
+  unregister(shop: string, credentials: Credentials, webhookId: string, agents?: StoreAgents): Promise<void>
 }

@@ -78,18 +78,21 @@ export function shopifyShop(input: string) {
 /**
  * A WooCommerce site's `https://` address from what someone typed, with any subfolder WordPress lives in and no trailing
  * slash. Plain http is undefined, since the REST API takes its keys over https only, and so is an address with
- * credentials, a query, or a host without a dot.
+ * credentials, a query or a fragment. A host without a dot, such as a site on a self-hosted install's own network, needs
+ * its `https://` typed, so a bare word is not taken for one.
  */
 export function wooCommerceSite(input: string) {
   const trimmed = input.trim()
   if (!trimmed) return undefined
+  const typedScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
   let url: URL
   try {
-    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`)
+    url = new URL(typedScheme ? trimmed : `https://${trimmed}`)
   } catch {
     return undefined
   }
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !url.hostname.includes('.')) return undefined
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return undefined
+  if (!typedScheme && !url.hostname.includes('.')) return undefined
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
 }
 

@@ -1,4 +1,4 @@
-import { guardedAgents, type OutboundAgents } from '../adapters/outbound'
+import { guardedAgents } from '../adapters/outbound'
 import { storeAdapters, StoreRequestError } from '../adapters/stores'
 import type { StoreProvider } from '../core/storeOrders'
 import type { StoreConnectionRecord } from '../core/types'
@@ -11,14 +11,8 @@ export function storeWebhookUrl(request: Request, provider: StoreProvider, conne
   return publicUrl(request, `/api/stores/${provider}/${connectionId}`)
 }
 
-let hostedAgents: OutboundAgents | undefined
-
 /** How STL Quest reaches a store: on the hosted service only through agents that refuse private networks, as for storage. */
-function storeAgents() {
-  if (!hostedDeployment()) return undefined
-  hostedAgents ??= guardedAgents()
-  return hostedAgents
-}
+const storeAgents = () => (hostedDeployment() ? guardedAgents() : undefined)
 
 /** The credentials a connection keeps encrypted. */
 export function storeCredentials(connection: Pick<StoreConnectionRecord, 'credentialsJson'>): unknown {
