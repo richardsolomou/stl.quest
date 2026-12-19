@@ -47,6 +47,7 @@ import {
 import { managedStorageAvailable } from './managedStorage'
 import { storagePlans } from '../core/plans'
 import { billingAvailable } from './billing'
+import { nativePlatformFromUserAgent } from '../contracts/nativeBridge'
 import { workflow } from '../core/workflow'
 import { activeItems } from '../core/inventory'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, PRICE_CALCULATOR_SETTING } from '../core/priceCalculator'
@@ -342,6 +343,10 @@ export const sessionInfo = createServerFn({ method: 'GET' })
           ? await context.repository.managedStorageEligible(workspaceOwnerId, HOSTED_OWNED_WORKSPACE_LIMIT)
           : false
       const managedStoragePlan = authenticated ? await instance.repository.managedStoragePlan(authenticated.id) : 'free'
+      // The native app's web view names its platform in every request's user agent, server rendering included. App store
+      // rules forbid selling plans outside their own billing, so the app offers none, though a plan bought on the web still counts.
+      const nativeApp = nativePlatformFromUserAgent(getRequest().headers.get('user-agent')) !== null
+      const sellsPlans = billingAvailable() && !nativeApp
       // Uploads are enforced against the entitlement owner's plan, so usage must be measured
       // against the same allowance rather than the signed-in user's own subscription.
       const managedStorageOwnerId = context ? await context.repository.managedStorageOwnerId() : undefined
@@ -390,12 +395,12 @@ export const sessionInfo = createServerFn({ method: 'GET' })
               },
         billing: authenticated
           ? {
-              available: billingAvailable(),
+              available: sellsPlans,
               plan: managedStoragePlan,
               plans: storagePlans,
               workspacePlan: workspaceStoragePlan,
               // Only the entitlement owner's subscription can raise this workspace's allowance.
-              canUpgrade: billingAvailable() && managedStorageOwnerId === authenticated.id,
+              canUpgrade: sellsPlans && managedStorageOwnerId === authenticated.id,
             }
           : undefined,
         managedStorageUnavailableReason:
@@ -415,6 +420,7 @@ export const sessionInfo = createServerFn({ method: 'GET' })
         ownRequestsOnly: context ? await memberSeesOnlyOwnRequests(context.repository, context.identity) : false,
         auth: await currentAuthCapabilities(instance),
         hosted: hostedDeployment(),
+        nativeApp,
         email: {
           configured: instance.authCapabilities.emailLinks,
           workspaceConfigured: await workspaceEmailConfigured(instance.emailCapabilities.configured, context?.repository),

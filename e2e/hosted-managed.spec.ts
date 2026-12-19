@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { Page } from '@playwright/test'
+import { devices, type Page } from '@playwright/test'
+import { nativeUserAgent } from '../src/contracts/nativeBridge'
 import { expect, test } from './fixtures/test'
 import { boxStl } from './fixtures/stl'
 
@@ -157,6 +158,49 @@ test('shares included storage across three hosted workspaces and enforces the ow
   await page.getByRole('button', { name: /storage available/ }).click()
   await expect(page.getByText('Included storage', { exact: true })).toBeVisible()
   await screenshot(page, 'hosted-allowance-off-board')
+})
+
+test.describe('inside the native app', () => {
+  // The shell appends its token to the web view's own user agent; app store rules forbid selling plans outside their billing.
+  test.use({
+    userAgent: `${devices['Desktop Chrome'].userAgent} ${nativeUserAgent({ version: '1.0.0', platform: 'ios', capabilities: [] })}`,
+  })
+
+  test('hides every plan, price, and upgrade link', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'The 3D-print queue you run yourself' })).toHaveCount(0)
+    await expect(page.getByText('/month')).toHaveCount(0)
+    await page.goto('/home')
+    await expect(page).toHaveURL('/')
+    await expect(page.getByText('/month')).toHaveCount(0)
+
+    await page.goto('/sign-in?signup=true')
+    await page.getByRole('button', { name: /^(Set up STL Quest|Create account)$/ }).click()
+    await page.getByLabel('Name').fill('Native Owner')
+    await page.getByLabel('Email').fill('native-owner@example.com')
+    await page.getByLabel('Password').fill('correct-horse-battery-staple')
+    await page.getByLabel('Password').press('Enter')
+    await page.getByRole('button', { name: 'Use included storage' }).click()
+    await page.getByRole('button', { name: 'Skip for now' }).click()
+
+    // The allowance a user bought on the web still shows; only the way to buy more goes.
+    await page.getByRole('button', { name: '1.0 GB storage available' }).click()
+    await expect(page.getByText('of 1.0 GB used')).toBeVisible()
+    await expect(page.getByRole('link', { name: /Upgrade to|View plan/ })).toHaveCount(0)
+    await screenshot(page, 'native-storage-indicator')
+    await page.keyboard.press('Escape')
+
+    await page.getByRole('button', { name: 'Open account menu' }).click()
+    await expect(page.getByRole('link', { name: 'Account', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: /^Plan/ })).toHaveCount(0)
+    await screenshot(page, 'native-account-menu')
+    await page.keyboard.press('Escape')
+
+    await page.goto('/plan')
+    await expect(page).toHaveURL('/account')
+    await expect(page.getByRole('link', { name: 'Plan', exact: true })).toHaveCount(0)
+    await screenshot(page, 'native-account-page', true)
+  })
 })
 
 // Popovers fade in, so settle before capturing and freeze animations to avoid half-drawn panels.
