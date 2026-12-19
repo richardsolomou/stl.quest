@@ -4567,7 +4567,7 @@ describe('STLQuestService crash recovery', () => {
           await recordAt120GramsPerHour(fifth)
           await recordAt120GramsPerHour(await squarePrint())
 
-          const calls = capture.mock.calls.filter(([, event]) => event === 'estimate_calibration_applied')
+          const calls = (capture.mock.calls as unknown[][]).filter(([, event]) => event === 'estimate_calibration_applied')
           expect(calls).toEqual([[admin.id, 'estimate_calibration_applied', { printer_count: 1 }]])
         })
       })
