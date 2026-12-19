@@ -337,10 +337,12 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     const encoded = new Response(modelForm('request', link(), new File([new Uint8Array(2 * 1024 * 1024)], 'big.stl')))
     const type = encoded.headers.get('content-type')!
     const bytes = new Uint8Array(await encoded.arrayBuffer())
+    // A small body that declares a large one is refused on its word, before any of it is read.
+    const small = new Response(modelForm('request', link()))
     const declared = new Request('http://localhost/api/v1/requests', {
       method: 'POST',
-      headers: { 'content-type': type, 'content-length': String(bytes.length) },
-      body: bytes,
+      headers: { 'content-type': small.headers.get('content-type')!, 'content-length': String(bytes.length) },
+      body: await small.arrayBuffer(),
     })
     // Sent in chunks with no length declared, as a chunked upload arrives.
     const streamed = new Request('http://localhost/api/v1/requests', {
@@ -474,7 +476,11 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
 
     const created = await call(writeToken, 'POST', '/api/v1/requests', modelForm('request', link()))
 
-    expect({ status: created.status, code: created.body.error.code }).toEqual({ status: 503, code: 'unavailable' })
+    // Refused before the model is stored, with the upload's own reason.
+    expect(created).toMatchObject({
+      status: 503,
+      body: { error: { code: 'unavailable', message: 'storage migration is in progress — uploads are temporarily paused' } },
+    })
   })
 
   it('refuses a quote until the workspace saves its pricing', async () => {
@@ -536,9 +542,9 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
 
     expect([white.body.material, black.body.material]).toEqual([{ id: 'white' }, { id: 'black' }])
     expect(white.body.total.cost).toBeGreaterThan(black.body.total.cost)
-    expect([resin.status, resin.body.error.code, text.status, text.body.error.code]).toEqual([
+    expect([resin.status, resin.body.error.message, text.status, text.body.error.code]).toEqual([
       400,
-      'invalid_request',
+      'this workspace does not print that type',
       415,
       'unsupported_media_type',
     ])

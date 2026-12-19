@@ -444,12 +444,11 @@ export class STLQuestService {
             )
           : undefined
     } else if (!('requestId' in subject)) {
-      if (!(await storedWorkspacePrintTypes(this.repository)).includes(subject.printType))
-        throw new Response(this.text.request.printTypeNotOffered, { status: 400 })
-      const materialId = await this.checkedMaterial(subject.printType, subject.materialId)
       // Estimated and priced as a new request with this model would be now: on the printer it would be given, with
-      // calibration and the material's density, so a model's quote and the quote of the request it becomes agree.
+      // calibration and the material's density, so a model's quote and the quote of the request it becomes agree. The
+      // target is resolved first, so a print type the workspace does not offer is refused before its material.
       const { printerId } = await this.resolveTarget(subject.printType, undefined, undefined, subject.model.modelDimensions)
+      const materialId = await this.checkedMaterial(subject.printType, subject.materialId)
       const printer = (await this.repository.listInventory('printers')).find(({ id }) => id === printerId)
       const fields = this.estimateFields(await this.estimateBasis(), { ...subject.model, materialId, printerId }, subject.printType)
       const estimate = fields.estimatedMaterialUnit && {
