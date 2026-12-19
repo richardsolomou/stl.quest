@@ -1,0 +1,1 @@
+ALTER TABLE "printers" ADD COLUMN "pinned_grams_per_hour" double precision;

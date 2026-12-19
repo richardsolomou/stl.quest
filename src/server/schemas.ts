@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { API_TOKEN_SCOPES, MAX_API_TOKEN_NAME_LENGTH } from '../core/apiTokens'
+import { PINNED_GRAMS_PER_HOUR_LIMITS } from '../core/estimateCalibration'
 import { isSlicerFor, SLICER_IDS } from '../core/slicers'
 import { notificationKinds, type NotificationKind } from '../core/notifications'
 import { onboardingTaskIds } from '../core/onboarding'
@@ -327,6 +328,7 @@ const printerProfileSchema = z.object({
   lifespanHours: z.number().positive().max(10_000_000).optional(),
   purchasedOn: purchaseDate.optional(),
   powerWatts: z.number().positive().max(100_000).optional(),
+  pinnedGramsPerHour: z.number().min(PINNED_GRAMS_PER_HOUR_LIMITS.min).max(PINNED_GRAMS_PER_HOUR_LIMITS.max).optional(),
   slicer: z.enum(SLICER_IDS).optional(),
   addOnPresetIds: z
     .array(id.refine(isPrinterAddOn, 'not a printer add-on'))

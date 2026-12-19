@@ -351,6 +351,13 @@
       "when": 1797710741492,
       "tag": "0049_webhook_resend_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797713551409,
+      "tag": "0050_printer_pinned_rate",
+      "breakpoints": true
     }
   ]
 }

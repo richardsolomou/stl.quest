@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   calibrateEstimates,
   calibratedPrintEstimate,
+  calibrationReport,
   estimateError,
+  pinnedRateEntry,
   recordedPrints,
   type CalibrationPrinter,
   type PrintGeometry,
@@ -268,5 +270,54 @@ describe('estimate error', () => {
 
   it('reports no figures without recorded prints', () => {
     expect(estimateError([], settings, calibrateEstimates([], [], settings))).toEqual({ prints: 0 })
+  })
+})
+
+describe('calibration report', () => {
+  const named = [
+    { ...fast, name: 'Fast', pinnedGramsPerHour: 90 },
+    { ...slow, name: 'Slow' },
+    { id: 'old', name: 'Old', printType: 'filament' as const, archived: true },
+    { ...resinPrinter, name: 'Resin' },
+  ]
+
+  it('lists each active filament printer with the rate it uses and what its plates measured beside a pin', () => {
+    const prints = recordedPrints([...slicedOn('fast', 120, 10, 6), ...slicedOn('slow', 25, 10, 3)])
+
+    const report = calibrationReport(prints, named, settings)
+
+    expect(report.printers.map(({ name }) => name)).toEqual(['Fast', 'Slow'])
+    expect(report.printers[0]).toMatchObject({ id: 'fast', source: 'pinned', gramsPerHour: 90, prints: 6 })
+    expect(report.printers[0].measured).toMatchObject({ source: 'calibrated', prints: 6 })
+    expect(report.printers[0].measured.gramsPerHour).toBeCloseTo(120)
+    expect(report.printers[1]).toMatchObject({ source: 'default', prints: 3, measured: { source: 'default', prints: 3 } })
+  })
+
+  it('reports the fitted allowance and the calibrated error beside the default one', () => {
+    const prints = recordedPrints([...slicedOn('slow', 22, 30, 12)])
+
+    const report = calibrationReport(prints, named, settings)
+
+    expect(report.supportsAndWastePercent.filament).toMatchObject({ prints: 12 })
+    expect(report.supportsAndWastePercent.filament!.percent).toBeCloseTo(30)
+    expect(report.error.calibrated.prints).toBe(12)
+    expect(report.error.calibrated.minutes!.median).toBeLessThan(report.error.uncalibrated.minutes!.median)
+  })
+})
+
+describe('pinned rate entry', () => {
+  it('reads an empty entry as no pin and a rate inside the limits as a pin', () => {
+    expect(pinnedRateEntry('  ')).toEqual({ valid: true })
+    expect(pinnedRateEntry('95.5')).toEqual({ pin: 95.5, valid: true })
+  })
+
+  it('refuses a rate outside the limits', () => {
+    expect(pinnedRateEntry('0').valid).toBe(false)
+    expect(pinnedRateEntry('2001').valid).toBe(false)
+  })
+
+  it('refuses an entry the field could not read, so it never clears a stored pin', () => {
+    // A number field gives '' for letters or a comma decimal it rejects; only its validity tells them apart from empty.
+    expect(pinnedRateEntry('', true)).toEqual({ valid: false })
   })
 })
