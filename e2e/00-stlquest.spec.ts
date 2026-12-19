@@ -26,7 +26,8 @@ test.beforeAll(async () => {
 })
 
 test('manages a fair print queue and assigns work to printers', async ({ page }) => {
-  test.setTimeout(180_000)
+  // The journey takes about 180 s on CI runners, so 300 s leaves room until it is split into isolated specs.
+  test.setTimeout(300_000)
   const multipleSelectionModifier = process.platform === 'darwin' ? 'Meta' : 'Control'
   const printerName = 'Resin Station With A Long Descriptive Name'
   await optimizePageForE2E(page)
