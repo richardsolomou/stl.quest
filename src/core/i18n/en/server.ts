@@ -132,6 +132,17 @@ export const server = {
     invalidShop: 'enter the shop as its myshopify.com address',
     unreachable: (detail: string) => `the store refused the connection: ${detail}`,
   },
+  api: {
+    invalidTokenName: 'name the token in 80 characters or fewer',
+    tooManyTokens: (max: number) => `a workspace can hold at most ${max} API tokens; revoke one first`,
+    tokenNotFound: 'no such API token',
+    impersonating: 'stop impersonating to create an API token; one made now would outlive this session',
+    unauthorized: 'send a valid STL Quest API token as a Bearer token',
+    readOnly: 'this token can only read; create a read and write token to make changes',
+    rateLimited: 'too many requests with this token; wait a minute and try again',
+    notFound: 'no such endpoint',
+    methodNotAllowed: 'this endpoint does not take that method',
+  },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',
     tooManySpools: (max: number) => `send at most ${max} spools`,

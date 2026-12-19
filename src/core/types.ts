@@ -1,4 +1,5 @@
 import type { ModelFormat } from './assetKeys'
+import type { ApiToken, ApiTokenScope } from './apiTokens'
 import type { StoragePlan } from './plans'
 import type { NotificationKind, NotificationPreferences } from './notifications'
 import type { OnboardingProgress } from './onboarding'
@@ -539,6 +540,16 @@ interface RepositoryShape {
   claimInvite(tokenHash: string, now: number): Invite | undefined
   completeInvite(id: string, userId: string): void
   deleteInvite(id: string): void
+  /** The workspace's API tokens, oldest first, each with the member it acts as. */
+  listApiTokens(): ApiToken[]
+  /** Stores a new token by the hash of its secret, unless the workspace already holds `maxTokens` tokens. */
+  createApiToken(
+    token: { id: string; name: string; scope: ApiTokenScope; tokenHash: string; createdBy: string },
+    now: number,
+    maxTokens: number,
+  ): boolean
+  /** Deletes a token, after which its secret no longer authenticates; false when the workspace holds no such token. */
+  revokeApiToken(id: string): boolean
   spoolmanConnection(): { createdAt: number; receivedAt?: number } | undefined
   /** Stores the hash of a new token, which replaces the old one and keeps the spools already received. */
   connectSpoolman(tokenHash: string, now: number): void

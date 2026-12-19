@@ -17,6 +17,7 @@ import { OptionalPostHogTelemetry, setRpcTelemetry, withTelemetryContext } from 
 import { resolveAuthAdapterConfig } from '../adapters/auth'
 import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../adapters/email'
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
+import { apiTokenUseDue } from '../core/apiTokens'
 import { errorMessage } from '../core/error'
 import { oneAtATime, STLQuestService, type Serial } from '../core/services'
 import { normalizeBoardConfig, seesOnlyOwnRequests } from '../core/visibility'
@@ -674,6 +675,26 @@ async function createApp() {
       return found && { runtime: await runtime(found.workspace), connection: found.connection }
     }
 
+    /**
+     * The workspace an API token opens, as the admin who created it, or undefined once the token is revoked or that
+     * member is no longer an owner or admin there. Records the token's use, at most once a minute.
+     */
+    const apiWorkspace = async (tokenHash: string) => {
+      const found = await repository!.apiTokenForHash(tokenHash)
+      if (!found || identityRole(found.role) !== 'admin') return undefined
+      const now = Date.now()
+      if (apiTokenUseDue(found.lastUsedAt ?? undefined, now)) await repository!.recordApiTokenUse(found.workspace.id, found.id, now)
+      const apiIdentity: Identity = {
+        ...found.user,
+        role: 'admin',
+        workspaceRole: found.role,
+        workspaceId: found.workspace.id,
+        workspaceSlug: found.workspace.slug,
+      }
+      setRequestIdentity(apiIdentity)
+      return { ...(await runtime(found.workspace)), identity: apiIdentity, token: { scope: found.scope } }
+    }
+
     const defaultWorkspaceRuntime = async () => {
       const defaultWorkspace = (await repository!.listWorkspaces())[0]
       if (!defaultWorkspace) throw new Error('no workspace is available')
@@ -750,6 +771,7 @@ async function createApp() {
       publicWorkspace,
       spoolmanWorkspace,
       storeWebhookTarget,
+      apiWorkspace,
       defaultWorkspaceRuntime,
       listWorkspaces: async (userId: string) => await repository!.listWorkspacesForUser(userId),
       close,
