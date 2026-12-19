@@ -58,6 +58,7 @@ When changesets reach `main`, CI updates `package.json`, `deploy/truenas/stlques
 - [Adding a setting](docs/development/settings.md)
 - [Changing deployment configuration](docs/development/deployment-configuration.md)
 - [Pull request previews](docs/development/pr-previews.md)
+- [Mobile app](docs/development/mobile.md)
 - [Mobile release](docs/development/mobile-release.md)
 
 ## Layout
@@ -68,6 +69,7 @@ When changesets reach `main`, CI updates `package.json`, `deploy/truenas/stlques
 - `src/server` — application setup (`app.ts`), Better Auth configuration, server functions, HTTP guards, and model processing (`assets/`: optimized previews, compressed meshes, PNG encoding, the generation queue, and the worker thread that `pnpm build` bundles next to the server).
 - `src/client` — React components, hooks, and client utilities.
 - `src/routes` — TanStack Start file routes; keep them thin.
+- `mobile` — the Expo shell of the iOS and Android apps; see [Mobile app](docs/development/mobile.md).
 - `src/client/landing` — the hosted service's public landing and legal pages, routed only when `STLQUEST_HOSTED=true`. They reuse the application's components and `src/core` facts; see [docs/landing/PRODUCT.md](docs/landing/PRODUCT.md).
 
 ## Conventions
