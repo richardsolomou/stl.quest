@@ -31,4 +31,10 @@ The shell names itself in its web view's user agent as `STLQuestNative/<version>
 - Capability names are fixed at build time and the same for every user. posthog-js drops every event from a user agent that contains a substring of its bot list, such as `bot` or `prerender`. The token builder refuses the commonest, and `src/contracts/nativeBridge.test.ts` checks every shipped name against the installed SDK's list.
 - The first capability also adds an `onMessage` handler to the web view. Until then the page has no `window.ReactNativeWebView`, so `supportsNative()` is false.
 
+## Push notifications
+
+The `push` capability lets the page ask the shell for this phone's Expo push token. The page asks only after someone turns on **Notify this phone** in the account's notification settings, the one path that shows the system prompt; afterwards each visit binds the phone to the signed-in session again without a prompt, because signing out forgets the device. A tapped notification opens its app-relative destination inside the web view, once, and the page switches to the workspace it names when the server agrees the person may still see it.
+
+The shell has no token until the owner's Expo project ID is in `app.json` as `expo.extra.eas.projectId`, and the server sends nothing without `EXPO_PUSH_ACCESS_TOKEN` (see [Deployment](../deployment.md)). Without the project ID, the switch says the app cannot show notifications yet.
+
 Telemetry reads the platform into the anonymous `app_platform` property (see [Telemetry](../telemetry.md)).

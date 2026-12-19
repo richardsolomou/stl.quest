@@ -48,6 +48,8 @@ import {
   nativeDownloadUrl,
   requestDecision,
 } from './src/navigation'
+import { tapOnce } from './src/notifications'
+import { answerPushMessage, openTappedNotices, showNoticesInTheForeground } from './src/pushDevice'
 import { shareDownload } from './src/downloads'
 import { oneAtATime } from './src/oneAtATime'
 import { shellUserAgent } from './src/shell'
@@ -66,6 +68,8 @@ const WEB_DECELERATION = Platform.OS === 'ios' ? 'normal' : undefined
 /** The splash image's width in `app.json`, so the opening screen holds it still as the splash hands over. */
 const SPLASH_MARK = 160
 const PROGRESS_WIDTH = 96
+
+showNoticesInTheForeground()
 
 async function openExternal(url: string) {
   for (const strategy of externalOpenStrategies(url)) {
@@ -220,6 +224,13 @@ function AppShell() {
 
   const remount = () => startOver(webViewRemounted(shellRef.current))
 
+  // A tapped notice opens its page inside the app, once, whether its tap started the app or reached it while open.
+  const [openOnce] = useState(tapOnce)
+  useEffect(
+    () => openTappedNotices(openOnce, (url) => commitAndDrain(navigationRequested(shellRef.current, url))),
+    [commitAndDrain, openOnce],
+  )
+
   const openWindow = (url: string) => {
     const decision = classifyNavigation(url)
     // The application is one screen: a second window would stack a separate web context over the one already open.
@@ -293,6 +304,9 @@ function AppShell() {
           return decision.kind === 'internal' || decision.kind === 'frame'
         }}
         onOpenWindow={({ nativeEvent }) => openWindow(nativeEvent.targetUrl)}
+        onMessage={({ nativeEvent }) =>
+          answerPushMessage(nativeEvent.url, nativeEvent.data, (script) => webView.current?.injectJavaScript(script))
+        }
         onFileDownload={({ nativeEvent }) => {
           // Only a download that cut a load start short has one to undo; a finish or remount clears it.
           const before = beforeLoadStart.current
