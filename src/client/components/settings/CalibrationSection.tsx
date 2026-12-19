@@ -5,6 +5,7 @@ import {
   CALIBRATED_PRINTER_MIN_PRINTS,
   CALIBRATED_WASTE_MIN_PRINTS,
   PINNED_GRAMS_PER_HOUR_LIMITS,
+  pinnedRateEntry,
   type CalibrationReport,
   type ErrorSpread,
   type PrinterCalibration,
@@ -53,8 +54,9 @@ function PrinterRate({ printer, profile }: { printer: PrinterCalibration; profil
   const queryClient = useQueryClient()
   const workspaceSlug = useWorkspaceSlug()
   const [draft, setDraft] = useState(profile.pinnedGramsPerHour === undefined ? '' : String(profile.pinnedGramsPerHour))
-  const pin = draft.trim() === '' ? undefined : Number(draft)
-  const valid = pin === undefined || (pin >= PINNED_GRAMS_PER_HOUR_LIMITS.min && pin <= PINNED_GRAMS_PER_HOUR_LIMITS.max)
+  // A number field reports '' for an entry it cannot read; its validity says whether that was really empty.
+  const [unreadable, setUnreadable] = useState(false)
+  const { pin, valid } = pinnedRateEntry(draft, unreadable)
   useAutosave({
     value: pin,
     initial: profile.pinnedGramsPerHour,
@@ -96,7 +98,10 @@ function PrinterRate({ printer, profile }: { printer: PrinterCalibration; profil
         aria-label={copy.pinFor(printer.name)}
         aria-invalid={!valid || undefined}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          setDraft(event.target.value)
+          setUnreadable(event.target.validity.badInput)
+        }}
       />
     </li>
   )

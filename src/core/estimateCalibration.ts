@@ -21,6 +21,18 @@ import { PRINT_TYPES, type PrintRequest, type PrintType } from './types'
 export const CALIBRATED_PRINTER_MIN_PRINTS = 5
 /** The grams per hour an operator may pin on a filament printer. */
 export const PINNED_GRAMS_PER_HOUR_LIMITS = { min: 1, max: 2_000 } as const
+
+/**
+ * What an operator typed into a printer's pin field. Empty clears the pin; an entry the field could not read as a
+ * number (`unreadable`, such as letters or a comma decimal some browsers reject) is invalid, never an empty pin, so it
+ * cannot delete the stored rate.
+ */
+export function pinnedRateEntry(entry: string, unreadable = false): { pin?: number; valid: boolean } {
+  if (unreadable) return { valid: false }
+  if (entry.trim() === '') return { valid: true }
+  const pin = Number(entry)
+  return { pin, valid: pin >= PINNED_GRAMS_PER_HOUR_LIMITS.min && pin <= PINNED_GRAMS_PER_HOUR_LIMITS.max }
+}
 /** Recorded prints of a print type needed before its fitted allowance replaces the configured one. */
 export const CALIBRATED_WASTE_MIN_PRINTS = 10
 /**
