@@ -11,6 +11,7 @@ import type {
   SocialAuthProvider,
   SmtpEmailConfig,
 } from '../core/auth'
+import { socialProviderSetByEnvironment } from '../adapters/auth'
 import { environmentFlag } from '../adapters/environment'
 import { CLOUD_STORAGE_APP_KEYS, CLOUD_STORAGE_PROVIDERS, oidcDiscoveryUrl, oidcIssuerMatches, SOCIAL_AUTH_PROVIDERS } from '../core/auth'
 import { serverMessages } from './locale'
@@ -108,8 +109,7 @@ export async function oidcDiscoveryProblem(issuer: string, timeoutMs = OIDC_DISC
 }
 
 function providerSource(provider: SocialAuthProvider, environment: NodeJS.ProcessEnv) {
-  const prefix = `AUTH_${provider.toUpperCase()}`
-  return environment[`${prefix}_CLIENT_ID`]?.trim() || environment[`${prefix}_CLIENT_SECRET`]?.trim() ? 'environment' : 'database'
+  return socialProviderSetByEnvironment(provider, environment) ? 'environment' : 'database'
 }
 
 function publicProvider(
@@ -134,6 +134,7 @@ function publicProvider(
         }
       : {}),
     ...(oidc ? { issuer: oidc.issuer, scopes: oidc.scopes, name: oidc.name } : {}),
+    ...(provider === 'apple' ? { teamId: effective.apple?.teamId ?? '', keyId: effective.apple?.keyId ?? '' } : {}),
   }
 }
 
