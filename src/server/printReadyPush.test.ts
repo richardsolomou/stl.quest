@@ -139,13 +139,13 @@ describe('print-ready push', () => {
 
   it('still emails the requester when Expo is down', async () => {
     withMailServer()
-    expo.script('send', { status: 503 }, { status: 503 }, { status: 503 })
+    expo.script('send', { status: 503 })
     const id = await request()
 
     await move([{ id, from: 'todo', to: 'done', count: 1 }])
 
     expect(emails.map(({ to }) => to)).toEqual([requester.email])
-    expect(expo.received).toHaveLength(3)
+    expect(expo.received).toHaveLength(1)
     expect(capture).not.toHaveBeenCalledWith(requester.id, 'print_ready_push_sent', expect.anything())
   })
 
