@@ -7,8 +7,11 @@ import { enterAdminWorkspace } from './fixtures/workspace'
 const captureScreenshots = process.env.CAPTURE_E2E_SCREENSHOTS === '1'
 const stepModel = await fs.readFile(path.join(import.meta.dirname, 'fixtures/step/cube-with-hole.step'))
 
-test('converts a STEP model into the STL that the viewer, downloads, and slicer links use', async ({ page, baseURL }) => {
-  test.setTimeout(150_000)
+test('converts a STEP model into the STL that the viewer, downloads, and slicer links use, and says when it cannot', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(240_000)
   await page.setViewportSize({ width: 1280, height: 800 })
   await enterAdminWorkspace(page)
 
@@ -82,31 +85,27 @@ test('converts a STEP model into the STL that the viewer, downloads, and slicer 
   expect((await served.body()).subarray(0, 80).toString()).not.toContain('ISO-10303')
   await slicer.dispose()
   await page.keyboard.press('Escape')
-})
 
-test('says on the request when a STEP model cannot be converted', async ({ page }) => {
-  test.setTimeout(120_000)
-  await page.setViewportSize({ width: 1280, height: 800 })
-  await enterAdminWorkspace(page)
-
+  // A file the kernel cannot read says so on the request instead of converting forever. It shares the test above
+  // because each sign-in counts against the sign-in rate limit that later specs in the shard also spend.
+  await page.goto('/')
   await page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' }).click()
-  const upload = page.getByRole('dialog', { name: 'Add a print' })
   await upload.getByRole('button', { name: 'Upload files' }).click()
   await upload
     .locator('input[type=file]')
     .setInputFiles({ name: 'broken-step.step', mimeType: 'model/step', buffer: stepModel.subarray(0, 9_000) })
   await upload.getByLabel('Name').fill('broken-step')
-  const printType = upload.getByLabel('Print type for broken-step')
-  if (await printType.count()) await choose(printType, 'Resin')
+  const brokenPrintType = upload.getByLabel('Print type for broken-step')
+  if (await brokenPrintType.count()) await choose(brokenPrintType, 'Resin')
   await upload.getByRole('button', { name: 'Add 1 print' }).click()
-  const card = page.locator('button.card[data-request-name="broken-step"]')
-  await expect(card).toBeVisible({ timeout: 30_000 })
+  const brokenCard = page.locator('button.card[data-request-name="broken-step"]')
+  await expect(brokenCard).toBeVisible({ timeout: 30_000 })
 
-  await card.click()
-  const requestDialog = page.getByRole('dialog', { name: 'broken-step' })
-  await expect(requestDialog.getByText("we couldn't convert this STEP model")).toBeVisible({ timeout: 60_000 })
-  await expect(requestDialog.getByRole('link', { name: 'Download STL' })).toHaveCount(0)
-  await expect(requestDialog.getByRole('link', { name: 'Download model' })).toBeVisible()
+  await brokenCard.click()
+  const brokenDialog = page.getByRole('dialog', { name: 'broken-step' })
+  await expect(brokenDialog.getByText("we couldn't convert this STEP model")).toBeVisible({ timeout: 60_000 })
+  await expect(brokenDialog.getByRole('link', { name: 'Download STL' })).toHaveCount(0)
+  await expect(brokenDialog.getByRole('link', { name: 'Download model' })).toBeVisible()
   await screenshot(page, 'step-model-conversion-failed')
 })
 
