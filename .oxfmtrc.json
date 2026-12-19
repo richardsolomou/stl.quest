@@ -11,6 +11,9 @@
     "CHANGELOG.md",
     "VISION.md",
     "drizzle/meta/",
-    "drizzle-postgres/meta/"
+    "drizzle-postgres/meta/",
+    "mobile/ios/**",
+    "mobile/android/**",
+    "mobile/.expo/**"
   ]
 }
