@@ -78,6 +78,7 @@ async function readUpload(store: DataStore, upload: Upload, maxBytes: number) {
 async function measure(store: DataStore, upload: Upload, context: FormContext) {
   const messages = serverMessages().server.publicUpload
   try {
+    if (!(await context.service.receivedGuestUpload(upload.id))) throw new GuestUploadError(410, messages.expired)
     const size = upload.size ?? PUBLIC_UPLOAD_LIMITS.maxBytes
     const measured = await context.assetQueue.measureModel(size, async () => await readUpload(store, upload, size))
     const recorded = await context.service.measureGuestUpload(upload.id, {

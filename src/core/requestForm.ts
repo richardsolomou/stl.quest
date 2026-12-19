@@ -102,7 +102,7 @@ export type PublicQuoteRequest = Omit<QuoteInput, 'geometry'> & { uploadId: stri
 export const PUBLIC_UPLOAD_LIMITS = {
   /** Far past a printable model's mesh, well under a member's upload limit. */
   maxBytes: 200 * 1024 * 1024,
-  /** How long a measured upload stays quotable, and attachable to a request, after it was measured. */
+  /** How long an upload waits to be measured once its last byte arrives, and then stays quotable and attachable to a request. */
   ttlMs: 2 * 60 * 60_000,
   /**
    * How long an upload still arriving waits for its next chunk before it expires, so a visitor who stops sending holds

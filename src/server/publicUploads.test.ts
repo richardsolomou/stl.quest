@@ -343,6 +343,22 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     expect(await context.service.publicModel(arriving.split('/').at(-1)!)).toMatchObject({ fileName: 'bracket.stl' })
   })
 
+  it('keeps an upload whose last byte arrived while a busy asset queue keeps it waiting to be measured', async () => {
+    const { context, create, send } = await openForm()
+    const bytes = boxStl('bracket', 40, 30, 20)
+    const location = (await create(bytes)).headers.get('location')!
+    const measureModel = context.assetQueue.measureModel.bind(context.assetQueue)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.spyOn(context.assetQueue, 'measureModel').mockImplementation(async (size, read) => {
+      // Other jobs hold the worker's byte budget past the idle window before this model's turn comes.
+      vi.setSystemTime(Date.now() + PUBLIC_UPLOAD_LIMITS.idleMs + 60_000)
+      return await measureModel(size, read)
+    })
+
+    expect((await send(location, bytes)).status).toBe(204)
+    expect(await context.service.publicModel(location.split('/').at(-1)!)).toMatchObject({ fileName: 'bracket.stl' })
+  })
+
   it('keeps one workspace’s token away from another workspace’s uploads', async () => {
     const { instance, context, headers, create, send, handlePublicUpload } = await openForm()
     const other = await instance.repository.createWorkspace({ id: context.identity.id }, 'Second farm')

@@ -3006,6 +3006,14 @@ export class STLQuestService {
     return await this.repository.keepGuestUploadAlive(id, now, now + PUBLIC_UPLOAD_LIMITS.idleMs)
   }
 
+  /**
+   * Holds a guest upload whose last byte arrived as long as a measured one, so a busy asset queue cannot expire it while it
+   * waits to be measured; false when it expired before it finished.
+   */
+  async receivedGuestUpload(id: string, now = Date.now()) {
+    return await this.repository.keepGuestUploadAlive(id, now, now + PUBLIC_UPLOAD_LIMITS.ttlMs)
+  }
+
   /** Records what the asset worker measured of a finished guest upload; false when it expired meanwhile. */
   async measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now = Date.now()) {
     return await this.repository.measureGuestUpload(id, measurement, now, now + PUBLIC_UPLOAD_LIMITS.ttlMs)
