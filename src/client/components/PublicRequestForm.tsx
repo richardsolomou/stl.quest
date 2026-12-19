@@ -283,7 +283,7 @@ function RequestFields({
           <Field>
             <FieldLabel htmlFor="public-request-material">{copy.material}</FieldLabel>
             <Select
-              items={materials.map(({ id, name }) => ({ value: id, label: name }))}
+              items={materials.map((material) => ({ value: material.id, label: material.name }))}
               value={materialId}
               onValueChange={(id) => id && setMaterialId(id)}
             >

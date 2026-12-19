@@ -173,10 +173,11 @@ test('a signed-out visitor sends a priced request and the operator finds it in Q
     const toggle = page.getByRole('switch', { name })
     if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click()
   }
-  await expect(page.getByRole('heading', { name: 'Spam protection' })).toBeVisible()
-  await expect(autosaveStatus(page)).toHaveText('Saved')
+  await expect(page.getByRole('group', { name: 'Spam protection' })).toBeVisible()
   await screenshot(page, 'request-form-protection-settings')
   const link = (await page.getByText(/\/r\//).first().textContent())!.trim()
+  // The switches may already be on from the specs before, so nothing saves; wait for the page itself to show prices.
+  await expect.poll(async () => (await page.request.get(link)).text()).toContain('to see what printing it would cost')
 
   // Names unique to this run, so a retried or repeated run never finds an earlier request or a held address.
   const run = Date.now().toString(36)

@@ -338,7 +338,7 @@ export function publicRequestName(model: { fileName: string } | { sourceUrl: str
 
 function linkName(sourceUrl: string) {
   const url = new URL(sourceUrl)
-  const segment = url.pathname.split('/').filter(Boolean).at(-1)
+  const segment = url.pathname.split('/').findLast(Boolean)
   if (!segment) return url.hostname
   try {
     return decodeURIComponent(segment)
