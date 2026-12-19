@@ -4,6 +4,9 @@
     "slug": "stl-quest",
     "description": "Take 3D print requests and run your print queue.",
     "scheme": "stlquest",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",

@@ -1,10 +1,12 @@
 name: Mobile validation
 
-# Builds both apps unsigned on every PR that changes a mobile input. scripts/mobileDelivery.ts lists the inputs.
+# Builds each app unsigned when a PR changes its native runtime or the delivery tooling, and runs delivery's archive check
+# on the build. scripts/mobileDelivery.ts lists the inputs that start it.
 on:
   pull_request:
     paths:
       - .github/actions/app-store-connect-key/**
+      - .github/actions/record-mobile-delivery/**
       - .github/workflows/mobile-validation.yml
       - .github/workflows/mobile.yml
       - Gemfile
@@ -14,7 +16,10 @@ on:
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      - scripts/mobileArchive.test.ts
+      - scripts/mobileArchive.ts
       - scripts/mobileDelivery.ts
+      - scripts/mobileDeliveryPlan.ts
       - src/contracts/**
 
 concurrency:
@@ -24,9 +29,37 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  MOBILE_UPDATE_CHANNEL: canary
+
 jobs:
+  changes:
+    name: Choose the builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      ios: ${{ steps.builds.outputs.ios }}
+      android: ${{ steps.builds.outputs.android }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: richardsolomou/ras-stack/actions/setup-js@v1
+      - name: Prepare the base mobile dependencies
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/mobile-base" "$BASE_REVISION"
+          cd "$RUNNER_TEMP/mobile-base"
+          pnpm install --frozen-lockfile
+      - name: Compare the native runtimes
+        id: builds
+        run: pnpm exec tsx scripts/mobileDeliveryPlan.ts validation-builds "$RUNNER_TEMP/mobile-base"
+
   ios-build:
     name: iOS build
+    needs: [changes]
+    if: needs.changes.outputs.ios == 'true'
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
@@ -53,9 +86,26 @@ jobs:
           workspace="$(echo mobile/ios/*.xcworkspace)"
           scheme="$(basename "$workspace" .xcworkspace)"
           xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/derived-data" CODE_SIGNING_ALLOWED=NO build
+      - name: Test the archive checks
+        run: pnpm exec vitest run scripts/mobileArchive.test.ts
+      - name: Plan the canary build
+        id: plan
+        run: pnpm exec tsx scripts/mobileDeliveryPlan.ts plan ios canary
+      # Packaged like an IPA, so delivery's own archive check reads the real build.
+      - name: Verify the built application
+        env:
+          MOBILE_RUNTIME_VERSION: ${{ steps.plan.outputs.runtimeVersion }}
+          MOBILE_APP_VERSION: ${{ steps.plan.outputs.appVersion }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/archive/Payload"
+          cp -R "$RUNNER_TEMP"/derived-data/Build/Products/Release-iphonesimulator/*.app "$RUNNER_TEMP/archive/Payload/"
+          (cd "$RUNNER_TEMP/archive" && zip -qry app.ipa Payload)
+          pnpm exec tsx scripts/mobileDeliveryPlan.ts verify ios "$RUNNER_TEMP/archive/app.ipa"
 
   android-build:
     name: Android build
+    needs: [changes]
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -70,3 +120,11 @@ jobs:
       - name: Build the release bundle
         working-directory: mobile/android
         run: ./gradlew :app:bundleRelease --no-daemon
+      - name: Plan the canary build
+        id: plan
+        run: pnpm exec tsx scripts/mobileDeliveryPlan.ts plan android canary
+      - name: Verify the built bundle
+        env:
+          MOBILE_RUNTIME_VERSION: ${{ steps.plan.outputs.runtimeVersion }}
+          MOBILE_APP_VERSION: ${{ steps.plan.outputs.appVersion }}
+        run: pnpm exec tsx scripts/mobileDeliveryPlan.ts verify android mobile/android/app/build/outputs/bundle/release/app-release.aab
