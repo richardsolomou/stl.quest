@@ -89,7 +89,7 @@ export const server: typeof en = {
     workspaceBusy: 'dieses Anfrageformular hat zu viele Modelle in Bearbeitung; versuchen Sie es später erneut',
     tooMany: 'zu viele Uploads von dieser Adresse; versuchen Sie es später erneut',
     expired: 'dieses Modell ist nicht mehr verfügbar; wählen Sie es erneut',
-    unreadable: 'dieses Modell konnte nicht gelesen werden',
+    unreadable: 'dieses Modell konnte nicht gelesen oder vermessen werden',
   },
   request: {
     coverTooLarge: (megabytes: number) => `das Titelbild ist größer als ${megabytes} MB`,

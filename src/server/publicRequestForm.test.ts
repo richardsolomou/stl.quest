@@ -66,16 +66,24 @@ describe('public form rate limits', () => {
 })
 
 describe('public form client address', () => {
-  it('takes the address Cloudflare reports first', () => {
-    expect(clientAddress(new Headers({ 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-for': '198.51.100.1' }))).toBe('203.0.113.7')
+  const from = (headers: Record<string, string>, ip?: string) =>
+    clientAddress(Object.assign(new Request('http://print.test/', { headers }), ip ? { ip } : {}))
+
+  it('takes the hop the nearest proxy appended, not one the client wrote', () => {
+    expect(from({ 'x-forwarded-for': '198.51.100.1, 203.0.113.7' })).toBe('203.0.113.7')
+    expect(from({ 'x-forwarded-for': '192.0.2.77, 203.0.113.7' })).toBe('203.0.113.7')
   })
 
-  it('takes the first forwarded hop', () => {
-    expect(clientAddress(new Headers({ 'x-forwarded-for': '198.51.100.1, 10.0.0.2' }))).toBe('198.51.100.1')
+  it('ignores a Cloudflare header the client could send itself', () => {
+    expect(from({ 'cf-connecting-ip': '192.0.2.9', 'x-forwarded-for': '203.0.113.7' })).toBe('203.0.113.7')
   })
 
-  it('groups requests with no address together', () => {
-    expect(clientAddress(new Headers())).toBe('unknown')
+  it('falls back to X-Real-IP, then the connection address', () => {
+    expect([from({ 'x-real-ip': '203.0.113.8' }, '10.0.0.2'), from({}, '10.0.0.2')]).toEqual(['203.0.113.8', '10.0.0.2'])
+  })
+
+  it('groups requests with no address at all together', () => {
+    expect(from({})).toBe('unknown')
   })
 })
 

@@ -778,6 +778,8 @@ export class DrizzleRepository implements Repository {
   async reserveGuestUpload(upload: Omit<GuestUpload, 'measurement'>, limits: { uploads: number; bytes: number }) {
     const workspaceId = await this.workspace()
     return await this.database.transaction(async (tx) => {
+      // Concurrent uploads to one workspace take turns, so each sees the others' rows before it counts against the caps.
+      await this.lockWorkspace(tx, workspaceId)
       const held = (await tx
         .select({ count: count(), bytes: sql<number>`coalesce(sum(${guestUploads.bytes}),0)`.mapWith(Number) })
         .from(guestUploads)

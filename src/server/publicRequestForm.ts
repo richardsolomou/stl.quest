@@ -24,14 +24,17 @@ export function publicFormLimiter(now: () => number = Date.now) {
 }
 
 /**
- * The visitor's address as the proxy in front of the application reports it: Cloudflare's own header first, then the first
- * `X-Forwarded-For` hop.
+ * The visitor's address as the proxy nearest the application saw it: the last `X-Forwarded-For` hop, which that proxy
+ * appended, then `X-Real-IP`, then the connection's own address. Earlier hops come from the client and could be anything,
+ * so a visitor cannot pick a fresh address per request. Behind more than one proxy, visitors share the outer proxy's
+ * address, which only makes the per-visitor limits stricter.
  */
-export function clientAddress(headers: Headers) {
+export function clientAddress(request: Request) {
   return (
-    headers.get('cf-connecting-ip')?.trim() ||
-    headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    headers.get('x-real-ip')?.trim() ||
+    request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() ||
+    request.headers.get('x-real-ip')?.trim() ||
+    // srvx gives the socket's address on Node; a plain Request has none.
+    (request as Request & { ip?: string }).ip ||
     'unknown'
   )
 }

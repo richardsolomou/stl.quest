@@ -648,7 +648,7 @@ class AssetWriteError extends Error {
   }
 }
 
-class SourceTooLargeError extends Error {
+export class SourceTooLargeError extends Error {
   constructor(maxSourceBytes: number, sourceBytes: number) {
     super(`asset source is ${sourceBytes} bytes; generation limit is ${maxSourceBytes} bytes`)
   }

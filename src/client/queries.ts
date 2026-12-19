@@ -218,8 +218,10 @@ export const publicQuoteQuery = (workspaceSlug: string, input: PublicQuoteReques
   queryOptions({
     queryKey: ['public-quote', workspaceSlug, input],
     queryFn: () => quotePublicRequest({ data: { workspaceSlug, ...input } }),
-    // Each ask counts against the visitor's limit, so the same model and choices are priced once a visit.
-    staleTime: Infinity,
+    // Each ask counts against the visitor's limit, so the same model and choices are priced once a visit; a refusal is
+    // asked again once the limit's window has passed.
+    staleTime: (query) => (query.state.data?.status === 'rate-limited' ? 0 : Infinity),
+    refetchInterval: (query) => (query.state.data?.status === 'rate-limited' ? query.state.data.retryAfterSeconds * 1000 : false),
     retry: false,
   })
 export const diagnosticsQuery = (workspaceSlug: string) =>

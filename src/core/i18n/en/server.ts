@@ -85,7 +85,7 @@ export const server = {
     workspaceBusy: 'this request form has too many models in progress; try again later',
     tooMany: 'too many uploads from this address; try again later',
     expired: 'this model is no longer available; choose it again',
-    unreadable: 'this model could not be read',
+    unreadable: 'this model could not be read or measured',
   },
   request: {
     coverTooLarge: (megabytes: number) => `the cover image is larger than ${megabytes} MB`,

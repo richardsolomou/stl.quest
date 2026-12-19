@@ -40,7 +40,7 @@ export const requestForm = {
     uploading: (percent: number) => `Uploading… ${percent}%`,
     measuring: 'Measuring your model…',
     size: (width: string, depth: string, height: string) => `${width} × ${depth} × ${height} mm`,
-    unreadable: 'This file could not be read as a 3D model.',
+    unreadable: 'This file could not be read or measured as a 3D model.',
     unsupported: 'Choose an STL, 3MF, or OBJ file.',
     tooLarge: (size: string) => `Choose a file of at most ${size}.`,
     printType: 'Print type',

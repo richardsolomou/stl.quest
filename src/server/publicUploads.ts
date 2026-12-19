@@ -4,6 +4,7 @@ import type { Readable } from 'node:stream'
 import { Server, type DataStore, type Upload } from '@tus/server'
 import { z } from 'zod'
 import { app } from './app'
+import { SourceTooLargeError } from './assets/queue'
 import { PUBLIC_FORM_TOKEN_HEADER, PUBLIC_UPLOAD_LIMITS, PUBLIC_UPLOAD_PATH } from '../core/requestForm'
 import { InvalidMeshError } from '../core/mesh/stl'
 import { appPath } from '../basePath'
@@ -89,7 +90,11 @@ async function measure(store: DataStore, upload: Upload, context: FormContext) {
     await store.remove(upload.id).catch(() => undefined)
     if (error instanceof GuestUploadError) throw error
     if (error instanceof InvalidMeshError) throw new GuestUploadError(422, messages.unreadable)
-    throw error
+    if (error instanceof SourceTooLargeError)
+      throw new GuestUploadError(413, messages.tooLarge(PUBLIC_UPLOAD_LIMITS.maxBytes / 1024 / 1024))
+    // A worker timeout or crash fails the same way on every try, so the visitor gets a final answer and the log the cause.
+    logger.error({ err: error, event: 'guest_upload_failed', outcome: 'error', status: 422 }, 'guest upload could not be measured')
+    throw new GuestUploadError(422, messages.unreadable)
   }
 }
 
@@ -132,7 +137,7 @@ function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<Return
         const context = contextFor(request)
         const { filename } = metadataSchema.parse(upload.metadata ?? {})
         if (!upload.size) throw new GuestUploadError(400, 'upload length required')
-        const limit = takeUpload(clientAddress(request.headers))
+        const limit = takeUpload(clientAddress(request))
         if (!limit.allowed) throw new GuestUploadError(429, serverMessages().server.publicUpload.tooMany)
         await (await app()).staging.assertCapacity(upload.size)
         await context.service.startGuestUpload({ id: upload.id, fileName: filename, bytes: upload.size })
@@ -169,7 +174,7 @@ export async function handlePublicUpload(request: Request) {
   if (!context) return Response.json({ error: messages.publicUpload.formTokenRequired }, { status: 401 })
   if (hostedStorageRequiresRemote(context.storage)) return Response.json({ error: messages.upload.remoteStorageRequired }, { status: 503 })
   if (!context.storageReady) return Response.json({ error: messages.upload.storageNotReady }, { status: 503 })
-  const release = concurrentRequests.enter(clientAddress(request.headers))
+  const release = concurrentRequests.enter(clientAddress(request))
   if (!release) return Response.json({ error: messages.publicUpload.tooMany }, { status: 429 })
   requestContexts.set(request, context)
   try {

@@ -213,6 +213,13 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect(await repository.reserveGuestUpload(upload('c', 100, 100), limits)).toBe(true)
     })
 
+    it('holds the cap when uploads start at the same moment', async () => {
+      const results = await Promise.all(
+        ['a', 'b', 'c', 'd', 'e'].map((id) => repository.reserveGuestUpload(upload(id), { uploads: 3, bytes: 1_000 })),
+      )
+      expect(results.filter(Boolean)).toHaveLength(3)
+    })
+
     it('measures an upload until it expires, then removes it with the sweep', async () => {
       await repository.reserveGuestUpload(upload('a'), { uploads: 5, bytes: 1_000 })
       await repository.reserveGuestUpload(upload('late', 100, 50), { uploads: 5, bytes: 1_000 })

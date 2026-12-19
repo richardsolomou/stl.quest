@@ -89,7 +89,7 @@ export const server: typeof en = {
     workspaceBusy: 'ce formulaire de demande a trop de modèles en cours ; réessayez plus tard',
     tooMany: 'trop de téléversements depuis cette adresse ; réessayez plus tard',
     expired: 'ce modèle n’est plus disponible ; choisissez-le de nouveau',
-    unreadable: 'ce modèle n’a pas pu être lu',
+    unreadable: 'ce modèle n’a pas pu être lu ni mesuré',
   },
   request: {
     coverTooLarge: (megabytes: number) => `l’image de couverture dépasse ${megabytes} Mo`,

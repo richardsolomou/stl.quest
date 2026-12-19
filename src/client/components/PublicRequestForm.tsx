@@ -48,6 +48,12 @@ export function PublicRequestForm({ workspaceSlug, form }: { workspaceSlug: stri
 
   const queryClient = useQueryClient()
   const previous = useRef<AbortController>(undefined)
+  const finished = useRef<string>(undefined)
+  // A finished upload is deleted outright: aborting only cancels one still on its way.
+  const discard = (url: string) =>
+    void fetch(url, { method: 'DELETE', headers: { 'tus-resumable': '1.0.0', [PUBLIC_FORM_TOKEN_HEADER]: form.formToken } }).catch(
+      () => undefined,
+    )
 
   const measure = async (file: File) => {
     if (!modelFormat(file.name)) return setMeasurement({ status: 'failed', message: copy.unsupported })
@@ -55,6 +61,8 @@ export function PublicRequestForm({ workspaceSlug, form }: { workspaceSlug: stri
       return setMeasurement({ status: 'failed', message: copy.tooLarge(formatBytes(PUBLIC_UPLOAD_LIMITS.maxBytes)) })
     // The model being replaced stops holding one of the workspace's guest uploads.
     previous.current?.abort()
+    if (finished.current) discard(finished.current)
+    finished.current = undefined
     const controller = new AbortController()
     previous.current = controller
     setMeasurement({ status: 'uploading', fileName: file.name, percent: 0 })
@@ -73,6 +81,9 @@ export function PublicRequestForm({ workspaceSlug, form }: { workspaceSlug: stri
               : { status: 'measuring', fileName: file.name },
           ),
       })
+      // Another model replaced this one while its upload was finishing.
+      if (controller.signal.aborted) return discard(url)
+      finished.current = url
       const uploadId = url.split('/').at(-1)!
       const model = await queryClient.fetchQuery(publicModelQuery(workspaceSlug, uploadId))
       if (controller.signal.aborted) return

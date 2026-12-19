@@ -1,10 +1,12 @@
 import { QueryClient } from '@tanstack/react-query'
+import type { quotePublicRequest } from '../server/fns'
 import { describe, expect, it, vi } from 'vitest'
 import type { PublicPrintRequest, PublicRequestQueryResult } from '../core/types'
 import {
   pendingEstimateRefetchInterval,
   preloadSessionQueries,
   preloadSettingsSection,
+  publicQuoteQuery,
   removeRequestFromQueries,
   restoreRequestQueries,
 } from './queries'
@@ -182,5 +184,34 @@ describe('preloadSettingsSection', () => {
 
   it('loads nothing for a member, whom the page sends away', async () => {
     expect(await preloadedKeys('equipment', { identity: { role: 'member', workspaceSlug: 'workshop' } })).toEqual([])
+  })
+})
+
+describe('public quote query', () => {
+  type PublicQuoteResult = Awaited<ReturnType<typeof quotePublicRequest>>
+  const choices = { uploadId: '6f1c9a52-8b0e-4f4d-9a57-3c1e0d2b7a11', printType: 'filament' as const, quantity: 1 }
+
+  it('asks again once a rate limit has passed, and keeps a price for the visit', () => {
+    // Query core runs no refetch interval outside a browser, so the policy is read from the options themselves.
+    const options = publicQuoteQuery('farm', choices)
+    const client = new QueryClient()
+    const policy = (data: PublicQuoteResult) => {
+      client.setQueryData(options.queryKey, data)
+      // The cache types its queries by an untagged key; the options read nothing but the query's data.
+      const query = client.getQueryCache().find({ queryKey: options.queryKey }) as unknown as Parameters<
+        Extract<typeof options.staleTime, Function>
+      >[0]
+      return {
+        staleTime: typeof options.staleTime === 'function' ? options.staleTime(query) : options.staleTime,
+        refetchInterval: typeof options.refetchInterval === 'function' ? options.refetchInterval(query) : options.refetchInterval,
+      }
+    }
+
+    expect(policy({ status: 'rate-limited', retryAfterSeconds: 2 })).toEqual({ staleTime: 0, refetchInterval: 2_000 })
+    expect(policy({ status: 'quoted', quote: { currency: 'EUR', perCopy: 4, total: 4, minimumApplied: false } })).toEqual({
+      staleTime: Infinity,
+      refetchInterval: false,
+    })
+    expect(options.retry).toBe(false)
   })
 })

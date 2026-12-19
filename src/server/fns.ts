@@ -1337,7 +1337,7 @@ export const quotePublicRequest = createServerFn({ method: 'GET' })
       const instance = await app()
       const workspace = await instance.repository.workspaceBySlug(data.workspaceSlug)
       if (!workspace) throw new Response(errors().workspace.notFound, { status: 404 })
-      const limit = takePublicQuote(workspace.id, clientAddress(getRequest().headers))
+      const limit = takePublicQuote(workspace.id, clientAddress(getRequest()))
       if (!limit.allowed) return { status: 'rate-limited' as const, retryAfterSeconds: limit.retryAfterSeconds }
       const context = await instance.publicWorkspace(workspace.slug)
       const { workspaceSlug: _, ...input } = data

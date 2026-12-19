@@ -43,7 +43,7 @@ export const requestForm: typeof en = {
     uploading: (percent: number) => `Wird hochgeladen… ${percent} %`,
     measuring: 'Ihr Modell wird vermessen…',
     size: (width: string, depth: string, height: string) => `${width} × ${depth} × ${height} mm`,
-    unreadable: 'Diese Datei konnte nicht als 3D-Modell gelesen werden.',
+    unreadable: 'Diese Datei konnte nicht als 3D-Modell gelesen oder vermessen werden.',
     unsupported: 'Wählen Sie eine STL-, 3MF- oder OBJ-Datei.',
     tooLarge: (size: string) => `Wählen Sie eine Datei mit höchstens ${size}.`,
     printType: 'Druckart',

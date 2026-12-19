@@ -110,6 +110,24 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     expect(await context.repository.guestUpload(location.split('/').at(-1)!, Date.now())).toBeUndefined()
   })
 
+  it('gives a final answer when the worker cannot measure a model, rather than a server error the browser retries', async () => {
+    const { context, create, send } = await openForm()
+    const { AssetGenerationQueue, SourceTooLargeError } = await import('./assets/queue')
+    const measure = vi.spyOn(AssetGenerationQueue.prototype, 'measureModel')
+    const bytes = boxStl('bracket', 40, 30, 20)
+
+    measure.mockRejectedValueOnce(new Error('asset worker timed out'))
+    const timedOut = (await create(bytes)).headers.get('location')!
+    expect((await send(timedOut, bytes)).status).toBe(422)
+    expect(await context.repository.guestUpload(timedOut.split('/').at(-1)!, Date.now())).toBeUndefined()
+
+    measure.mockRejectedValueOnce(new SourceTooLargeError(1, bytes.length))
+    const tooLarge = (await create(bytes)).headers.get('location')!
+    expect((await send(tooLarge, bytes)).status).toBe(413)
+    expect(await context.repository.guestUpload(tooLarge.split('/').at(-1)!, Date.now())).toBeUndefined()
+    measure.mockRestore()
+  })
+
   it('refuses an upload without the form page’s token, or with one from another deployment', async () => {
     const { headers, handlePublicUpload } = await openForm()
     const bytes = boxStl('bracket', 10, 10, 10)
