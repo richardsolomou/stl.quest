@@ -266,11 +266,18 @@ describe('Store webhook ingest from WooCommerce', () => {
   })
 
   afterEach(async () => {
+    vi.useRealTimers()
     delete process.env.DATA_DIR
     await (await import('./app')).resetApp()
     vi.resetModules()
     await fs.promises.rm(temporary, { recursive: true, force: true })
   })
+
+  /** Holds the clock inside one minute, since the limiter's windows follow the clock and a test that crossed a minute would start a new one. */
+  function holdTheClock() {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-01T12:00:00Z'))
+  }
 
   async function wooLines() {
     const { app } = await import('./app')
@@ -354,6 +361,7 @@ describe('Store webhook ingest from WooCommerce', () => {
   })
 
   it('turns deliveries away for the rest of the minute once a connection has refused too many', async () => {
+    holdTheClock()
     for (let attempt = 0; attempt < 120; attempt++) await receive(wooDelivery(wooOrder, { secret: 'someone-else' }))
 
     const response = await receive(wooDelivery())
@@ -370,6 +378,7 @@ describe('Store webhook ingest from WooCommerce', () => {
     ['over the size limit', () => wooDelivery('x'.repeat(2 * 1024 * 1024 + 1))],
     ['signed but not JSON', () => wooDelivery('not json')],
   ])('counts each delivery %s as a refusal toward the limit', async (_kind, refused) => {
+    holdTheClock()
     for (let attempt = 0; attempt < 120; attempt++) await receive(refused())
 
     expect((await receive(wooDelivery())).status).toBe(429)
