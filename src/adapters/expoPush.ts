@@ -19,7 +19,6 @@ type ExpoPushSenderOptions = {
   onUnregistered: (tokens: string[]) => Promise<void> | void
   log: PushLog
   origin?: string
-  fetch?: typeof fetch
   /** Waits between attempts. */
   sleep?: (milliseconds: number) => Promise<void>
   /** Runs the receipt check later; receipts are ready within minutes and kept for a day. */
@@ -57,7 +56,7 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
     for (let attempt = 1; attempt <= PUSH_ATTEMPTS; attempt += 1) {
       if (attempt > 1) await sleep(RETRY_BASE_MS * 2 ** (attempt - 2))
       try {
-        const response = await (options.fetch ?? fetch)(`${origin}${path}`, {
+        const response = await fetch(`${origin}${path}`, {
           method: 'POST',
           headers: { accept: 'application/json', 'content-type': 'application/json', authorization: `Bearer ${options.accessToken}` },
           body: JSON.stringify(body),
