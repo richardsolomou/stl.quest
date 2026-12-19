@@ -21,7 +21,7 @@ import { errorMessage } from '../core/error'
 import { oneAtATime, STLQuestService, type Serial } from '../core/services'
 import { normalizeBoardConfig, seesOnlyOwnRequests } from '../core/visibility'
 import { workflow } from '../core/workflow'
-import { accountDeletionWorkspaces, MEMBER_ACTIVITY_INTERVAL_MS } from '../core/workspaces'
+import { accountDeletionWorkspaces, leavesNoSuperAdmin, MEMBER_ACTIVITY_INTERVAL_MS } from '../core/workspaces'
 import { AssetGenerationQueue, resolveAssetQueueLimits } from './assets/queue'
 import { PlateFiles, sweepPlateDirectories } from './plateFile'
 import { APIError } from 'better-auth/api'
@@ -660,12 +660,16 @@ async function createApp() {
       return { deletedWorkspaceCount: removed.length }
     }
 
+    const isLastSuperAdmin = async (self: Identity) =>
+      leavesNoSuperAdmin(Boolean(self.superAdmin), await repository!.otherAccountCounts(self.id))
+
     const accountDeletionPreview = async (headers: Headers) => {
       const self = await requireIdentity(headers)
       const { blocking, removed } = accountDeletionWorkspaces(await repository!.listOwnedWorkspaces(self.id))
       return {
         deletedWorkspaces: removed.map(({ name }) => name),
         blockingWorkspaces: blocking,
+        lastSuperAdmin: await isLastSuperAdmin(self),
         cancelsSubscription: await repository!.hasBillableSubscription(self.id),
       }
     }
@@ -688,6 +692,7 @@ async function createApp() {
     const deleteOwnAccount = async (headers: Headers) => {
       const self = await requireIdentity(headers)
       if (self.impersonatedBy) throw new Response(serverMessages().server.account.impersonatedDeletion, { status: 403 })
+      if (await isLastSuperAdmin(self)) throw new Response(serverMessages().server.account.lastSuperAdmin, { status: 409 })
       const removed = await accountDeletionPlan(self.id, { cancelsSubscription: true })
       await cancelSubscriptionsNow(self.id)
       const { internalAdapter } = await auth.$context

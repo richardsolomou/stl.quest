@@ -180,6 +180,8 @@ export const account: typeof en = {
       `Vous êtes le seul propriétaire de ${workspaces}, que d’autres personnes utilisent. Nommez un autre propriétaire ou retirez les autres membres avant de supprimer votre compte.`,
     checking: 'Vérification de ce que la suppression de votre compte change…',
     checkFailed: 'Impossible de vérifier ce que la suppression de votre compte change',
+    lastSuperAdmin:
+      'Vous êtes le seul super administrateur de cette installation : personne d’autre ne pourrait la gérer. Supprimez d’abord les autres utilisateurs dans Super administrateur → Utilisateurs.',
     impersonating: 'Arrêtez l’usurpation d’identité pour supprimer ce compte.',
     action: 'Supprimer le compte',
     deleting: 'Suppression…',

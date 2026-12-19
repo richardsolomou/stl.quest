@@ -170,6 +170,8 @@ export const account = {
       `You are the only owner of ${workspaces}, which other people use. Make someone else an owner or remove the other members before deleting your account.`,
     checking: 'Checking what deleting your account changes…',
     checkFailed: 'Could not check what deleting your account changes',
+    lastSuperAdmin:
+      'You are the only super admin of this installation, so nobody else could run it. Delete the other users under Super admin → Users first.',
     impersonating: 'Stop impersonating to delete this account.',
     action: 'Delete account',
     deleting: 'Deleting…',

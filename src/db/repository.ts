@@ -3643,6 +3643,15 @@ export class DrizzleRepository implements Repository {
     return row !== undefined
   }
 
+  async otherAccountCounts(userId: string) {
+    const row = await this.database
+      .select({ accounts: count(), superAdmins: count(sql`CASE WHEN ${user.role} = 'super_admin' THEN 1 END`) })
+      .from(user)
+      .where(ne(user.id, userId))
+      .get()
+    return { accounts: row?.accounts ?? 0, superAdmins: row?.superAdmins ?? 0 }
+  }
+
   async listBillableSubscriptions(userId: string) {
     return await this.database
       .select({ id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId })

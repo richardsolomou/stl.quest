@@ -1322,6 +1322,7 @@ describe('app initialization', () => {
     expect(await instance.accountDeletionPreview(makerHeaders)).toEqual({
       deletedWorkspaces: ['Maker farm'],
       blockingWorkspaces: [],
+      lastSuperAdmin: false,
       cancelsSubscription: false,
     })
     const capture = vi.spyOn(instance.telemetry, 'capture')
@@ -1334,6 +1335,24 @@ describe('app initialization', () => {
     expect(await instance.repository.workspaceById(makerFarm.id)).toBeUndefined()
     expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.identity.id }))
     expect(await instance.auth.api.getSession({ headers: makerHeaders })).toBeNull()
+  })
+
+  it('keeps the only super admin from deleting their account while other accounts remain', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-own-last-super-admin-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    await signUp(instance, 'maker@example.com', 'Maker')
+    const admin = await instance.workspace(adminHeaders)
+    expect(admin.identity.superAdmin).toBe(true)
+
+    expect(await instance.accountDeletionPreview(adminHeaders)).toMatchObject({ lastSuperAdmin: true })
+    await expect(instance.deleteOwnAccount(adminHeaders)).rejects.toMatchObject({ status: 409 })
+
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: admin.identity.id, role: 'super_admin' }))
+    expect(await instance.auth.api.getSession({ headers: adminHeaders })).toMatchObject({ user: { id: admin.identity.id } })
   })
 
   it('shows the owner of a shared workspace what blocks deleting their account, and deletes nothing', async () => {
@@ -1364,6 +1383,7 @@ describe('app initialization', () => {
     expect(await instance.accountDeletionPreview(ownerHeaders)).toEqual({
       deletedWorkspaces: ['Solo farm'],
       blockingWorkspaces: ['Owner farm'],
+      lastSuperAdmin: false,
       cancelsSubscription: false,
     })
     await expect(instance.deleteOwnAccount(ownerHeaders)).rejects.toMatchObject({ status: 409 })

@@ -182,6 +182,8 @@ export const account: typeof en = {
       `Sie sind der einzige Eigentümer von ${workspaces}, das andere Personen nutzen. Machen Sie jemand anderen zum Eigentümer oder entfernen Sie die anderen Mitglieder, bevor Sie Ihr Konto löschen.`,
     checking: 'Es wird geprüft, was das Löschen Ihres Kontos ändert…',
     checkFailed: 'Es konnte nicht geprüft werden, was das Löschen Ihres Kontos ändert',
+    lastSuperAdmin:
+      'Sie sind der einzige Super-Administrator dieser Installation, daher könnte sie sonst niemand verwalten. Löschen Sie zuerst die anderen Benutzer unter Super-Administrator → Benutzer.',
     impersonating: 'Beenden Sie die Identitätsübernahme, um dieses Konto zu löschen.',
     action: 'Konto löschen',
     deleting: 'Wird gelöscht…',

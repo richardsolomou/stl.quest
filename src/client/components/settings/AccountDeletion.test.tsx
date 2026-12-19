@@ -18,10 +18,10 @@ vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }))
 vi.mock('../../../server/fns', () => ({ deleteOwnAccount, getAccountDeletionPreview }))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-type Preview = { deletedWorkspaces: string[]; blockingWorkspaces: string[]; cancelsSubscription: boolean }
+type Preview = { deletedWorkspaces: string[]; blockingWorkspaces: string[]; lastSuperAdmin: boolean; cancelsSubscription: boolean }
 
 const me = { email: 'Mia@example.com' } as Identity
-const free: Preview = { deletedWorkspaces: ['Solo farm'], blockingWorkspaces: [], cancelsSubscription: false }
+const free: Preview = { deletedWorkspaces: ['Solo farm'], blockingWorkspaces: [], lastSuperAdmin: false, cancelsSubscription: false }
 
 let root: Root | undefined
 let container: HTMLDivElement
@@ -62,10 +62,10 @@ async function typeEmail(value: string) {
 const confirmButton = (dialog: Element) =>
   [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Delete account')
 
-let assign: ReturnType<typeof vi.fn>
+let assign: ReturnType<typeof vi.fn<(url: string | URL) => void>>
 
 beforeEach(() => {
-  assign = vi.fn()
+  assign = vi.fn<(url: string | URL) => void>()
   vi.spyOn(window.location, 'assign').mockImplementation(assign)
 })
 
@@ -83,6 +83,13 @@ describe('AccountDeletion', () => {
 
     expect(buttonNamed('Delete account')).toBeUndefined()
     expect(container.textContent).toContain('Owner farm and Club farm')
+  })
+
+  it('asks the only super admin to hand over administration instead of offering the button', async () => {
+    await render(me, { ...free, lastSuperAdmin: true })
+
+    expect(buttonNamed('Delete account')).toBeUndefined()
+    expect(container.textContent).toContain('only super admin')
   })
 
   it('offers no deletion while a super admin impersonates the account', async () => {

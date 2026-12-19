@@ -49,6 +49,8 @@ export function AccountDeletion({ me }: { me: Identity }) {
           errorTitle={copy.checkFailed}
           onRetry={() => void preview.refetch()}
         />
+      ) : preview.data.lastSuperAdmin ? (
+        <Blocked heading={copy.heading} reason={copy.lastSuperAdmin} />
       ) : blocked ? (
         <Blocked heading={copy.heading} reason={copy.blocked(names(preview.data.blockingWorkspaces))} />
       ) : (
