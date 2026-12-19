@@ -193,6 +193,22 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect(read.body).toEqual(moved.body)
   })
 
+  it('keeps the cover picture the link’s site gives', async () => {
+    const { vi } = await import('vitest')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: { print: { image: { filePath: 'media/a/cover.jpg' } } } })),
+    )
+    try {
+      const created = await call(writeToken, 'POST', '/api/v1/requests', link({ sourceUrl: 'https://www.printables.com/model/1-bracket' }))
+
+      const stored = await seeded(async (seed) => (await seed.scoped(workspaces.home)).getRequest(created.body.id))
+      expect(stored?.sourceImageUrl).toBe('https://media.printables.com/media/a/cover.jpg')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('makes a request for a workspace member', async () => {
     const created = await call(writeToken, 'POST', '/api/v1/requests', link({ requester: { kind: 'member', id: 'helper' } }))
 
@@ -710,16 +726,20 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     })
 
     it('answers the same as the REST endpoints', async () => {
-      const created = await call(writeToken, 'POST', '/api/v1/requests', link())
+      const first = await call(writeToken, 'POST', '/api/v1/requests', link())
+      const second = await call(writeToken, 'POST', '/api/v1/requests', link({ name: 'Hinge' }))
       const client = await mcpClient(readToken)
 
       const listed = await client.callTool({ name: 'list_requests', arguments: { limit: 10 } })
+      const paged = await client.callTool({ name: 'list_requests', arguments: { limit: 1, offset: 1 } })
       const printers = await client.callTool({ name: 'list_printers', arguments: {} })
       const materials = await client.callTool({ name: 'list_materials', arguments: {} })
       await client.close()
 
       expect(listed.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/requests?limit=10')).body)
-      expect((listed.structuredContent as { data: { id: string }[] }).data.map(({ id }) => id)).toEqual([created.body.id])
+      expect((listed.structuredContent as { data: { id: string }[] }).data.map(({ id }) => id)).toEqual([second.body.id, first.body.id])
+      expect(paged.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/requests?limit=1&offset=1')).body)
+      expect((paged.structuredContent as { data: { id: string }[] }).data.map(({ id }) => id)).toEqual([first.body.id])
       expect(printers.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/printers')).body)
       expect(materials.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/materials')).body)
     })
