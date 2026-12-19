@@ -215,7 +215,7 @@ async function nativeAuth(options: { selfSignup?: boolean; oidcAllowSignup?: boo
   const fragment = (response: Response) => Object.fromEntries(new URLSearchParams(new URL(response.headers.get('location')!).hash.slice(1)))
   /**
    * What the shell's WebView posts with the answer and its verifier: JSON from a script, or a form whose navigation lands on
-   * the destination. A WebView may send its form without an origin.
+   * the destination. A form names only the origin signals a test passes in `headers`.
    */
   const proof = async (
     endpoint: 'exchange' | 'consume',
@@ -644,11 +644,11 @@ describe('collecting a native sign-in in the shell', () => {
     expect(native.sessionCookie(exchanged)).not.toContain('session_token')
   })
 
-  it('lands a form navigation without an origin on the destination, signed in', async () => {
+  it('lands a form navigation on the destination, signed in', async () => {
     const native = await member()
     const answer = await signedInAnswer(native, '/plan?view=week')
 
-    const exchanged = await native.proof('exchange', answer, { navigation: true })
+    const exchanged = await native.proof('exchange', answer, { navigation: true, headers: { origin: ORIGIN } })
 
     expect(exchanged.status).toBe(302)
     const destination = new URL(exchanged.headers.get('location')!)
@@ -662,7 +662,11 @@ describe('collecting a native sign-in in the shell', () => {
     const native = await member()
     const answer = await signedInAnswer(native)
 
-    const exchanged = await native.proof('exchange', answer, { navigation: true, verifier: crypto.randomBytes(32).toString('base64url') })
+    const exchanged = await native.proof('exchange', answer, {
+      navigation: true,
+      headers: { origin: ORIGIN },
+      verifier: crypto.randomBytes(32).toString('base64url'),
+    })
 
     expect(exchanged.headers.get('location')).toBe(`${ORIGIN}/sign-in?__native_auth_error=${answer.id}`)
     expect(native.sessionCookie(exchanged)).not.toContain('session_token')
@@ -677,6 +681,8 @@ describe('collecting a native sign-in in the shell', () => {
     { origin: 'null', 'sec-fetch-site': 'cross-site' },
     // A browser that sends neither, such as Firefox before 70, still names the page that posted the form.
     { referer: 'https://evil.example/form' },
+    // Unless the page that posted it asked for no referrer, which leaves nothing to tell its site by.
+    {},
   ])('refuses a proof another site posts: %o', async (headers) => {
     const native = await member()
     const answer = await signedInAnswer(native)
@@ -688,6 +694,8 @@ describe('collecting a native sign-in in the shell', () => {
   })
 
   it.each<Record<string, string>>([
+    { origin: ORIGIN },
+    { origin: ORIGIN, 'sec-fetch-site': 'same-origin' },
     { 'sec-fetch-site': 'none' },
     { origin: 'null', 'sec-fetch-site': 'none' },
     { referer: `${ORIGIN}/plan` },
