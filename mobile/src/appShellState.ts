@@ -112,3 +112,14 @@ export function webViewRemounted(state: AppShellState): AppShellState {
     renderKey: restored.renderKey + 1,
   }
 }
+
+/**
+ * A link the system launched the app with. The link arrives moments after the web view starts loading the front page, so
+ * the web view starts over at the link and the front page's half-finished load, or its failure, is dropped. A link
+ * outside the app changes nothing.
+ */
+export function launchLinkReceived(state: AppShellState, url: string): AppShellState {
+  const decision = classifyNavigation(url)
+  if (decision.kind !== 'internal') return state
+  return webViewRemounted({ ...state, lastInternalUrl: decision.url })
+}
