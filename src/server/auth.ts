@@ -78,17 +78,24 @@ function oidcPlugin(config: OidcProviderConfig | undefined, allowSignup: boolean
   return plugin
 }
 
-// Better Auth resolves a provider given as a function once, at startup: a key that cannot sign leaves Apple unavailable
-// until the next restart or settings save, and never the other sign-in methods.
+// A key that cannot sign leaves Apple unavailable until the next restart or settings save, and never the other sign-in
+// methods. Better Auth keeps these options for the life of the auth instance and reads the secret on each request to
+// Apple, so the getter signs a fresh one every time.
 function appleProvider(config: AppleProviderConfig, onError?: (error: unknown) => void) {
-  return async () => {
-    try {
-      return { clientId: config.clientId, clientSecret: await appleClientSecret(config), enabled: true, disableImplicitSignUp: true }
-    } catch (error) {
-      onError?.(error)
-      // Better Auth leaves out a provider that resolves disabled.
-      return { clientId: config.clientId, clientSecret: '', enabled: false }
-    }
+  try {
+    appleClientSecret(config)
+  } catch (error) {
+    onError?.(error)
+    // Better Auth leaves out a disabled provider.
+    return { clientId: config.clientId, clientSecret: '', enabled: false }
+  }
+  return {
+    clientId: config.clientId,
+    get clientSecret() {
+      return appleClientSecret(config)
+    },
+    enabled: true,
+    disableImplicitSignUp: true,
   }
 }
 
@@ -356,8 +363,9 @@ export function createAuth(
   /**
    * Ends the account's Apple grant at Apple, as Apple asks before an account is deleted, and forgets its tokens once
    * Apple confirms. `strict` refuses when Apple does not confirm, so a deletion never removes the credentials of a grant
-   * Apple still holds; removing Apple as a sign-in method goes ahead regardless. Without Apple's keys nothing can revoke
-   * the grant, so it is left to the person's Apple Account settings rather than keeping their account forever.
+   * Apple still holds; removing Apple as a sign-in method goes ahead regardless. A token Apple says this client can never
+   * revoke, and every token without Apple's keys, is left to the person's Apple Account settings rather than keeping
+   * their account forever.
    */
   const revokeAppleGrant = async (userId: string, { strict }: { strict: boolean }) => {
     const links = await database
@@ -377,7 +385,8 @@ export function createAuth(
         // $context is typed with these exact options, which Better Auth's helpers don't accept in place of the general
         // options type, though they only read the secret and the token-encryption setting.
         const token = await decryptOAuthToken(stored, context as unknown as AuthContext)
-        await revokeAppleToken(apple, { token, type: link.refreshToken ? 'refresh_token' : 'access_token' })
+        const revoked = await revokeAppleToken(apple, { token, type: link.refreshToken ? 'refresh_token' : 'access_token' })
+        if (revoked === 'unknown-token') context.logger.warn('Apple no longer knows an Apple grant’s token, so it was forgotten unrevoked')
       } catch (error) {
         options?.onError?.(error)
         if (strict) throw new APIError('BAD_GATEWAY', { message: serverMessages().server.auth.appleRevocationFailed })
@@ -430,13 +439,15 @@ export function createAuth(
       /** Ends the account's Apple grant before the account is deleted; throws when Apple does not confirm. */
       revokeAppleGrant: (userId: string) => revokeAppleGrant(userId, { strict: true }),
       /**
-       * Acts on Apple's notice about one of its people. Ending consent is a sign-out: Apple has already revoked the tokens,
-       * and the link stays so their next Apple sign-in finds the same account. A deleted Apple account can never sign in
-       * again, so its link goes. Answers whether the account it belonged to has no other way in left.
+       * Acts on Apple's notice about one of its people. Either way Apple has already ended the grant, so the person is
+       * signed out and the tokens are forgotten. Ending consent keeps the link, so their next Apple sign-in finds the same
+       * account. A deleted Apple account can never sign in again, so its link goes, unless it was the account's only way
+       * in: then the link stays until the account is deleted, so Apple's next notice can try again, and this answers the
+       * account to delete, with `removeLink` for a deletion that refuses for good.
        */
       appleAccountChanged: async (
         event: AppleAccountEvent,
-      ): Promise<{ userId: string; superAdmin: boolean; strandedAccount: boolean } | undefined> => {
+      ): Promise<{ userId: string; superAdmin: boolean; removeLink: () => Promise<void> } | undefined> => {
         if (event.type !== 'consent-revoked' && event.type !== 'account-deleted') return undefined
         const link = await database
           .select({ id: accountTable.id, userId: accountTable.userId, role: userTable.role })
@@ -445,20 +456,20 @@ export function createAuth(
           .where(and(eq(accountTable.providerId, 'apple'), eq(accountTable.accountId, event.sub)))
           .get()
         if (!link) return undefined
-        const superAdmin = link.role === 'super_admin'
         await (await authInstance.$context).internalAdapter.deleteUserSessions(link.userId)
-        if (event.type === 'consent-revoked') {
-          await forgetAppleTokens(link.id)
-          return { userId: link.userId, superAdmin, strandedAccount: false }
+        await forgetAppleTokens(link.id)
+        if (event.type === 'consent-revoked') return undefined
+        const removeLink = async () => {
+          await database.delete(accountTable).where(eq(accountTable.id, link.id)).run()
         }
-        await database.delete(accountTable).where(eq(accountTable.id, link.id)).run()
-        const remaining = await database
+        const otherWayIn = await database
           .select({ id: accountTable.id })
           .from(accountTable)
-          .where(eq(accountTable.userId, link.userId))
-          .limit(1)
-          .all()
-        return { userId: link.userId, superAdmin, strandedAccount: remaining.length === 0 }
+          .where(and(eq(accountTable.userId, link.userId), ne(accountTable.id, link.id)))
+          .get()
+        if (!otherWayIn) return { userId: link.userId, superAdmin: link.role === 'super_admin', removeLink }
+        await removeLink()
+        return undefined
       },
     },
     /** Who Apple's notifications may be addressed to: the Services ID, and on the hosted service the app's bundle. */

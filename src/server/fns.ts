@@ -707,7 +707,7 @@ export const saveSocialProvider = createServerFn({ method: 'POST' })
       if (data.provider === 'apple') {
         // Sign with the key now, so a bad paste is refused here rather than leaving Apple unavailable after the restart.
         try {
-          await appleClientSecret({ clientId: data.clientId, clientSecret, teamId: data.teamId, keyId: data.keyId })
+          appleClientSecret({ clientId: data.clientId, clientSecret, teamId: data.teamId, keyId: data.keyId })
         } catch {
           throw new Response(errors().auth.applePrivateKeyInvalid, { status: 400 })
         }

@@ -1625,11 +1625,11 @@ describe('Sign in with Apple accounts', () => {
   let temporary: string | undefined
   /** What Apple's revocation endpoint was sent, and whether the Apple link still held its token at that moment. */
   let revocations: { token: string; storedAtRevocation: boolean }[]
-  let appleConfirms: boolean
+  let appleAnswer: 'confirms' | 'unavailable' | 'unknown-token'
 
   beforeEach(async () => {
     revocations = []
-    appleConfirms = true
+    appleAnswer = 'confirms'
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-apple-'))
     vi.stubEnv('DATA_DIR', path.join(temporary, 'data'))
     vi.stubEnv('PRINTS_DIR', path.join(temporary, 'prints'))
@@ -1681,7 +1681,9 @@ describe('Sign in with Apple accounts', () => {
           return new Response('not found', { status: 404 })
         const token = new URLSearchParams(init?.body as URLSearchParams).get('token')!
         revocations.push({ token, storedAtRevocation: Boolean((await appleLink())?.refreshToken) })
-        return appleConfirms ? new Response(null, { status: 200 }) : Response.json({ error: 'server_error' }, { status: 503 })
+        if (appleAnswer === 'unavailable') return Response.json({ error: 'server_error' }, { status: 503 })
+        if (appleAnswer === 'unknown-token') return Response.json({ error: 'invalid_grant' }, { status: 400 })
+        return new Response(null, { status: 200 })
       }),
     )
     return { instance, adminHeaders, makerHeaders, maker: identity, appleLink }
@@ -1708,7 +1710,7 @@ describe('Sign in with Apple accounts', () => {
 
   it('deletes nothing and keeps the user signed in when Apple does not confirm the revocation', async () => {
     const { instance, adminHeaders, makerHeaders, maker, appleLink } = await appleMember()
-    appleConfirms = false
+    appleAnswer = 'unavailable'
 
     await expect(instance.deleteOwnAccount(makerHeaders)).rejects.toMatchObject({ status: 502 })
     await expect(instance.deleteAccount(adminHeaders, maker.id)).rejects.toMatchObject({ status: 502 })
@@ -1716,6 +1718,16 @@ describe('Sign in with Apple accounts', () => {
     expect(revocations).toHaveLength(2)
     expect(await appleLink()).toEqual({ refreshToken: expect.any(String), accessToken: expect.any(String) })
     expect(await instance.auth.api.getSession({ headers: makerHeaders })).toMatchObject({ user: { id: maker.id } })
+  })
+
+  it('deletes the account when Apple no longer knows its token, as after the Services ID changes', async () => {
+    const { instance, makerHeaders, maker } = await appleMember()
+    appleAnswer = 'unknown-token'
+
+    await expect(instance.deleteOwnAccount(makerHeaders)).resolves.toMatchObject({ deletedWorkspaceCount: expect.any(Number) })
+
+    expect(revocations).toHaveLength(1)
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
   })
 
   it('signs the person out and forgets the Apple tokens when they stop using Apple with STL Quest', async () => {
@@ -1756,6 +1768,28 @@ describe('Sign in with Apple accounts', () => {
     expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([
       [maker.id, 'account_deleted', { deleted_by: 'apple', deleted_workspace_count: expect.any(Number) }],
     ])
+  })
+
+  it('keeps the Apple link for Apple’s next notice when a deletion check can only refuse for now', async () => {
+    const { instance, makerHeaders, maker, appleLink } = await appleMember()
+    await instance.repository.database
+      .delete(accountTable)
+      .where(and(eq(accountTable.userId, maker.id), eq(accountTable.providerId, 'credential')))
+      .run()
+    const shared = await instance.workspace(makerHeaders)
+
+    const refused = shared.storageMigration.withAssetsLocked(
+      async () => await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' }),
+    )
+
+    await expect(refused).rejects.toMatchObject({ status: 423 })
+    expect(await appleLink()).toEqual({ refreshToken: null, accessToken: null })
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.id }))
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' })
+
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
+    expect(revocations).toEqual([])
   })
 
   it('keeps the last super admin’s account when the Apple account that was its only way in is deleted', async () => {

@@ -1,4 +1,5 @@
-import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT, type JWTVerifyGetKey, type KeyInput } from 'jose'
+import { createPrivateKey, sign } from 'node:crypto'
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey, type KeyInput } from 'jose'
 import { z } from 'zod'
 import type { AppleProviderConfig } from '../core/auth'
 import { readLimitedBody } from './readLimitedBody'
@@ -15,41 +16,86 @@ const NOTIFICATION_BODY_LIMIT = 32 * 1024
 type AppleSigningKey = Pick<AppleProviderConfig, 'clientId' | 'clientSecret' | 'teamId' | 'keyId'>
 
 /**
- * The client secret Apple asks for instead of a static one: a short JWT signed with the team's key. The key pastes as
- * the `.p8` file's contents; an environment variable can carry its line breaks as `\n`, and `jose` ignores whitespace.
+ * The team's `.p8` key. It pastes as the file's contents, on one line or with its line breaks escaped as `\n`, so only
+ * the base64 between the markers is read.
  */
-export async function appleClientSecret(config: AppleSigningKey, now = Date.now()) {
-  const issuedAt = Math.floor(now / 1000)
-  const key = await importPKCS8(config.clientSecret.replaceAll('\\n', '\n').trim(), 'ES256')
-  return await new SignJWT({})
-    .setProtectedHeader({ alg: 'ES256', kid: config.keyId })
-    .setIssuer(config.teamId)
-    .setSubject(config.clientId)
-    .setAudience(APPLE_AUTH_ORIGIN)
-    .setIssuedAt(issuedAt)
-    .setExpirationTime(issuedAt + CLIENT_SECRET_SECONDS)
-    .sign(key)
+function appleSigningKey(pem: string) {
+  const der = pem
+    .replaceAll('\\n', '\n')
+    .replaceAll(/-----(?:BEGIN|END) PRIVATE KEY-----/g, '')
+    .replaceAll(/\s/g, '')
+  const key = createPrivateKey({ key: Buffer.from(der, 'base64'), format: 'der', type: 'pkcs8' })
+  if (key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error('An Apple key signs with ES256, on the P-256 curve')
+  return key
 }
 
-/** Ends the grant behind `token` at Apple, as Apple asks before an account is deleted; throws unless Apple confirms. */
+const base64url = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+
+/**
+ * The client secret Apple asks for instead of a static one: a JWT signed with the team's key. It is signed in step with
+ * each request to Apple, never kept, so none outlives Apple's six-month limit however long the server runs.
+ */
+export function appleClientSecret(config: AppleSigningKey, now = Date.now()) {
+  const issuedAt = Math.floor(now / 1000)
+  const header = base64url({ alg: 'ES256', kid: config.keyId })
+  const claims = base64url({
+    iss: config.teamId,
+    iat: issuedAt,
+    exp: issuedAt + CLIENT_SECRET_SECONDS,
+    aud: APPLE_AUTH_ORIGIN,
+    sub: config.clientId,
+  })
+  // A JWS carries an ES256 signature as the two raw 32-byte halves, not DER.
+  const signature = sign('sha256', Buffer.from(`${header}.${claims}`), {
+    key: appleSigningKey(config.clientSecret),
+    dsaEncoding: 'ieee-p1363',
+  })
+  return `${header}.${claims}.${signature.toString('base64url')}`
+}
+
+// Apple's answers that this client can never revoke the token: it expired, was already revoked, or was issued to another
+// Services ID, as every token is after the Services ID or team changes. Anything else, a retry may still confirm.
+const UNKNOWN_TOKEN_ERRORS = new Set(['invalid_grant', 'unauthorized_client'])
+
+async function appleErrorCode(response: Response) {
+  try {
+    const { error } = (await response.json()) as { error?: unknown }
+    return typeof error === 'string' ? error : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Ends the grant behind `token` at Apple, as Apple asks before an account is deleted. Answers `unknown-token` when Apple
+ * refuses the token as one this client can never revoke, and throws whenever a retry could still end the grant: Apple
+ * unreachable or failing, or refusing these credentials.
+ */
 export async function revokeAppleToken(
   config: AppleSigningKey,
   token: { token: string; type: 'access_token' | 'refresh_token' },
   fetcher: typeof fetch = fetch,
-) {
+): Promise<'revoked' | 'unknown-token'> {
   const response = await fetcher(APPLE_REVOKE_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       client_id: config.clientId,
-      client_secret: await appleClientSecret(config),
+      client_secret: appleClientSecret(config),
       token: token.token,
       token_type_hint: token.type,
     }).toString(),
     signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
   })
-  await response.body?.cancel()
-  if (!response.ok) throw new Error(`Apple token revocation failed with HTTP ${response.status}`)
+  if (response.ok) {
+    await response.body?.cancel()
+    return 'revoked'
+  }
+  let error: string | undefined
+  if (response.status === 400) error = await appleErrorCode(response)
+  else await response.body?.cancel()
+  if (error && UNKNOWN_TOKEN_ERRORS.has(error)) return 'unknown-token'
+  throw new Error(`Apple token revocation failed with HTTP ${response.status}${error ? ` (${error})` : ''}`)
 }
 
 /** What Apple tells a server about one of its people. Apple has named account deletion both ways. */

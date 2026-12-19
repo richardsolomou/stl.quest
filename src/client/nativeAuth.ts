@@ -12,12 +12,13 @@ export async function startNativeAuth(body: NativeAuthRequest & { provider: Soci
 
 /**
  * Hands a provider's sign-in, or a link to the signed-in account, to the shell's system browser, since providers refuse an
- * embedded web view. False in an ordinary browser and in a shell without the capability: the caller then starts the web
- * redirect itself.
+ * embedded web view. False in an ordinary browser and in a shell without the capability, including Apple in a shell built
+ * before it: the caller then starts the web redirect itself.
  */
 export function askShellForProvider({
   requestSignUp = false,
   ...request
 }: Omit<NativeAuthSessionMessage, 'type' | 'requestSignUp'> & { requestSignUp?: boolean }) {
-  return postNative('auth-session', { type: 'auth-session', ...request, requestSignUp })
+  const capability = request.provider === 'apple' ? 'auth-session-apple' : 'auth-session'
+  return postNative(capability, { type: 'auth-session', ...request, requestSignUp })
 }

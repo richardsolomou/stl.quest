@@ -733,11 +733,13 @@ async function createApp() {
     }
 
     // Apple tells us when someone stops using Apple with STL Quest or deletes their Apple account. A deleted Apple account
-    // that was the only way into an STL Quest account takes that account with it, unless a deletion check refuses.
+    // that was the only way into an STL Quest account takes that account with it, unless a deletion check refuses. A check
+    // that refuses for now, such as during a storage migration or while Stripe fails, answers Apple with its error and keeps
+    // the Apple link, so Apple's next notice tries again; a refusal for good keeps the account and drops the link.
     const appleAccountChanged = async (event: AppleAccountEvent) => {
-      const changed = await auth.manageAccount.appleAccountChanged(event)
-      if (!changed?.strandedAccount) return
-      const { userId, superAdmin } = changed
+      const stranded = await auth.manageAccount.appleAccountChanged(event)
+      if (!stranded) return
+      const { userId, superAdmin } = stranded
       const { internalAdapter } = await auth.$context
       try {
         if (leavesNoSuperAdmin(superAdmin, await repository!.otherAccountCounts(userId))) {
@@ -749,7 +751,8 @@ async function createApp() {
         await internalAdapter.deleteUserSessions(userId)
         appTelemetry.capture(userId, 'account_deleted', { deleted_by: 'apple', deleted_workspace_count: removed.length })
       } catch (error) {
-        if (!(error instanceof Response)) throw error
+        if (!(error instanceof Response) || error.status !== 409) throw error
+        await stranded.removeLink()
         logger.warn(
           { event: 'apple_account_deletion_refused', status: error.status },
           'kept an account whose Apple account was deleted because a deletion check refused',

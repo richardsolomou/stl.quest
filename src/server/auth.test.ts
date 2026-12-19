@@ -279,6 +279,28 @@ describe('better-auth integration', () => {
       expect((await startSignIn(unconfigured.auth)).status).toBe(403)
     })
 
+    it('hands Apple a client secret that is still valid on a server that has run for longer than six months', async () => {
+      const { repository, auth } = await build({ auth: withApple() })
+      cleanup = () => repository.close()
+      const provider = (await auth.$context).socialProviders.find(({ id }) => id === 'apple')!
+      const sent: URLSearchParams[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+          sent.push(new URLSearchParams(init?.body as URLSearchParams))
+          return Response.json({ access_token: 'access', token_type: 'Bearer', expires_in: 3600 })
+        }),
+      )
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 200 * 24 * 60 * 60 * 1000 })
+      try {
+        await provider.validateAuthorizationCode({ code: 'code', redirectURI: 'http://localhost/api/auth/callback/apple' })
+        const { exp } = JSON.parse(Buffer.from(sent[0]!.get('client_secret')!.split('.')[1]!, 'base64url').toString()) as { exp: number }
+        expect(exp * 1000).toBeGreaterThan(Date.now())
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('keeps the other sign-in methods working when the Apple key cannot sign', async () => {
       const errors: unknown[] = []
       const repository = await DrizzleRepository.create(createDatabase(':memory:'))

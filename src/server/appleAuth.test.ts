@@ -1,4 +1,5 @@
-import { exportPKCS8, exportJWK, generateKeyPair, decodeJwt, decodeProtectedHeader, SignJWT } from 'jose'
+import { createPublicKey, generateKeyPairSync } from 'node:crypto'
+import { exportPKCS8, exportJWK, generateKeyPair, decodeJwt, decodeProtectedHeader, jwtVerify, SignJWT } from 'jose'
 import { describe, expect, it, vi } from 'vitest'
 import { appleClientSecret, appleNotificationResponse, revokeAppleToken, type AppleAccountEvent } from './appleAuth'
 
@@ -34,23 +35,29 @@ describe('Sign in with Apple', () => {
   it('signs the client secret Apple asks for with the team’s key', async () => {
     const config = await appleConfig()
 
-    const secret = await appleClientSecret(config)
+    const secret = appleClientSecret(config)
 
     expect(decodeProtectedHeader(secret)).toMatchObject({ alg: 'ES256', kid: 'KEY1234567' })
-    const claims = decodeJwt(secret)
-    expect(claims).toMatchObject({ iss: 'ABCDE12345', sub: 'quest.stl.web', aud: 'https://appleid.apple.com' })
+    const { payload: claims } = await jwtVerify(secret, createPublicKey(config.clientSecret), {
+      algorithms: ['ES256'],
+      issuer: 'ABCDE12345',
+      subject: 'quest.stl.web',
+      audience: 'https://appleid.apple.com',
+    })
     // Apple refuses a client secret that lives longer than six months.
     expect(claims.exp! - claims.iat!).toBeLessThanOrEqual(15_777_000)
   })
 
-  it('accepts a private key pasted on one line or with escaped line breaks', async () => {
+  it('accepts a private key pasted on one line or with escaped line breaks, and only a P-256 key', async () => {
     const config = await appleConfig()
     const oneLine = config.clientSecret.replaceAll('\n', '')
     const escaped = config.clientSecret.replaceAll('\n', '\\n')
+    const otherCurve = generateKeyPairSync('ec', { namedCurve: 'P-384' }).privateKey.export({ format: 'pem', type: 'pkcs8' })
 
-    await expect(appleClientSecret({ ...config, clientSecret: oneLine })).resolves.toEqual(expect.any(String))
-    await expect(appleClientSecret({ ...config, clientSecret: escaped })).resolves.toEqual(expect.any(String))
-    await expect(appleClientSecret({ ...config, clientSecret: 'not a key' })).rejects.toThrow()
+    expect(appleClientSecret({ ...config, clientSecret: oneLine })).toEqual(expect.any(String))
+    expect(appleClientSecret({ ...config, clientSecret: escaped })).toEqual(expect.any(String))
+    expect(() => appleClientSecret({ ...config, clientSecret: 'not a key' })).toThrow()
+    expect(() => appleClientSecret({ ...config, clientSecret: otherCurve })).toThrow()
   })
 
   it('revokes a token with a fresh client secret and fails unless Apple confirms', async () => {
@@ -67,6 +74,17 @@ describe('Sign in with Apple', () => {
 
     const refused = vi.fn(async () => Response.json({ error: 'invalid_client' }, { status: 400 }))
     await expect(revokeAppleToken(config, { token: 'refresh-token', type: 'refresh_token' }, refused)).rejects.toThrow(/HTTP 400/)
+    const unavailable = vi.fn(async () => new Response('unavailable', { status: 503 }))
+    await expect(revokeAppleToken(config, { token: 'refresh-token', type: 'refresh_token' }, unavailable)).rejects.toThrow(/HTTP 503/)
+  })
+
+  it('answers that Apple no longer knows a token it refuses as not this client’s, so a retry could never confirm it', async () => {
+    const config = await appleConfig()
+    const unknown = vi.fn(async () => Response.json({ error: 'invalid_grant' }, { status: 400 }))
+    const confirmed = vi.fn(async () => new Response(null, { status: 200 }))
+
+    await expect(revokeAppleToken(config, { token: 'old-token', type: 'refresh_token' }, unknown)).resolves.toBe('unknown-token')
+    await expect(revokeAppleToken(config, { token: 'refresh-token', type: 'refresh_token' }, confirmed)).resolves.toBe('revoked')
   })
 
   it('hands on a verified consent-revoked notification, sent as Apple encodes its events', async () => {
