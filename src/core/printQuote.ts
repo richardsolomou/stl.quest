@@ -16,6 +16,8 @@ export type PrintQuote = {
   currency: PriceCalculatorCurrency
   printType: PrintType
   quantity: number
+  /** The printer it is priced on, or null when it is priced on none, without a printer's running costs. */
+  printer: { id: string } | null
   /** The material it is priced in, or null when the workspace has none of its print type and a typical price stands in. */
   material: { id: string } | null
   estimate: { material: number; materialUnit: PrintEstimate['materialUnit']; printMinutes: number }
@@ -52,6 +54,7 @@ export function quotePrint(
     currency,
     printType: input.printType,
     quantity: input.quantity,
+    printer: workspace.printer ? { id: workspace.printer.id } : null,
     material: priced ? { id: priced.id } : null,
     estimate: { material, materialUnit, printMinutes: minutes },
     perCopy: price(1),

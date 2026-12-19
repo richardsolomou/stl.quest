@@ -43,6 +43,15 @@ describe('quotePrint', () => {
     ).toBeNull()
   })
 
+  it('names the printer it is priced on, and none without one', () => {
+    const printer = { id: 'mk4', printType: 'filament' as const, purchasePrice: 900, lifespanHours: 2000, powerWatts: 150 }
+    const on = quotePrint({ rates, consumables: library, printer }, { printType: 'filament', estimate, quantity: 1 })
+    const off = quotePrint({ rates, consumables: library }, { printType: 'filament', estimate, quantity: 1 })
+
+    expect([on?.printer, off?.printer]).toEqual([{ id: 'mk4' }, null])
+    expect(on!.total.cost).toBeGreaterThan(off!.total.cost)
+  })
+
   it('prices nothing while the estimate lacks its material or time', () => {
     expect(
       quotePrint({ rates, consumables: library }, { printType: 'filament', estimate: { materialUnit: 'g', minutes: 60 }, quantity: 1 }),

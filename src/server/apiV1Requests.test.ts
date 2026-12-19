@@ -110,7 +110,10 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
       const homeRepository = await seed.scoped(home.id)
       await homeRepository.setSetting('storage', { adapter: 'local', root: path.join(temporary, 'prints') })
       await homeRepository.addWorkspaceMember('helper', 'member')
-      await homeRepository.changeInventory('printers', () => [{ id: 'mk4', name: 'Prusa MK4', printType: 'filament' }])
+      // Its running costs make the printer a quote is priced on show in the price.
+      await homeRepository.changeInventory('printers', () => [
+        { id: 'mk4', name: 'Prusa MK4', printType: 'filament', purchasePrice: 900, lifespanHours: 2000, powerWatts: 150 },
+      ])
       await homeRepository.changeInventory('consumables', () => [
         { id: 'black', kind: 'filament', name: 'PLA Black', pricePerKg: 20 },
         { id: 'grey', kind: 'resin', name: 'Standard Grey', pricePerLitre: 30, densityGramsPerMl: 1.1 },
@@ -307,7 +310,7 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
       modelForm('request', link(), new File(['not a model'], 'bracket.txt')),
     )
 
-    expect({ status: created.status, code: created.body.error.code }).toEqual({ status: 400, code: 'invalid_request' })
+    expect({ status: created.status, code: created.body.error.code }).toEqual({ status: 415, code: 'unsupported_media_type' })
     expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(0)
   })
 
@@ -363,7 +366,8 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     const model = await call(readToken, 'POST', '/api/v1/quotes', modelForm('quote', { printType: 'filament', quantity: 3 }))
 
     expect({ status: unpriced.status, code: unpriced.body.error.code }).toEqual({ status: 422, code: 'unprocessable' })
-    expect(priced).toMatchObject({ status: 200, body: { quantity: 3, printType: 'filament' } })
+    expect(priced).toMatchObject({ status: 200, body: { quantity: 3, printType: 'filament', printer: { id: 'mk4' } } })
+    expect(model.body.printer).toEqual({ id: 'mk4' })
     expect(priced.body.total).toEqual(model.body.total)
   })
 

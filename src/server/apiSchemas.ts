@@ -129,6 +129,10 @@ export const apiQuoteSchema = z.object({
   currency: z.enum(PRICE_CALCULATOR_CURRENCIES),
   printType,
   quantity,
+  printer: z
+    .object({ id })
+    .nullable()
+    .describe('The printer it is priced on: the request’s, or the one a new request with this model would be given now.'),
   material: z.object({ id }).nullable().describe('The material it is priced in; null when a typical price stands in.'),
   estimate,
   perCopy: money,

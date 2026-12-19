@@ -447,15 +447,19 @@ export class STLQuestService {
       if (!(await storedWorkspacePrintTypes(this.repository)).includes(subject.printType))
         throw new Response(this.text.request.printTypeNotOffered, { status: 400 })
       const materialId = await this.checkedMaterial(subject.printType, subject.materialId)
-      // Estimated as a new request with this model would be, calibration and the material's density included, so a
-      // model's quote and the quote of the request it becomes agree.
-      const fields = this.estimateFields(await this.estimateBasis(), { ...subject.model, materialId }, subject.printType)
+      // Estimated and priced as a new request with this model would be now: on the printer it would be given, with
+      // calibration and the material's density, so a model's quote and the quote of the request it becomes agree.
+      const { printerId } = await this.resolveTarget(subject.printType, undefined, undefined, subject.model.modelDimensions)
+      const printer = (await this.repository.listInventory('printers')).find(({ id }) => id === printerId)
+      const fields = this.estimateFields(await this.estimateBasis(), { ...subject.model, materialId, printerId }, subject.printType)
       const estimate = fields.estimatedMaterialUnit && {
         material: fields.automaticEstimatedMaterial,
         materialUnit: fields.estimatedMaterialUnit,
         minutes: fields.automaticEstimatedPrintMinutes,
       }
-      quote = estimate && quotePrint(workspace, { printType: subject.printType, estimate, quantity: subject.quantity, materialId })
+      quote =
+        estimate &&
+        quotePrint({ ...workspace, printer }, { printType: subject.printType, estimate, quantity: subject.quantity, materialId })
     }
     if (!quote) throw new Response(this.text.api.noEstimate, { status: 422 })
     return quote

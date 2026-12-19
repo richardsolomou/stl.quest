@@ -68,6 +68,7 @@ async function createLinkedRequest({ service, identity }: ApiContext, request: R
 async function createModelRequest(context: ApiContext, request: Request) {
   return await withModelUploadSlot(context, async () => {
     const { file, fields } = await apiModelUpload(request, 'request', apiModelRequestInputSchema, MAX_UPLOAD_BYTES)
+    if (!modelFormat(file.name)) throw new Response(serverMessages().server.publicUpload.unsupported, { status: 415 })
     const { printType, requester, ...rest } = fields
     return await createRequestFromModel(context, file, {
       ...rest,

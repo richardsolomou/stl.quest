@@ -152,7 +152,7 @@ curl -X POST https://stl.quest/api/v1/quotes \
   -d '{ "requestId": "6f0c…" }'
 ```
 
-Or price a model with a `quote` part naming the `printType`, and optionally `materialId` and `quantity` (1 unless you ask). The model is measured and then discarded.
+Or price a model with a `quote` part naming the `printType`, and optionally `materialId` and `quantity` (1 unless you ask). The model is measured and then discarded. It is estimated and priced as a new request with it would be now, on the printer such a request would be given, so its quote matches the quote of the request it becomes. `printer` names the printer a quote is priced on, or is `null` when there is none.
 
 ```sh
 curl -X POST https://stl.quest/api/v1/quotes \
@@ -166,6 +166,7 @@ curl -X POST https://stl.quest/api/v1/quotes \
   "currency": "EUR",
   "printType": "filament",
   "quantity": 3,
+  "printer": { "id": "mk4" },
   "material": { "id": "black" },
   "estimate": { "material": 18.4, "materialUnit": "g", "printMinutes": 95 },
   "perCopy": { "cost": 1.2, "price": 4.5 },
