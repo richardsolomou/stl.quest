@@ -4484,7 +4484,16 @@ export class DrizzleRepository implements Repository {
   async resendWebhookDelivery(id: string, now: number) {
     const resent = await this.database
       .update(webhookDeliveries)
-      .set({ status: 'pending', attempts: 0, nextAttemptAt: now, completedAt: null })
+      .set({
+        status: 'pending',
+        attempts: 0,
+        nextAttemptAt: now,
+        completedAt: null,
+        lastAttemptAt: null,
+        responseStatus: null,
+        durationMs: null,
+        error: null,
+      })
       .where(
         and(
           eq(webhookDeliveries.workspaceId, await this.workspace()),

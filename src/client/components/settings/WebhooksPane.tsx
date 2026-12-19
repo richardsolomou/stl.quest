@@ -115,6 +115,8 @@ function EventChoices({
             <Checkbox
               id={`${idPrefix}-${type}`}
               checked={value.includes(type)}
+              // An endpoint needs at least one event, so its last ticked box stays ticked.
+              disabled={value.length === 1 && value.includes(type)}
               onCheckedChange={(checked) =>
                 onChange(
                   checked
@@ -133,7 +135,7 @@ function EventChoices({
   )
 }
 
-/** One endpoint: its switch and events, saved as they change, its test send, and its delivery log. */
+/** One endpoint: its switch, saved when flipped, its events, saved as they change, its test send, and its delivery log. */
 function EndpointRow({ workspaceSlug, endpoint }: { workspaceSlug: string; endpoint: WebhookEndpoint }) {
   const { t, locale } = useI18n()
   const copy = t.settings.webhooks
@@ -141,22 +143,21 @@ function EndpointRow({ workspaceSlug, endpoint }: { workspaceSlug: string; endpo
   const queryClient = useQueryClient()
   const callUpdate = useServerFn(updateWebhookEndpoint)
   const refresh = () => invalidateQueries(queryClient, 'webhooks')
-  const { draft, setDraft, bind } = useAutosavedDraft(
-    { enabled: endpoint.enabled, events: endpoint.events },
-    {
-      valid: (value) => value.events.length > 0,
-      // Only what changed is sent: switching an endpoint on restarts its failing streak, so an events edit must not.
-      save: async (value) => {
-        const changes = {
-          ...(value.enabled !== endpoint.enabled && { enabled: value.enabled }),
-          ...(value.events.join() !== endpoint.events.join() && { events: value.events }),
-        }
-        if (Object.keys(changes).length === 0) return
-        await callUpdate({ data: { workspaceSlug, id: endpoint.id, ...changes } })
-        await refresh()
-      },
+  // Only the events are a draft. The switch saves on its own from the stored state, so an events edit never sends a
+  // stale `enabled` that would turn back on an endpoint the sweep or another admin switched off meanwhile.
+  const { draft, setDraft, bind } = useAutosavedDraft(endpoint.events, {
+    valid: (events) => events.length > 0,
+    save: async (events) => {
+      if (events.join() === endpoint.events.join()) return
+      await callUpdate({ data: { workspaceSlug, id: endpoint.id, events } })
+      await refresh()
     },
-  )
+  })
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => callUpdate({ data: { workspaceSlug, id: endpoint.id, enabled } }),
+    onSettled: refresh,
+    onError: (error) => void toast.error(errorMessage(error, copy.error)),
+  })
   const [showDeliveries, setShowDeliveries] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const test = useMutation({
@@ -206,11 +207,12 @@ function EndpointRow({ workspaceSlug, endpoint }: { workspaceSlug: string; endpo
         <Switch
           id={`${id}-enabled`}
           aria-label={copy.enabled(name)}
-          checked={draft.enabled}
-          onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
+          checked={toggle.isPending ? toggle.variables : endpoint.enabled}
+          disabled={toggle.isPending}
+          onCheckedChange={(enabled) => toggle.mutate(enabled)}
         />
       </div>
-      <EventChoices idPrefix={id} value={draft.events} onChange={(events) => setDraft({ ...draft, events })} />
+      <EventChoices idPrefix={id} value={draft} onChange={setDraft} />
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"

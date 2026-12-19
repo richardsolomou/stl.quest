@@ -630,7 +630,17 @@ describe('outbound webhooks', () => {
     endpoint.state.status = 204
     await expect(service.resendWebhookDelivery(failed.id, requester)).rejects.toMatchObject({ status: 403 })
     await service.resendWebhookDelivery(failed.id, admin)
-    expect(await service.webhookDeliveries(created.id, admin)).toMatchObject([{ id: failed.id, status: 'pending', attempts: 0 }])
+    const [resent] = await service.webhookDeliveries(created.id, admin)
+    // A fresh run shows no outcome until its first attempt, not the failure it replaced.
+    expect(resent).toEqual({
+      id: failed.id,
+      eventId: failed.eventId,
+      type: 'request.created',
+      status: 'pending',
+      attempts: 0,
+      createdAt: failed.createdAt,
+      nextAttemptAt: START,
+    })
     expect(await deliver()).toBe(1)
 
     expect(endpoint.received).toHaveLength(2)
