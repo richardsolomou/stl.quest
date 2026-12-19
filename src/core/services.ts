@@ -110,7 +110,13 @@ import {
 import { modelFormat, sourceImageKey } from './assetKeys'
 import { imageContentType, MAX_COVER_BYTES } from './coverImage'
 import { requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
-import { automaticEstimateFields, calibrateEstimates, recordedPrints, type EstimateCalibration } from './estimateCalibration'
+import {
+  automaticEstimateFields,
+  calibratedPrinters,
+  calibrateEstimates,
+  recordedPrints,
+  type EstimateCalibration,
+} from './estimateCalibration'
 import { filamentDensity } from './filamentDensity'
 import { consumablesOfKind, withConsumablePrice, type Consumable } from './consumables'
 import { requestMaterial, validateRequestMaterial } from './requestMaterial'
@@ -2157,6 +2163,7 @@ export class STLQuestService {
       Math.max(1, materials.length),
     )
     return {
+      calibration: estimates.calibration,
       split: splitWithSkips(split, skipped),
       drafts: plateUsageDrafts(splitWithSkips(split, skipped), {
         plateId: plate.id,
@@ -2181,9 +2188,8 @@ export class STLQuestService {
     run?: PrintRun,
     printJobId?: string,
   ) {
-    const { split, drafts } = await this.plateRunUsage(plate, printType, input, minutes, materials, run)
+    const { calibration, split, drafts } = await this.plateRunUsage(plate, printType, input, minutes, materials, run)
     const { transactionId, events } = await this.stampUsage(drafts, identity)
-    const calibratedBefore = await this.calibratedPrinters()
     const at = Date.now()
     const recorded = await this.repository.recordPlate(
       plate.id,
@@ -2218,17 +2224,11 @@ export class STLQuestService {
       printJobId,
     )
     if (recorded) {
-      const calibrated = await this.calibratedPrinters()
-      if (calibrated > calibratedBefore)
-        this.capture(identity?.id ?? 'server', 'estimate_calibration_applied', { printer_count: calibrated })
+      const before = calibratedPrinters(calibration)
+      const after = calibratedPrinters((await this.estimateBasis()).calibration)
+      if (after > before) this.capture(identity?.id ?? 'server', 'estimate_calibration_applied', { printer_count: after })
     }
     return { split, recorded }
-  }
-
-  /** How many printers time their estimates by their own recorded plates. */
-  private async calibratedPrinters() {
-    const { printers } = await this.calibration(await this.rates(), await this.consumables())
-    return Object.values(printers).filter(({ source }) => source === 'calibrated').length
   }
 
   /**
@@ -3213,17 +3213,11 @@ export class STLQuestService {
 
   /** Fits the estimate to what the workspace's recorded plates measured (see core/estimateCalibration). */
   private async calibration(settings: MaterialEstimateSettings, consumables: Consumable[]): Promise<EstimateCalibration> {
-    const geometry = new Map(
-      (await this.repository.platePrintGeometry()).map(({ requestId, materialId, ...model }) => [
-        requestId,
-        { ...model, densityGramsPerCm3: filamentDensity(requestMaterial(consumables, 'filament', materialId)) },
-      ]),
-    )
-    return calibrateEstimates(
-      recordedPrints(await this.repository.listPlates(), geometry),
-      await this.repository.listInventory('printers'),
-      settings,
-    )
+    const items = (await this.repository.recordedPlateItems()).map((item) => ({
+      ...item,
+      densityGramsPerCm3: filamentDensity(requestMaterial(consumables, 'filament', item.materialId)),
+    }))
+    return calibrateEstimates(recordedPrints(items), await this.repository.listInventory('printers'), settings)
   }
 
   /** The business rates usage is priced at now. */

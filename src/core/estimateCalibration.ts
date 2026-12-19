@@ -1,6 +1,7 @@
-import type { Plate } from './plates'
+import type { PlateRecording } from './plates'
 import {
   automaticPrintEstimate,
+  filamentLayerMinutes,
   MATERIAL_ESTIMATE_LIMITS,
   modelMaterial,
   perPartMaterial,
@@ -20,6 +21,11 @@ import { PRINT_TYPES, type PrintRequest, type PrintType } from './types'
 export const CALIBRATED_PRINTER_MIN_PRINTS = 5
 /** Recorded prints of a print type needed before its fitted allowance replaces the configured one. */
 export const CALIBRATED_WASTE_MIN_PRINTS = 10
+/**
+ * How far above its layer-time floor a recorded print must run to count toward its printer's rate. Nearer the floor,
+ * layer cooling, not extrusion, set its time, and counting it would slow the rate every larger print is timed at.
+ */
+const EXTRUSION_BOUND_FLOOR_MULTIPLE = 1.5
 
 /** What a print's estimate reads from its model, and the density of the filament it is made in when known. */
 export type PrintGeometry = EstimateGeometry & { densityGramsPerCm3?: number }
@@ -41,8 +47,20 @@ export type EstimateCalibration = {
 
 export type CalibrationPrinter = { id: string; printType: PrintType; pinnedGramsPerHour?: number }
 
-/** A print on a plate as the repository stores it: its model's geometry and the material it names. */
-export type PlatePrintGeometry = EstimateGeometry & { requestId: string; materialId?: string }
+/** A print on a recorded plate, beside its plate's recording and its model's geometry, as the repository reads it. */
+export type RecordedPlateItem = PrintGeometry & {
+  plateId: string
+  printerId?: string
+  method: PlateRecording['method']
+  unit: PlateRecording['unit']
+  otherAmount: number
+  requestId: string
+  copies: number
+  amount?: number
+  minutes?: number
+  /** The material the print names, from which the service reads its filament's density. */
+  materialId?: string
+}
 
 /** No recorded plates: every printer on the default curve and the configured allowances. */
 export const UNCALIBRATED: EstimateCalibration = { printers: {}, supportsAndWastePercent: {} }
@@ -50,19 +68,16 @@ export const UNCALIBRATED: EstimateCalibration = { printers: {}, supportsAndWast
 /**
  * The prints recorded plates measured for themselves: those a slicer file measured object by object, and the only print
  * on a plate nothing else shared. A share of a plate split by model volume, estimate, or copies is the split's figure,
- * not the print's, so it is left out, as are prints whose model has no geometry.
+ * not the print's, so it is left out. Figures are per copy.
  */
-export function recordedPrints(plates: Plate[], geometry: ReadonlyMap<string, PrintGeometry>): RecordedPrint[] {
-  return plates.flatMap(({ recording, items, printerId }) => {
-    if (!recording) return []
-    const ownFigures = recording.method === 'measured' || (items.length === 1 && recording.otherAmount === 0)
-    if (!ownFigures) return []
-    const printType: PrintType = recording.unit === 'ml' ? 'resin' : 'filament'
-    return items.flatMap(({ requestId, copies, amount, minutes }) => {
-      const model = geometry.get(requestId)
-      if (!model || !positive(amount) || !positive(minutes) || copies < 1) return []
-      return [{ ...model, printerId, printType, amount: amount / copies, minutes: minutes / copies }]
-    })
+export function recordedPrints(items: RecordedPlateItem[]): RecordedPrint[] {
+  const itemsOnPlate = new Map<string, number>()
+  for (const { plateId } of items) itemsOnPlate.set(plateId, (itemsOnPlate.get(plateId) ?? 0) + 1)
+  return items.flatMap(({ plateId, method, unit, otherAmount, copies, amount, minutes, ...print }) => {
+    const ownFigures = method === 'measured' || (itemsOnPlate.get(plateId) === 1 && otherAmount === 0)
+    if (!ownFigures || !positive(amount) || !positive(minutes) || copies < 1) return []
+    const printType: PrintType = unit === 'ml' ? 'resin' : 'filament'
+    return [{ ...print, printType, amount: amount / copies, minutes: minutes / copies }]
   })
 }
 
@@ -76,7 +91,7 @@ export function calibrateEstimates(
   settings: MaterialEstimateSettings,
 ): EstimateCalibration {
   const throughput = (printer: CalibrationPrinter): PrinterThroughput => {
-    const own = prints.filter(({ printerId, printType }) => printerId === printer.id && printType === 'filament')
+    const own = prints.filter((print) => print.printerId === printer.id && print.printType === 'filament' && extrusionBound(print))
     if (positive(printer.pinnedGramsPerHour)) return { source: 'pinned', gramsPerHour: printer.pinnedGramsPerHour, prints: own.length }
     if (own.length < CALIBRATED_PRINTER_MIN_PRINTS) return { source: 'default', prints: own.length }
     const grams = sum(own.map(({ amount }) => amount))
@@ -99,6 +114,11 @@ export function calibrateEstimates(
     ),
     supportsAndWastePercent: Object.fromEntries(PRINT_TYPES.flatMap(allowance)),
   }
+}
+
+/** How many printers time their estimates by their own recorded plates. */
+export function calibratedPrinters(calibration: EstimateCalibration) {
+  return Object.values(calibration.printers).filter(({ source }) => source === 'calibrated').length
 }
 
 /** A print's estimate with the workspace's calibration applied, and where its time came from. */
@@ -193,6 +213,12 @@ function percentile(sorted: number[], at: number) {
   const below = Math.floor(position)
   const above = Math.min(sorted.length - 1, below + 1)
   return sorted[below] + (sorted[above] - sorted[below]) * (position - below)
+}
+
+/** Whether a recorded print ran long enough past its layer-time floor that its extrusion, not cooling, set its time. */
+function extrusionBound({ minutes, modelHeightMm }: RecordedPrint) {
+  const floor = filamentLayerMinutes(modelHeightMm)
+  return floor === undefined || minutes >= floor * EXTRUSION_BOUND_FLOOR_MULTIPLE
 }
 
 function sum(values: number[]) {
