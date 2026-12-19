@@ -1149,6 +1149,44 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     )
   })
 
+  describe('plate print geometry', () => {
+    async function measuredPrint(target: DrizzleRepository, name: string, plateId: string) {
+      const requestId = await target.createRequest({
+        name,
+        fileName: `${name}.stl`,
+        filePath: `todo/${name}.stl`,
+        quantity: 2,
+        ownerUserId: 'owner',
+      })
+      await target.setModelDimensions(requestId, { widthMm: 40, depthMm: 40, heightMm: 12 }, 9000, 4200)
+      await target.createPlate({ id: plateId, otherStuff: false, items: [{ requestId, copies: 2 }], createdAt: 1 })
+      return requestId
+    }
+
+    it('reads the model of each print on a plate once', async () => {
+      const onPlate = await measuredPrint(repository, 'bracket', 'plate')
+      await repository.createPlate({ id: 'again', otherStuff: false, items: [{ requestId: onPlate, copies: 1 }], createdAt: 2 })
+      await repository.createRequest({
+        name: 'Loose',
+        fileName: 'loose.stl',
+        filePath: 'todo/loose.stl',
+        quantity: 1,
+        ownerUserId: 'owner',
+      })
+
+      expect(await repository.platePrintGeometry()).toEqual([
+        { requestId: onPlate, modelVolumeMm3: 9000, modelSurfaceAreaMm2: 4200, modelHeightMm: 12 },
+      ])
+    })
+
+    it("never reads another workspace's plates", async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
+      await measuredPrint(other, 'theirs', 'their-plate')
+
+      expect(await repository.platePrintGeometry()).toEqual([])
+    })
+  })
+
   describe('maintenance totals', () => {
     const tank: Consumable = {
       id: 'tank',
