@@ -108,10 +108,18 @@ describe('request tracking', () => {
     })
   })
 
-  it('finds a contact’s request by the contact’s name', async () => {
+  it('finds a contact’s request by the contact’s name, and by their email for admins', async () => {
     await service.createLinkedRequest({ ...link, requester: { kind: 'contact', ...customer } }, admin)
 
     expect((await service.listRequests(admin, false, { query: 'casey' })).requests.map(({ name }) => name)).toEqual(['Bracket'])
+    expect((await service.listRequests(admin, false, { query: 'casey@example.com' })).requests.map(({ name }) => name)).toEqual(['Bracket'])
+  })
+
+  it('keeps a contact’s request in every request list and count', async () => {
+    const id = await service.createLinkedRequest({ ...link, requester: { kind: 'contact', ...customer } }, admin)
+
+    expect((await repository.listRequests()).map((request) => request.id)).toEqual([id])
+    expect((await repository.queryRequests()).facets).toMatchObject({ total: 1, available: 1 })
   })
 
   it('gives each request its own tracking link, shown to its requester and admins', async () => {
@@ -166,6 +174,7 @@ describe('request tracking', () => {
     expect(await track(old)).toBeUndefined()
     expect((await track(replacement))?.name).toBe(link.name)
     await expect(service.rotateTrackingToken(id, member)).rejects.toMatchObject({ status: 403 })
+    await expect(service.rotateTrackingToken('missing', admin)).rejects.toMatchObject({ status: 404 })
   })
 
   it('counts opening the tracking page once, by the request alone, and not its refreshes', async () => {
