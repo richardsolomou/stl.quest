@@ -24,6 +24,7 @@ import type { SlicerId } from './slicers'
 import type { Consumable } from './consumables'
 import type { Store } from './stores'
 import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView, StoreProvider } from './storeOrders'
+import type { NewWebhookEndpoint, WebhookDeliveryLogEntry, WebhookEndpoint, WebhookEventType, WebhookTestData } from './webhooks'
 
 export type Role = 'admin' | 'requester'
 export type AccountRole = 'super_admin' | 'requester'
@@ -601,6 +602,16 @@ interface RepositoryShape {
   connectSpoolman(tokenHash: string, now: number): void
   /** Forgets the token and every spool received with it; links to library filaments stay. */
   disconnectSpoolman(): void
+  listWebhookEndpoints(): WebhookEndpoint[]
+  /** False when the workspace already has the most endpoints it may. */
+  createWebhookEndpoint(endpoint: NewWebhookEndpoint, now: number): boolean
+  updateWebhookEndpoint(id: string, changes: { events?: WebhookEventType[]; enabled?: boolean }, now: number): boolean
+  deleteWebhookEndpoint(id: string): boolean
+  listWebhookDeliveries(endpointId: string, limit: number): WebhookDeliveryLogEntry[]
+  /** False when the endpoint is gone or switched off. */
+  queueWebhookTestEvent(endpointId: string, data: WebhookTestData, now: number): boolean
+  /** False unless the delivery exists and has failed. */
+  resendWebhookDelivery(id: string, now: number): boolean
   listSpoolmanSpools(): SpoolmanSpool[]
   /**
    * Applies what Spoolman sent and stamps when it arrived, unless the workspace has disconnected meanwhile or a new spool

@@ -7,7 +7,7 @@ import { PostgreSQLBackend } from '../db/backends/postgres'
 import { DrizzleRepository } from '../db/repository'
 import { user, webhookDeliveries } from '../db/schema'
 import { startLeasedSweep } from './leasedSweep'
-import { createWebhookEndpoint, deliverDueWebhooks } from './webhooks'
+import { deliverDueWebhooks, webhookEndpointInput } from './webhooks'
 import { webhookSender } from './webhookSender'
 
 const redisUrl = process.env.DISTRIBUTED_TEST_REDIS_URL
@@ -78,7 +78,10 @@ describeDistributed('webhook delivery across replicas', () => {
   beforeEach(async () => {
     const [{ repository }] = replicas
     for (const { id } of await repository.listWebhookEndpoints()) await repository.deleteWebhookEndpoint(id)
-    await createWebhookEndpoint(repository, { url, events: ['request.created'] }, { publicOnly: false })
+    await repository.createWebhookEndpoint(
+      webhookEndpointInput({ url, events: ['request.created'] }, { publicOnly: false }).endpoint,
+      Date.now(),
+    )
     received.length = 0
   })
 
