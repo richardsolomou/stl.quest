@@ -3,9 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nativeUserAgent, type NativeCapability, type NativeMessage, type NativePlatform } from '../contracts/nativeBridge'
 import { appPlatform, isNativeShell, postNative, supportsNative } from './nativeBridge'
 
-// No capability has shipped yet, so these stand in for the first one a feature adds.
-const capability = 'future-capability' as NativeCapability
-const message = { type: 'native-future' } as unknown as NativeMessage
+const capability: NativeCapability = 'auth-session'
+const message: NativeMessage = { type: 'auth-session', action: 'sign-in', provider: 'google', next: '/', requestSignUp: false }
 
 const browserAgent = navigator.userAgent
 

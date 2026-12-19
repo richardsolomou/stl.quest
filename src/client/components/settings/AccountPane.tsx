@@ -23,6 +23,7 @@ import { AccountAppearance } from './AccountAppearance'
 import { AccountNotifications } from './AccountNotifications'
 import { AccountLanguage } from './AccountLanguage'
 import { MethodRow, RemoveMethodForm } from './AccountMethodForms'
+import { askShellForProvider } from '../../nativeAuth'
 import { appPath } from '../../../basePath'
 
 export function AccountPane({ me }: { me: Identity }) {
@@ -163,6 +164,7 @@ export function AccountPane({ me }: { me: Identity }) {
                       variant="outline"
                       size="sm"
                       onClick={() =>
+                        askShellForProvider({ action: 'link', provider, next: '/account' }) ||
                         void authClient.linkSocial({ provider, callbackURL: appPath('/account'), errorCallbackURL: appPath('/account') })
                       }
                     >

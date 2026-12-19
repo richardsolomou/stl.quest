@@ -18,6 +18,9 @@
  * `supportsNative()` is false everywhere.
  */
 
+import type { SocialAuthProvider } from '../core/socialAuthProviders'
+import type { NativeAuthAction } from './nativeAuth'
+
 /** The product token the shell adds to its web view's user agent. */
 export const NATIVE_USER_AGENT_PRODUCT = 'STLQuestNative'
 
@@ -28,13 +31,29 @@ export type NativePlatform = (typeof NATIVE_PLATFORMS)[number]
 /** Where the page runs, as telemetry's anonymous `app_platform` property reports it. */
 export type AppPlatform = NativePlatform | 'web'
 
-/** What a shell can do for the page, as fixed names. No capability has shipped yet. */
-export const NATIVE_CAPABILITIES = [] as const
+/**
+ * What a shell can do for the page, as fixed names.
+ * - `auth-session`: signs in to or links a provider in the system browser, since providers refuse an embedded web view.
+ */
+export const NATIVE_CAPABILITIES = ['auth-session'] as const
 
 export type NativeCapability = (typeof NATIVE_CAPABILITIES)[number]
 
+/**
+ * Asks the shell to run a provider's sign-in, or a link to the account the web view is signed in as, in the system
+ * browser. The shell makes the PKCE pair itself, so the page never holds the verifier that collects the answer.
+ */
+export type NativeAuthSessionMessage = {
+  type: 'auth-session'
+  action: NativeAuthAction
+  provider: SocialAuthProvider
+  /** Where the web view lands once the answer is collected, as a path inside the application, before its base path. */
+  next: string
+  requestSignUp: boolean
+}
+
 /** A message the page posts to the shell; each capability adds its own. */
-export type NativeMessage = never
+export type NativeMessage = NativeAuthSessionMessage
 
 /**
  * What the shell tells the page about itself. `capabilities` stays a list of strings because a newer shell may name
