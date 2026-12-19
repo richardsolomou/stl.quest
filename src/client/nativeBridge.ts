@@ -1,9 +1,12 @@
 import {
+  NATIVE_EVENTS,
   nativePlatformFromUserAgent,
+  parseNativePushAnswer,
   parseNativeUserAgent,
   type AppPlatform,
   type NativeCapability,
   type NativeMessage,
+  type NativePushAnswer,
   type NativeShell,
 } from '../contracts/nativeBridge'
 
@@ -50,4 +53,26 @@ export function postNative(capability: NativeCapability, message: NativeMessage)
   if (!supportsNative(capability) || !window.ReactNativeWebView) return false
   window.ReactNativeWebView.postMessage(JSON.stringify(message))
   return true
+}
+
+/**
+ * Asks the shell for this device's push token, showing the system prompt only when `prompt` says so. Null in a browser or a
+ * shell without `push`, and when no answer comes in time: a prompt waits on a person, a silent check only on the system.
+ */
+export function requestNativePush(prompt: boolean, timeoutMs = prompt ? 120_000 : 10_000): Promise<NativePushAnswer | null> {
+  if (!supportsNative('push')) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    const finish = (answer: NativePushAnswer | null) => {
+      clearTimeout(timer)
+      window.removeEventListener(NATIVE_EVENTS.push, listener)
+      resolve(answer)
+    }
+    const listener = (event: Event) => {
+      const answer = parseNativePushAnswer((event as CustomEvent<unknown>).detail)
+      if (answer) finish(answer)
+    }
+    const timer = setTimeout(() => finish(null), timeoutMs)
+    window.addEventListener(NATIVE_EVENTS.push, listener)
+    if (!postNative('push', { type: 'push-token', prompt })) finish(null)
+  })
 }

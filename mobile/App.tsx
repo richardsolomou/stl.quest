@@ -29,6 +29,9 @@ import {
   leftTheApp,
   requestDecision,
 } from './src/navigation'
+import { parseNativeMessage } from '../src/contracts/nativeBridge.ts'
+import { messageFromApp, notificationUrl, pushAnswerScript, tapOnce } from './src/notifications'
+import { onNoticeOpened, pushAnswer, showNoticesInTheForeground } from './src/pushDevice'
 import { shellUserAgent } from './src/shell'
 
 /** The web application's `--background` in each theme, so the safe areas continue its header and the splash hands over to it. */
@@ -45,6 +48,8 @@ const WEB_DECELERATION = Platform.OS === 'ios' ? 'normal' : undefined
 /** The splash image's width in `app.json`, so the opening screen holds it still as the splash hands over. */
 const SPLASH_MARK = 160
 const PROGRESS_WIDTH = 96
+
+showNoticesInTheForeground()
 
 async function openExternal(url: string) {
   for (const strategy of externalOpenStrategies(url)) {
@@ -170,6 +175,24 @@ function AppShell() {
     commit(webViewRemounted(shellRef.current))
   }
 
+  // A tapped notice opens its page inside the app, once, whether its tap started the app or reached it while open.
+  const [openOnce] = useState(tapOnce)
+  useEffect(
+    () =>
+      onNoticeOpened(({ identifier, data }) => {
+        const url = notificationUrl(data)
+        if (url && openOnce(identifier)) commitAndDrain(navigationRequested(shellRef.current, url))
+      }),
+    [commitAndDrain, openOnce],
+  )
+
+  const answerPage = (url: string, data: string) => {
+    if (!messageFromApp(url)) return
+    const message = parseNativeMessage(data)
+    if (message?.type === 'push-token')
+      void pushAnswer(message.prompt).then((answer) => webView.current?.injectJavaScript(pushAnswerScript(answer)))
+  }
+
   const openWindow = (url: string) => {
     const decision = classifyNavigation(url)
     // The application is one screen: a second window would stack a separate web context over the one already open.
@@ -230,6 +253,7 @@ function AppShell() {
           return decision.kind === 'internal' || decision.kind === 'frame'
         }}
         onOpenWindow={({ nativeEvent }) => openWindow(nativeEvent.targetUrl)}
+        onMessage={({ nativeEvent }) => answerPage(nativeEvent.url, nativeEvent.data)}
       />
       {rendered.loadFailed && <ErrorView colors={colors} retry={remount} />}
     </SafeAreaView>

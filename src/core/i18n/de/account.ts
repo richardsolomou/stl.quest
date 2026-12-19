@@ -166,6 +166,15 @@ export const account: typeof en = {
     loadFailed: 'Benachrichtigungseinstellungen konnten nicht geladen werden',
     saveFailedTitle: 'Diese Einstellung wurde nicht gespeichert',
     saveFailedHint: 'Ihre Benachrichtigungen sind weiterhin wie zuvor eingestellt. Versuchen Sie es gleich noch einmal.',
+    push: {
+      name: 'Auf diesem Telefon benachrichtigen',
+      description: 'Zusätzlich auf diesem Telefon benachrichtigen, wenn Kopien meiner Anfragen Fertig erreichen.',
+      denied:
+        'Mitteilungen für STL Quest sind in den Einstellungen dieses Telefons ausgeschaltet. Schalten Sie sie dort ein und versuchen Sie es erneut.',
+      unavailable: 'Diese Version der App kann noch keine Mitteilungen anzeigen.',
+      failedTitle: 'Die Mitteilungen auf diesem Telefon wurden nicht geändert',
+      failedHint: 'Versuchen Sie es gleich noch einmal.',
+    },
     kinds: {
       'print-ready': {
         name: 'Drucke fertig',
