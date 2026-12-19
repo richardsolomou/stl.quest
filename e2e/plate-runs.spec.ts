@@ -315,8 +315,11 @@ test('runs a plate as one and sends it back to print again when Bambuddy reports
   expect((await skippedObjects()).status()).toBe(204)
   await screenshot(page, 'plate-run-skipped')
   await page.setViewportSize({ width: 320, height: 800 })
-  await card(page, skips[1]).scrollIntoViewIfNeeded()
-  await expectWithinViewportWidth(page, card(page, skips[1]))
+  // A realtime refetch can render the card again between finding it and scrolling to it, which scrolling does not retry.
+  await expect(async () => {
+    await card(page, skips[1]).scrollIntoViewIfNeeded()
+    await expectWithinViewportWidth(page, card(page, skips[1]))
+  }).toPass({ timeout: 15_000 })
   await screenshot(page, 'plate-run-skipped-mobile')
   await page.setViewportSize({ width: 1280, height: 900 })
   // The plate moves on without the skipped copy.

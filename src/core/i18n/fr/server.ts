@@ -53,6 +53,9 @@ export const server: typeof en = {
     providerNotEnabled: (provider) => `l’authentification ${provider} n’est pas activée`,
     oidcDiscoveryUnavailable: 'impossible de charger le document de découverte OpenID Connect depuis l’émetteur',
     oidcIssuerMismatch: (found, expected) => `le document de découverte OpenID Connect indique l’émetteur ${found} au lieu de ${expected}`,
+    appleRevocationFailed:
+      'Apple n’a pas confirmé la fin de « Se connecter avec Apple » pour ce compte, donc rien n’a été supprimé. Réessayez dans un instant.',
+    applePrivateKeyInvalid: 'la clé privée n’est pas une clé « Se connecter avec Apple » valide ; collez tout le contenu du fichier .p8',
   },
   invite: {
     invalid: 'ce lien d’invitation n’est plus valide',
