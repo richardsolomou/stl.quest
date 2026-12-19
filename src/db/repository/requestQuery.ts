@@ -45,10 +45,12 @@ export function requestConditions(
   if (options.includeOwner !== false && query.ownerUserId) conditions.push(eq(requests.ownerUserId, query.ownerUserId))
   if (filters.query) {
     const pattern = `%${escapeLike(filters.query.toLowerCase())}%`
-    const privateMetadata = query.searchPrivateMetadata ? sql` || ' ' || coalesce(${requests.fileName}, '') || ' ' || ${user.email}` : sql``
+    const privateMetadata = query.searchPrivateMetadata
+      ? sql` || ' ' || coalesce(${requests.fileName}, '') || ' ' || coalesce(${user.email}, ${requests.contactEmail}, '')`
+      : sql``
     conditions.push(
       sql`(lower(${requests.id} || ' ' || ${requests.name}${privateMetadata} || ' ' ||
-        ${user.name} || ' ' || coalesce(${requests.notes},'') || ' ' || coalesce(${requests.sourceUrl},'')) LIKE ${pattern} ESCAPE ${'\\'}
+        coalesce(${user.name}, ${requests.contactName}, '') || ' ' || coalesce(${requests.notes},'') || ' ' || coalesce(${requests.sourceUrl},'')) LIKE ${pattern} ESCAPE ${'\\'}
         OR EXISTS (SELECT 1 FROM ${requestStatuses} search_status
           WHERE search_status.workspace_id = ${requests.workspaceId} AND search_status.request_id = ${requests.id} AND search_status.quantity > 0
             AND lower(replace(search_status.status_id, '_', ' ')) LIKE ${pattern} ESCAPE ${'\\'}))`,

@@ -726,6 +726,12 @@ async function createApp() {
       return runtime(found)
     }
 
+    /** The request a tracking link opens and its workspace's runtime, or undefined for a wrong or rotated token. */
+    const trackingWorkspace = async (token: string) => {
+      const found = await repository!.requestForTrackingToken(token)
+      return found && { ...(await runtime(found.workspace)), workspace: found.workspace, requestId: found.requestId }
+    }
+
     /**
      * The workspace at `slug` while its public form quotes visitors, else undefined. It checks the form before building
      * the workspace's runtime, so a guessed slug, or a workspace whose form is closed, builds nothing.
@@ -886,6 +892,7 @@ async function createApp() {
       signSlicerLink: (claims: SlicerLinkClaims) => signSlicerLink(authSecret, claims),
       slicerLinkWorkspace,
       publicWorkspace,
+      trackingWorkspace,
       signPublicFormToken: (workspaceId: string) => signPublicFormToken(authSecret, workspaceId),
       guestClientKey: (address: string) => guestClientKey(authSecret, address),
       publicFormWorkspace,

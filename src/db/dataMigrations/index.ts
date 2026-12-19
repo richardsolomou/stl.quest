@@ -6,6 +6,7 @@ import { inventoryTablesMigration } from './0002InventoryTables'
 import { markupPercentMigration } from './0003MarkupPercent'
 import { requestNumbersMigration } from './0004RequestNumbers'
 import { detachRebalancedPrintsMigration } from './0005DetachRebalancedPrints'
+import { requestTrackingTokensMigration } from './0006RequestTrackingTokens'
 import type { DataMigration, MigrationLog, SchemaMigrator } from './types'
 
 export const dataMigrations: readonly DataMigration[] = [
@@ -14,6 +15,7 @@ export const dataMigrations: readonly DataMigration[] = [
   markupPercentMigration,
   requestNumbersMigration,
   detachRebalancedPrintsMigration,
+  requestTrackingTokensMigration,
 ]
 
 /**

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
@@ -21,6 +21,7 @@ export function LinkedRequestForm({
   pending,
   validation,
   failure,
+  requester,
   onChange,
   onCancel,
   onSubmit,
@@ -30,6 +31,8 @@ export function LinkedRequestForm({
   pending: boolean
   validation?: string
   failure?: string
+  /** Fields for who the request is for, shown after the request's own. */
+  requester?: ReactNode
   onChange: (patch: Partial<LinkedRequestValues>) => void
   onCancel: () => void
   onSubmit: (event: React.FormEvent) => void
@@ -136,6 +139,7 @@ export function LinkedRequestForm({
           placeholder={t.requests.linked.notesPlaceholder}
         />
       </Field>
+      {requester}
       <FieldError>{validation}</FieldError>
       <DialogProblem title={t.requests.linked.failedTitle} hint={t.requests.linked.failedHint} error={failure} />
       <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end [&>*]:w-full sm:[&>*]:w-auto">

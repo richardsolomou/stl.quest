@@ -4,20 +4,22 @@ import { stripModelExtension } from '../../core/assetKeys'
 import { normalizeRequestQuantity } from '../../core/request'
 import { errorMessage } from '../../core/error'
 import type { Messages } from '../../core/i18n'
+import type { Requester } from '../../core/requester'
 
 export async function uploadPrint(
   workspaceSlug: string,
   entry: UploadEntry,
   onProgress: (sent: number, total: number) => void,
   signal?: AbortSignal,
+  requester?: Requester,
 ) {
   return uploadFile(entry.file, {
-    metadata: uploadMetadata(entry),
+    metadata: uploadMetadata(entry, requester),
     onProgress: ({ sent, total }) => onProgress(sent, total),
     signal,
     // A storage migration answers 423 until it finishes, so retrying would only fail again.
     shouldRetry: (status) => status !== 423,
-    fingerprint: async (file) => uploadFingerprint(workspaceSlug, entry, file),
+    fingerprint: async (file) => uploadFingerprint(workspaceSlug, entry, file, requester),
   })
 }
 
@@ -25,7 +27,7 @@ export function isUploadCancelled(error: unknown) {
   return error instanceof DOMException && error.name === 'AbortError'
 }
 
-export function uploadMetadata(entry: UploadEntry) {
+export function uploadMetadata(entry: UploadEntry, requester?: Requester) {
   const metadata: Record<string, string> = {
     filename: entry.file.name,
     name: entry.name.trim() || stripModelExtension(entry.file.name),
@@ -36,10 +38,15 @@ export function uploadMetadata(entry: UploadEntry) {
   if (entry.notes.trim()) metadata.notes = entry.notes.trim()
   if (entry.sourceUrl.trim()) metadata.sourceUrl = entry.sourceUrl.trim()
   if (entry.attachToRequestId) metadata.attachToRequestId = entry.attachToRequestId
+  if (requester?.kind === 'member') metadata.requesterUserId = requester.userId
+  if (requester?.kind === 'contact') {
+    metadata.contactName = requester.name
+    metadata.contactEmail = requester.email
+  }
   return metadata
 }
 
-export function uploadFingerprint(workspaceSlug: string, entry: UploadEntry, file = entry.file) {
+export function uploadFingerprint(workspaceSlug: string, entry: UploadEntry, file = entry.file, requester?: Requester) {
   const parts: (string | number)[] = [
     'stlquest',
     workspaceSlug,
@@ -55,6 +62,8 @@ export function uploadFingerprint(workspaceSlug: string, entry: UploadEntry, fil
   ]
   // Appended only when attaching, so uploads already in flight keep resuming across an upgrade.
   if (entry.attachToRequestId) parts.push(entry.attachToRequestId)
+  // Likewise only for someone else's request, so the same file sent for another person starts its own upload.
+  if (requester) parts.push(requester.kind === 'member' ? requester.userId : requester.email)
   return parts.join('-')
 }
 
