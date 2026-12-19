@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { API_TOKEN_SCOPES, MAX_API_TOKEN_NAME_LENGTH } from '../core/apiTokens'
+import { PINNED_GRAMS_PER_HOUR_LIMITS } from '../core/estimateCalibration'
 import { isSlicerFor, SLICER_IDS } from '../core/slicers'
 import { notificationKinds, type NotificationKind } from '../core/notifications'
 import { onboardingTaskIds } from '../core/onboarding'
@@ -17,7 +18,13 @@ import {
   validSourceUrl,
 } from '../core/request'
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../core/security'
-import { CLOUD_STORAGE_PROVIDERS, normalizeOidcIssuer, OIDC_NAME_MAX_LENGTH, SOCIAL_AUTH_PROVIDERS } from '../core/auth'
+import {
+  CLOUD_STORAGE_PROVIDERS,
+  normalizeAppleIdentifier,
+  normalizeOidcIssuer,
+  OIDC_NAME_MAX_LENGTH,
+  SOCIAL_AUTH_PROVIDERS,
+} from '../core/auth'
 import { MAX_USER_NAME_LENGTH, normalizeEmail } from '../core/identity'
 import { MAX_PRINT_GROUP_NAME_LENGTH } from '../core/printGroups'
 import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
@@ -37,6 +44,7 @@ import {
 } from '../core/printJobs'
 import { MAX_RESTOCK_SPOOLS, type SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import { workflow } from '../core/workflow'
+import { MAX_WEBHOOK_URL_LENGTH, WEBHOOK_EVENT_TYPES } from '../core/webhooks'
 import { isTrackingToken } from '../core/tracking'
 import { MAX_CONSUMABLES, SUPPLY_UNITS } from '../core/consumables'
 import { ORDER_VENDORS } from '../core/orders/orderEmail'
@@ -347,6 +355,7 @@ const printerProfileSchema = z.object({
   lifespanHours: z.number().positive().max(10_000_000).optional(),
   purchasedOn: purchaseDate.optional(),
   powerWatts: z.number().positive().max(100_000).optional(),
+  pinnedGramsPerHour: z.number().min(PINNED_GRAMS_PER_HOUR_LIMITS.min).max(PINNED_GRAMS_PER_HOUR_LIMITS.max).optional(),
   slicer: z.enum(SLICER_IDS).optional(),
   addOnPresetIds: z
     .array(id.refine(isPrinterAddOn, 'not a printer add-on'))
@@ -415,8 +424,18 @@ const socialProviderCredentials = {
   clientId: z.string().trim().min(1).max(500),
   clientSecret: z.string().max(1000),
 }
+const appleIdentifier = z
+  .string()
+  .max(20)
+  .transform((value, ctx) => {
+    const identifier = normalizeAppleIdentifier(value)
+    if (!identifier) ctx.addIssue({ code: 'custom', message: 'must be the ten letters and digits Apple shows' })
+    return identifier ?? ''
+  })
 export const socialProviderSettingsSchema = z.discriminatedUnion('provider', [
   z.object({ provider: z.enum(['google', 'discord']), ...socialProviderCredentials }),
+  // `clientSecret` is the .p8 private key; an empty one keeps the stored key.
+  z.object({ provider: z.literal('apple'), ...socialProviderCredentials, teamId: appleIdentifier, keyId: appleIdentifier }),
   z.object({
     provider: z.literal('oidc'),
     allowSignup: z.boolean().optional(),
@@ -904,3 +923,8 @@ export const linkSpoolmanFilamentSchema = z.object({
   filamentId: spoolmanKey,
   choice: z.union([z.literal('auto'), z.literal('none'), settingsItemId]),
 })
+
+const webhookEvents = z.array(z.enum(WEBHOOK_EVENT_TYPES)).min(1).max(WEBHOOK_EVENT_TYPES.length)
+export const createWebhookEndpointSchema = z.object({ url: z.string().trim().min(1).max(MAX_WEBHOOK_URL_LENGTH), events: webhookEvents })
+export const updateWebhookEndpointSchema = z.object({ id, events: webhookEvents.optional(), enabled: z.boolean().optional() })
+export const webhookIdSchema = z.object({ id })

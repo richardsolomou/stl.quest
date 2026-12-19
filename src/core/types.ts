@@ -12,7 +12,7 @@ import type { InventoryReferences } from './inventoryDeletion'
 import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation, PublicAdmission, StoredQuote } from './requestForm'
 import type { RequestContact } from './tracking'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
-import type { RecordedPlateItem } from './estimateCalibration'
+import type { EstimateTimeSource, RecordedPlateItem } from './estimateCalibration'
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
@@ -24,6 +24,7 @@ import type { SlicerId } from './slicers'
 import type { Consumable } from './consumables'
 import type { Store } from './stores'
 import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView, StoreProvider } from './storeOrders'
+import type { NewWebhookEndpoint, WebhookDeliveryLogEntry, WebhookEndpoint, WebhookEventType, WebhookTestData } from './webhooks'
 
 export type Role = 'admin' | 'requester'
 export type AccountRole = 'super_admin' | 'requester'
@@ -90,6 +91,8 @@ export type PrinterProfile = PrinterSummary & {
   purchasedOn?: string
   /** What a printer without a catalogue model draws while printing; a catalogue model's own power is used otherwise. */
   powerWatts?: number
+  /** The grams per hour an operator pinned for a filament printer's estimates, in place of what its plates measured. */
+  pinnedGramsPerHour?: number
   /** Catalogue equipment bolted onto this printer, such as a pulsing release module, whose printing power adds to its own. */
   addOnPresetIds?: string[]
   /** Which slicer this printer's files open in (see `SLICERS`). */
@@ -247,6 +250,8 @@ export type PublicPrintRequest = Omit<
   fitState?: 'pending' | 'selected_printer' | 'another_compatible_printer' | 'none'
   automaticEstimatedMaterial?: number
   automaticEstimatedPrintMinutes?: number
+  /** Where the automatic print time came from: the printer's recorded plates, an operator's pinned rate, or the default curve. */
+  automaticEstimateTimeSource?: EstimateTimeSource
   estimatedMaterialUnit?: 'g' | 'ml'
   estimateGeometryStatus?: AssetGenerationJob['status']
   groups: { id: string; name: string; color: PrintGroupColor; parentId?: string; status: string; count: number }[]
@@ -656,6 +661,16 @@ interface RepositoryShape {
   connectSpoolman(tokenHash: string, now: number): void
   /** Forgets the token and every spool received with it; links to library filaments stay. */
   disconnectSpoolman(): void
+  listWebhookEndpoints(): WebhookEndpoint[]
+  /** False when the workspace already has the most endpoints it may. */
+  createWebhookEndpoint(endpoint: NewWebhookEndpoint, now: number): boolean
+  updateWebhookEndpoint(id: string, changes: { events?: WebhookEventType[]; enabled?: boolean }, now: number): boolean
+  deleteWebhookEndpoint(id: string): boolean
+  listWebhookDeliveries(endpointId: string, limit: number): WebhookDeliveryLogEntry[]
+  /** False when the endpoint is gone or switched off. */
+  queueWebhookTestEvent(endpointId: string, data: WebhookTestData, now: number): boolean
+  /** False unless the delivery exists and has failed. */
+  resendWebhookDelivery(id: string, now: number): boolean
   listSpoolmanSpools(): SpoolmanSpool[]
   /**
    * Applies what Spoolman sent and stamps when it arrived, unless the workspace has disconnected meanwhile or a new spool

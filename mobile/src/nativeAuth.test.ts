@@ -41,7 +41,7 @@ describe('the page asking for a provider', () => {
 
   it.each([
     ['another message', { type: 'share', ...request }],
-    ['an unknown provider', { type: 'auth-session', ...request, provider: 'apple' }],
+    ['an unknown provider', { type: 'auth-session', ...request, provider: 'github' }],
     ['an unknown action', { type: 'auth-session', ...request, action: 'sign-up' }],
     ['a destination on another site', { type: 'auth-session', ...request, next: '//evil.example/' }],
     ['no sign-up choice', { type: 'auth-session', action: 'link', provider: 'oidc', next: '/account' }],
@@ -159,7 +159,7 @@ describe('the sign-in kept in SecureStore', () => {
 
   it.each<[string, (stored: Record<string, unknown>) => unknown]>([
     ['a verifier that is not PKCE', (stored) => ({ ...stored, verifier: 'short' })],
-    ['an unknown provider', (stored) => ({ ...stored, provider: 'apple' })],
+    ['an unknown provider', (stored) => ({ ...stored, provider: 'github' })],
     ['an answer without a token', (stored) => ({ ...stored, answer: { id: 'i'.repeat(32) } })],
     ['an answer that is not an object', (stored) => ({ ...stored, answer: 'yes' })],
   ])('is refused with %s', async (_, tamper) => {

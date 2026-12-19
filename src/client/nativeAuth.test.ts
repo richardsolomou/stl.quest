@@ -39,6 +39,18 @@ describe('asking the shell for a provider', () => {
     expect(askShellForProvider({ action: 'sign-in', provider: 'google', next: '/' })).toBe(false)
   })
 
+  it('hands Apple only to a shell that knows it, leaving the web redirect to a shell built before Apple', () => {
+    const older = openInShell(['auth-session'])
+
+    expect(askShellForProvider({ action: 'sign-in', provider: 'apple', next: '/' })).toBe(false)
+    expect(older).toEqual([])
+
+    const current = openInShell(['auth-session', 'auth-session-apple'])
+
+    expect(askShellForProvider({ action: 'link', provider: 'apple', next: '/account' })).toBe(true)
+    expect(current).toEqual([{ type: 'auth-session', action: 'link', provider: 'apple', next: '/account', requestSignUp: false }])
+  })
+
   it('leaves the web redirect to an older shell without auth sessions', () => {
     const posted = openInShell([])
 

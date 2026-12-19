@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5e2265ae-f55a-4680-84a5-548065fea2e7",
+  "id": "da5d6e8a-09a5-47e4-9e28-ae1b24f30ff8",
   "prevId": "20ec848e-a0c0-4eee-affa-68c56cf8da4e",
   "tables": {
     "asset_generation_jobs": {
@@ -3127,7 +3127,7 @@
       "checkConstraints": {
         "operations_kind_check": {
           "name": "operations_kind_check",
-          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat', 'guestUpload')"
+          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat')"
         },
         "operations_state_check": {
           "name": "operations_state_check",
@@ -4231,34 +4231,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "intake": {
-          "name": "intake",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "quote_json": {
-          "name": "quote_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "confirmation_token_hash": {
-          "name": "confirmation_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "contact_confirmed_at": {
-          "name": "contact_confirmed_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
@@ -4320,21 +4292,6 @@
             "tracking_token"
           ],
           "isUnique": true
-        },
-        "requests_confirmation_token_hash_unique": {
-          "name": "requests_confirmation_token_hash_unique",
-          "columns": [
-            "confirmation_token_hash"
-          ],
-          "isUnique": true
-        },
-        "requests_workspace_contact_email": {
-          "name": "requests_workspace_contact_email",
-          "columns": [
-            "workspace_id",
-            "contact_email"
-          ],
-          "isUnique": false
         },
         "requests_material": {
           "name": "requests_material",
@@ -5588,6 +5545,14 @@
         },
         "attempts": {
           "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "attempt_base": {
+          "name": "attempt_base",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,

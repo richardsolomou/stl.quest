@@ -149,6 +149,11 @@ export const requests: typeof en = {
     openCalculator: 'Ouvrir dans le calculateur',
     onPrinter: (printer: string) => `sur ${printer}`,
     compare: (count: number, range: string) => `${range} sur ${count} imprimantes`,
+    timeSource: {
+      calibrated: 'Temps d’impression d’après le débit mesuré de cette imprimante',
+      pinned: 'Temps d’impression d’après le débit fixé de cette imprimante',
+      default: 'Temps d’impression d’après le débit par défaut',
+    },
   },
   repeat: {
     title: 'Imprimer à nouveau',

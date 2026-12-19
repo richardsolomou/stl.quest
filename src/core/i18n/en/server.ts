@@ -49,6 +49,9 @@ export const server = {
     oidcDiscoveryUnavailable: 'could not load the OpenID Connect discovery document from the issuer',
     oidcIssuerMismatch: (found: string, expected: string) =>
       `the OpenID Connect discovery document names the issuer ${found} instead of ${expected}`,
+    appleRevocationFailed:
+      'Apple did not confirm that it ended this account’s Sign in with Apple, so nothing was deleted. Try again shortly.',
+    applePrivateKeyInvalid: 'the private key is not a valid Sign in with Apple key; paste the whole contents of the .p8 file',
   },
   invite: {
     invalid: 'this invite link is no longer valid',
@@ -163,6 +166,15 @@ export const server = {
     rateLimited: 'too many requests with this token; wait a minute and try again',
     notFound: 'no such endpoint',
     methodNotAllowed: 'this endpoint does not take that method',
+  },
+  webhooks: {
+    invalidUrl: 'enter an http or https address without a user name or password',
+    privateAddress: 'enter a public address; this service cannot post to a private or loopback address',
+    noEvents: 'choose at least one event',
+    tooMany: (max: number) => `a workspace can have at most ${max} webhook endpoints`,
+    notFound: 'this webhook endpoint no longer exists',
+    switchedOff: 'switch the endpoint on before sending a test event',
+    notFailed: 'only a failed delivery can be resent',
   },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',

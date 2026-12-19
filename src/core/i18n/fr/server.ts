@@ -53,6 +53,9 @@ export const server: typeof en = {
     providerNotEnabled: (provider) => `l’authentification ${provider} n’est pas activée`,
     oidcDiscoveryUnavailable: 'impossible de charger le document de découverte OpenID Connect depuis l’émetteur',
     oidcIssuerMismatch: (found, expected) => `le document de découverte OpenID Connect indique l’émetteur ${found} au lieu de ${expected}`,
+    appleRevocationFailed:
+      'Apple n’a pas confirmé la fin de « Se connecter avec Apple » pour ce compte, donc rien n’a été supprimé. Réessayez dans un instant.',
+    applePrivateKeyInvalid: 'la clé privée n’est pas une clé « Se connecter avec Apple » valide ; collez tout le contenu du fichier .p8',
   },
   invite: {
     invalid: 'ce lien d’invitation n’est plus valide',
@@ -168,6 +171,15 @@ export const server: typeof en = {
     rateLimited: 'trop de requêtes avec ce jeton ; attendez une minute et réessayez',
     notFound: 'ce point de terminaison n’existe pas',
     methodNotAllowed: 'ce point de terminaison n’accepte pas cette méthode',
+  },
+  webhooks: {
+    invalidUrl: 'saisissez une adresse http ou https sans nom d’utilisateur ni mot de passe',
+    privateAddress: 'saisissez une adresse publique ; ce service ne peut pas envoyer vers une adresse privée ou de bouclage',
+    noEvents: 'choisissez au moins un événement',
+    tooMany: (max: number) => `un espace de travail peut avoir au plus ${max} points de terminaison webhook`,
+    notFound: 'ce point de terminaison webhook n’existe plus',
+    switchedOff: 'activez le point de terminaison avant d’envoyer un événement de test',
+    notFailed: 'seul un envoi en échec peut être renvoyé',
   },
   spoolman: {
     notConnected: 'ce jeton Spoolman n’est relié à aucun espace de travail',

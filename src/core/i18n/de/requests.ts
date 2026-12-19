@@ -149,6 +149,11 @@ export const requests: typeof en = {
     openCalculator: 'Im Rechner öffnen',
     onPrinter: (printer: string) => `auf ${printer}`,
     compare: (count: number, range: string) => `${range} auf ${count} Druckern`,
+    timeSource: {
+      calibrated: 'Druckzeit aus der gemessenen Rate dieses Druckers',
+      pinned: 'Druckzeit aus der festgelegten Rate dieses Druckers',
+      default: 'Druckzeit aus der Standardrate',
+    },
   },
   repeat: {
     title: 'Erneut drucken',

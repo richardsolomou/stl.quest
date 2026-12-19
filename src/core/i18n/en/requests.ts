@@ -147,6 +147,11 @@ export const requests = {
     openCalculator: 'Open in calculator',
     onPrinter: (printer: string) => `on ${printer}`,
     compare: (count: number, range: string) => `${range} across ${count} printers`,
+    timeSource: {
+      calibrated: 'Print time from this printer’s measured rate',
+      pinned: 'Print time from this printer’s pinned rate',
+      default: 'Print time from the default rate',
+    },
   },
   repeat: {
     title: 'Print again',

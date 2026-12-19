@@ -1,0 +1,24 @@
+{
+  "cli": {
+    "appVersionSource": "remote",
+    "promptToConfigurePushNotifications": false
+  },
+  "build": {
+    "canary": {
+      "autoIncrement": true,
+      "channel": "canary",
+      "environment": "preview",
+      "env": {
+        "MOBILE_UPDATE_CHANNEL": "canary"
+      }
+    },
+    "stable": {
+      "autoIncrement": true,
+      "channel": "stable",
+      "environment": "production",
+      "env": {
+        "MOBILE_UPDATE_CHANNEL": "stable"
+      }
+    }
+  }
+}

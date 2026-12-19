@@ -1,5 +1,5 @@
 {
-  "id": "25d17251-c690-450b-ac7c-0e918f7d4fba",
+  "id": "ee6553cc-d373-4baa-a19d-03c41805b7bb",
   "prevId": "580f7ded-eda5-4dd8-a4bf-650e59fbc085",
   "version": "7",
   "dialect": "postgresql",
@@ -3301,7 +3301,7 @@
       "checkConstraints": {
         "operations_kind_check": {
           "name": "operations_kind_check",
-          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat', 'guestUpload')"
+          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat')"
         },
         "operations_state_check": {
           "name": "operations_state_check",
@@ -4394,30 +4394,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "intake": {
-          "name": "intake",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "quote_json": {
-          "name": "quote_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "confirmation_token_hash": {
-          "name": "confirmation_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "contact_confirmed_at": {
-          "name": "contact_confirmed_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -4513,42 +4489,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "requests_confirmation_token_hash_unique": {
-          "name": "requests_confirmation_token_hash_unique",
-          "columns": [
-            {
-              "expression": "confirmation_token_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "requests_workspace_contact_email": {
-          "name": "requests_workspace_contact_email",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "contact_email",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5904,6 +5844,13 @@
         },
         "attempts": {
           "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "attempt_base": {
+          "name": "attempt_base",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,

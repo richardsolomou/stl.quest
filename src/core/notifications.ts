@@ -153,6 +153,31 @@ export function requestConfirmationEmail(input: { t: EmailMessages; workspaceNam
 }
 
 /**
+ * Tells a workspace admin STL Quest switched an endpoint off. It names the endpoint by host and path only, since a
+ * query string often carries a receiver's token. No custom template covers it: it is for admins, not requesters.
+ */
+export function webhookSwitchedOffEmail(input: {
+  t: EmailMessages
+  workspaceName: string
+  logoSrc?: string
+  endpointUrl: string
+  url?: string
+}) {
+  const { t } = input
+  const endpoint = new URL(input.endpointUrl)
+  return renderEmail({
+    workspaceName: input.workspaceName,
+    logoSrc: input.logoSrc,
+    subject: t.webhookSwitchedOff.subject(input.workspaceName),
+    intro: t.webhookSwitchedOff.intro(input.workspaceName),
+    items: [`${endpoint.host}${endpoint.pathname}`],
+    action: input.url ? { label: t.webhookSwitchedOff.action, url: input.url } : undefined,
+    note: t.webhookSwitchedOff.note,
+    footer: t.footer(input.workspaceName),
+  })
+}
+
+/**
  * The standard layout with placeholders in place and one tag per line, as a starting point for a custom template.
  * The standard emails and the default templates share their wording, so a new template starts from what recipients already get.
  */

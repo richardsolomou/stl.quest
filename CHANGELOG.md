@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.33.0
+
+### Minor Changes
+
+- c09939a: Show each filament printer's measured print rate in Settings → Pricing, with how many prints it came from, how close calibrated estimates land, and a pin to set the rate yourself, and say on each quote whether its print time came from the measured, pinned, or default rate.
+
+## 2.32.0
+
+### Minor Changes
+
+- a9b99f6: Post signed webhooks to your own services when requests arrive, copies move or reach Ready, and plates finish or fail, set up in Settings → Webhooks with a test send, a 30-day delivery log, and resend, so that a shop, chat, or home-automation flow can react without polling.
+
+## 2.31.0
+
+### Minor Changes
+
+- 71907c1: Give every request a private tracking link that shows how far its copies have got without signing in, and let admins enter a request for someone without an account, so that the person it is for can see how it is going without asking.
+- 58a90ed: Offer Sign in with Apple once a super admin adds the deployment's Apple keys, in the browser and the STL Quest app, and end the Apple grant when the account is deleted, so that people can sign in with their Apple Account and leave without a lingering link.
+
 ## 2.30.0
 
 ### Minor Changes

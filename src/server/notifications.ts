@@ -13,7 +13,7 @@ import {
   type EmailTemplates,
 } from '../core/email'
 import { messagesFor, type Locale } from '../core/i18n'
-import { inviteEmail, printReadyEmail, requestConfirmationEmail } from '../core/notifications'
+import { inviteEmail, printReadyEmail, requestConfirmationEmail, webhookSwitchedOffEmail } from '../core/notifications'
 import type { Notifier, Repository, Telemetry } from '../core/types'
 import { decryptSetting, type EncryptedSetting } from './integrations'
 import { serverMessages } from './locale'
@@ -82,6 +82,41 @@ export async function sendRequestConfirmationEmail(
       parts,
     ),
   })
+}
+
+/**
+ * Emails every owner and admin, each in their own language, that STL Quest switched a webhook endpoint off. One
+ * recipient's failure leaves the others' mail alone; returns how many were sent.
+ */
+export async function sendWebhookSwitchedOffEmails(input: {
+  mailer: WorkspaceMailer | undefined
+  branding: EmailBranding
+  workspaceName: string
+  admins: { email: string; locale?: Locale }[]
+  endpointUrl: string
+  settingsUrl?: string
+  onError: (error: unknown) => void
+}) {
+  if (!input.mailer) return 0
+  const { mailer } = input
+  const { logoSrc, ...parts } = brandedEmailParts(input.branding, mailer.relayed)
+  let sent = 0
+  for (const admin of input.admins) {
+    const email = webhookSwitchedOffEmail({
+      t: messagesFor(admin.locale).email,
+      workspaceName: input.workspaceName,
+      logoSrc,
+      endpointUrl: input.endpointUrl,
+      url: input.settingsUrl,
+    })
+    try {
+      await mailer.delivery.send({ to: admin.email, ...brandedMessage(email, parts) })
+      sent += 1
+    } catch (error) {
+      input.onError(error)
+    }
+  }
+  return sent
 }
 
 /** A custom template may leave the logo out, and an unused inline image shows up as a stray attachment. */

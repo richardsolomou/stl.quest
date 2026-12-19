@@ -26,6 +26,13 @@ export const email = {
     action: 'Create your account',
     note: 'This single-use link expires in seven days.',
   },
+  webhookSwitchedOff: {
+    subject: (workspaceName: string) => `A webhook endpoint in ${workspaceName} was switched off`,
+    intro: (workspaceName: string) =>
+      `Every delivery to this webhook endpoint in ${workspaceName} failed for three days, so STL Quest switched it off:`,
+    action: 'Open webhook settings',
+    note: 'Its deliveries wait until an admin switches it back on, and the delivery log keeps them for 30 days.',
+  },
   mailServerTest: {
     subject: (workspaceName: string) => `${workspaceName} can send email from your mail server`,
     intro: (workspaceName: string) =>

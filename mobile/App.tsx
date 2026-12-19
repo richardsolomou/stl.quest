@@ -20,7 +20,7 @@ import {
 } from 'react-native'
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { WebView, type WebViewProps } from 'react-native-webview'
-import appConfig from './app.json'
+import packageMetadata from './package.json'
 import { NATIVE_AUTH_CALLBACK } from '../src/contracts/nativeAuth.ts'
 import {
   appShellRenderChanged,
@@ -83,7 +83,7 @@ const COLORS = {
 
 type Colors = (typeof COLORS)[keyof typeof COLORS]
 
-const USER_AGENT = shellUserAgent(Platform.OS, nativeApplicationVersion ?? appConfig.expo.version)
+const USER_AGENT = shellUserAgent(Platform.OS, nativeApplicationVersion ?? packageMetadata.version)
 // Only iOS turns 'normal' into a number; Android's web view declares the prop numeric and crashes on launch given the word.
 const WEB_DECELERATION = Platform.OS === 'ios' ? 'normal' : undefined
 /** The splash image's width in `app.json`, so the opening screen holds it still as the splash hands over. */

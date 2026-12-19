@@ -54,6 +54,10 @@ export const server: typeof en = {
     providerNotEnabled: (provider) => `die Authentifizierung über ${provider} ist nicht aktiviert`,
     oidcDiscoveryUnavailable: 'das OpenID-Connect-Discovery-Dokument konnte nicht vom Aussteller geladen werden',
     oidcIssuerMismatch: (found, expected) => `das OpenID-Connect-Discovery-Dokument nennt den Aussteller ${found} statt ${expected}`,
+    appleRevocationFailed:
+      'Apple hat nicht bestätigt, dass „Mit Apple anmelden“ für dieses Konto beendet ist, daher wurde nichts gelöscht. Versuchen Sie es gleich noch einmal.',
+    applePrivateKeyInvalid:
+      'der private Schlüssel ist kein gültiger Schlüssel für „Mit Apple anmelden“; fügen Sie den ganzen Inhalt der .p8-Datei ein',
   },
   invite: {
     invalid: 'dieser Einladungslink ist nicht mehr gültig',
@@ -170,6 +174,15 @@ export const server: typeof en = {
     rateLimited: 'zu viele Anfragen mit diesem Token; warten Sie eine Minute und versuchen Sie es erneut',
     notFound: 'diesen Endpunkt gibt es nicht',
     methodNotAllowed: 'dieser Endpunkt nimmt diese Methode nicht an',
+  },
+  webhooks: {
+    invalidUrl: 'gib eine http- oder https-Adresse ohne Benutzername und Passwort ein',
+    privateAddress: 'gib eine öffentliche Adresse ein; dieser Dienst kann nicht an private oder Loopback-Adressen senden',
+    noEvents: 'wähle mindestens ein Ereignis',
+    tooMany: (max: number) => `ein Arbeitsbereich kann höchstens ${max} Webhook-Endpunkte haben`,
+    notFound: 'dieser Webhook-Endpunkt existiert nicht mehr',
+    switchedOff: 'schalte den Endpunkt ein, bevor du ein Testereignis sendest',
+    notFailed: 'nur eine fehlgeschlagene Zustellung kann erneut gesendet werden',
   },
   spoolman: {
     notConnected: 'dieses Spoolman-Token ist mit keinem Arbeitsbereich verbunden',
