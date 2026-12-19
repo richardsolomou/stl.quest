@@ -1,0 +1,8 @@
+{
+  "iosRunner": "xcode-27",
+  "androidRunner": "ubuntu-latest",
+  "expoSdk": 58,
+  "androidTargetSdk": 36,
+  "easCli": "23.2.0",
+  "fastlane": "2.241.2"
+}

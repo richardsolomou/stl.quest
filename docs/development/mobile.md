@@ -25,3 +25,7 @@ The shell names itself in its web view's user agent as `STLQuestNative/<version>
 - The first capability also adds an `onMessage` handler to the web view. Until then the page has no `window.ReactNativeWebView`, so `supportsNative()` is false.
 
 Telemetry reads the platform into the anonymous `app_platform` property (see [Telemetry](../telemetry.md)).
+
+## Releases
+
+[Mobile release](mobile-release.md) covers store setup and delivery.

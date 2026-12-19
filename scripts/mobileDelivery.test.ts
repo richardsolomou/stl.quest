@@ -1,0 +1,225 @@
+import { generateKeyPairSync, verify } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { createServer, type IncomingMessage } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
+import { appStoreVersions, checkIosAppVersion, deliveryMatrix, MOBILE_INPUTS, REQUIRED_SECRETS } from './mobileDelivery'
+
+const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+type Step = { uses?: string; run?: string; if?: string; env?: Record<string, string>; with?: Record<string, string> }
+type Job = { 'runs-on': string; if?: string; env?: Record<string, string>; steps: Step[] }
+type Workflow = { on: { pull_request?: { paths: string[] } }; env?: Record<string, string>; jobs: Record<string, Job> }
+const workflow = (name: string) => parse(read(`.github/workflows/${name}`)) as Workflow
+
+const allSecrets = Object.fromEntries([...new Set(Object.values(REQUIRED_SECRETS).flat())].map((name) => [name, true]))
+const linkedApp = { expo: { extra: { eas: { projectId: '00000000-0000-4000-8000-000000000000' } } } }
+
+describe('deliveryMatrix', () => {
+  it('delivers nothing and names every missing secret before the owner sets the stores up', () => {
+    expect(deliveryMatrix({ main: true, secrets: {}, app: { expo: {} } })).toEqual({
+      include: [],
+      missing: {
+        ios: [
+          'mobile/app.json extra.eas.projectId (run eas init in mobile/)',
+          'secret EXPO_TOKEN',
+          'secret APP_STORE_CONNECT_KEY_ID',
+          'secret APP_STORE_CONNECT_ISSUER_ID',
+          'secret APP_STORE_CONNECT_KEY_BASE64',
+        ],
+        android: [
+          'mobile/app.json extra.eas.projectId (run eas init in mobile/)',
+          'secret EXPO_TOKEN',
+          'secret GOOGLE_PLAY_SERVICE_ACCOUNT_JSON',
+        ],
+      },
+    })
+  })
+
+  it('delivers a platform only once its own secrets exist', () => {
+    const secrets = { EXPO_TOKEN: true, GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: true }
+    expect(deliveryMatrix({ main: true, secrets, app: linkedApp }).include).toEqual([
+      { platform: 'android', channel: 'canary' },
+      { platform: 'android', channel: 'stable' },
+    ])
+  })
+
+  it('waits for the Expo project even when every secret exists', () => {
+    expect(deliveryMatrix({ main: true, secrets: allSecrets, app: { expo: {} } }).include).toEqual([])
+  })
+
+  it('builds only canaries from a branch', () => {
+    expect(deliveryMatrix({ main: false, secrets: allSecrets, app: linkedApp }).include).toEqual([
+      { platform: 'ios', channel: 'canary' },
+      { platform: 'android', channel: 'canary' },
+    ])
+  })
+})
+
+describe('checkIosAppVersion', () => {
+  it.each([
+    ['1.4.4', '1.4.4', 'READY_FOR_DISTRIBUTION'],
+    ['1.4.3', '1.4.4', 'READY_FOR_DISTRIBUTION'],
+    ['1.4', '1.4.1', 'PENDING_DEVELOPER_RELEASE'],
+    ['1.9.0', '1.10.0', 'ACCEPTED'],
+    ['1.4.4', '1.4.4', 'A_STATE_APPLE_ADDS_LATER'],
+  ])('refuses to build %s once App Store Connect holds %s in %s', (appVersion, versionString, appVersionState) => {
+    expect(() => checkIosAppVersion(appVersion, [{ versionString, appVersionState }])).toThrow(
+      `App Store Connect already holds version ${versionString} (${appVersionState})`,
+    )
+  })
+
+  it('tells the operator how to raise the version', () => {
+    expect(() => checkIosAppVersion('1.0.0', [{ versionString: '1.0.0', appVersionState: 'READY_FOR_DISTRIBUTION' }])).toThrow(
+      'Add a @stl.quest/mobile changeset',
+    )
+  })
+
+  it.each([
+    ['1.4.5', '1.4.4', 'READY_FOR_DISTRIBUTION'],
+    ['1.10.0', '1.9.0', 'REPLACED_WITH_NEW_VERSION'],
+    ['2.0', '1.9.9', 'ACCEPTED'],
+    ['1.4.4', '1.4.4', 'PREPARE_FOR_SUBMISSION'],
+    ['1.4.4', '1.4.4', 'WAITING_FOR_REVIEW'],
+    ['1.4.4', '1.4.4', 'REJECTED'],
+  ])('builds %s when App Store Connect holds %s in %s', (appVersion, versionString, appVersionState) => {
+    expect(() => checkIosAppVersion(appVersion, [{ versionString, appVersionState }])).not.toThrow()
+  })
+
+  it('builds the first version of a new app', () => {
+    expect(() => checkIosAppVersion('1.0.0', [])).not.toThrow()
+  })
+})
+
+describe('appStoreVersions', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string
+  let close: (() => void) | undefined
+  afterEach(() => close?.())
+
+  /** Answers like App Store Connect, and only to a token signed by the test's key for the test's key and issuer. */
+  async function appStoreConnect(apps: { id: string; bundleId: string; versions: unknown[] }[]) {
+    const authorized = (request: IncomingMessage) => {
+      const [header, payload, signature] = (request.headers.authorization ?? '').replace(/^Bearer /, '').split('.')
+      if (!header || !payload || !signature) return false
+      const decode = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString()) as Record<string, unknown>
+      const claims = decode(payload)
+      const now = Math.floor(Date.now() / 1000)
+      return (
+        verify(
+          'sha256',
+          Buffer.from(`${header}.${payload}`),
+          { key: publicKey, dsaEncoding: 'ieee-p1363' },
+          Buffer.from(signature, 'base64url'),
+        ) &&
+        decode(header).kid === 'KEY123' &&
+        decode(header).alg === 'ES256' &&
+        claims.iss === 'issuer-1' &&
+        claims.aud === 'appstoreconnect-v1' &&
+        typeof claims.exp === 'number' &&
+        claims.exp > now &&
+        claims.exp - now <= 1200
+      )
+    }
+    const server = createServer((request, response) => {
+      const url = new URL(request.url ?? '/', 'http://localhost')
+      const reply = (status: number, body: unknown) =>
+        response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+      if (!authorized(request)) return reply(401, { errors: [{ status: '401' }] })
+      if (url.pathname === '/v1/apps')
+        return reply(200, {
+          data: apps.filter((app) => app.bundleId === url.searchParams.get('filter[bundleId]')).map(({ id }) => ({ id, type: 'apps' })),
+        })
+      const app = apps.find((candidate) => url.pathname === `/v1/apps/${candidate.id}/appStoreVersions`)
+      if (app && url.searchParams.get('filter[platform]') === 'IOS') return reply(200, { data: app.versions })
+      return reply(404, { errors: [{ status: '404' }] })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    close = () => server.close()
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  }
+
+  const credentials = { keyId: 'KEY123', issuerId: 'issuer-1', privateKey: pem, bundleId: 'quest.stl' }
+
+  it('reads every iOS version of the app with its review state', async () => {
+    const baseUrl = await appStoreConnect([
+      {
+        id: '42',
+        bundleId: 'quest.stl',
+        versions: [
+          { type: 'appStoreVersions', id: 'v1', attributes: { versionString: '1.0.0', appVersionState: 'READY_FOR_DISTRIBUTION' } },
+        ],
+      },
+    ])
+    await expect(appStoreVersions({ ...credentials, baseUrl })).resolves.toEqual([
+      { versionString: '1.0.0', appVersionState: 'READY_FOR_DISTRIBUTION' },
+    ])
+  })
+
+  it('stops with the owner step when App Store Connect has no app for the bundle', async () => {
+    const baseUrl = await appStoreConnect([])
+    await expect(appStoreVersions({ ...credentials, baseUrl })).rejects.toThrow(
+      'App Store Connect has no app with bundle identifier quest.stl',
+    )
+  })
+
+  it('stops when App Store Connect refuses the key', async () => {
+    const baseUrl = await appStoreConnect([])
+    await expect(appStoreVersions({ ...credentials, keyId: 'OTHER', baseUrl })).rejects.toThrow('App Store Connect answered 401')
+  })
+})
+
+describe('delivery workflows', () => {
+  it('starts PR validation for every mobile input and nothing else', () => {
+    const paths = workflow('mobile-validation.yml').on.pull_request?.paths
+    expect(paths).toEqual(MOBILE_INPUTS.map((input) => (input.endsWith('/') ? `${input}**` : input)))
+  })
+
+  it('gives every input the mobile app ships from a place in the input list', () => {
+    const outside = [
+      ...`${read('mobile/App.tsx')}${read('mobile/index.ts')}${read('mobile/src/shell.ts')}`.matchAll(/from '\.\.\/\.\.\/([^']+)'/g),
+    ]
+    for (const [, file] of outside) expect(MOBILE_INPUTS.some((input) => file!.startsWith(input))).toBe(true)
+  })
+
+  it('tells the delivery planner which secrets exist without handing them over', () => {
+    const readiness = workflow('mobile.yml').jobs.readiness!
+    const step = readiness.steps.find((candidate) => candidate.env?.HAS_EXPO_TOKEN)
+    expect(step?.env).toMatchObject(
+      Object.fromEntries(Object.keys(allSecrets).map((name) => [`HAS_${name}`, `\${{ secrets.${name} != '' }}`])),
+    )
+    expect(JSON.stringify(readiness)).not.toMatch(/secrets\.\w+ *}}/)
+  })
+
+  it('every toolchain pin follows the mobile version policy', () => {
+    const policy = JSON.parse(read('mobile/toolchain.json')) as Record<string, string | number>
+    const delivery = workflow('mobile.yml')
+    const validation = workflow('mobile-validation.yml')
+    const expo = (JSON.parse(read('mobile/package.json')) as { dependencies: Record<string, string> }).dependencies.expo
+    expect({
+      easCli: delivery.env?.EAS_CLI,
+      documentedEasCli: [
+        ...new Set([...read('docs/development/mobile-release.md').matchAll(/eas-cli@([\d.]+)/g)].map((match) => match[1])),
+      ],
+      fastlane: /^gem 'fastlane', '([^']+)'$/m.exec(read('Gemfile'))?.[1],
+      expoSdk: Number(/(\d+)\./.exec(expo ?? '')?.[1]),
+      deliveryRunner: delivery.jobs.deliver?.['runs-on'],
+      validationRunners: [validation.jobs['ios-build']?.['runs-on'], validation.jobs['android-build']?.['runs-on']],
+    }).toEqual({
+      easCli: `eas-cli@${policy.easCli}`,
+      documentedEasCli: [policy.easCli],
+      fastlane: policy.fastlane,
+      expoSdk: policy.expoSdk,
+      deliveryRunner: `\${{ matrix.platform == 'ios' && '${policy.iosRunner}' || '${policy.androidRunner}' }}`,
+      validationRunners: [policy.iosRunner, policy.androidRunner],
+    })
+  })
+
+  it('checks the iOS marketing version before it builds anything', () => {
+    const steps = workflow('mobile.yml').jobs.deliver!.steps
+    const checked = steps.findIndex(({ run }) => /mobileDelivery\.ts check-ios-version/.test(run ?? ''))
+    const built = steps.findIndex(({ run }) => /\bbuild --platform\b/.test(run ?? ''))
+    expect(checked).toBeGreaterThanOrEqual(0)
+    expect(checked).toBeLessThan(built)
+  })
+})

@@ -1,0 +1,115 @@
+name: Mobile delivery
+
+# Builds signed binaries and uploads them to TestFlight and Google Play testing tracks. Nothing here submits for public
+# review. A platform whose store secrets or Expo project are missing skips; see docs/development/mobile-release.md.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: mobile-delivery
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  EAS_CLI: eas-cli@23.2.0
+
+jobs:
+  readiness:
+    name: Choose the deliveries
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      any: ${{ steps.matrix.outputs.any }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: richardsolomou/ras-stack/actions/setup-js@v1
+      - name: Check the store setup
+        id: matrix
+        # Only whether each secret exists reaches this job, never its value.
+        env:
+          HAS_EXPO_TOKEN: ${{ secrets.EXPO_TOKEN != '' }}
+          HAS_APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID != '' }}
+          HAS_APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID != '' }}
+          HAS_APP_STORE_CONNECT_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 != '' }}
+          HAS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        run: pnpm exec tsx scripts/mobileDelivery.ts matrix
+
+  deliver:
+    name: Deliver ${{ matrix.platform }} ${{ matrix.channel }}
+    needs: [readiness]
+    if: needs.readiness.outputs.any == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.readiness.outputs.matrix) }}
+    runs-on: ${{ matrix.platform == 'ios' && 'xcode-27' || 'ubuntu-latest' }}
+    timeout-minutes: ${{ matrix.platform == 'ios' && 180 || 90 }}
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      PLATFORM: ${{ matrix.platform }}
+      CHANNEL: ${{ matrix.channel }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Name the archive
+        env:
+          EXTENSION: ${{ matrix.platform == 'ios' && 'ipa' || 'aab' }}
+        run: echo "MOBILE_ARCHIVE=$RUNNER_TEMP/mobile-build/stlquest-$CHANNEL.$EXTENSION" >> "$GITHUB_ENV"
+      - uses: richardsolomou/ras-stack/actions/setup-js@v1
+      - uses: ./.github/actions/app-store-connect-key
+        if: matrix.platform == 'ios'
+        with:
+          key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          key-base64: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 }}
+      - name: Check the iOS version is still open on the App Store
+        if: matrix.platform == 'ios'
+        run: pnpm exec tsx scripts/mobileDelivery.ts check-ios-version
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      # EAS local builds export the iOS archive through Fastlane.
+      - name: Expose Fastlane to EAS local builds
+        if: matrix.platform == 'ios'
+        env:
+          BUNDLE_BIN: ${{ runner.temp }}/bundle-bin
+        run: |
+          bundle binstubs fastlane
+          echo "$BUNDLE_BIN" >> "$GITHUB_PATH"
+      - uses: actions/setup-java@v6
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      # A local build otherwise spends minutes installing this plugin through npx.
+      - name: Restore the EAS local build plugin
+        uses: actions/cache@v6
+        with:
+          path: ~/.npm/_npx
+          key: eas-local-build-${{ runner.os }}-${{ env.EAS_CLI }}
+      - name: Build the application
+        env:
+          EAS_LOCAL_BUILD_SKIP_CLEANUP: '1'
+          EAS_LOCAL_BUILD_WORKINGDIR: ${{ runner.temp }}/eas-local-build
+        working-directory: mobile
+        run: |
+          mkdir -p "$(dirname "$MOBILE_ARCHIVE")"
+          pnpm dlx "$EAS_CLI" build --platform "$PLATFORM" --profile "$CHANNEL" --local --output "$MOBILE_ARCHIVE" --freeze-credentials --non-interactive
+      - name: Upload the application
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ matrix.platform == 'android' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}
+        run: bundle exec fastlane "$PLATFORM" upload archive:"$MOBILE_ARCHIVE" channel:"$CHANNEL"
+      - name: Store build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}-${{ matrix.channel }}-diagnostics
+          path: |
+            ${{ runner.temp }}/eas-local-build/**/*.xcresult
+            ${{ runner.temp }}/eas-local-build/**/*.log
+            ${{ runner.temp }}/eas-local-build/**/build/reports
+            ~/Library/Logs/gym
+          retention-days: 7
+          if-no-files-found: ignore

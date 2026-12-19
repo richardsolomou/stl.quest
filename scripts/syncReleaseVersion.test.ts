@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { syncReleaseVersion } from './syncReleaseVersion'
+import { syncMobileVersion, syncReleaseVersion } from './syncReleaseVersion'
 
 describe('syncReleaseVersion', () => {
   it('copies the application version into the TrueNAS manifest and image values', () => {
@@ -46,5 +46,31 @@ describe('syncReleaseVersion', () => {
       'TrueNAS image values must contain images.image.tag',
     )
     expect(fs.readFileSync(manifestPath, 'utf8')).toBe(manifest)
+  })
+})
+
+describe('syncMobileVersion', () => {
+  it('copies a released mobile package version into the app config without reformatting it', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stlquest-mobile-release-'))
+    const packagePath = path.join(directory, 'package.json')
+    const appPath = path.join(directory, 'app.json')
+    fs.writeFileSync(packagePath, JSON.stringify({ name: '@stl.quest/mobile', version: '1.1.0' }))
+    const app = (version: string) =>
+      `{\n  "expo": {\n    "name": "STL Quest",\n    "version": "${version}",\n    "ios": { "reasons": ["C617.1"] },\n    "plugins": [["expo-splash-screen", { "version": "0.0.1" }]]\n  }\n}\n`
+    fs.writeFileSync(appPath, app('1.0.0'))
+
+    syncMobileVersion(packagePath, appPath)
+
+    expect(fs.readFileSync(appPath, 'utf8')).toBe(app('1.1.0'))
+  })
+
+  it('rejects an app config without a top-level version', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stlquest-mobile-release-'))
+    const packagePath = path.join(directory, 'package.json')
+    const appPath = path.join(directory, 'app.json')
+    fs.writeFileSync(packagePath, JSON.stringify({ version: '1.1.0' }))
+    fs.writeFileSync(appPath, '{\n  "expo": {\n    "name": "STL Quest"\n  }\n}\n')
+
+    expect(() => syncMobileVersion(packagePath, appPath)).toThrow('mobile/app.json must contain expo.version')
   })
 })
