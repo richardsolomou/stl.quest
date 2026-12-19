@@ -203,7 +203,7 @@ describe('collecting the answer in the web view', () => {
     await vi.waitFor(() => expect(replace).toHaveBeenCalled())
 
     const [path, init] = fetch.mock.calls[0]!
-    expect([path, init?.method, JSON.parse(String(init?.body))]).toEqual([
+    expect([path, init?.method, JSON.parse(init?.body as string)]).toEqual([
       '/stlquest/api/auth/native-auth-token/consume',
       'POST',
       { id: answer.id, token: answer.token, verifier: answer.verifier },
