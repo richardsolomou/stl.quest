@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { mobileInputDigest, mobileInputFingerprint, planMobileDelivery } from './mobileDeliveryPlan'
+import { mobileInputDigest, mobileInputFingerprint, planMobileDelivery, releaseChangesMobile } from './mobileDeliveryPlan'
 
 const repository = path.resolve(import.meta.dirname, '..')
 let root: string
@@ -156,6 +156,102 @@ describe('planMobileDelivery', () => {
   })
 })
 
+describe('releaseChangesMobile', () => {
+  it('dispatches for a channel that has never received an update', () => {
+    expect(releaseChangesMobile(root, base, [base, null])).toBe(true)
+  })
+
+  it('dispatches when a channel last received other mobile inputs', () => {
+    const revision = commit({ 'mobile/App.tsx': 'export default 2' })
+    expect(releaseChangesMobile(root, revision, [revision, base])).toBe(true)
+  })
+
+  it('skips a web-only release that every channel already has', () => {
+    const revision = commit({ 'src/routes/index.tsx': 'export const page = 2' })
+    expect(releaseChangesMobile(root, revision, [base, base])).toBe(false)
+  })
+})
+
+describe('the release check', () => {
+  const projectId = '00000000-0000-4000-8000-000000000000'
+  const allSecrets = {
+    HAS_EXPO_TOKEN: 'true',
+    HAS_APP_STORE_CONNECT_KEY_ID: 'true',
+    HAS_APP_STORE_CONNECT_ISSUER_ID: 'true',
+    HAS_APP_STORE_CONNECT_KEY_BASE64: 'true',
+    HAS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: 'true',
+  }
+
+  /** Runs the planner's changed command against a fake `gh` that answers each environment's latest deployment. */
+  function changed(env: Record<string, string>, receipts: Record<string, string>) {
+    const bin = path.join(root, 'test-bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(
+      path.join(bin, 'gh'),
+      `#!/usr/bin/env node
+const fs = require('node:fs')
+fs.appendFileSync(process.env.TEST_CALLS, process.argv.slice(2).join(' ') + '\\n')
+const environment = /environment=([^&]+)/.exec(process.argv[3])[1]
+const sha = JSON.parse(process.env.TEST_RECEIPTS)[environment]
+const payload = { runtimeVersion: 'runtime-a', appVersion: '1.0.0', inputFingerprint: 'inputs-a' }
+process.stdout.write(JSON.stringify(sha ? [{ sha, payload }] : []))
+`,
+      { mode: 0o755 },
+    )
+    const calls = path.join(root, 'api-calls')
+    const output = path.join(root, 'output')
+    writeFileSync(output, '')
+    const result = spawnSync(
+      process.execPath,
+      [path.join(repository, 'node_modules/tsx/dist/cli.mjs'), path.join(repository, 'scripts/mobileDeliveryPlan.ts'), 'changed'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          GITHUB_OUTPUT: output,
+          GITHUB_REPOSITORY: 'test/app',
+          TEST_CALLS: calls,
+          TEST_RECEIPTS: JSON.stringify(receipts),
+          ...env,
+        },
+      },
+    )
+    return {
+      status: result.status,
+      error: result.stderr,
+      output: readFileSync(output, 'utf8'),
+      calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [],
+    }
+  }
+
+  const app = (expo: Record<string, unknown>) => ({ 'mobile/app.json': JSON.stringify({ expo }) })
+
+  it('dispatches nothing and asks GitHub nothing until a platform is set up', () => {
+    commit(app({}))
+    expect(changed(allSecrets, {})).toMatchObject({ status: 0, output: 'changed=false\n', calls: [] })
+  })
+
+  it('asks only for the update receipts of the channels that are set up', () => {
+    const revision = commit(app({ extra: { eas: { projectId } } }))
+    const receipts = { 'mobile-android-canary-update': revision, 'mobile-android-stable-update': revision }
+    const result = changed({ HAS_EXPO_TOKEN: 'true', HAS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: 'true' }, receipts)
+    expect(result.error).toBe('')
+    expect(result).toMatchObject({ status: 0, output: 'changed=false\n' })
+    expect(result.calls.map((call) => /environment=([^&]+)/.exec(call)?.[1])).toEqual(Object.keys(receipts))
+  })
+
+  it('dispatches when a ready channel lacks the release mobile inputs', () => {
+    const delivered = commit(app({ extra: { eas: { projectId } } }))
+    commit({ 'mobile/App.tsx': 'export default 2' })
+    const receipts = { 'mobile-android-canary-update': delivered, 'mobile-android-stable-update': delivered }
+    expect(changed({ HAS_EXPO_TOKEN: 'true', HAS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: 'true' }, receipts)).toMatchObject({
+      status: 0,
+      output: 'changed=true\n',
+    })
+  })
+})
+
 describe('delivery receipts', () => {
   const payload = { runtimeVersion: 'runtime-a', appVersion: '1.0.0', inputFingerprint: 'inputs-a' }
 
@@ -235,6 +331,53 @@ process.stdout.write(JSON.stringify(input ? { id: 42 } : {}))
   it('records nothing for a revision outside main history', () => {
     commit()
     expect(record('ios', 'stable', 'binary')).toMatchObject({ status: 1, calls: [] })
+  })
+})
+
+describe('the release workflow', () => {
+  const job = () =>
+    (
+      parse(readFileSync(path.join(repository, '.github/workflows/docker.yml'), 'utf8')) as {
+        jobs: Record<
+          string,
+          {
+            if?: string
+            needs?: string[]
+            permissions?: object
+            steps: { uses?: string; run?: string; if?: string; env?: Record<string, string>; with?: Record<string, unknown> }[]
+          }
+        >
+      }
+    ).jobs['mobile-delivery']!
+
+  it('checks the mobile inputs once a release is created, with read access to the receipts', () => {
+    const { if: condition, needs, permissions, steps } = job()
+    expect({ condition, needs, permissions }).toEqual({
+      condition: "${{ !cancelled() && needs.release.outputs.created == 'true' }}",
+      needs: ['release'],
+      permissions: { actions: 'write', contents: 'read', deployments: 'read' },
+    })
+    expect(steps[0]).toMatchObject({ uses: 'actions/checkout@v7', with: { ref: '${{ needs.release.outputs.sha }}', 'fetch-depth': 0 } })
+  })
+
+  it('tells the check which secrets exist without handing them over', () => {
+    const check = job().steps.find(({ run }) => /mobileDeliveryPlan\.ts changed/.test(run ?? ''))
+    const flags = Object.entries(check?.env ?? {}).filter(([name]) => name.startsWith('HAS_'))
+    const delivery = parse(readFileSync(path.join(repository, '.github/workflows/mobile.yml'), 'utf8')) as {
+      jobs: { readiness: { steps: { env?: Record<string, string> }[] } }
+    }
+    const readiness = delivery.jobs.readiness.steps.find(({ env }) => env?.HAS_EXPO_TOKEN)?.env
+    expect(Object.fromEntries(flags)).toEqual(readiness)
+    expect(JSON.stringify(job())).not.toMatch(/secrets\.\w+ *}}/)
+  })
+
+  it('dispatches main delivery of the released commit only when the check finds changes', () => {
+    const dispatch = job().steps.find(({ run }) => /gh workflow run mobile\.yml/.test(run ?? ''))
+    expect(dispatch).toMatchObject({
+      if: "steps.mobile.outputs.changed == 'true'",
+      env: { RELEASE_REVISION: '${{ needs.release.outputs.sha }}' },
+    })
+    expect(dispatch?.run).toMatch(/--ref main -f revision="\$RELEASE_REVISION" -f force_build=false$/)
   })
 })
 
