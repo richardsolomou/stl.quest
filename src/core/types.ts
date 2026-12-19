@@ -13,6 +13,7 @@ import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage 
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
+import type { CopyStageChange } from './report'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from './spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from './spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from './orders/pendingOrders'
@@ -606,6 +607,10 @@ interface RepositoryShape {
   /** Prints with live usage. */
   usageRequestIds(): string[]
   listUsage(filters: UsageFilters): UsageEvent[]
+  /** Every logged change of each print created or changed since `since`, oldest first. */
+  copyStageHistory(since: number): CopyStageChange[]
+  /** When the first logged copy stage change of a print still here happened; undefined while there is none. */
+  copyStageLogStart(): number | undefined
   /** Live events summed per consumable, kind, and unit, leaving out estimates of past prints, which never moved stock. */
   stockTotals(): StockTotal[]
   /** Every printer's printing runs over its whole life, and since each part's last replacement on it (see core/maintenance). */
