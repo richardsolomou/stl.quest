@@ -1,0 +1,28 @@
+export const tracking = {
+  copies: (count: number) => `${count} ${count === 1 ? 'copy' : 'copies'}`,
+  stagesHeading: 'Where your copies are',
+  allReady: 'Every copy is ready.',
+  archived: 'This request is finished.',
+  updates: 'This page updates by itself.',
+  notFoundTitle: 'Tracking link not found',
+  notFound: 'This link is wrong or has been replaced. Ask whoever is printing it for the current one.',
+  contact: {
+    toggle: 'For someone without an account',
+    name: 'Their name',
+    email: 'Their email',
+    hint: 'They follow the request through its tracking link. Only admins see the email.',
+    invalid: 'Enter their name and a valid email.',
+    remove: 'Remove',
+  },
+  link: {
+    label: 'Tracking',
+    hint: 'Anyone with this link sees how far the copies have got, without signing in.',
+    rotate: 'New link',
+    rotateTitle: 'Replace the tracking link?',
+    rotateDescription: 'The current link stops working at once. Anyone who follows this request needs the new one.',
+    rotateConfirm: 'Replace link',
+    rotateFailed: 'The link could not be replaced',
+    rotateFailedHint: 'The current link still works. Try again in a moment.',
+    noAccount: 'No account',
+  },
+}

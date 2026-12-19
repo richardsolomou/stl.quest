@@ -121,7 +121,8 @@ export type WebhookRequest = {
   source_url: string | null
   print_type: 'resin' | 'filament' | null
   printer_id: string | null
-  requester: { id: string; name: string }
+  /** The member who asked for the print, or a null ID and the contact's name when someone without an account did. */
+  requester: { id: string | null; name: string }
   created_at: Timestamp
   updated_at: Timestamp
   archived_at: Timestamp | null

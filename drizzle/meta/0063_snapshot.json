@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d1ab35c6-6e84-41bd-8815-92c60355bc10",
+  "id": "d439fc21-4d35-4ea1-98b2-6cb87e127757",
   "prevId": "a21737f3-c452-42e7-be3f-950b495533e0",
   "tables": {
     "asset_generation_jobs": {
@@ -4042,6 +4042,27 @@
           "notNull": true,
           "autoincrement": false
         },
+        "contact_name": {
+          "name": "contact_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "contact_email": {
+          "name": "contact_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "tracking_token": {
+          "name": "tracking_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "notes": {
           "name": "notes",
           "type": "text",
@@ -4265,6 +4286,13 @@
           ],
           "isUnique": false
         },
+        "requests_tracking_token_unique": {
+          "name": "requests_tracking_token_unique",
+          "columns": [
+            "tracking_token"
+          ],
+          "isUnique": true
+        },
         "requests_material": {
           "name": "requests_material",
           "columns": [
@@ -4442,7 +4470,7 @@
       "checkConstraints": {
         "store_connections_provider_check": {
           "name": "store_connections_provider_check",
-          "value": "\"store_connections\".\"provider\" IN ('shopify', 'woocommerce')"
+          "value": "\"store_connections\".\"provider\" IN ('shopify')"
         }
       }
     },

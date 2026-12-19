@@ -16,6 +16,12 @@ import {
 import { organization, user } from './auth'
 import { consumables, equipment, printers } from './inventory'
 
+/**
+ * A tracking token made by PostgreSQL in the shape of `newTrackingToken()`: 32 bytes as base64url, 43 characters, hashed
+ * from two random UUIDs (244 random bits), since `gen_random_bytes` needs the pgcrypto extension.
+ */
+const databaseTrackingToken = sql`rtrim(translate(encode(sha256(convert_to(gen_random_uuid()::text || gen_random_uuid()::text, 'UTF8')), 'base64'), '+/', '-_'), '=')`
+
 export const requests = pgTable(
   'requests',
   {
@@ -29,9 +35,15 @@ export const requests = pgTable(
     fileName: text('file_name'),
     filePath: text('file_path'),
     quantity: integer().notNull(),
-    ownerUserId: text('owner_user_id')
-      .notNull()
-      .references(() => user.id, { onDelete: 'restrict' }),
+    /** The member who asked for the print; null when a contact without an account did (see `contactEmail`). */
+    ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'restrict' }),
+    contactName: text('contact_name'),
+    contactEmail: text('contact_email'),
+    /**
+     * The secret in the request's public tracking link (`trackingPath`); a new one invalidates the old link. The app writes
+     * `newTrackingToken()`; the default only serves replicas still on an earlier release during a rolling update.
+     */
+    trackingToken: text('tracking_token').notNull().default(databaseTrackingToken),
     notes: text(),
     sourceUrl: text('source_url'),
     sourceImageUrl: text('source_image_url'),
@@ -59,6 +71,10 @@ export const requests = pgTable(
     materialId: text('material_id'),
   },
   (table) => [
+    check(
+      'requests_requester_check',
+      sql`${table.ownerUserId} IS NOT NULL OR (${table.contactName} IS NOT NULL AND ${table.contactEmail} IS NOT NULL)`,
+    ),
     check('requests_print_type_check', sql`${table.printType} IN ('resin', 'filament') OR ${table.printType} IS NULL`),
     check(
       'requests_model_source_check',
@@ -71,6 +87,7 @@ export const requests = pgTable(
     index('requests_print_type').on(table.printType),
     index('requests_printer_id').on(table.printerId),
     index('requests_owner_user_id').on(table.ownerUserId),
+    uniqueIndex('requests_tracking_token_unique').on(table.trackingToken),
     foreignKey({
       columns: [table.workspaceId, table.printerId],
       foreignColumns: [printers.workspaceId, printers.id],

@@ -1,5 +1,5 @@
 {
-  "id": "e8956319-f9cb-47c7-bf47-e69a2e22bc72",
+  "id": "8fc3f0bf-5029-4584-be15-c7a1f47823ff",
   "prevId": "6c0c10f1-67fd-43d4-adde-4cc77457662c",
   "version": "7",
   "dialect": "postgresql",
@@ -4231,6 +4231,25 @@
           "primaryKey": false,
           "notNull": true
         },
+        "contact_name": {
+          "name": "contact_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "contact_email": {
+          "name": "contact_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tracking_token": {
+          "name": "tracking_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "default": "rtrim(translate(encode(sha256(convert_to(gen_random_uuid()::text || gen_random_uuid()::text, 'UTF8')), 'base64'), '+/', '-_'), '=')"
+        },
         "notes": {
           "name": "notes",
           "type": "text",
@@ -4459,6 +4478,21 @@
           "method": "btree",
           "with": {}
         },
+        "requests_tracking_token_unique": {
+          "name": "requests_tracking_token_unique",
+          "columns": [
+            {
+              "expression": "tracking_token",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "requests_material": {
           "name": "requests_material",
           "columns": [
@@ -4670,7 +4704,7 @@
       "checkConstraints": {
         "store_connections_provider_check": {
           "name": "store_connections_provider_check",
-          "value": "\"store_connections\".\"provider\" IN ('shopify', 'woocommerce')"
+          "value": "\"store_connections\".\"provider\" IN ('shopify')"
         }
       },
       "isRLSEnabled": false
