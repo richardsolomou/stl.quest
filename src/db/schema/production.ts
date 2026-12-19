@@ -188,7 +188,7 @@ export const operations = sqliteTable(
     workspaceId: text('workspace_id')
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
-    kind: text({ enum: ['move', 'delete', 'upload', 'attach', 'repeat'] }).notNull(),
+    kind: text({ enum: ['move', 'delete', 'upload', 'attach', 'repeat', 'copyModel'] }).notNull(),
     requestId: text('request_id'),
     uploadId: text('upload_id'),
     payloadJson: text('payload_json').notNull(),
@@ -197,7 +197,7 @@ export const operations = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (table) => [
-    check('operations_kind_check', sql`${table.kind} IN ('move', 'delete', 'upload', 'attach', 'repeat')`),
+    check('operations_kind_check', sql`${table.kind} IN ('move', 'delete', 'upload', 'attach', 'repeat', 'copyModel')`),
     check('operations_state_check', sql`${table.state} IN ('prepared', 'assets_moved', 'committed')`),
     index('operations_state').on(table.state, table.createdAt),
     uniqueIndex('operations_active_request')
@@ -562,6 +562,8 @@ export const storeOrderLines = sqliteTable(
     title: text().notNull(),
     quantity: integer().notNull(),
     receivedAt: integer('received_at').notNull(),
+    /** The request a printed line became; a line outlives its request, so a replayed delivery still makes nothing. */
+    requestId: text('request_id'),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.connectionId, table.orderId, table.lineId] }),
@@ -571,5 +573,11 @@ export const storeOrderLines = sqliteTable(
       foreignColumns: [storeConnections.workspaceId, storeConnections.id],
       name: 'store_order_lines_workspace_connection_fk',
     }).onDelete('cascade'),
+    index('store_order_lines_request').on(table.workspaceId, table.requestId),
+    foreignKey({
+      columns: [table.workspaceId, table.requestId],
+      foreignColumns: [requests.workspaceId, requests.id],
+      name: 'store_order_lines_workspace_request_fk',
+    }),
   ],
 )

@@ -199,6 +199,7 @@ import { workspaceMutation } from './workspaceRpc'
 import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
 import { shopifyShop } from '../core/storeOrders'
+import { copyStoreModelsLater } from './storeModels'
 import { registerStore, unregisterStore } from './stores'
 import { clientAddress, publicFormLimiter } from './publicRequestForm'
 import { requestFormPath } from '../core/requestForm'
@@ -2173,7 +2174,9 @@ export const disconnectStore = createServerFn({ method: 'POST' })
 export const linkStoreProduct = createServerFn({ method: 'POST' })
   .validator(inWorkspace(linkStoreProductSchema))
   .handler(async ({ data }) =>
-    workspaceMutation(data.workspaceSlug, (context) => context.service.linkStoreProduct(data.connectionId, data.link, context.identity)),
+    workspaceMutation(data.workspaceSlug, async (context) => {
+      void copyStoreModelsLater(context, await context.service.linkStoreProduct(data.connectionId, data.link, context.identity))
+    }),
   )
 
 export const getPrinterLifetimes = createServerFn({ method: 'GET' })

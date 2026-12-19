@@ -2647,6 +2647,10 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
     'bulk-move-single-b',
     'bulk-move-single-a',
     'first-model',
+    // The paid Shopify order's lines became requests too.
+    'Articulated Dragon — Red / Large',
+    'Planter',
+    'Sticker pack',
   ]
   await requestCard(page, queueCleanupNames[0]).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Select' }).click()

@@ -6,6 +6,7 @@ import { logger } from './logger'
 import { serverMessages } from './locale'
 import { fixedWindowLimiter } from './rateLimit'
 import { readLimitedBody } from './readLimitedBody'
+import { copyStoreModelsLater } from './storeModels'
 import { storeCredentials } from './stores'
 
 /** A store order with hundreds of lines stays well under this. */
@@ -15,7 +16,7 @@ const takeDelivery = fixedWindowLimiter(120, 60_000)
 
 /**
  * Receives a store's webhook for the connection its URL names. Only a delivery the store signed with the connection's
- * secret is parsed; a paid order's lines are recorded, and anything else the store sends is acknowledged and dropped so
+ * secret is parsed; a paid order's lines are recorded and become requests, and anything else the store sends is acknowledged and dropped so
  * it stops retrying. An unknown connection answers like a bad signature before its body is read, so the URL alone tells
  * nothing and a made-up one costs one lookup.
  */
@@ -43,6 +44,10 @@ export async function receiveStoreWebhook(request: Request, provider: string, co
       { event: 'store_order_unreadable', provider: target.connection.provider },
       'a signed paid order did not have the expected shape',
     )
-  else await target.runtime.service.receiveStoreOrder(connectionId, target.connection.provider, order)
+  else
+    void copyStoreModelsLater(
+      target.runtime,
+      await target.runtime.service.receiveStoreOrder(connectionId, target.connection.provider, order),
+    )
   return new Response(null, { status: 204 })
 }

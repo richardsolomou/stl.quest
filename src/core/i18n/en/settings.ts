@@ -1017,7 +1017,8 @@ export const settings = {
     },
     products: {
       title: 'Products',
-      description: 'Products appear here as paid orders name them. Choose the model and material each one prints as.',
+      description:
+        'Each line of a paid order becomes a request in the queue, and its product appears here. Choose the model and material each one prints as.',
       empty: 'No paid orders yet. Their products appear here.',
       orders: (count: number) => `${count} order${count === 1 ? '' : 's'}`,
       notLinked: 'Not chosen yet',
@@ -1032,7 +1033,7 @@ export const settings = {
       printed: 'Print this product',
       printedHint: 'Turn off for products you sell without printing them.',
       model: 'Model',
-      modelHint: 'A request whose model file this product prints.',
+      modelHint: 'A request whose model file this product prints. Its orders’ requests still without a model get a copy.',
       modelSearch: 'Search requests with a model',
       noModels: 'No request with a model file matches.',
       archived: 'Archived',

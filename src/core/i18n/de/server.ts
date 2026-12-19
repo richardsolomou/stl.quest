@@ -149,6 +149,9 @@ export const server: typeof en = {
     notFound: 'Shop-Verbindung nicht gefunden',
     alreadyConnected: 'dieser Shop ist bereits verbunden',
     invalidLink: 'wähle einen Druck mit Modelldatei und ein Material seiner Druckart',
+    /** A store-made request's notes: the order it came from, and how many were ordered past what a request holds. */
+    order: (store: string, number: string) => `${store}-Bestellung ${number}`,
+    ordered: (quantity: number) => `${quantity} Exemplare bestellt`,
     invalidSignature: 'diese Zustellung ist nicht vom verbundenen Shop signiert',
     invalid: 'sende die Shop-Bestellung als JSON',
     tooLarge: (megabytes: number) => `sende höchstens ${megabytes} MB auf einmal`,

@@ -47,6 +47,19 @@ The **Products** list shows each product that a paid order named, with how many 
 - **Material**: a filament or resin that is not archived, or the default material of the print type. A material archived after you chose it shows as no longer in use until you choose another. Deleting the archived material clears it from every product first; its delete dialog counts them.
 - **Print this product**: turn it off for products you sell without printing them. The product keeps its model and material, so turning it back on restores them.
 
+## Requests from orders
+
+Each line of a paid order becomes a request in the **Queue**, unless its product is not printed. A product nobody has chosen for yet is printed, so no order waits on a choice.
+
+- **Name and copies**: the product's title, with the variant the buyer chose, such as `Dragon — Red / Large`, and the line's quantity as copies. A line for more than 50 copies asks for 50, the most a request holds, and its notes say how many were ordered.
+- **Notes**: the store and order number, such as `Shopify order #1001`, then each named option the buyer chose or typed, such as an engraving. Options whose name starts with `_` are the storefront's own and are left out.
+- **Link**: the order in the store's admin, so the request opens the order it came from.
+- **Requester**: the buyer, as a contact without an account, when the order names them and a valid email. Otherwise the request is the workspace owner's.
+- **Material and print type**: the product's material, with its print type. A product without one takes the filament or resin that one of the line's options names, by its name, the last part of its name, or its colour, when exactly one material in use matches. Otherwise the request takes the workspace's print type when it prints only one, and that type's default material.
+- **Model**: a copy of the product's model file, made after STL Quest answers the store, since a store waits only seconds for an answer. A product without a model makes requests without one, which wait for it: choosing a model for the product later copies it to every request of that product still without one. A copy that a restart interrupts finishes when STL Quest starts again.
+
+Deleting a request leaves its order line recorded, so the same order arriving again makes nothing.
+
 ## How deliveries are checked
 
 - STL Quest reads at most 2 MB of each delivery, then checks its `X-Shopify-Hmac-Sha256` signature against the client secret before it parses anything. A bad or missing signature, an unknown connection, or a provider that does not match the URL gets 401 and nothing is recorded.
