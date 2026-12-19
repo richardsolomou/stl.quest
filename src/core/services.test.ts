@@ -5861,6 +5861,17 @@ describe('STLQuestService crash recovery', () => {
         expect(report.previous.period.to).toBe(report.current.period.from)
       })
 
+      it('keeps valuing a finished print at its charge after it is archived', async () => {
+        const requestId = await request()
+        await service.setRequestCharge(requestId, 30, admin)
+        await service.moveCopies({ id: requestId, from: 'todo', to: 'done', count: 1 }, admin)
+        await service.archiveRequests([requestId], admin)
+
+        const report = await service.productionReport(admin, day())
+
+        expect(report.current.value).toMatchObject({ finished: 30, quoted: 30, unpricedCopies: 0 })
+      })
+
       it('has no copies before the first stage change was logged', async () => {
         await request()
 

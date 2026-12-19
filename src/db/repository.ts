@@ -1540,7 +1540,8 @@ export class DrizzleRepository implements Repository {
             .where(assignments)
             .run()
         }
-        await tx
+        // Only while the first stage still holds what was read, so a move committed since can't leave the counts and log wrong.
+        const waiting = await tx
           .update(requestStatuses)
           .set({ quantity: fields.quantity - started })
           .where(
@@ -1548,9 +1549,11 @@ export class DrizzleRepository implements Repository {
               eq(requestStatuses.workspaceId, await this.workspace()),
               eq(requestStatuses.requestId, id),
               eq(requestStatuses.statusId, initialStatus().id),
+              eq(requestStatuses.quantity, request.counts[initialStatus().id] ?? 0),
             ),
           )
           .run()
+        if (waiting.changes !== 1) throw new Response('copies moved while the quantity changed', { status: 409 })
       }
       await tx
         .update(requests)
@@ -1577,7 +1580,9 @@ export class DrizzleRepository implements Repository {
     })
   }
 
-  async deleteRequest(id: string, database: DatabaseExecutor = this.database) {
+  async deleteRequest(id: string, database?: DatabaseExecutor): Promise<void> {
+    // The log rows and the delete land together or not at all.
+    if (!database) return await this.database.transaction((tx) => this.deleteRequest(id, tx))
     const workspaceId = await this.workspace()
     // The stage log outlives the print, so the copies it finished stay in the report's past periods.
     const stages = await database

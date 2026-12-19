@@ -1837,6 +1837,48 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     ])
   })
 
+  it('rejects a quantity change read before a concurrent move, and logs nothing', async () => {
+    const id = await repository.createRequest({
+      name: 'raced',
+      fileName: 'raced.stl',
+      filePath: 'todo/raced.stl',
+      quantity: 3,
+      ownerUserId: 'maker',
+    })
+    const stale = await repository.getRequest(id)
+    await repository.moveCopies({ id, from: 'todo', to: 'done', count: 2, movedAt: 500 })
+    const read = vi
+      .spyOn(repository as unknown as { getRequestFrom: () => Promise<typeof stale> }, 'getRequestFrom')
+      .mockResolvedValueOnce(stale)
+
+    await expect(repository.updateRequest(id, { quantity: 2 })).rejects.toMatchObject({ status: 409 })
+    read.mockRestore()
+
+    expect(await repository.copyStageHistory(0)).toEqual([{ requestId: id, from: 'todo', to: 'done', copies: 2, at: 500 }])
+    expect(await repository.getRequest(id)).toMatchObject({ quantity: 3, counts: { todo: 1, done: 2 } })
+  })
+
+  it('deletes a print and logs its copies together, so a failed delete keeps both', async () => {
+    const id = await repository.createRequest({
+      name: 'kept',
+      fileName: 'kept.stl',
+      filePath: 'todo/kept.stl',
+      quantity: 3,
+      ownerUserId: 'maker',
+    })
+    await repository.moveCopies({ id, from: 'todo', to: 'done', count: 1, movedAt: 500 })
+    type Logger = { logCopyStageChange: (...args: unknown[]) => Promise<void> }
+    const logger = repository as unknown as Logger
+    const log = logger.logCopyStageChange.bind(repository)
+    const spy = vi.spyOn(logger, 'logCopyStageChange').mockImplementationOnce(log).mockRejectedValueOnce(new Error('disk full'))
+
+    await expect(repository.deleteRequest(id)).rejects.toThrow('disk full')
+    spy.mockRestore()
+
+    expect(await repository.copyStageHistory(0)).toEqual([{ requestId: id, from: 'todo', to: 'done', copies: 1, at: 500 }])
+    expect(await repository.getRequest(id)).toMatchObject({ counts: { todo: 2, done: 1 } })
+  })
+
   it("logs a change after the print's latest, so a move timed before a concurrent one or in the same millisecond replays after it", async () => {
     const id = await repository.createRequest({
       name: 'late',
