@@ -439,6 +439,15 @@ describe('OIDC account creation settings', () => {
       }),
     ).toMatchObject({ allowSignup })
   })
+
+  it('reads Apple’s team and key identifiers as Apple shows them, and refuses anything else', () => {
+    const apple = (teamId: string, keyId: string) =>
+      socialProviderSettingsSchema.safeParse({ provider: 'apple', clientId: 'quest.stl.web', clientSecret: '', teamId, keyId })
+
+    expect(apple(' abcde12345 ', 'FGHIJ67890').data).toMatchObject({ teamId: 'ABCDE12345', keyId: 'FGHIJ67890' })
+    expect(apple('ABCDE1234', 'FGHIJ67890').success).toBe(false)
+    expect(apple('ABCDE12345', 'FGHIJ-6789').success).toBe(false)
+  })
 })
 
 describe('consumables schema', () => {

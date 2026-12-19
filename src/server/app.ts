@@ -27,6 +27,7 @@ import { AssetGenerationQueue, resolveAssetQueueLimits } from './assets/queue'
 import { PlateFiles, sweepPlateDirectories } from './plateFile'
 import { APIError } from 'better-auth/api'
 import { createAuth } from './auth'
+import type { AppleAccountEvent } from './appleAuth'
 import { deliveryTracker, emailNotifier, readEmailBranding, workspaceMailer, type DeliveryTracker } from './notifications'
 import { everyChannel, pushNotifier } from './pushNotifications'
 import { expoPushSenderFromEnvironment, type PushSender } from '../adapters/expoPush'
@@ -677,9 +678,21 @@ async function createApp() {
       return removed
     }
 
+    // Apple asks for its grant to end with the account. It goes first, after the checks that can refuse the deletion and
+    // before anything else changes, so an unconfirmed revocation leaves the account, its sessions and its credentials as they were.
+    const revokeAppleGrant = async (userId: string) => {
+      try {
+        await auth.manageAccount.revokeAppleGrant(userId)
+      } catch (error) {
+        if (error instanceof APIError) throw new Response(error.message, { status: 502 })
+        throw error
+      }
+    }
+
     const deleteAccount = async (headers: Headers, userId: string) => {
       const actor = await requireIdentity(headers)
       const removed = await accountDeletionPlan(userId)
+      await revokeAppleGrant(userId)
       await auth.api.removeUser({ body: { userId }, headers: normalizeAuthHeaders(headers) })
       appTelemetry.capture(actor.id, 'account_deleted', { deleted_by: 'super_admin', deleted_workspace_count: removed.length })
       return { deletedWorkspaceCount: removed.length }
@@ -718,12 +731,41 @@ async function createApp() {
       if (self.impersonatedBy) throw new Response(serverMessages().server.account.impersonatedDeletion, { status: 403 })
       if (await isLastSuperAdmin(self)) throw new Response(serverMessages().server.account.lastSuperAdmin, { status: 409 })
       const removed = await accountDeletionPlan(self.id, { cancelsSubscription: true })
+      await revokeAppleGrant(self.id)
       await cancelSubscriptionsNow(self.id)
       const { internalAdapter } = await auth.$context
       await internalAdapter.deleteUser(self.id)
       await internalAdapter.deleteUserSessions(self.id)
       appTelemetry.capture(self.id, 'account_deleted', { deleted_by: 'self', deleted_workspace_count: removed.length })
       return { deletedWorkspaceCount: removed.length }
+    }
+
+    // Apple tells us when someone stops using Apple with STL Quest or deletes their Apple account. A deleted Apple account
+    // that was the only way into an STL Quest account takes that account with it, unless a deletion check refuses. A check
+    // that refuses for now, such as during a storage migration or while Stripe fails, answers Apple with its error and keeps
+    // the Apple link, so Apple's next notice tries again; a refusal for good keeps the account and drops the link.
+    const appleAccountChanged = async (event: AppleAccountEvent) => {
+      const stranded = await auth.manageAccount.appleAccountChanged(event)
+      if (!stranded) return
+      const { userId, superAdmin } = stranded
+      const { internalAdapter } = await auth.$context
+      try {
+        if (leavesNoSuperAdmin(superAdmin, await repository!.otherAccountCounts(userId))) {
+          throw new Response(serverMessages().server.account.lastSuperAdmin, { status: 409 })
+        }
+        const removed = await accountDeletionPlan(userId, { cancelsSubscription: true })
+        await cancelSubscriptionsNow(userId)
+        await internalAdapter.deleteUser(userId)
+        await internalAdapter.deleteUserSessions(userId)
+        appTelemetry.capture(userId, 'account_deleted', { deleted_by: 'apple', deleted_workspace_count: removed.length })
+      } catch (error) {
+        if (!(error instanceof Response) || error.status !== 409) throw error
+        await stranded.removeLink()
+        logger.warn(
+          { event: 'apple_account_deletion_refused', status: error.status },
+          'kept an account whose Apple account was deleted because a deletion check refused',
+        )
+      }
     }
 
     const publicWorkspace = async (slug: string) => {
@@ -911,6 +953,8 @@ async function createApp() {
       deleteAccount,
       accountDeletionPreview,
       deleteOwnAccount,
+      appleAccountChanged,
+      appleNotificationAudiences: auth.appleNotificationAudiences,
       setActiveWorkspace,
       workspace,
       signSlicerLink: (claims: SlicerLinkClaims) => signSlicerLink(authSecret, claims),

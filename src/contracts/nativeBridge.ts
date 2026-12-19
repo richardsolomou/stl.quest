@@ -36,10 +36,12 @@ export type AppPlatform = NativePlatform | 'web'
  * What a shell can do for the page, as fixed names.
  *
  * - `auth-session`: signs in to or links a provider in the system browser, since providers refuse an embedded web view.
+ * - `auth-session-apple`: the shell's `auth-session` also runs Sign in with Apple. A shell built before Apple drops the
+ *   request silently, so the page sends Apple there only on this capability and otherwise starts the web redirect.
  * - `push`: the shell answers `push-token` with this device's Expo push token, showing the system prompt only when the page
  *   says so, and opens the app-relative destination of a tapped notification inside the web view.
  */
-export const NATIVE_CAPABILITIES = ['auth-session', 'push'] as const
+export const NATIVE_CAPABILITIES = ['auth-session', 'auth-session-apple', 'push'] as const
 
 export type NativeCapability = (typeof NATIVE_CAPABILITIES)[number]
 

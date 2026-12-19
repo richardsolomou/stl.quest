@@ -17,7 +17,13 @@ import {
   validSourceUrl,
 } from '../core/request'
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../core/security'
-import { CLOUD_STORAGE_PROVIDERS, normalizeOidcIssuer, OIDC_NAME_MAX_LENGTH, SOCIAL_AUTH_PROVIDERS } from '../core/auth'
+import {
+  CLOUD_STORAGE_PROVIDERS,
+  normalizeAppleIdentifier,
+  normalizeOidcIssuer,
+  OIDC_NAME_MAX_LENGTH,
+  SOCIAL_AUTH_PROVIDERS,
+} from '../core/auth'
 import { MAX_USER_NAME_LENGTH, normalizeEmail } from '../core/identity'
 import { MAX_PRINT_GROUP_NAME_LENGTH } from '../core/printGroups'
 import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
@@ -389,8 +395,18 @@ const socialProviderCredentials = {
   clientId: z.string().trim().min(1).max(500),
   clientSecret: z.string().max(1000),
 }
+const appleIdentifier = z
+  .string()
+  .max(20)
+  .transform((value, ctx) => {
+    const identifier = normalizeAppleIdentifier(value)
+    if (!identifier) ctx.addIssue({ code: 'custom', message: 'must be the ten letters and digits Apple shows' })
+    return identifier ?? ''
+  })
 export const socialProviderSettingsSchema = z.discriminatedUnion('provider', [
   z.object({ provider: z.enum(['google', 'discord']), ...socialProviderCredentials }),
+  // `clientSecret` is the .p8 private key; an empty one keeps the stored key.
+  z.object({ provider: z.literal('apple'), ...socialProviderCredentials, teamId: appleIdentifier, keyId: appleIdentifier }),
   z.object({
     provider: z.literal('oidc'),
     allowSignup: z.boolean().optional(),
