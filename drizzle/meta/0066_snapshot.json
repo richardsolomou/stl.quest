@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e9f8f90e-d0c3-4c71-a61e-a128116207d0",
+  "id": "c1aa3675-41ae-4a1f-849a-d05e4277e554",
   "prevId": "da5d6e8a-09a5-47e4-9e28-ae1b24f30ff8",
   "tables": {
     "asset_generation_jobs": {
@@ -2049,6 +2049,13 @@
         },
         "power_watts": {
           "name": "power_watts",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "pinned_grams_per_hour": {
+          "name": "pinned_grams_per_hour",
           "type": "real",
           "primaryKey": false,
           "notNull": false,
@@ -4474,7 +4481,7 @@
       "checkConstraints": {
         "store_connections_provider_check": {
           "name": "store_connections_provider_check",
-          "value": "\"store_connections\".\"provider\" IN ('shopify', 'woocommerce')"
+          "value": "\"store_connections\".\"provider\" IN ('shopify')"
         }
       }
     },

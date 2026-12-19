@@ -33,6 +33,7 @@ export function inventoryItem<Kind extends InventoryKind>(kind: Kind, row: Row<K
       lifespanHours: defined(printer.lifespanHours),
       purchasedOn: defined(printer.purchasedOn),
       powerWatts: defined(printer.powerWatts),
+      pinnedGramsPerHour: defined(printer.pinnedGramsPerHour),
       addOnPresetIds: JSON.parse(printer.addOnPresetIdsJson) as string[],
       ...(printer.slicer !== null && { slicer: printer.slicer as SlicerId }),
       ...archived,
@@ -132,6 +133,7 @@ export function inventoryColumns<Kind extends InventoryKind>(kind: Kind, item: I
       lifespanHours: printer.lifespanHours ?? null,
       purchasedOn: printer.purchasedOn ?? null,
       powerWatts: printer.powerWatts ?? null,
+      pinnedGramsPerHour: printer.pinnedGramsPerHour ?? null,
       addOnPresetIdsJson: JSON.stringify(printer.addOnPresetIds ?? []),
       slicer: printer.slicer ?? null,
     } satisfies InventoryColumns<'printers'> as unknown as InventoryColumns<Kind>

@@ -12,13 +12,13 @@ describe('SQLiteBackend', () => {
     expect({
       foreignKeys: (await backend.database.get<{ foreign_keys: number }>(sql`PRAGMA foreign_keys`))?.foreign_keys,
       migrations: (await backend.database.get<{ count: number }>(sql`SELECT count(*) count FROM __drizzle_migrations`))?.count,
-    }).toEqual({ foreignKeys: 1, migrations: 67 })
+    }).toEqual({ foreignKeys: 1, migrations: 68 })
     backend.close()
   })
 
   it('keeps every Shopify store, its orders and its products when WooCommerce joins the store providers', async () => {
     const backend = new SQLiteBackend(createDatabase(':memory:'))
-    await backend.migrateSchema('webhook_resend_attempts')
+    await backend.migrateSchema('printer_pinned_rate')
     // Raw SQL, as the release before WooCommerce stored them.
     await backend.database.run(sql`INSERT INTO organization (id, name, slug, "createdAt") VALUES ('farm', 'Farm', 'farm', '2026-12-01')`)
     await backend.database.run(sql`

@@ -4,6 +4,7 @@ import { workflow } from './workflow'
 import { getPrinterPreset, PRINTER_PRESETS } from './printerPresets'
 import type { PrinterPreset } from './printerPresets'
 import { isSlicerFor } from './slicers'
+import { PINNED_GRAMS_PER_HOUR_LIMITS } from './estimateCalibration'
 
 export const MAX_PRINTERS = 500
 /** Set when an admin finishes printer setup without adding one, so setup is not offered again. */
@@ -25,10 +26,17 @@ export function normalizePrinterProfile(profile: Partial<PrinterProfile> & Pick<
     ...(positiveNumber(profile.lifespanHours) ? { lifespanHours: profile.lifespanHours } : {}),
     ...(profile.purchasedOn ? { purchasedOn: profile.purchasedOn } : {}),
     ...(!preset && positiveNumber(profile.powerWatts) ? { powerWatts: profile.powerWatts } : {}),
+    ...(printType === 'filament' && pinnableRate(profile.pinnedGramsPerHour) ? { pinnedGramsPerHour: profile.pinnedGramsPerHour } : {}),
     ...(profile.addOnPresetIds?.length ? { addOnPresetIds: profile.addOnPresetIds } : {}),
     ...(profile.slicer && isSlicerFor(profile.slicer, printType) ? { slicer: profile.slicer } : {}),
     ...(profile.archived ? { archived: true } : {}),
   }
+}
+
+/** A pinned rate inside what an operator may set; anything else leaves the printer to its plates. */
+function pinnableRate(value?: number): value is number {
+  const { min, max } = PINNED_GRAMS_PER_HOUR_LIMITS
+  return value !== undefined && Number.isFinite(value) && value >= min && value <= max
 }
 
 export function nextPrinterPrintType(profiles: PrinterProfile[]): PrintType {

@@ -12,7 +12,7 @@ import type { InventoryReferences } from './inventoryDeletion'
 import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from './requestForm'
 import type { RequestContact } from './tracking'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
-import type { RecordedPlateItem } from './estimateCalibration'
+import type { EstimateTimeSource, RecordedPlateItem } from './estimateCalibration'
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
@@ -91,6 +91,8 @@ export type PrinterProfile = PrinterSummary & {
   purchasedOn?: string
   /** What a printer without a catalogue model draws while printing; a catalogue model's own power is used otherwise. */
   powerWatts?: number
+  /** The grams per hour an operator pinned for a filament printer's estimates, in place of what its plates measured. */
+  pinnedGramsPerHour?: number
   /** Catalogue equipment bolted onto this printer, such as a pulsing release module, whose printing power adds to its own. */
   addOnPresetIds?: string[]
   /** Which slicer this printer's files open in (see `SLICERS`). */
@@ -239,6 +241,8 @@ export type PublicPrintRequest = Omit<
   fitState?: 'pending' | 'selected_printer' | 'another_compatible_printer' | 'none'
   automaticEstimatedMaterial?: number
   automaticEstimatedPrintMinutes?: number
+  /** Where the automatic print time came from: the printer's recorded plates, an operator's pinned rate, or the default curve. */
+  automaticEstimateTimeSource?: EstimateTimeSource
   estimatedMaterialUnit?: 'g' | 'ml'
   estimateGeometryStatus?: AssetGenerationJob['status']
   groups: { id: string; name: string; color: PrintGroupColor; parentId?: string; status: string; count: number }[]

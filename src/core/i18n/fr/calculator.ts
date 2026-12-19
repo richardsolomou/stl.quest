@@ -162,4 +162,32 @@ export const calculator: typeof en = {
     filamentProfile:
       'Remplissage et parois comme dans votre profil de trancheur. Les figurines très supportées peuvent demander environ 50 à 75 % de plus, les pièces simples presque rien.',
   },
+  calibration: {
+    title: 'Calibrage du temps d’impression',
+    description: (prints: number) =>
+      `Les temps d’impression d’une imprimante filament utilisent les grammes par heure mesurés par ses propres plateaux enregistrés dès qu’elle compte ${prints} impressions tranchées ou Bambuddy plus longues que ce que leurs couches seules demandent. D’ici là, elle utilise le débit par défaut. Un débit fixé remplace les deux.`,
+    calibrated: (rate: string, prints: number) => `${rate} g/h, mesuré sur ${prints} impressions`,
+    pinned: (rate: string) => `${rate} g/h, fixé`,
+    uncalibrated: (prints: number, needed: number) => `Débit par défaut : ${prints} impressions enregistrées sur ${needed}`,
+    measured: (rate: string, prints: number) => `Ses plateaux ont mesuré ${rate} g/h sur ${prints} impressions`,
+    printer: 'Imprimante',
+    pin: 'Débit fixé (g/h)',
+    pinFor: (printer: string) => `Débit fixé pour ${printer} (g/h)`,
+    pinPlaceholder: 'Non fixé',
+    pinHint: 'Laissez un débit vide pour utiliser le débit mesuré ou par défaut.',
+    pinRange: (min: number, max: number) => `Fixez un débit entre ${min} et ${max} g/h.`,
+    wasteDefault: (prints: number) =>
+      `Les supports et pertes viennent de votre réglage ci-dessous jusqu’à ce qu’un type d’impression compte ${prints} impressions enregistrées.`,
+    wasteFitted: (printType: string, percent: string, prints: number) =>
+      `Les supports et pertes en ${printType} sont de ${percent} %, ajustés sur ${prints} impressions enregistrées à la place de votre réglage.`,
+    accuracy: (prints: number) => `Précision sur ${prints} impressions enregistrées`,
+    accuracyEmpty: 'La précision s’affiche dès qu’un plateau enregistré mesure ses propres impressions.',
+    estimate: 'Estimation',
+    time: 'Temps d’impression',
+    material: 'Matière',
+    calibratedRow: 'Calibré',
+    defaultRow: 'Par défaut',
+    spread: (median: string, p90: string) => `${median} % · ${p90} %`,
+    spreadHint: 'L’écart entre les estimations et les plateaux enregistrés : la moitié sous le premier chiffre, 9 sur 10 sous le second.',
+  },
 }

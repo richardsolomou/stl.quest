@@ -355,8 +355,15 @@
     {
       "idx": 50,
       "version": "7",
-      "when": 1797713571324,
-      "tag": "0050_woocommerce_stores",
+      "when": 1797713551409,
+      "tag": "0050_printer_pinned_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797715169231,
+      "tag": "0051_woocommerce_stores",
       "breakpoints": true
     }
   ]

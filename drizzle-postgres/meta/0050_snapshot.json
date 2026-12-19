@@ -1,5 +1,5 @@
 {
-  "id": "ab044517-3d49-453c-a2aa-63a5c4417d81",
+  "id": "caa14bb2-35ef-49ee-8b44-0921eaebb985",
   "prevId": "ee6553cc-d373-4baa-a19d-03c41805b7bb",
   "version": "7",
   "dialect": "postgresql",
@@ -2126,6 +2126,12 @@
         },
         "power_watts": {
           "name": "power_watts",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pinned_grams_per_hour": {
+          "name": "pinned_grams_per_hour",
           "type": "double precision",
           "primaryKey": false,
           "notNull": false
@@ -4708,7 +4714,7 @@
       "checkConstraints": {
         "store_connections_provider_check": {
           "name": "store_connections_provider_check",
-          "value": "\"store_connections\".\"provider\" IN ('shopify', 'woocommerce')"
+          "value": "\"store_connections\".\"provider\" IN ('shopify')"
         }
       },
       "isRLSEnabled": false
