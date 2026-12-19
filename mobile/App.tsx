@@ -12,6 +12,7 @@ import {
   drainAppShell,
   initialAppShellState,
   isHistoryOnlyStart,
+  launchLinkReceived,
   navigationRequested,
   webLoadFailed,
   webLoadFinished,
@@ -145,6 +146,27 @@ function AppShell() {
     loadDrainTimer.current = null
   }, [])
   useEffect(() => cancelScheduledDrain, [cancelScheduledDrain])
+
+  // A verified link opens the app at its page: the link that launched it, or one tapped while it runs.
+  useEffect(() => {
+    let active = true
+    void Linking.getInitialURL()
+      .then((url) => {
+        const launched = url && active ? launchLinkReceived(shellRef.current, url) : shellRef.current
+        if (launched === shellRef.current) return
+        cancelScheduledDrain()
+        mainFrameUrl.current = null
+        commit(launched)
+      })
+      .catch(() => {
+        // Without the launch link the app stays at its first page.
+      })
+    const subscription = Linking.addEventListener('url', ({ url }) => commitAndDrain(navigationRequested(shellRef.current, url)))
+    return () => {
+      active = false
+      subscription.remove()
+    }
+  }, [cancelScheduledDrain, commit, commitAndDrain])
 
   // A load finishes before the web view reports an error for the same document, so readiness waits one turn for it.
   const finishWebLoad = (url: string) => {
