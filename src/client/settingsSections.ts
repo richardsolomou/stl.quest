@@ -11,6 +11,7 @@ export const settingsSections = [
   'storage',
   'spoolman',
   'bambuddy',
+  'webhooks',
 ] as const
 export type SettingsSection = (typeof settingsSections)[number]
 
@@ -18,7 +19,7 @@ export type SettingsSection = (typeof settingsSections)[number]
 export const settingsSectionGroups = [
   { id: 'workspace', sections: ['board', 'users'] },
   { id: 'production', sections: ['printers', 'equipment', 'consumables', 'pricing'] },
-  { id: 'connections', sections: ['email', 'storage', 'spoolman', 'bambuddy'] },
+  { id: 'connections', sections: ['email', 'storage', 'spoolman', 'bambuddy', 'webhooks'] },
 ] as const satisfies { id: string; sections: SettingsSection[] }[]
 
 export function isSettingsSection(value: string): value is SettingsSection {

@@ -148,7 +148,12 @@ export type WebhookEventData =
     }
 
 /** What a delivery's body says: the event's ID, which receivers dedupe on, its type, when it happened, and its data. */
-export type WebhookEventBody = { id: string; type: WebhookSentType; created_at: Timestamp; data: WebhookEventData['data'] | WebhookTestData }
+export type WebhookEventBody = {
+  id: string
+  type: WebhookSentType
+  created_at: Timestamp
+  data: WebhookEventData['data'] | WebhookTestData
+}
 
 /** The test event's data: the endpoint it was sent to, so a receiver shared by several can tell which one was tested. */
 export type WebhookTestData = { endpoint_id: string }

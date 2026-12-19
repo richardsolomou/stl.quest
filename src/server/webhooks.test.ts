@@ -32,7 +32,8 @@ import { webhookSender } from './webhookSender'
 
 const admin: Identity = { id: 'admin', email: 'op@example.com', name: 'Admin', role: 'admin' }
 const requester: Identity = { id: 'requester', email: 'owner@example.com', name: 'Owner', role: 'requester' }
-const telemetry: Telemetry = { capture: vi.fn(), exception: vi.fn() }
+const captureService = vi.fn()
+const telemetry: Telemetry = { capture: captureService, exception: vi.fn() }
 const captureDelivery = vi.fn()
 const deliveryTelemetry: Telemetry = { capture: captureDelivery, exception: vi.fn() }
 const START = Date.UTC(2026, 11, 1, 12)
@@ -578,15 +579,18 @@ describe('outbound webhooks', () => {
   })
 
   it('lets only admins manage endpoints through the service, counting each new one in telemetry', async () => {
-    const { endpoint: input } = webhookEndpointInput({ url: endpoint.url, events: ['copies.ready', 'request.created'] }, { publicOnly: false })
+    const { endpoint: input } = webhookEndpointInput(
+      { url: endpoint.url, events: ['copies.ready', 'request.created'] },
+      { publicOnly: false },
+    )
     await expect(service.createWebhookEndpoint(input, requester)).rejects.toMatchObject({ status: 403 })
     await expect(service.webhookEndpoints(requester)).rejects.toMatchObject({ status: 403 })
 
-    vi.mocked(telemetry.capture).mockClear()
+    captureService.mockClear()
     const created = await service.createWebhookEndpoint(input, admin)
     expect(created).toMatchObject({ url: endpoint.url, events: ['request.created', 'copies.ready'], enabled: true })
     expect(created).not.toHaveProperty('secretEncrypted')
-    expect(telemetry.capture).toHaveBeenCalledWith('admin', 'webhook_endpoint_created', { event_count: 2 })
+    expect(captureService).toHaveBeenCalledWith('admin', 'webhook_endpoint_created', { event_count: 2 })
 
     await service.updateWebhookEndpoint(created.id, { events: ['plate.failed'], enabled: false }, admin)
     expect(await service.webhookEndpoints(admin)).toMatchObject([{ events: ['plate.failed'], enabled: false }])
@@ -659,7 +663,15 @@ describe('outbound webhooks', () => {
     const now = new Date()
     await repository.database
       .insert(user)
-      .values({ id: 'owner', name: 'Owner', email: 'owner-admin@example.com', emailVerified: true, createdAt: now, updatedAt: now, locale: 'de' })
+      .values({
+        id: 'owner',
+        name: 'Owner',
+        email: 'owner-admin@example.com',
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+        locale: 'de',
+      })
       .run()
     await repository.database
       .insert(member)

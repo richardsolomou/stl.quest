@@ -10,6 +10,7 @@ import { SpoolmanPane } from './settings/SpoolmanPane'
 import { BambuddyPane } from './settings/BambuddyPane'
 import { StoragePane } from './settings/StoragePane'
 import { UsersPane } from './settings/UsersPane'
+import { WebhooksPane } from './settings/WebhooksPane'
 
 export function SettingsPanes({
   me,
@@ -43,5 +44,7 @@ export function SettingsPanes({
       return <SpoolmanPane />
     case 'bambuddy':
       return <BambuddyPane />
+    case 'webhooks':
+      return <WebhooksPane />
   }
 }

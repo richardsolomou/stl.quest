@@ -37,6 +37,7 @@ Along the way:
 - Local, S3-compatible, Dropbox, Google Drive, OneDrive, or Box storage, with guided migration.
 - Filament stock read from [Spoolman](docs/spoolman.md) through a small bridge that only connects out, on hosted and self-hosted installs alike. The bridge also adds spools restocked from pasted orders to Spoolman, and reads which spools each Bambuddy print used, Spoolman's or Bambuddy's own; with Bambuddy alone, it runs without Spoolman.
 - Plate runs that move through Printing and Finishing as one, with real hours, grams, and failures read from [Bambuddy](docs/bambuddy.md)'s print webhook.
+- Signed [webhooks](docs/webhooks.md) that tell your own services when requests arrive, copies move or reach Ready, and plates finish or fail, retried for a day when a receiver is down.
 - Fair ordering, manual requester priorities, and withdrawal controls.
 - Automatic migrations, backups, health checks, and optional print-ready email notifications that carry your workspace logo and can go out through your own mail server.
 - Built-in realtime updates and board presence with no additional service to install.

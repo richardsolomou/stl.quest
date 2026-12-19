@@ -114,7 +114,13 @@ export function inviteEmail(input: { t: EmailMessages; workspaceName: string; lo
  * Tells a workspace admin STL Quest switched an endpoint off. It names the endpoint by host and path only, since a
  * query string often carries a receiver's token. No custom template covers it: it is for admins, not requesters.
  */
-export function webhookSwitchedOffEmail(input: { t: EmailMessages; workspaceName: string; logoSrc?: string; endpointUrl: string; url?: string }) {
+export function webhookSwitchedOffEmail(input: {
+  t: EmailMessages
+  workspaceName: string
+  logoSrc?: string
+  endpointUrl: string
+  url?: string
+}) {
   const { t } = input
   const endpoint = new URL(input.endpointUrl)
   return renderEmail({
