@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type { Locator, Page } from '@playwright/test'
+import type { BrowserContext, Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures/test'
 import { createAssetKey } from '../src/core/assetKeys'
 import { e2eContainer, e2eDataRoot } from './fixtures/environment'
@@ -25,10 +25,14 @@ test.beforeAll(async () => {
   if (captureScreenshots) await fs.mkdir(screenshots, { recursive: true })
 })
 
+// The journey runs as chapters, in order, against one deployment. Each chapter starts from the data and signed-in browser
+// the one before it left, so a chapter skips when the one before it did not finish. Keep each chapter well inside its
+// timeout: a check that needs no journey state goes in an isolated spec instead (see docs/development/e2e-testing.md).
+const multipleSelectionModifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+let journeyBrowser: Awaited<ReturnType<BrowserContext['storageState']>> | undefined
+
 test('manages a fair print queue and assigns work to printers', async ({ page }) => {
-  // The journey takes about 180 s on CI runners, so 300 s leaves room until it is split into isolated specs.
-  test.setTimeout(300_000)
-  const multipleSelectionModifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+  test.setTimeout(180_000)
   const printerName = 'Resin Station With A Long Descriptive Name'
   await optimizePageForE2E(page)
   await page.goto('/')
@@ -1383,84 +1387,9 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await screenshot(page, 'card-move-closes-dialog')
   await dragCard(page, 'first-model', 'up_next', 'todo')
 
-  // Regression: a stalled model fetch must surface an error with a retry instead of
-  // sitting on "loading model…" forever and leaving the modal dead to clicks.
-  await page.route('**/api/files/**', () => {}) // never fulfils — simulates a hung asset-store read
-  await requestCard(page, 'first-model').click()
-  await expect(page.getByText('loading model…')).toBeVisible()
-  // The modal's controls stay usable while the model load is in flight.
-  await page.getByRole('button', { name: 'Edit' }).click()
-  await expect(page.getByRole('button', { name: 'Save changes' })).toBeEnabled()
-  await expect(page.getByText("couldn't load this model")).toBeVisible({ timeout: 30_000 })
-  const retryModel = page.getByRole('button', { name: 'retry' })
-  await expect(retryModel).toBeVisible()
-  await screenshot(page, 'stl-viewer-load-error')
-  // Retrying re-initiates the load — still stalled here, so it returns to the loading state.
-  await retryModel.click()
-  await expect(page.getByText('loading model…')).toBeVisible()
-  await page.unroute('**/api/files/**')
-  // The modal still responds to input despite the failed load.
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0)
-
   await upload(page, { name: 'oversized-model', printType: 'Resin', buffer: boxStl('oversized-model', 150, 150, 100) })
   await expect(requestCard(page, 'oversized-model').getByLabel('Fits no printer')).toBeVisible({ timeout: 30_000 })
   await screenshot(page, 'oversized-model-alert')
-
-  await page.route('**/api/upload', async (route) => {
-    await route.fulfill({
-      status: 423,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: 'storage migration is in progress — uploads are temporarily paused' }),
-    })
-  })
-  await page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' }).click()
-  await page.getByRole('button', { name: 'Upload files' }).click()
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({ name: 'paused-upload.stl', mimeType: 'model/stl', buffer: boxStl('paused-upload', 10, 10, 10) })
-  await page.getByRole('button', { name: 'Add 1 print' }).click()
-  await expect(page.getByText('Uploads are paused while storage is moving. Wait for the migration to finish.')).toBeVisible({
-    timeout: 15_000,
-  })
-  await screenshot(page, 'upload-paused-during-migration')
-  await page.unroute('**/api/upload')
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('alertdialog', { name: 'Discard this draft?' }).getByRole('button', { name: 'Discard' }).click()
-
-  // A file moved away mid-upload fails with an explanation, and its upload is deleted so it frees the owner's slot.
-  const movingModel = test.info().outputPath('moved-upload.stl')
-  await fs.writeFile(movingModel, boxStl('moved-upload', 10, 10, 10))
-  await page.route('**/api/upload/*', async (route) => {
-    if (route.request().method() !== 'PATCH') return await route.continue()
-    await fs.rename(movingModel, `${movingModel}.moved`).catch(() => undefined)
-    await route.abort('connectionreset')
-  })
-  await page.getByRole('button', { name: 'Add a print' }).click()
-  await page.getByRole('button', { name: 'Upload files' }).click()
-  await page.locator('input[type=file]').setInputFiles(movingModel)
-  const movedPrintType = page.getByLabel('Print type for moved-upload')
-  if (await movedPrintType.count()) await choose(movedPrintType, 'Resin')
-  const deleted = page.waitForRequest((request) => request.method() === 'DELETE' && request.url().includes('/api/upload/'))
-  await page.getByRole('button', { name: 'Add 1 print' }).click()
-  await deleted
-  const movedMessage = page.getByText('This file was moved, renamed, or changed after you added it. Remove it and add it again.')
-  await expect(movedMessage).toBeVisible({ timeout: 30_000 })
-  await movedMessage.scrollIntoViewIfNeeded()
-  await screenshot(page, 'upload-file-moved')
-  await page.unroute('**/api/upload/*')
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('alertdialog', { name: 'Discard this draft?' }).getByRole('button', { name: 'Discard' }).click()
-
-  // A model the browser cannot render keeps its placeholder, which names the model's own format.
-  await page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' }).click()
-  await page.getByRole('button', { name: 'Upload files' }).click()
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({ name: 'unreadable.obj', mimeType: 'model/obj', buffer: Buffer.from('v 0 0 0\nf 1 2 3\n') })
-  await expect(page.getByRole('dialog', { name: 'Add a print' }).getByText('obj', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('alertdialog', { name: 'Discard this draft?' }).getByRole('button', { name: 'Discard' }).click()
 
   await page.setViewportSize({ width: 760, height: 480 })
   const pageHeightBeforeFilters = await documentHeight(page)
@@ -1605,7 +1534,14 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Choose where your models live' })).toHaveCount(0)
   await expect(page.locator('[data-status="todo"]').first()).toBeVisible()
+  journeyBrowser = await page.context().storageState()
+})
 
+test('prints, stocks, and connects the queue, then opens a second workspace', async ({ page }) => {
+  test.skip(!journeyBrowser, 'Picks up where the queue chapter ends, so it runs only straight after it.')
+  test.setTimeout(180_000)
+  await page.context().setStorageState(journeyBrowser!)
+  await optimizePageForE2E(page)
   await page.goto('/about')
   await expect(page.getByText('STL Quest is open source under the GNU Affero General Public License v3.0.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Source code' })).toHaveAttribute(

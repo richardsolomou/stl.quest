@@ -49,6 +49,9 @@ export const server = {
     oidcDiscoveryUnavailable: 'could not load the OpenID Connect discovery document from the issuer',
     oidcIssuerMismatch: (found: string, expected: string) =>
       `the OpenID Connect discovery document names the issuer ${found} instead of ${expected}`,
+    appleRevocationFailed:
+      'Apple did not confirm that it ended this account’s Sign in with Apple, so nothing was deleted. Try again shortly.',
+    applePrivateKeyInvalid: 'the private key is not a valid Sign in with Apple key; paste the whole contents of the .p8 file',
   },
   invite: {
     invalid: 'this invite link is no longer valid',

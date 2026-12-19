@@ -40,7 +40,7 @@ const policies: Record<Policy, { title: string; effective: string; introduction:
       {
         heading: 'Service providers and disclosure',
         paragraphs: [
-          'We share information with providers only as needed to operate features you use. These may include infrastructure providers, PostHog for analytics and error monitoring, Stripe for paid subscriptions, Google or Discord for social sign-in, email delivery providers, and a storage provider you connect such as Dropbox, Google Drive, Microsoft OneDrive, Box, WebDAV, or an S3-compatible service. Those providers process information under their own terms and privacy policies. We may also disclose information when required by law, to protect rights and safety, or as part of a business transfer.',
+          'We share information with providers only as needed to operate features you use. These may include infrastructure providers, PostHog for analytics and error monitoring, Stripe for paid subscriptions, Apple, Google, or Discord for social sign-in, email delivery providers, and a storage provider you connect such as Dropbox, Google Drive, Microsoft OneDrive, Box, WebDAV, or an S3-compatible service. Those providers process information under their own terms and privacy policies. We may also disclose information when required by law, to protect rights and safety, or as part of a business transfer.',
         ],
       },
       {

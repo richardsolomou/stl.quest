@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.31.0
+
+### Minor Changes
+
+- 71907c1: Give every request a private tracking link that shows how far its copies have got without signing in, and let admins enter a request for someone without an account, so that the person it is for can see how it is going without asking.
+- 58a90ed: Offer Sign in with Apple once a super admin adds the deployment's Apple keys, in the browser and the STL Quest app, and end the Apple grant when the account is deleted, so that people can sign in with their Apple Account and leave without a lingering link.
+
 ## 2.30.0
 
 ### Minor Changes

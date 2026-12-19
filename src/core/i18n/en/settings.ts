@@ -173,7 +173,7 @@ export const settings = {
       emailed: 'Invitation emailed',
       emailedHint: (email: string) => `Sent to ${email}. The link below is the same one.`,
       label: 'Invite link — share it with one person; it works once and expires in 7 days',
-      shownOnce: 'This is the only time the link is shown. They can continue with a password, Google, or Discord.',
+      shownOnce: 'This is the only time the link is shown. They can continue with any sign-in method this server offers.',
     },
     create: {
       title: 'Create invite link',
@@ -1162,7 +1162,7 @@ export const settings = {
   signIn: {
     title: 'Sign-in methods',
     description:
-      'Password, Google, Discord, and OpenID Connect can be enabled together. Existing accounts can join a workspace by invitation or be added directly by a super admin.',
+      'Password, Apple, Google, Discord, and OpenID Connect can be enabled together. Existing accounts can join a workspace by invitation or be added directly by a super admin.',
     status: {
       enabled: 'Enabled',
       disabled: 'Disabled',
@@ -1209,6 +1209,12 @@ export const settings = {
       clientId: 'Client ID',
       clientSecret: 'Client secret',
       secretKeep: 'Leave blank to keep the current secret',
+      servicesId: 'Services ID',
+      teamId: 'Team ID',
+      keyId: 'Key ID',
+      privateKey: 'Private key',
+      privateKeyKeep: 'Leave blank to keep the current key',
+      privateKeyHint: 'Paste the whole contents of the .p8 file. STL Quest signs Apple’s client secret with it and renews it itself.',
       issuer: 'Issuer URL',
       allowSignup: 'Allow account creation on sign-in',
       allowSignupHint:
@@ -1228,7 +1234,20 @@ export const settings = {
     instructionsLabel: (provider: string) => `${provider} setup instructions`,
     openConsole: (console: string) => `Open ${console}`,
     originLabel: 'STL Quest URL',
+    domainLabel: 'Domain',
     callbackLabel: 'Callback URL',
+    notificationsLabel: 'Notification URL',
+    apple: {
+      description: 'Sign in with an Apple Account.',
+      consoleName: 'Apple Developer',
+      steps: [
+        'In Certificates, Identifiers & Profiles, create a Services ID and turn on Sign in with Apple for it.',
+        'Configure it with the domain below and add the callback URL below as a Return URL exactly as shown.',
+        'Under Keys, create a key with Sign in with Apple enabled, then download its .p8 file. Apple lets you download it once.',
+        'In the Sign in with Apple settings for your App ID, set the notification URL below as the Server-to-Server Notification Endpoint.',
+        'Copy the Services ID, your Team ID, the key ID, and the contents of the .p8 file into STL Quest.',
+      ],
+    },
     google: {
       description: 'Sign in with a Google account.',
       consoleName: 'Google Auth Platform',
