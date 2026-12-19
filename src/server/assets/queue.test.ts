@@ -13,6 +13,7 @@ import { MAX_UPLOAD_BYTES } from '../../core/uploadLimits'
 import { AssetGenerationQueue, SLICED_WORKER_HEAP_MB } from './queue'
 import { QuotaAssetStore } from '../managedStorage'
 import { STLQuestService } from '../../core/services'
+import type { VisualAssetWants } from './pipeline'
 import { UploadStaging } from '../../adapters/staging'
 import { SlicedFileError } from '../../core/slicedPlate'
 import { logger } from '../logger'
@@ -353,6 +354,27 @@ describe('asset generation queue', () => {
     expect((await repository.getRequest(second))!.meshPath).toBeTruthy()
   })
 
+  /** Counts the STEP conversions running at once, holding each long enough that two unserialized ones overlap. */
+  function watchTessellations(...queues: AssetGenerationQueue[]) {
+    const seen = { active: 0, max: 0, runs: 0 }
+    for (const each of queues) {
+      const target = each as unknown as { runPipeline: (file: Uint8Array, wants: VisualAssetWants, ...rest: unknown[]) => Promise<unknown> }
+      const run = target.runPipeline.bind(each)
+      vi.spyOn(target, 'runPipeline').mockImplementation(async (file, wants, ...rest) => {
+        if (!wants.tessellate) return run(file, wants, ...rest)
+        seen.runs++
+        seen.max = Math.max(seen.max, ++seen.active)
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          return await run(file, wants, ...rest)
+        } finally {
+          seen.active--
+        }
+      })
+    }
+    return seen
+  }
+
   it('converts one STEP model at a time across workspace queues', async () => {
     const step = stepFixture('cube-with-hole.step')
     const budget = { concurrency: 2, sourceByteBudget: 64 * 1024 * 1024 * 1024 }
@@ -360,26 +382,47 @@ describe('asset generation queue', () => {
     const other = new AssetGenerationQueue(repository, assets, events, telemetry, budget)
     const first = await requestWithFile(step, 'first.step')
     const second = await requestWithFile(step, 'second.step')
-    const order: string[] = []
-    const start = repository.startAssetGeneration.bind(repository)
-    const finish = repository.finishAssetGeneration.bind(repository)
-    vi.spyOn(repository, 'startAssetGeneration').mockImplementation(async (id, stages) => {
-      order.push(`start ${id}`)
-      return start(id, stages)
-    })
-    vi.spyOn(repository, 'finishAssetGeneration').mockImplementation(async (id, stage, outcome) => {
-      if (stage === 'geometry') order.push(`finish ${id}`)
-      return finish(id, stage, outcome)
-    })
+    const seen = watchTessellations(queue, other)
 
     await queue.enqueue(first)
     await other.enqueue(second)
     await Promise.all([queue.idle(), other.idle()])
 
-    expect(order.filter((entry) => entry.startsWith('start'))).toHaveLength(2)
     // Each queue's budget fits both, but the process converts one STEP model at a time.
-    expect(order[1]).toMatch(/^finish /)
+    expect(seen).toMatchObject({ runs: 2, max: 1 })
     expect((await repository.getRequest(second))!.meshPath).toBeTruthy()
+  })
+
+  it('converts a model replaced by a STEP file while its job waited one at a time with other STEP models', async () => {
+    const staging = new UploadStaging(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-assets-staging-')))
+    await staging.initialize()
+    const service = new STLQuestService(repository, assets, staging, events, telemetry, { remove: async () => undefined })
+    const admin = { id: 'owner', email: 'owner@example.com', name: 'Owner', role: 'admin' as const }
+    const budget = { concurrency: 2, sourceByteBudget: 64 * 1024 * 1024 * 1024 }
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, budget)
+    const other = new AssetGenerationQueue(repository, assets, events, telemetry, budget)
+    const first = await requestWithFile(stepFixture('cube-with-hole.step'), 'first.step')
+    const swapped = await requestWithFile()
+    const seen = watchTessellations(queue, other)
+
+    // The STL job waits for its queue's budget, and the owner replaces the model with a STEP file meanwhile.
+    const otherBudget = (other as unknown as { sourceBytes: { acquire(bytes: number): Promise<() => void> } }).sourceBytes
+    const acquire = vi.spyOn(otherBudget, 'acquire')
+    const hold = await otherBudget.acquire(Number.POSITIVE_INFINITY)
+    await other.enqueue(swapped)
+    await vi.waitFor(() => expect(acquire).toHaveBeenCalledTimes(2))
+    const uploadId = crypto.randomUUID()
+    const part = staging.uploadPart(uploadId)
+    await fs.promises.writeFile(part, stepFixture('cube-with-hole.step'))
+    await repository.createUploadSession(uploadId, 'owner', Date.now() + 60_000, 3)
+    await service.attachModel(uploadId, part, swapped, 'swapped.step', admin)
+
+    await queue.enqueue(first)
+    hold()
+    await Promise.all([queue.idle(), other.idle()])
+
+    expect(seen).toMatchObject({ runs: 2, max: 1 })
+    expect((await repository.getRequest(swapped))!.meshPath).toMatch(/^meshes\//)
   })
 
   it('replaces the mesh of a STEP model when the model is replaced', async () => {

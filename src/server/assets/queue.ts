@@ -313,12 +313,9 @@ export class AssetGenerationQueue {
       return
     }
     const release = await this.sourceBytes.acquire(memory ? memory.reservation : Number.POSITIVE_INFINITY)
-    const releaseTessellation =
-      request.filePath && isTessellatedFormat(modelFormat(request.filePath)) ? await tessellations.acquire(1) : undefined
     try {
       await this.process(requestId, signal)
     } finally {
-      releaseTessellation?.()
       release()
     }
   }
@@ -377,6 +374,8 @@ export class AssetGenerationQueue {
     try {
       signal?.throwIfAborted()
       const visual = { thumbnail: wants.thumbnail, preview: wants.preview, tessellate: isTessellatedFormat(modelFormat(filePath)) }
+      // The slot follows the file this run converts, which an owner may have replaced while the job waited for budget.
+      const releaseTessellation = visual.tessellate ? await tessellations.acquire(1) : undefined
       const generated = await this.runPipeline(file, visual, async (thumbnailPng) => {
         signal?.throwIfAborted()
         const thumbnailPath = thumbnailKey(filePath, 'image/png')
@@ -388,7 +387,7 @@ export class AssetGenerationQueue {
         signal?.throwIfAborted()
         await this.repository.finishAssetGeneration(requestId, 'thumbnail', { status: 'ready', path: thumbnailPath })
         this.publishUpdate()
-      })
+      }).finally(() => releaseTessellation?.())
       signal?.throwIfAborted()
       await this.repository.setModelDimensions(
         requestId,
