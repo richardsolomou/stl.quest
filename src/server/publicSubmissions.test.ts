@@ -129,6 +129,8 @@ describe('submitting the public form', { timeout: 30_000 }, () => {
     await submit()
     await confirmPublicFormRequest(instance, token(0))
     expect(await submit()).toEqual({ status: 'submitted', confirmation: 'sent' })
+    // The new request waits on its own link, so a script that knows the address cannot mail it again before a click.
+    expect(await submit()).toEqual({ status: 'unconfirmed' })
 
     expect(inbox).toHaveLength(2)
     expect(token(1)).not.toBe(token(0))

@@ -360,12 +360,13 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect(await repository.requestForConfirmationToken(first.publicIntake.confirmationTokenHash)).toBeUndefined()
       const next = linked('ada@example.com')
       const again = await repository.createPublicRequest(next, now, 5)
-      // Confirming once lifts the hold, never the next request's own confirmation: anyone can type a confirmed address.
+      // Confirming lifts the hold, never the next request's own confirmation: anyone can type a confirmed address.
       expect(await repository.getRequest((again as { id: string }).id)).toMatchObject({ contactConfirmed: false })
       expect(await repository.requestForConfirmationToken(next.publicIntake.confirmationTokenHash)).toMatchObject({
         requestId: (again as { id: string }).id,
       })
-      expect(await repository.createPublicRequest(linked('ada@example.com'), now, 5)).toMatchObject({ status: 'created' })
+      // A confirmed address waits on each new link too, so knowing it lets nobody mail its inbox more than once a click.
+      expect(await repository.createPublicRequest(linked('ada@example.com'), now, 5)).toEqual({ status: 'unconfirmed' })
     })
 
     it('lets an address send again once its request can no longer be confirmed', async () => {

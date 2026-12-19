@@ -1058,15 +1058,8 @@ export class DrizzleRepository implements Repository {
           .get()
       )?.count ?? 0
     if (recent + pending.length >= dailyLimit) return { status: 'dailyLimit' }
+    // Every address, confirmed before or not, holds one request waiting on its link: each request mails its own.
     const sameAddress = and(eq(requests.workspaceId, workspaceId), eq(requests.contactEmail, email))
-    if (
-      await db
-        .select({ id: requests.id })
-        .from(requests)
-        .where(and(sameAddress, isNotNull(requests.contactConfirmedAt)))
-        .get()
-    )
-      return { status: 'admitted' }
     const waiting = await db
       .select({ id: requests.id })
       .from(requests)
