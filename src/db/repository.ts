@@ -3640,8 +3640,14 @@ export class DrizzleRepository implements Repository {
     await this.database.delete(pushDevice).where(inArray(pushDevice.token, tokens)).run()
   }
 
+  /** The account's devices whose session is still live: nothing deletes a session that lapses unused, so its device stays until then. */
   async pushTokens(userId: string) {
-    const devices = await this.database.select({ token: pushDevice.token }).from(pushDevice).where(eq(pushDevice.userId, userId)).all()
+    const devices = await this.database
+      .select({ token: pushDevice.token })
+      .from(pushDevice)
+      .innerJoin(authSession, eq(authSession.id, pushDevice.sessionId))
+      .where(and(eq(pushDevice.userId, userId), gt(authSession.expiresAt, new Date())))
+      .all()
     return devices.map(({ token }) => token)
   }
 
