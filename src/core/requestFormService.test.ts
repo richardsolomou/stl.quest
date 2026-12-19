@@ -7,6 +7,7 @@ import { UploadStaging } from '../adapters/staging'
 import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
 import type { Consumable } from './consumables'
+import { EMAIL_LOGO_SETTING } from './email'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, PRICE_CALCULATOR_SETTING } from './priceCalculator'
 import { PRINT_TYPE_SETTING } from './printTypes'
 import { DEFAULT_REQUEST_FORM_SETTINGS, PUBLIC_UPLOAD_LIMITS, quotePublicRequest, REQUEST_FORM_SETTING } from './requestForm'
@@ -90,7 +91,15 @@ describe('public request form', () => {
       printTypes: ['filament'],
       materials: [{ id: 'pla', printType: 'filament', name: 'PLA · Red', colourHex: '#ff0000' }],
       priceNote: 'Confirmed by Ada before printing.',
+      accentColor: '',
     })
+  })
+
+  it("shows the form in the workspace's accent colour, under its logo", async () => {
+    await repository.setSetting(REQUEST_FORM_SETTING, { ...open, accentColor: '#1f5fd1' })
+    await repository.setSetting(EMAIL_LOGO_SETTING, { contentType: 'image/png', data: 'iVBORw0KGgo=' })
+
+    expect(await service.publicRequestForm()).toMatchObject({ accentColor: '#1f5fd1', logo: 'data:image/png;base64,iVBORw0KGgo=' })
   })
 
   it('takes only model files within the size limit', async () => {
@@ -208,6 +217,14 @@ describe('public request form', () => {
 
     expect(await service.requestFormSettings(admin)).toEqual({ settings: open, pricingSaved: true })
     expect(publish).toHaveBeenCalledWith('settings.changed')
+  })
+
+  it('refuses settings a browser could not apply, such as a site that is not an origin', async () => {
+    await expect(service.saveRequestFormSettings(admin, { ...open, embedOrigins: ['https://shop.example/order'] })).rejects.toMatchObject({
+      status: 400,
+    })
+    await expect(service.saveRequestFormSettings(admin, { ...open, accentColor: 'red' })).rejects.toMatchObject({ status: 400 })
+    expect(await repository.getSetting(REQUEST_FORM_SETTING)).toBeUndefined()
   })
 
   it('reports a workspace that has not saved its pricing', async () => {

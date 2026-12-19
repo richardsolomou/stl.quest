@@ -78,6 +78,68 @@ test('a signed-out visitor measures a model on the public form and sees the work
   await visitor.close()
 })
 
+test('a site the workspace lists frames the form, sized to fit, and any other site is refused', async ({ page, browser }) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await enterAdminWorkspace(page)
+  await page.goto('/settings/pricing')
+  await page.getByLabel(/^Labour \(/).fill('19')
+  await expect(autosaveStatus(page)).toHaveText('Saved')
+
+  await page.goto('/settings/request-form')
+  for (const name of ['Open the page', 'Show prices']) {
+    const toggle = page.getByRole('switch', { name })
+    if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click()
+  }
+  await expect(page.getByText('Add the website you will paste the code on')).toBeVisible()
+  await page.getByLabel('Website address').fill('not a site')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByText('Enter a website address')).toBeVisible()
+  await page.getByLabel('Website address').fill('http://shop.example.test/order')
+  await page.getByLabel('Website address').press('Enter')
+  await expect(page.getByText('http://shop.example.test', { exact: true })).toBeVisible()
+  await expect(autosaveStatus(page)).toHaveText('Saved')
+  await screenshot(page, 'request-form-embed-settings')
+  const snippet = (await page.locator('code').filter({ hasText: '<iframe' }).textContent())!
+
+  const visitor = await browser.newContext()
+  // Both sites serve the same pasted snippet; only the listed one may frame the form.
+  for (const site of ['http://shop.example.test', 'http://elsewhere.example.test'])
+    await visitor.route(`${site}/**`, (route) =>
+      route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>Shop</title><h1>Our prints</h1>${snippet}` }),
+    )
+
+  const shop = await visitor.newPage()
+  await shop.goto('http://shop.example.test/')
+  const framed = shop.frameLocator('iframe')
+  await expect(framed.getByRole('heading', { name: /^Get an estimate from / })).toBeVisible()
+  // The snippet starts the frame at 640 px; the form's height replaces it.
+  await expect.poll(async () => shop.locator('iframe').evaluate((frame) => frame.style.height)).not.toBe('640px')
+  await framed
+    .locator('#public-request-model')
+    .setInputFiles({ name: 'bracket.stl', mimeType: 'model/stl', buffer: boxStl('bracket', 40, 30, 20) })
+  await expect(framed.getByText('40 × 30 × 20 mm')).toBeVisible()
+  await expect(framed.getByTestId('public-quote-total')).toBeVisible()
+  const frameHeight = await shop.locator('iframe').evaluate((frame) => frame.getBoundingClientRect().height)
+  const formHeight = await framed.locator('main').evaluate((main) => main.getBoundingClientRect().height)
+  expect(Math.abs(frameHeight - formHeight)).toBeLessThanOrEqual(2)
+  await screenshot(shop, 'request-form-embedded')
+
+  const elsewhere = await visitor.newPage()
+  await elsewhere.goto('http://elsewhere.example.test/')
+  // The browser refuses to render the framed page and shows its own error document instead.
+  await expect
+    .poll(() =>
+      elsewhere
+        .frames()
+        .find((frame) => frame !== elsewhere.mainFrame())
+        ?.url(),
+    )
+    .toMatch(/^chrome-error:/)
+  await expect(elsewhere.frameLocator('iframe').getByRole('heading', { name: /^Get an estimate from / })).toHaveCount(0)
+  await visitor.close()
+})
+
 function amount(text: string | null) {
   return Number(text?.replace(/[^\d.]/g, ''))
 }

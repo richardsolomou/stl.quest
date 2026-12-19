@@ -1,3 +1,4 @@
+import { EMAIL_LOGO_SETTING, type EmailLogo } from './email'
 import { isPrintType, printGroupColors } from './types'
 import type {
   AssignableWorkspaceRole,
@@ -160,6 +161,7 @@ import {
   REQUEST_FORM_SETTING,
   requestFormMaterials,
   storedRequestFormSettings,
+  validRequestFormSettings,
   type GuestUploadMeasurement,
   type PublicModel,
   type PublicQuoteRequest,
@@ -3010,6 +3012,7 @@ export class STLQuestService {
 
   async saveRequestFormSettings(identity: Identity, settings: RequestFormSettings) {
     this.requireAdmin(identity)
+    if (!validRequestFormSettings(settings)) throw new Response(this.text.requestForm.invalidSettings, { status: 400 })
     await this.repository.setSetting(REQUEST_FORM_SETTING, settings)
     this.changed('settings.changed')
     return settings
@@ -3023,7 +3026,14 @@ export class STLQuestService {
   async publicRequestForm() {
     const form = await this.quotingRequestForm()
     const printTypes = await storedWorkspacePrintTypes(this.repository)
-    return { printTypes, materials: requestFormMaterials(await this.consumables(), printTypes), priceNote: form.priceNote }
+    const logo = await this.repository.getSetting<EmailLogo>(EMAIL_LOGO_SETTING)
+    return {
+      printTypes,
+      materials: requestFormMaterials(await this.consumables(), printTypes),
+      priceNote: form.priceNote,
+      accentColor: form.accentColor,
+      ...(logo && { logo: `data:${logo.contentType};base64,${logo.data}` }),
+    }
   }
 
   /**

@@ -1,19 +1,27 @@
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
-import { ExternalLink, Info } from 'lucide-react'
+import { ExternalLink, Info, X } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { buttonVariants } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field'
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS } from '../../../core/priceCalculator'
-import { REQUEST_FORM_LIMITS, validRequestFormSettings, type RequestFormSettings, PUBLIC_UPLOAD_LIMITS } from '../../../core/requestForm'
+import {
+  embedOrigin,
+  embedSnippet,
+  PUBLIC_UPLOAD_LIMITS,
+  REQUEST_FORM_LIMITS,
+  validRequestFormSettings,
+  type RequestFormSettings,
+} from '../../../core/requestForm'
 import { saveRequestFormSettings } from '../../../server/fns'
 import { useI18n } from '../../i18n'
 import { priceCalculatorSettingsQuery, requestFormSettingsQuery } from '../../queries'
-import { useAutosavedDraft } from '../../useAutosave'
+import { useAutosavedDraft, type FocusBinding } from '../../useAutosave'
 import { useWorkspaceSlug } from '../../workspace'
 import { CopyableValue } from '../CopyableValue'
 import { QueryState } from '../QueryState'
@@ -169,6 +177,122 @@ function RequestFormSettingsForm({
           <FieldDescription>{copy.prices.noteHint}</FieldDescription>
         </Field>
       </SettingsSection>
+      <EmbedSection
+        bind={bind}
+        settings={draft}
+        onChange={change}
+        snippet={live ? embedSnippet(stored.url, copy.embed.frameTitle(workspaceName)) : undefined}
+      />
     </>
+  )
+}
+
+/** The form's accent colour, the sites that may frame it, and, once the page is live, the code that frames it. */
+function EmbedSection({
+  bind,
+  settings,
+  onChange,
+  snippet,
+}: {
+  bind: FocusBinding
+  settings: RequestFormSettings
+  onChange: (next: Partial<RequestFormSettings>) => void
+  snippet: string | undefined
+}) {
+  const { t } = useI18n()
+  const copy = t.requestForm.settings.embed
+  const [site, setSite] = useState('')
+  const [problem, setProblem] = useState<string>()
+  // A colour input always shows a colour, so with no accent of its own it shows the theme's.
+  const [themeAccent, setThemeAccent] = useState('#000000')
+  useEffect(() => setThemeAccent(getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#000000'), [])
+  const origins = settings.embedOrigins
+
+  const add = () => {
+    const origin = embedOrigin(site)
+    if (!origin) return setProblem(copy.invalidSite)
+    if (origins.includes(origin)) return setProblem(copy.duplicateSite)
+    if (origins.length >= REQUEST_FORM_LIMITS.embedOrigins) return setProblem(copy.tooManySites(REQUEST_FORM_LIMITS.embedOrigins))
+    onChange({ embedOrigins: [...origins, origin] })
+    setSite('')
+    setProblem(undefined)
+  }
+
+  return (
+    <SettingsSection {...bind} title={copy.title} description={copy.description}>
+      <Field>
+        <FieldLabel htmlFor="request-form-accent">{copy.accent}</FieldLabel>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            id="request-form-accent"
+            type="color"
+            className="h-8 w-10 shrink-0 cursor-pointer rounded-md border bg-field p-1"
+            value={settings.accentColor || themeAccent}
+            onChange={(event) => onChange({ accentColor: event.target.value })}
+          />
+          <code className="text-sm">{(settings.accentColor || themeAccent).toUpperCase()}</code>
+          {settings.accentColor && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => onChange({ accentColor: '' })}>
+              {copy.accentReset}
+            </Button>
+          )}
+        </div>
+        <FieldDescription>{copy.accentHint}</FieldDescription>
+      </Field>
+      <Field data-invalid={problem ? true : undefined}>
+        <FieldLabel htmlFor="request-form-site">{copy.sites}</FieldLabel>
+        {origins.length > 0 && (
+          <ul className="flex flex-col gap-1.5">
+            {origins.map((origin) => (
+              <li key={origin} className="flex min-w-0 items-center justify-between gap-2 rounded-md border bg-field py-1 pr-1 pl-3">
+                <span className="min-w-0 text-sm break-all">{origin}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={copy.remove(origin)}
+                  onClick={() => onChange({ embedOrigins: origins.filter((other) => other !== origin) })}
+                >
+                  <X />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex min-w-0 gap-2">
+          <Input
+            id="request-form-site"
+            value={site}
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={copy.sitePlaceholder}
+            aria-invalid={problem ? true : undefined}
+            onChange={(event) => {
+              setSite(event.target.value)
+              setProblem(undefined)
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter') return
+              event.preventDefault()
+              add()
+            }}
+          />
+          <Button type="button" variant="outline" onClick={add} disabled={!site.trim()}>
+            {copy.add}
+          </Button>
+        </div>
+        {problem ? <FieldError>{problem}</FieldError> : <FieldDescription>{copy.sitesHint}</FieldDescription>}
+      </Field>
+      {snippet &&
+        (origins.length > 0 ? (
+          <CopyableValue label={copy.snippet} value={snippet} description={copy.snippetHint} />
+        ) : (
+          <Alert>
+            <Info />
+            <AlertDescription>{copy.needsSite}</AlertDescription>
+          </Alert>
+        ))}
+    </SettingsSection>
   )
 }

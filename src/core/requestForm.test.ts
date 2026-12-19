@@ -3,7 +3,12 @@ import type { Consumable, FilamentConsumable } from './consumables'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, priceRequest, roundQuote } from './priceCalculator'
 import { automaticPrintEstimate } from './printEstimates'
 import {
+  accentForeground,
   DEFAULT_REQUEST_FORM_SETTINGS,
+  EMBED_HEIGHT_MESSAGE,
+  embedOrigin,
+  embedSnippet,
+  REQUEST_FORM_LIMITS,
   quotePublicRequest,
   requestFormMaterials,
   requestFormPath,
@@ -145,5 +150,85 @@ describe('public request form settings limits', () => {
     expect(validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, minimumOrderPrice: -1 })).toBe(false)
     expect(validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, priceRoundingStep: Number.NaN })).toBe(false)
     expect(validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, priceNote: 'x'.repeat(201) })).toBe(false)
+  })
+})
+
+describe('sites that may frame the form', () => {
+  it('reduces what an operator typed to the origin a browser frames from', () => {
+    expect(
+      ['https://shop.example/pages/order?x=1', 'shop.example', ' HTTP://Shop.Example:8080/ ', 'https://shop.example:443'].map(embedOrigin),
+    ).toEqual(['https://shop.example', 'https://shop.example', 'http://shop.example:8080', 'https://shop.example'])
+  })
+
+  it('refuses what no browser frames from', () => {
+    expect(
+      [
+        '',
+        '   ',
+        'javascript:alert(1)',
+        'data:text/html,hi',
+        'ftp://shop.example',
+        'https://user:pw@shop.example',
+        '/pages/order',
+        `https://${'a'.repeat(200)}.example`,
+      ].map(embedOrigin),
+    ).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined])
+  })
+
+  it('stores only distinct origins, as the framing policy names them, up to the limit', () => {
+    const valid = (embedOrigins: string[]) => validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, embedOrigins })
+    const many = Array.from({ length: REQUEST_FORM_LIMITS.embedOrigins + 1 }, (_, index) => `https://shop${index}.example`)
+
+    expect([
+      valid(['https://shop.example', 'http://localhost:8080']),
+      valid(['https://shop.example/']),
+      valid(['shop.example']),
+      valid(["https://shop.example 'unsafe-inline'"]),
+      valid(['https://shop.example', 'https://shop.example']),
+      valid(many.slice(1)),
+      valid(many),
+    ]).toEqual([true, false, false, false, false, true, false])
+  })
+})
+
+describe('form accent colour', () => {
+  it('stores a six-digit colour or none', () => {
+    const valid = (accentColor: string) => validRequestFormSettings({ ...DEFAULT_REQUEST_FORM_SETTINGS, accentColor })
+    expect(['', '#1F5FD1', '#abcdef', 'red', '#abc', '#12345g', 'url(x)'].map(valid)).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ])
+  })
+
+  it('puts near-black text on a light accent and white on a dark one', () => {
+    expect(['#ffd400', '#ffffff', '#5cc27f', '#1f5fd1', '#cf3119', '#000000'].map(accentForeground)).toEqual([
+      '#17181a',
+      '#17181a',
+      '#17181a',
+      '#ffffff',
+      '#ffffff',
+      '#ffffff',
+    ])
+  })
+})
+
+describe('embed snippet', () => {
+  const snippet = embedSnippet('https://print.example/r/acme', 'Request a print from "Acme" & <Co>')
+
+  it('frames the form in embed mode, titled for screen readers', () => {
+    expect(snippet).toContain(
+      '<iframe src="https://print.example/r/acme?embed=1" title="Request a print from &quot;Acme&quot; &amp; &lt;Co>"',
+    )
+  })
+
+  it("sizes only the frame that posted, and only from the form's origin", () => {
+    expect(snippet).toContain(`e.origin!=="https://print.example"`)
+    expect(snippet).toContain(`e.data.type!==${JSON.stringify(EMBED_HEIGHT_MESSAGE)}`)
+    expect(snippet).toContain('f.contentWindow===e.source')
   })
 })

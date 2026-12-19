@@ -96,6 +96,9 @@ export const server: typeof en = {
     expired: 'dieses Modell ist nicht mehr verfügbar; wählen Sie es erneut',
     unreadable: 'dieses Modell konnte nicht gelesen oder vermessen werden',
   },
+  requestForm: {
+    invalidSettings: 'ungültige Einstellungen des Anfrageformulars',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `das Titelbild ist größer als ${megabytes} MB`,
     coverNotImage: 'das Titelbild muss ein PNG-, JPEG-, GIF-, WebP- oder AVIF-Bild sein',
