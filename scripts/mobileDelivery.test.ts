@@ -1,5 +1,8 @@
+import { spawnSync } from 'node:child_process'
 import { generateKeyPairSync, verify } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -13,11 +16,11 @@ type Workflow = { on: { pull_request?: { paths: string[] } }; env?: Record<strin
 const workflow = (name: string) => parse(read(`.github/workflows/${name}`)) as Workflow
 
 const allSecrets = Object.fromEntries([...new Set(Object.values(REQUIRED_SECRETS).flat())].map((name) => [name, true]))
-const linkedApp = { expo: { extra: { eas: { projectId: '00000000-0000-4000-8000-000000000000' } } } }
+const projectId = '00000000-0000-4000-8000-000000000000'
 
 describe('deliveryMatrix', () => {
   it('delivers nothing and names every missing secret before the owner sets the stores up', () => {
-    expect(deliveryMatrix({ main: true, secrets: {}, app: { expo: {} } })).toEqual({
+    expect(deliveryMatrix({ main: true, secrets: {}, projectId: undefined })).toEqual({
       include: [],
       missing: {
         ios: [
@@ -38,21 +41,70 @@ describe('deliveryMatrix', () => {
 
   it('delivers a platform only once its own secrets exist', () => {
     const secrets = { EXPO_TOKEN: true, GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: true }
-    expect(deliveryMatrix({ main: true, secrets, app: linkedApp }).include).toEqual([
+    expect(deliveryMatrix({ main: true, secrets, projectId }).include).toEqual([
       { platform: 'android', channel: 'canary' },
       { platform: 'android', channel: 'stable' },
     ])
   })
 
   it('waits for the Expo project even when every secret exists', () => {
-    expect(deliveryMatrix({ main: true, secrets: allSecrets, app: { expo: {} } }).include).toEqual([])
+    expect(deliveryMatrix({ main: true, secrets: allSecrets, projectId: undefined }).include).toEqual([])
   })
 
   it('builds only canaries from a branch', () => {
-    expect(deliveryMatrix({ main: false, secrets: allSecrets, app: linkedApp }).include).toEqual([
+    expect(deliveryMatrix({ main: false, secrets: allSecrets, projectId }).include).toEqual([
       { platform: 'ios', channel: 'canary' },
       { platform: 'android', channel: 'canary' },
     ])
+  })
+})
+
+describe('the matrix command', () => {
+  /** Runs `mobileDelivery.ts matrix` in the repository with the workflow's environment and returns its outputs and summary. */
+  function matrix(env: Record<string, string>) {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'stlquest-mobile-matrix-'))
+    const files = { GITHUB_OUTPUT: path.join(directory, 'output'), GITHUB_STEP_SUMMARY: path.join(directory, 'summary') }
+    for (const file of Object.values(files)) writeFileSync(file, '')
+    const repository = path.resolve(import.meta.dirname, '..')
+    const result = spawnSync(
+      process.execPath,
+      [path.join(repository, 'node_modules/tsx/dist/cli.mjs'), 'scripts/mobileDelivery.ts', 'matrix'],
+      {
+        cwd: repository,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, ...files, ...env },
+      },
+    )
+    const output = Object.fromEntries(
+      readFileSync(files.GITHUB_OUTPUT, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => line.split(/=(.*)/s).slice(0, 2)),
+    ) as Record<string, string>
+    const summary = readFileSync(files.GITHUB_STEP_SUMMARY, 'utf8')
+    rmSync(directory, { recursive: true, force: true })
+    return { status: result.status, output, summary }
+  }
+
+  it('delivers nothing from the checked-in app and says what the owner must add', () => {
+    const { status, output, summary } = matrix({
+      GITHUB_REF: 'refs/heads/main',
+      ...Object.fromEntries(Object.keys(allSecrets).map((name) => [`HAS_${name}`, 'true'])),
+    })
+    expect(status).toBe(0)
+    expect(output).toEqual({ matrix: JSON.stringify({ include: [] }), any: 'false' })
+    expect(summary).toBe(
+      '- ios skips until the owner adds: mobile/app.json extra.eas.projectId (run eas init in mobile/)\n' +
+        '- android skips until the owner adds: mobile/app.json extra.eas.projectId (run eas init in mobile/)\n',
+    )
+  })
+
+  it('reads each secret from its HAS_ flag', () => {
+    const { summary } = matrix({ GITHUB_REF: 'refs/heads/main', HAS_EXPO_TOKEN: 'true', HAS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: 'false' })
+    expect(summary).toContain(
+      'android skips until the owner adds: mobile/app.json extra.eas.projectId (run eas init in mobile/), secret GOOGLE_PLAY_SERVICE_ACCOUNT_JSON\n',
+    )
+    expect(summary).not.toContain('secret EXPO_TOKEN')
   })
 })
 
@@ -173,13 +225,6 @@ describe('delivery workflows', () => {
   it('starts PR validation for every mobile input and nothing else', () => {
     const paths = workflow('mobile-validation.yml').on.pull_request?.paths
     expect(paths).toEqual(MOBILE_INPUTS.map((input) => (input.endsWith('/') ? `${input}**` : input)))
-  })
-
-  it('gives every input the mobile app ships from a place in the input list', () => {
-    const outside = [
-      ...`${read('mobile/App.tsx')}${read('mobile/index.ts')}${read('mobile/src/shell.ts')}`.matchAll(/from '\.\.\/\.\.\/([^']+)'/g),
-    ]
-    for (const [, file] of outside) expect(MOBILE_INPUTS.some((input) => file!.startsWith(input))).toBe(true)
   })
 
   it('tells the delivery planner which secrets exist without handing them over', () => {

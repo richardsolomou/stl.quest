@@ -2,7 +2,7 @@
 
 `mobile.yml` builds signed iOS and Android binaries and uploads them to TestFlight and Google Play testing tracks. It never submits a build for public review. `mobile-validation.yml` builds both apps unsigned on every PR that changes a mobile input, the list in `scripts/mobileDelivery.ts`.
 
-`mobile/toolchain.json` is the version policy: the iOS and Android runner images, Expo SDK, Android target API, EAS CLI and Fastlane. A test fails when a workflow, the Gemfile, `mobile/package.json` or this guide pins another version.
+`mobile/toolchain.json` is the version policy: the iOS and Android runner images, Expo SDK, EAS CLI and Fastlane. A test fails when a workflow, the Gemfile, `mobile/package.json` or this guide pins another version.
 
 ## One-time store setup
 
@@ -19,4 +19,4 @@ Until these exist, `mobile.yml` delivers nothing: its first job names each missi
 
 Dispatch `mobile.yml` from Actions. From a branch it builds canaries; from `main` it builds canary and stable binaries. iOS builds go to TestFlight, Android canaries to Play's internal track and Android stable builds to closed testing, from which Play Console promotes them.
 
-Before an iOS build, delivery asks App Store Connect for the app's versions and stops when `mobile/app.json`'s version is at or below one Apple has approved, since Apple refuses those uploads ("previously approved version", "train version is closed"). Raise the version with a `@stl.quest/mobile` changeset: the release copies the package version into `mobile/app.json`.
+The store version is `mobile/package.json`'s, which Expo reads when `mobile/app.json` names none. Before an iOS build, delivery asks App Store Connect for the app's versions and stops when this one is at or below a version Apple has approved, since Apple refuses those uploads ("previously approved version", "train version is closed"). Raise it with a `@stl.quest/mobile` changeset.

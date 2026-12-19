@@ -2,6 +2,7 @@ import { createPrivateKey, sign } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
+import { NATIVE_PLATFORMS, type NativePlatform } from '../src/contracts/nativeBridge.ts'
 
 /**
  * Everything that can change what the app ships or how CI builds, checks and uploads it: the shell, the shared source it
@@ -23,35 +24,31 @@ export const MOBILE_INPUTS = [
   'src/contracts/',
 ]
 
-export const PLATFORMS = ['ios', 'android'] as const
-export type Platform = (typeof PLATFORMS)[number]
-
 /** The GitHub secrets each platform's delivery needs. The owner adds them; until then that platform's delivery skips. */
-export const REQUIRED_SECRETS: Record<Platform, string[]> = {
+export const REQUIRED_SECRETS: Record<NativePlatform, string[]> = {
   ios: ['EXPO_TOKEN', 'APP_STORE_CONNECT_KEY_ID', 'APP_STORE_CONNECT_ISSUER_ID', 'APP_STORE_CONNECT_KEY_BASE64'],
   android: ['EXPO_TOKEN', 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON'],
 }
 
-const appSchema = z.object({
-  expo: z.object({
-    version: z.string().min(1).optional(),
-    ios: z.object({ bundleIdentifier: z.string().min(1) }).optional(),
-    extra: z.object({ eas: z.object({ projectId: z.string().min(1).optional() }).optional() }).optional(),
-  }),
-})
-type App = z.infer<typeof appSchema>
-
 /** Which platform and channel deliveries can run, and what each skipped platform still lacks. */
-export function deliveryMatrix({ main, secrets, app }: { main: boolean; secrets: Record<string, boolean>; app: App }) {
+export function deliveryMatrix({
+  main,
+  secrets,
+  projectId,
+}: {
+  main: boolean
+  secrets: Record<string, boolean>
+  projectId: string | undefined
+}) {
   const channels = main ? ['canary', 'stable'] : ['canary']
-  const project = app.expo.extra?.eas?.projectId ? [] : ['mobile/app.json extra.eas.projectId (run eas init in mobile/)']
+  const project = projectId ? [] : ['mobile/app.json extra.eas.projectId (run eas init in mobile/)']
   const missing = Object.fromEntries(
-    PLATFORMS.map((platform) => [
+    NATIVE_PLATFORMS.map((platform) => [
       platform,
       [...project, ...REQUIRED_SECRETS[platform].filter((name) => !secrets[name]).map((name) => `secret ${name}`)],
     ]),
-  ) as Record<Platform, string[]>
-  const include = PLATFORMS.filter((platform) => !missing[platform].length).flatMap((platform) =>
+  ) as Record<NativePlatform, string[]>
+  const include = NATIVE_PLATFORMS.filter((platform) => !missing[platform].length).flatMap((platform) =>
     channels.map((channel) => ({ platform, channel })),
   )
   return { include, missing }
@@ -156,9 +153,7 @@ function stepOutput(values: Record<string, string>) {
   process.stdout.write(content)
 }
 
-function readApp() {
-  return appSchema.parse(JSON.parse(readFileSync('mobile/app.json', 'utf8')))
-}
+const readJson = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as unknown
 
 async function run(command: string | undefined) {
   if (command === 'matrix') {
@@ -167,25 +162,31 @@ async function run(command: string | undefined) {
         .flat()
         .map((name) => [name, process.env[`HAS_${name}`] === 'true']),
     )
-    const { include, missing } = deliveryMatrix({ main: process.env.GITHUB_REF === 'refs/heads/main', secrets, app: readApp() })
-    const skipped = PLATFORMS.filter((platform) => missing[platform].length).map(
+    const projectId = z
+      .object({ expo: z.object({ extra: z.object({ eas: z.object({ projectId: z.string().min(1).optional() }).optional() }).optional() }) })
+      .parse(readJson('mobile/app.json')).expo.extra?.eas?.projectId
+    const { include, missing } = deliveryMatrix({ main: process.env.GITHUB_REF === 'refs/heads/main', secrets, projectId })
+    const skipped = NATIVE_PLATFORMS.filter((platform) => missing[platform].length).map(
       (platform) => `- ${platform} skips until the owner adds: ${missing[platform].join(', ')}`,
     )
     if (skipped.length && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${skipped.join('\n')}\n`)
     for (const line of skipped) console.error(line)
     stepOutput({ matrix: JSON.stringify({ include }), any: String(include.length > 0) })
   } else if (command === 'check-ios-version') {
-    const { expo } = readApp()
-    if (!expo.version || !expo.ios) throw new Error('mobile/app.json must name the version and the iOS bundle identifier')
+    // Expo takes the store version from the package, which a @stl.quest/mobile changeset bumps.
+    const { version } = z.object({ version: z.string().min(1) }).parse(readJson('mobile/package.json'))
+    const { bundleIdentifier } = z
+      .object({ expo: z.object({ ios: z.object({ bundleIdentifier: z.string().min(1) }) }) })
+      .parse(readJson('mobile/app.json')).expo.ios
     const env = (name: string) => z.string().min(1, `${name} is not set`).parse(process.env[name])
     const versions = await appStoreVersions({
       keyId: env('APP_STORE_CONNECT_KEY_ID'),
       issuerId: env('APP_STORE_CONNECT_ISSUER_ID'),
       privateKey: readFileSync(env('APP_STORE_CONNECT_KEY_PATH'), 'utf8'),
-      bundleId: expo.ios.bundleIdentifier,
+      bundleId: bundleIdentifier,
     })
-    checkIosAppVersion(expo.version, versions)
-    console.log(`iOS ${expo.version} is above every approved App Store version`)
+    checkIosAppVersion(version, versions)
+    console.log(`iOS ${version} is above every approved App Store version`)
   } else {
     throw new Error('Usage: mobileDelivery.ts matrix | check-ios-version')
   }
