@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.30.0
+
+### Minor Changes
+
+- 25e556a: Time and weigh print estimates from your own recorded plates, so each printer's estimate follows how fast it really prints and filament estimates use the waste your slicer adds and the density of the chosen filament.
+
+## 2.29.0
+
+### Minor Changes
+
+- 7290af9: Embed the public request form on your own website with the snippet from **Settings → Request form**, in your accent colour and under your workspace logo, so that customers get an estimate without leaving your site. Only the websites you list can show it in a frame.
+
 ## 2.28.0
 
 ### Minor Changes

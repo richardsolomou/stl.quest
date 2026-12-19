@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Consumable } from './consumables'
+import { UNCALIBRATED } from './estimateCalibration'
 import { DEFAULT_MATERIAL_ESTIMATE_SETTINGS } from './printEstimates'
 import type { PrinterProfile } from './types'
 import { backfillSummary, usageBackfill, type BackfillRequest } from './usageBackfill'
@@ -8,7 +9,7 @@ const rates = { ...DEFAULT_MATERIAL_ESTIMATE_SETTINGS, electricityPricePerKwh: 0
 const printer: PrinterProfile = { id: 'saturn', name: 'Saturn', printType: 'resin' }
 const grey: Consumable = { id: 'grey', kind: 'resin', name: 'Grey', pricePerLitre: 40, densityGramsPerMl: 1.1 }
 const tank: Consumable = { id: 'tank', kind: 'part', name: 'Tank', printType: 'resin', price: 190, lifespan: 190, lifespanUnit: 'plates' }
-const library = { rates, printers: [printer], consumables: [grey, tank], recorded: new Set<string>() }
+const library = { rates, calibration: UNCALIBRATED, printers: [printer], consumables: [grey, tank], recorded: new Set<string>() }
 
 function print(overrides: Partial<BackfillRequest> = {}): BackfillRequest {
   return {
@@ -135,6 +136,31 @@ describe('usageBackfill events', () => {
 
   it('records the printing stage', () => {
     expect(new Set(backfilled(print())[0].drafts.map((draft) => draft.stage))).toEqual(new Set(['printing']))
+  })
+})
+
+describe('usageBackfill estimates', () => {
+  it('times a modelled print on its printer’s calibrated rate', () => {
+    const fdm: PrinterProfile = { id: 'fdm', name: 'X1C', printType: 'filament' }
+    const pla: Consumable = { id: 'pla', kind: 'filament', name: 'PLA', pricePerKg: 20 }
+    const modelled = print({
+      printerId: fdm.id,
+      estimatedMaterialOverride: undefined,
+      estimatedPrintMinutesOverride: undefined,
+      modelDimensions: { widthMm: 100, depthMm: 100, heightMm: 10 },
+      modelVolumeMm3: 100_000,
+      modelSurfaceAreaMm2: 24_000,
+    })
+    const [{ drafts }] = usageBackfill([modelled], {
+      ...library,
+      printers: [fdm],
+      consumables: [pla],
+      calibration: { printers: { fdm: { source: 'calibrated', gramsPerHour: 60, prints: 5 } }, supportsAndWastePercent: {} },
+    })
+
+    const grams = drafts.find(({ unit }) => unit === 'g')!.amount
+    const minutes = drafts.find(({ unit }) => unit === 'minute')!.amount
+    expect(minutes / grams).toBeCloseTo(1)
   })
 })
 
