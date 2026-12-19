@@ -44,6 +44,7 @@ describe('sitemapXml', () => {
       'https://stl.quest/',
       'https://stl.quest/terms',
       'https://stl.quest/privacy',
+      'https://stl.quest/delete-account',
     ])
   })
 })

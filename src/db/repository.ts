@@ -3743,12 +3743,34 @@ export class DrizzleRepository implements Repository {
   }
 
   async hasBillableSubscription(userId: string) {
+    return (await this.listBillableSubscriptions(userId)).length > 0
+  }
+
+  async otherAccountCounts(userId: string) {
     const row = await this.database
-      .select({ id: subscription.id })
+      .select({ accounts: count(), superAdmins: count(sql`CASE WHEN ${user.role} = 'super_admin' THEN 1 END`) })
+      .from(user)
+      .where(ne(user.id, userId))
+      .get()
+    return { accounts: row?.accounts ?? 0, superAdmins: row?.superAdmins ?? 0 }
+  }
+
+  async listBillableSubscriptions(userId: string) {
+    return await this.database
+      .select({ id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId })
       .from(subscription)
       .where(and(eq(subscription.referenceId, userId), inArray(subscription.status, BILLABLE_SUBSCRIPTION_STATUSES)))
-      .get()
-    return row !== undefined
+      .orderBy(subscription.id)
+      .all()
+  }
+
+  async markSubscriptionsCanceled(ids: string[], at: Date) {
+    if (ids.length === 0) return
+    await this.database
+      .update(subscription)
+      .set({ status: 'canceled', canceledAt: at, endedAt: at, updatedAt: at })
+      .where(inArray(subscription.id, ids))
+      .run()
   }
 
   async deleteWorkspaceRecord(workspaceId: string) {
