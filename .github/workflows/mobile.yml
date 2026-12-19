@@ -13,6 +13,7 @@ permissions:
   contents: read
 
 env:
+  EAS_CLI: eas-cli@23.2.0
 
 jobs:
   readiness:
@@ -83,17 +84,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # A local build otherwise spends minutes installing this plugin through npx.
+      - name: Restore the EAS local build plugin
+        uses: actions/cache@v6
+        with:
+          path: ~/.npm/_npx
+          key: eas-local-build-${{ runner.os }}-${{ env.EAS_CLI }}
       - name: Build the application
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          # The locked plugin, so the build installs nothing outside pnpm-lock.yaml.
-          EAS_LOCAL_BUILD_PLUGIN_PATH: ${{ github.workspace }}/mobile/node_modules/.bin/eas-cli-local-build-plugin
           EAS_LOCAL_BUILD_SKIP_CLEANUP: '1'
           EAS_LOCAL_BUILD_WORKINGDIR: ${{ runner.temp }}/eas-local-build
         working-directory: mobile
         run: |
           mkdir -p "$(dirname "$MOBILE_ARCHIVE")"
-          pnpm exec eas build --platform "$PLATFORM" --profile "$CHANNEL" --local --output "$MOBILE_ARCHIVE" --freeze-credentials --non-interactive
+          pnpm dlx "$EAS_CLI" build --platform "$PLATFORM" --profile "$CHANNEL" --local --output "$MOBILE_ARCHIVE" --freeze-credentials --non-interactive
       - name: Upload the application
         env:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ matrix.platform == 'android' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}

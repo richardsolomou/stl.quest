@@ -259,17 +259,19 @@ describe('delivery workflows', () => {
     const policy = JSON.parse(read('mobile/toolchain.json')) as Record<string, string | number>
     const delivery = workflow('mobile.yml')
     const validation = workflow('mobile-validation.yml')
-    const { dependencies, devDependencies } = JSON.parse(read('mobile/package.json')) as Record<string, Record<string, string>>
-    const expo = dependencies?.expo
+    const expo = (JSON.parse(read('mobile/package.json')) as { dependencies: Record<string, string> }).dependencies.expo
     expect({
-      // EAS CLI runs the plugin of its own version, so both are exact and locked.
-      easPlugin: devDependencies?.['eas-cli-local-build-plugin'],
+      easCli: delivery.env?.EAS_CLI,
+      documentedEasCli: [
+        ...new Set([...read('docs/development/mobile-release.md').matchAll(/eas-cli@([\d.]+)/g)].map((match) => match[1])),
+      ],
       fastlane: /^gem 'fastlane', '([^']+)'$/m.exec(read('Gemfile'))?.[1],
       expoSdk: Number(/(\d+)\./.exec(expo ?? '')?.[1]),
       deliveryRunner: delivery.jobs.deliver?.['runs-on'],
       validationRunners: [validation.jobs['ios-build']?.['runs-on'], validation.jobs['android-build']?.['runs-on']],
     }).toEqual({
-      easPlugin: devDependencies?.['eas-cli'],
+      easCli: `eas-cli@${policy.easCli}`,
+      documentedEasCli: [policy.easCli],
       fastlane: policy.fastlane,
       expoSdk: policy.expoSdk,
       deliveryRunner: `\${{ matrix.platform == 'ios' && '${policy.iosRunner}' || '${policy.androidRunner}' }}`,
@@ -277,12 +279,24 @@ describe('delivery workflows', () => {
     })
   })
 
-  it('builds with the locked EAS CLI and hands the Expo token to the build alone', () => {
+  it.each(['mobile.yml', 'mobile-validation.yml'])('leaves no workflow or job key in %s empty, which GitHub refuses', (name) => {
+    const parsed = parse(read(`.github/workflows/${name}`)) as Record<string, unknown> & { jobs: Record<string, Record<string, unknown>> }
+    const empty = [
+      ...Object.entries(parsed)
+        .filter(([, value]) => value === null)
+        .map(([key]) => key),
+      ...Object.entries(parsed.jobs).flatMap(([job, fields]) =>
+        Object.entries(fields)
+          .filter(([, value]) => value === null)
+          .map(([key]) => `${job}.${key}`),
+      ),
+    ]
+    expect(empty).toEqual([])
+  })
+
+  it('hands the Expo token to the build alone', () => {
     const deliver = workflow('mobile.yml').jobs.deliver!
     const build = deliver.steps.find(({ run }) => /\bbuild --platform\b/.test(run ?? ''))
-    expect(build?.run).toMatch(/pnpm exec eas build/)
-    expect(build?.env?.EAS_LOCAL_BUILD_PLUGIN_PATH).toBe('${{ github.workspace }}/mobile/node_modules/.bin/eas-cli-local-build-plugin')
-    expect(read('.github/workflows/mobile.yml')).not.toMatch(/pnpm dlx|npx /)
     expect(deliver.steps.filter(({ env }) => env?.EXPO_TOKEN).map(({ name }) => name)).toEqual([build?.name])
     expect(deliver.env).not.toHaveProperty('EXPO_TOKEN')
   })

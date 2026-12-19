@@ -7,7 +7,6 @@ allowBuilds:
   argon2: true
   better-sqlite3: true
   core-js: false
-  dtrace-provider: false
   esbuild: true
   protobufjs: false
 

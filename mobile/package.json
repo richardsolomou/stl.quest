@@ -24,8 +24,6 @@
   },
   "devDependencies": {
     "@types/react": "19.3.3",
-    "eas-cli": "23.2.0",
-    "eas-cli-local-build-plugin": "23.2.0",
     "typescript": "~6.0.3"
   },
   "expo": {
