@@ -217,4 +217,18 @@ describe('API v1', () => {
 
     expect({ status: response.status, code: (await response.json()).error.code }).toEqual({ status: 404, code: 'not_found' })
   })
+
+  it('answers a method an endpoint does not take in the error shape, not with the app’s page', async () => {
+    const { Route } = await import('../routes/api/v1/printers')
+    const handlers = (Route.options.server as unknown as { handlers: Record<string, (context: { request: Request }) => Promise<Response>> })
+      .handlers
+
+    const response = await handlers.POST!({ request: call(writeToken, 'http://localhost/api/v1/printers', 'POST') })
+
+    expect({ status: response.status, allow: response.headers.get('allow'), code: (await response.json()).error.code }).toEqual({
+      status: 405,
+      allow: 'GET',
+      code: 'method_not_allowed',
+    })
+  })
 })

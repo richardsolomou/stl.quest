@@ -132,6 +132,7 @@ export const server: typeof en = {
     readOnly: 'ce jeton peut seulement lire ; créez un jeton de lecture et d’écriture pour modifier',
     rateLimited: 'trop de requêtes avec ce jeton ; attendez une minute et réessayez',
     notFound: 'ce point de terminaison n’existe pas',
+    methodNotAllowed: 'ce point de terminaison n’accepte pas cette méthode',
   },
   spoolman: {
     notConnected: 'ce jeton Spoolman n’est relié à aucun espace de travail',

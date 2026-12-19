@@ -132,6 +132,7 @@ export const server: typeof en = {
     readOnly: 'dieses Token kann nur lesen; erstellen Sie ein Token zum Lesen und Schreiben, um etwas zu ändern',
     rateLimited: 'zu viele Anfragen mit diesem Token; warten Sie eine Minute und versuchen Sie es erneut',
     notFound: 'diesen Endpunkt gibt es nicht',
+    methodNotAllowed: 'dieser Endpunkt nimmt diese Methode nicht an',
   },
   spoolman: {
     notConnected: 'dieses Spoolman-Token ist mit keinem Arbeitsbereich verbunden',

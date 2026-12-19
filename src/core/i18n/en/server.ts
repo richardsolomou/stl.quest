@@ -128,6 +128,7 @@ export const server = {
     readOnly: 'this token can only read; create a read and write token to make changes',
     rateLimited: 'too many requests with this token; wait a minute and try again',
     notFound: 'no such endpoint',
+    methodNotAllowed: 'this endpoint does not take that method',
   },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',
