@@ -159,8 +159,9 @@ describe('the application shell', () => {
 describe('a link that launched the app', () => {
   it('opens the web view at the link, and a crash reopens it there', () => {
     const launched = launchLinkReceived(initialAppShellState(), 'https://stl.quest/invite/abc')
-    expect(launched).toMatchObject({ sourceUrl: 'https://stl.quest/invite/abc', lastInternalUrl: 'https://stl.quest/invite/abc' })
+    expect(launched).toMatchObject({ sourceUrl: 'https://stl.quest/invite/abc' })
     expect(appShellRenderChanged(initialAppShellState(), launched)).toBe(true)
+    expect(webViewRemounted(launched)).toMatchObject({ sourceUrl: 'https://stl.quest/invite/abc' })
   })
 
   it('starts over at the link when the first page had already failed', () => {

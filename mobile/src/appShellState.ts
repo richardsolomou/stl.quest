@@ -114,8 +114,9 @@ export function webViewRemounted(state: AppShellState): AppShellState {
 }
 
 /**
- * A link the system launched the app with. The web view starts over at it, so no other page loads first; the link arrives
- * within moments of launch, before the first page can have finished. A link outside the app changes nothing.
+ * A link the system launched the app with. The link arrives moments after the web view starts loading the front page, so
+ * the web view starts over at the link and the front page's half-finished load, or its failure, is dropped. A link
+ * outside the app changes nothing.
  */
 export function launchLinkReceived(state: AppShellState, url: string): AppShellState {
   const decision = classifyNavigation(url)
