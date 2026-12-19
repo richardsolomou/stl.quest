@@ -8,7 +8,7 @@ import { UploadStaging } from '../adapters/staging'
 import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
 import { messagesFor } from './i18n'
-import { organization, requests, requestStatuses, user } from '../db/schema'
+import { operations, organization, requests, requestStatuses, user } from '../db/schema'
 import type { EventBus, Identity, Notifier, PrinterProfile, Telemetry } from './types'
 import { STLQuestService } from './services'
 import { SLICED_FILE_WAIT_MS } from './printJobs'
@@ -3498,6 +3498,42 @@ describe('STLQuestService crash recovery', () => {
         await service.recoverOperations()
 
         expect(await repository.getRequest(requestId)).toMatchObject({ name: 'Replayed', printerId: slaPrinter.id, materialId: undefined })
+      })
+
+      it('replays an upload journaled before requests named a material', async () => {
+        const uploadId = 'upload-from-before-materials'
+        const part = staging.uploadPart(uploadId)
+        await fs.promises.writeFile(part, 'stl')
+        await repository.createUploadSession(uploadId, admin.id, Date.now() + 60_000, 3)
+        // The payload exactly as the release before request materials journaled it.
+        const payload = {
+          kind: 'upload',
+          uploadId,
+          ownerId: admin.id,
+          requestId: 'request-from-before-materials',
+          partPath: part,
+          destinationPath: 'todo/before-materials.stl',
+          request: { name: 'Before materials', fileName: 'before-materials.stl', quantity: 1, ownerUserId: admin.id, printType: 'resin' },
+        }
+        const now = Date.now()
+        await repository.database
+          .insert(operations)
+          .values({
+            id: 'operation-from-before-materials',
+            workspaceId: 'test-workspace',
+            kind: 'upload',
+            requestId: payload.requestId,
+            uploadId,
+            payloadJson: JSON.stringify(payload),
+            state: 'prepared',
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run()
+
+        await service.recoverOperations()
+
+        expect(await repository.getRequest(payload.requestId)).toMatchObject({ name: 'Before materials', materialId: undefined })
       })
     })
 
