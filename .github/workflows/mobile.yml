@@ -13,7 +13,6 @@ permissions:
   contents: read
 
 env:
-  EAS_CLI: eas-cli@23.2.0
 
 jobs:
   readiness:
@@ -43,11 +42,12 @@ jobs:
     if: needs.readiness.outputs.any == 'true'
     strategy:
       fail-fast: false
+      # Builds of one platform share its remote build number and Play edits, so they take turns.
+      max-parallel: 1
       matrix: ${{ fromJSON(needs.readiness.outputs.matrix) }}
     runs-on: ${{ matrix.platform == 'ios' && 'xcode-27' || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.platform == 'ios' && 180 || 90 }}
     env:
-      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
       PLATFORM: ${{ matrix.platform }}
       CHANNEL: ${{ matrix.channel }}
     steps:
@@ -76,27 +76,24 @@ jobs:
         env:
           BUNDLE_BIN: ${{ runner.temp }}/bundle-bin
         run: |
-          bundle binstubs fastlane
+          bundle binstubs fastlane cocoapods
           echo "$BUNDLE_BIN" >> "$GITHUB_PATH"
       - uses: actions/setup-java@v6
         if: matrix.platform == 'android'
         with:
           distribution: temurin
           java-version: '17'
-      # A local build otherwise spends minutes installing this plugin through npx.
-      - name: Restore the EAS local build plugin
-        uses: actions/cache@v6
-        with:
-          path: ~/.npm/_npx
-          key: eas-local-build-${{ runner.os }}-${{ env.EAS_CLI }}
       - name: Build the application
         env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # The locked plugin, so the build installs nothing outside pnpm-lock.yaml.
+          EAS_LOCAL_BUILD_PLUGIN_PATH: ${{ github.workspace }}/mobile/node_modules/.bin/eas-cli-local-build-plugin
           EAS_LOCAL_BUILD_SKIP_CLEANUP: '1'
           EAS_LOCAL_BUILD_WORKINGDIR: ${{ runner.temp }}/eas-local-build
         working-directory: mobile
         run: |
           mkdir -p "$(dirname "$MOBILE_ARCHIVE")"
-          pnpm dlx "$EAS_CLI" build --platform "$PLATFORM" --profile "$CHANNEL" --local --output "$MOBILE_ARCHIVE" --freeze-credentials --non-interactive
+          pnpm exec eas build --platform "$PLATFORM" --profile "$CHANNEL" --local --output "$MOBILE_ARCHIVE" --freeze-credentials --non-interactive
       - name: Upload the application
         env:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ matrix.platform == 'android' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}

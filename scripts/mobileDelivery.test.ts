@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { generateKeyPairSync, verify } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createServer, type IncomingMessage } from 'node:http'
@@ -10,8 +10,8 @@ import { parse } from 'yaml'
 import { appStoreVersions, checkIosAppVersion, deliveryMatrix, MOBILE_INPUTS, REQUIRED_SECRETS } from './mobileDelivery'
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
-type Step = { uses?: string; run?: string; if?: string; env?: Record<string, string>; with?: Record<string, string> }
-type Job = { 'runs-on': string; if?: string; env?: Record<string, string>; steps: Step[] }
+type Step = { name?: string; uses?: string; run?: string; if?: string; env?: Record<string, string>; with?: Record<string, string> }
+type Job = { 'runs-on': string; if?: string; strategy?: Record<string, unknown>; env?: Record<string, string>; steps: Step[] }
 type Workflow = { on: { pull_request?: { paths: string[] } }; env?: Record<string, string>; jobs: Record<string, Job> }
 const workflow = (name: string) => parse(read(`.github/workflows/${name}`)) as Workflow
 
@@ -60,17 +60,19 @@ describe('deliveryMatrix', () => {
 })
 
 describe('the matrix command', () => {
-  /** Runs `mobileDelivery.ts matrix` in the repository with the workflow's environment and returns its outputs and summary. */
-  function matrix(env: Record<string, string>) {
+  /** Runs `mobileDelivery.ts matrix` against an app config with the workflow's environment and returns its outputs and summary. */
+  function matrix(env: Record<string, string>, expo: Record<string, unknown> = {}) {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'stlquest-mobile-matrix-'))
     const files = { GITHUB_OUTPUT: path.join(directory, 'output'), GITHUB_STEP_SUMMARY: path.join(directory, 'summary') }
     for (const file of Object.values(files)) writeFileSync(file, '')
+    mkdirSync(path.join(directory, 'mobile'))
+    writeFileSync(path.join(directory, 'mobile/app.json'), JSON.stringify({ expo }))
     const repository = path.resolve(import.meta.dirname, '..')
     const result = spawnSync(
       process.execPath,
-      [path.join(repository, 'node_modules/tsx/dist/cli.mjs'), 'scripts/mobileDelivery.ts', 'matrix'],
+      [path.join(repository, 'node_modules/tsx/dist/cli.mjs'), path.join(repository, 'scripts/mobileDelivery.ts'), 'matrix'],
       {
-        cwd: repository,
+        cwd: directory,
         encoding: 'utf8',
         env: { PATH: process.env.PATH, ...files, ...env },
       },
@@ -86,7 +88,7 @@ describe('the matrix command', () => {
     return { status: result.status, output, summary }
   }
 
-  it('delivers nothing from the checked-in app and says what the owner must add', () => {
+  it('delivers nothing without an Expo project and says what the owner must add', () => {
     const { status, output, summary } = matrix({
       GITHUB_REF: 'refs/heads/main',
       ...Object.fromEntries(Object.keys(allSecrets).map((name) => [`HAS_${name}`, 'true'])),
@@ -105,6 +107,23 @@ describe('the matrix command', () => {
       'android skips until the owner adds: mobile/app.json extra.eas.projectId (run eas init in mobile/), secret GOOGLE_PLAY_SERVICE_ACCOUNT_JSON\n',
     )
     expect(summary).not.toContain('secret EXPO_TOKEN')
+  })
+
+  it('plans each platform that is set up', () => {
+    const { output, summary } = matrix(
+      { GITHUB_REF: 'refs/heads/main', HAS_EXPO_TOKEN: 'true', HAS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: 'true' },
+      { extra: { eas: { projectId } } },
+    )
+    expect(output).toEqual({
+      matrix: JSON.stringify({
+        include: [
+          { platform: 'android', channel: 'canary' },
+          { platform: 'android', channel: 'stable' },
+        ],
+      }),
+      any: 'true',
+    })
+    expect(summary).toContain('- ios skips until the owner adds: secret APP_STORE_CONNECT_KEY_ID')
   })
 })
 
@@ -240,24 +259,36 @@ describe('delivery workflows', () => {
     const policy = JSON.parse(read('mobile/toolchain.json')) as Record<string, string | number>
     const delivery = workflow('mobile.yml')
     const validation = workflow('mobile-validation.yml')
-    const expo = (JSON.parse(read('mobile/package.json')) as { dependencies: Record<string, string> }).dependencies.expo
+    const { dependencies, devDependencies } = JSON.parse(read('mobile/package.json')) as Record<string, Record<string, string>>
+    const expo = dependencies?.expo
     expect({
-      easCli: delivery.env?.EAS_CLI,
-      documentedEasCli: [
-        ...new Set([...read('docs/development/mobile-release.md').matchAll(/eas-cli@([\d.]+)/g)].map((match) => match[1])),
-      ],
+      // EAS CLI runs the plugin of its own version, so both are exact and locked.
+      easPlugin: devDependencies?.['eas-cli-local-build-plugin'],
       fastlane: /^gem 'fastlane', '([^']+)'$/m.exec(read('Gemfile'))?.[1],
       expoSdk: Number(/(\d+)\./.exec(expo ?? '')?.[1]),
       deliveryRunner: delivery.jobs.deliver?.['runs-on'],
       validationRunners: [validation.jobs['ios-build']?.['runs-on'], validation.jobs['android-build']?.['runs-on']],
     }).toEqual({
-      easCli: `eas-cli@${policy.easCli}`,
-      documentedEasCli: [policy.easCli],
+      easPlugin: devDependencies?.['eas-cli'],
       fastlane: policy.fastlane,
       expoSdk: policy.expoSdk,
       deliveryRunner: `\${{ matrix.platform == 'ios' && '${policy.iosRunner}' || '${policy.androidRunner}' }}`,
       validationRunners: [policy.iosRunner, policy.androidRunner],
     })
+  })
+
+  it('builds with the locked EAS CLI and hands the Expo token to the build alone', () => {
+    const deliver = workflow('mobile.yml').jobs.deliver!
+    const build = deliver.steps.find(({ run }) => /\bbuild --platform\b/.test(run ?? ''))
+    expect(build?.run).toMatch(/pnpm exec eas build/)
+    expect(build?.env?.EAS_LOCAL_BUILD_PLUGIN_PATH).toBe('${{ github.workspace }}/mobile/node_modules/.bin/eas-cli-local-build-plugin')
+    expect(read('.github/workflows/mobile.yml')).not.toMatch(/pnpm dlx|npx /)
+    expect(deliver.steps.filter(({ env }) => env?.EXPO_TOKEN).map(({ name }) => name)).toEqual([build?.name])
+    expect(deliver.env).not.toHaveProperty('EXPO_TOKEN')
+  })
+
+  it('runs one delivery at a time, since builds share remote build numbers and Play edits', () => {
+    expect(workflow('mobile.yml').jobs.deliver!.strategy).toMatchObject({ 'max-parallel': 1 })
   })
 
   it('checks the iOS marketing version before it builds anything', () => {
