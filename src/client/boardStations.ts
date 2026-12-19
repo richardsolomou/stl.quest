@@ -14,18 +14,21 @@ export type BoardStation<Entry> = {
  * The printing stage as the fleet sees it: one station per active printer in fleet order, each holding the copies
  * assigned to it and the print to offer it next, then any copies no active printer owns. The offer is the first up-next
  * entry waiting for the printer (bar the lead, which up next already offers), or else the first queued print assigned to
- * it, so a shop that starts prints straight from its queue still sees what each idle printer could take.
+ * it, so a shop that starts prints straight from its queue still sees what each idle printer could take. A printer in
+ * `busy` is printing something the board hides (a tag filter, say), so it gets no offer.
  */
 export function boardStations<Entry extends StationEntry>(
   printers: PrinterProfile[],
   printing: Entry[],
   upNext: Entry[],
   queue: Entry[] = [],
+  busy: ReadonlySet<string> = new Set(),
 ): BoardStation<Entry>[] {
   const active = printers.filter((printer) => !printer.archived)
   const stations: BoardStation<Entry>[] = active.map((printer) => {
     const assigned = (entry: Entry) => entry.request.printer?.id === printer.id
     const entries = printing.filter(assigned)
+    if (entries.length || busy.has(printer.id)) return { printer, entries }
     const waiting = upNext.slice(1).find(assigned)
     if (waiting) return { printer, entries, next: waiting, nextFrom: 'up_next' }
     const queued = queue.find(assigned)
@@ -35,6 +38,25 @@ export function boardStations<Entry extends StationEntry>(
   const unassigned = printing.filter((entry) => !entry.request.printer || !activeIds.has(entry.request.printer.id))
   if (unassigned.length) stations.push({ printer: undefined, entries: unassigned })
   return stations
+}
+
+/**
+ * What starting a station's offer moves: the offered copies from the stage they wait in (with that stage's tags) onto the
+ * station's printer. Nothing for a station with no printer or no offer.
+ */
+export function stationStart<Entry extends { request: { id: string; groups: { id: string; status: string }[] }; count: number }>(
+  station: BoardStation<Entry>,
+) {
+  const { printer, next } = station
+  if (!printer || !next) return undefined
+  const from = station.nextFrom ?? 'up_next'
+  return {
+    requestId: next.request.id,
+    from,
+    count: next.count,
+    tagIds: next.request.groups.filter((group) => group.status === from).map((group) => group.id),
+    printerId: printer.id,
+  }
 }
 
 /** A printer a print can start on, with the copies it is already printing. */

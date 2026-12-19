@@ -12,7 +12,7 @@ import { boardCardKey, boardDropEffect, canDropOnColumn } from '../boardDrag'
 import type { PrinterProfile } from '../../core/types'
 import type { BoardRequestEntry } from '../boardEntries'
 import { boardCardSelection, type BoardSelection } from '../boardSelection'
-import { startPrinters, type BoardStation } from '../boardStations'
+import { startPrinters, stationStart, type BoardStation } from '../boardStations'
 import { shelfByRequester } from '../boardShelf'
 import { requesterLabel } from '../requester'
 import { RequestCard, type CardAdvance, type RequestCardVariant } from './RequestCard'
@@ -538,16 +538,10 @@ export function Column({
                           onOpen={onOpenRequest}
                           onStart={
                             isAdmin && onStartRequest && station.printer
-                              ? ({ request, count }) =>
-                                  onStartRequest(
-                                    request.id,
-                                    station.nextFrom ?? 'up_next',
-                                    count,
-                                    request.groups
-                                      .filter((group) => group.status === (station.nextFrom ?? 'up_next'))
-                                      .map((group) => group.id),
-                                    station.printer!.id,
-                                  )
+                              ? () => {
+                                  const start = stationStart(station)
+                                  if (start) onStartRequest(start.requestId, start.from, start.count, start.tagIds, start.printerId)
+                                }
                               : undefined
                           }
                         />
