@@ -159,8 +159,12 @@ import {
   requestDeletedEvent,
   requestEvent,
   MAX_WEBHOOK_ENDPOINTS,
+  WEBHOOK_TEST_EVENT_TYPE,
+  type WebhookDeliveryLogEntry,
   type WebhookEventData,
   type WebhookEventType,
+  type WebhookSentType,
+  type WebhookTestData,
   webhookSwitchOffDue,
 } from '../core/webhooks'
 import {
@@ -5061,6 +5065,110 @@ export class DrizzleRepository implements Repository {
     return deleted.changes === 1
   }
 
+  /** An endpoint's newest deliveries with the type of event each carries, for its delivery log. */
+  async listWebhookDeliveries(endpointId: string, limit: number): Promise<WebhookDeliveryLogEntry[]> {
+    const workspaceId = await this.workspace()
+    const rows = await this.database
+      .select({
+        id: webhookDeliveries.id,
+        type: webhookOutbox.type,
+        status: webhookDeliveries.status,
+        attempts: webhookDeliveries.attempts,
+        attemptBase: webhookDeliveries.attemptBase,
+        responseStatus: webhookDeliveries.responseStatus,
+        durationMs: webhookDeliveries.durationMs,
+        error: webhookDeliveries.error,
+        createdAt: webhookDeliveries.createdAt,
+        nextAttemptAt: webhookDeliveries.nextAttemptAt,
+      })
+      .from(webhookDeliveries)
+      .innerJoin(
+        webhookOutbox,
+        and(eq(webhookOutbox.workspaceId, webhookDeliveries.workspaceId), eq(webhookOutbox.id, webhookDeliveries.eventId)),
+      )
+      .where(and(eq(webhookDeliveries.workspaceId, workspaceId), eq(webhookDeliveries.endpointId, endpointId)))
+      .orderBy(desc(webhookDeliveries.createdAt), desc(webhookDeliveries.id))
+      .limit(limit)
+      .all()
+    return rows.map((row) => ({
+      id: row.id,
+      type: row.type as WebhookSentType,
+      status: row.status,
+      attempts: row.attempts - row.attemptBase,
+      responseStatus: row.responseStatus ?? undefined,
+      durationMs: row.durationMs ?? undefined,
+      error: row.error ?? undefined,
+      createdAt: row.createdAt,
+      nextAttemptAt: row.status === 'pending' ? (row.nextAttemptAt ?? undefined) : undefined,
+    }))
+  }
+
+  /**
+   * Queues the test event for one endpoint alone, due at once; false when the endpoint is gone or off, since a claim
+   * would refuse it. Its `id` is new each time, so a receiver that dedupes still sees every test.
+   */
+  async queueWebhookTestEvent(endpointId: string, data: WebhookTestData, now: number) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      const endpoint = await tx
+        .select({ id: webhookEndpoints.id })
+        .from(webhookEndpoints)
+        .where(and(eq(webhookEndpoints.workspaceId, workspaceId), eq(webhookEndpoints.id, endpointId), eq(webhookEndpoints.enabled, true)))
+        .get()
+      if (!endpoint) return false
+      const eventId = crypto.randomUUID()
+      await tx
+        .insert(webhookOutbox)
+        .values({ workspaceId, id: eventId, type: WEBHOOK_TEST_EVENT_TYPE, payloadJson: JSON.stringify(data), createdAt: now })
+        .run()
+      await tx
+        .insert(webhookDeliveries)
+        .values({
+          workspaceId,
+          id: crypto.randomUUID(),
+          endpointId,
+          eventId,
+          status: 'pending',
+          attempts: 0,
+          nextAttemptAt: now,
+          createdAt: now,
+        })
+        .run()
+      return true
+    })
+  }
+
+  /**
+   * Makes a failed delivery pending again with a fresh run of attempts, due at once. It keeps its `id` and its event's,
+   * so a receiver that handled it after all can dedupe. Its attempt counter carries on from where it stopped, with the
+   * run counted from `attemptBase`, so a sender still holding an earlier attempt can never record over a new one. It
+   * counts as made now, so the delivery log keeps it, and its event, for the whole retention period after the resend.
+   */
+  async resendWebhookDelivery(id: string, now: number) {
+    const resent = await this.database
+      .update(webhookDeliveries)
+      .set({
+        status: 'pending',
+        attemptBase: sql`${webhookDeliveries.attempts}`,
+        createdAt: now,
+        nextAttemptAt: now,
+        completedAt: null,
+        lastAttemptAt: null,
+        responseStatus: null,
+        durationMs: null,
+        error: null,
+      })
+      .where(
+        and(
+          eq(webhookDeliveries.workspaceId, await this.workspace()),
+          eq(webhookDeliveries.id, id),
+          eq(webhookDeliveries.status, 'failed'),
+        ),
+      )
+      .run()
+    return resent.changes === 1
+  }
+
   /** Every workspace with a delivery due on an enabled endpoint; deployment-wide, so the delivery sweep can scope to each. */
   async workspacesWithDueWebhookDeliveries(now: number) {
     const rows = await this.database
@@ -5083,6 +5191,7 @@ export class DrizzleRepository implements Repository {
         id: webhookDeliveries.id,
         endpointId: webhookDeliveries.endpointId,
         attempts: webhookDeliveries.attempts,
+        attemptBase: webhookDeliveries.attemptBase,
         eventId: webhookOutbox.id,
         type: webhookOutbox.type,
         payloadJson: webhookOutbox.payloadJson,
@@ -5112,9 +5221,10 @@ export class DrizzleRepository implements Repository {
       id: row.id,
       endpointId: row.endpointId,
       attempts: row.attempts,
+      attemptBase: row.attemptBase,
       event: {
         id: row.eventId,
-        type: row.type as WebhookEventType,
+        type: row.type as WebhookSentType,
         createdAt: row.createdAt,
         data: JSON.parse(row.payloadJson) as unknown,
       },
@@ -5216,7 +5326,7 @@ export class DrizzleRepository implements Repository {
     })
   }
 
-  /** Deletes deliveries made before `before`, then events no delivery needs any more. */
+  /** Deletes deliveries made, or last resent, before `before`, then events no delivery needs any more. */
   async pruneWebhookDeliveries(before: number) {
     const workspaceId = await this.workspace()
     const pruned = await this.database

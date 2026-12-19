@@ -116,6 +116,9 @@ import {
   linkStoreProductSchema,
   storeConnectionIdSchema,
   spoolmanRestockIdSchema,
+  createWebhookEndpointSchema,
+  updateWebhookEndpointSchema,
+  webhookIdSchema,
   movePlateSchema,
   attachPrintJobSchema,
   printJobPersonalSchema,
@@ -197,6 +200,7 @@ import { mutationRpc, rpc } from './rpc'
 import { requestLocale, serverMessages } from './locale'
 import { LOCALES } from '../core/i18n/locales'
 import { workspaceMutation } from './workspaceRpc'
+import { webhookEndpointFormInput } from './webhooks'
 import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
 import { storeShop } from '../core/storeOrders'
@@ -2188,6 +2192,59 @@ export const linkStoreProduct = createServerFn({ method: 'POST' })
   .validator(inWorkspace(linkStoreProductSchema))
   .handler(async ({ data }) =>
     workspaceMutation(data.workspaceSlug, (context) => context.service.linkStoreProduct(data.connectionId, data.link, context.identity)),
+  )
+
+export const getWebhookEndpoints = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return { endpoints: await context.service.webhookEndpoints(context.identity), publicOnly: hostedDeployment() }
+    }),
+  )
+
+export const createWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(createWebhookEndpointSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) =>
+      // The hosted service refuses private and loopback addresses; a self-hosted install may post to its own network.
+      // The secret exists in plain text only in this response; the database keeps it encrypted.
+      context.service.createWebhookEndpoint(() => webhookEndpointFormInput(data, { publicOnly: hostedDeployment() }), context.identity),
+    ),
+  )
+
+export const updateWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(updateWebhookEndpointSchema))
+  .handler(async ({ data }) => {
+    const { workspaceSlug, id, ...changes } = data
+    return workspaceMutation(workspaceSlug, (context) => context.service.updateWebhookEndpoint(id, changes, context.identity))
+  })
+
+export const deleteWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.deleteWebhookEndpoint(data.id, context.identity)),
+  )
+
+export const getWebhookDeliveries = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return await context.service.webhookDeliveries(data.id, context.identity)
+    }),
+  )
+
+export const sendWebhookTestEvent = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.sendWebhookTestEvent(data.id, context.identity)),
+  )
+
+export const resendWebhookDelivery = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.resendWebhookDelivery(data.id, context.identity)),
   )
 
 export const getPrinterLifetimes = createServerFn({ method: 'GET' })

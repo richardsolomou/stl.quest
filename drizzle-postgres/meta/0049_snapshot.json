@@ -1,5 +1,5 @@
 {
-  "id": "09505618-4fc1-4c6b-b1a6-6d2ce4a9b842",
+  "id": "ee6553cc-d373-4baa-a19d-03c41805b7bb",
   "prevId": "580f7ded-eda5-4dd8-a4bf-650e59fbc085",
   "version": "7",
   "dialect": "postgresql",
@@ -4708,7 +4708,7 @@
       "checkConstraints": {
         "store_connections_provider_check": {
           "name": "store_connections_provider_check",
-          "value": "\"store_connections\".\"provider\" IN ('shopify', 'woocommerce')"
+          "value": "\"store_connections\".\"provider\" IN ('shopify')"
         }
       },
       "isRLSEnabled": false
@@ -5844,6 +5844,13 @@
         },
         "attempts": {
           "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "attempt_base": {
+          "name": "attempt_base",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,

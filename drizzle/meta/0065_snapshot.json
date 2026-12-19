@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d530d4cd-a5b5-4187-8b56-384cad7a0da7",
+  "id": "da5d6e8a-09a5-47e4-9e28-ae1b24f30ff8",
   "prevId": "20ec848e-a0c0-4eee-affa-68c56cf8da4e",
   "tables": {
     "asset_generation_jobs": {
@@ -4474,7 +4474,7 @@
       "checkConstraints": {
         "store_connections_provider_check": {
           "name": "store_connections_provider_check",
-          "value": "\"store_connections\".\"provider\" IN ('shopify', 'woocommerce')"
+          "value": "\"store_connections\".\"provider\" IN ('shopify')"
         }
       }
     },
@@ -5545,6 +5545,14 @@
         },
         "attempts": {
           "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "attempt_base": {
+          "name": "attempt_base",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
