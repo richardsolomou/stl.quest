@@ -81,10 +81,6 @@ class ByteBudget {
   }
 }
 
-// Every workspace runtime has its own queue and budget, but they share one process. A STEP conversion can grow the
-// tessellator's heap toward its ceiling whatever the file's size, so the process converts one STEP model at a time.
-const tessellations = new ByteBudget(1)
-
 function resolveWorkerConfig(): WorkerConfig | undefined {
   if (process.env.VITEST) return undefined
   if (import.meta.env?.DEV) {
@@ -313,12 +309,9 @@ export class AssetGenerationQueue {
       return
     }
     const release = await this.sourceBytes.acquire(memory ? memory.reservation : Number.POSITIVE_INFINITY)
-    const releaseTessellation =
-      request.filePath && isTessellatedFormat(modelFormat(request.filePath)) ? await tessellations.acquire(1) : undefined
     try {
       await this.process(requestId, signal)
     } finally {
-      releaseTessellation?.()
       release()
     }
   }
