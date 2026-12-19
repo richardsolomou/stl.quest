@@ -14,6 +14,8 @@ describe('LegalPage', () => {
     expect(page).toContain('choose Delete account at the bottom of the page')
     expect(page).toContain('Workspaces other people use')
     expect(page).toContain('it is cancelled at once and not charged again')
+    expect(page).toContain('with their files, wherever that workspace stores them')
+    expect(page).toContain('A workspace you used alone that kept its files in storage you connected')
     expect(page).toContain('ask for account deletion through the contact details below')
   })
 
