@@ -47,7 +47,7 @@ export async function expectShellRunsProviderSignIn(browser: Browser, owner: Pag
   await page.getByLabel('Email').fill('owner@example.com')
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toHaveCount(0)
   await page.goto('/account')
   await page.getByRole('button', { name: 'Link Google' }).click()
   await expect
