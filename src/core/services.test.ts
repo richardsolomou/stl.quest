@@ -4519,6 +4519,78 @@ describe('STLQuestService crash recovery', () => {
         ).rejects.toMatchObject({ status: 400 })
       })
 
+      describe('estimate calibration', () => {
+        /** A flat 100 mm square print on the X1C, whose model the default settings put at about 41 g. */
+        async function squarePrint() {
+          const id = await request()
+          await repository.updateRequest(id, { printerId: fdm.id })
+          await repository.setModelDimensions(id, { widthMm: 100, depthMm: 100, heightMm: 10 }, 100_000, 24_000)
+          return id
+        }
+
+        /** Records a print alone on a plate, as the slicer measured it laying down 120 g an hour. */
+        async function recordAt120GramsPerHour(requestId: string) {
+          const { id } = await plate(requestId)
+          await service.recordPlate(measured(id, [{ requestId, amount: 50 }], 25), admin)
+        }
+
+        async function listedMinutes(id: string) {
+          return (await service.listRequests(admin)).requests.find((candidate) => candidate.id === id)!.automaticEstimatedPrintMinutes!
+        }
+
+        it('times a listed print by its printer’s recorded plates once it has five', async () => {
+          const quoted = await squarePrint()
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const uncalibrated = await listedMinutes(quoted)
+
+          await recordAt120GramsPerHour(await squarePrint())
+          const listed = (await service.listRequests(admin)).requests.find((candidate) => candidate.id === quoted)!
+
+          expect(listed.automaticEstimatedPrintMinutes).toBeCloseTo((listed.automaticEstimatedMaterial! / 120) * 60)
+          expect(listed.automaticEstimatedPrintMinutes).toBeLessThan(uncalibrated / 2)
+        })
+
+        it('times a printing step on the calibrated printer it ran on, not the one the print is assigned to', async () => {
+          for (let index = 0; index < 5; index++) await recordAt120GramsPerHour(await squarePrint())
+          const stepped = await squarePrint()
+          await repository.updateRequest(stepped, { printerId: null })
+
+          await service.recordStepUsage(
+            { requestId: stepped, stage: 'printing', copies: 1, printerId: fdm.id, consumableId: filament.id },
+            admin,
+          )
+          const events = await printing(stepped)
+
+          const grams = events.find(({ unit }) => unit === 'g')!.amount
+          const minutes = events.find(({ unit }) => unit === 'minute')!.amount
+          expect(minutes).toBeCloseTo((grams / 120) * 60)
+        })
+
+        it('weighs a listed print in the density of the catalogued filament it is made in', async () => {
+          const abs: Consumable = { id: 'abs', kind: 'filament', name: 'ABS', filamentPresetId: 'filament-3dhojor-abs', pricePerKg: 25 }
+          await stock('consumables', [abs])
+          const inPla = await squarePrint()
+          const inAbs = await squarePrint()
+          await repository.updateRequest(inAbs, { materialId: abs.id })
+          const listed = (await service.listRequests(admin)).requests
+
+          const grams = (id: string) => listed.find((candidate) => candidate.id === id)!.automaticEstimatedMaterial!
+          expect(grams(inAbs) / grams(inPla)).toBeCloseTo(1.06 / 1.24)
+        })
+
+        it('captures the printer count once a recording calibrates a printer, and no figures', async () => {
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const fifth = await squarePrint()
+          expect(capture).not.toHaveBeenCalledWith(expect.anything(), 'estimate_calibration_applied', expect.anything())
+
+          await recordAt120GramsPerHour(fifth)
+          await recordAt120GramsPerHour(await squarePrint())
+
+          const calls = (capture.mock.calls as unknown[][]).filter(([, event]) => event === 'estimate_calibration_applied')
+          expect(calls).toEqual([[admin.id, 'estimate_calibration_applied', { printer_count: 1 }]])
+        })
+      })
+
       it('captures a recorded plate with counts and its method only', async () => {
         const requestId = await filamentPrint()
         const { id } = await plate(requestId)

@@ -11,6 +11,7 @@ import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
 import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from './requestForm'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
+import type { RecordedPlateItem } from './estimateCalibration'
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
@@ -671,6 +672,13 @@ interface RepositoryShape {
   /** Every printing use of the prints, undone events included, so a plate can tell which of them it replaced. */
   printingUsage(requestIds: string[]): UsageEvent[]
   listPlates(): Plate[]
+  /**
+   * The prints on the `limit` latest recorded plates whose recording may hold the print's own figures (measured per
+   * object, or nothing else on the plate), with the plate's run time and the model's geometry and material, which
+   * calibrating estimates reads. Bounded, so it stays cheap on every request list however many plates the workspace
+   * has run.
+   */
+  recordedPlateItems(limit: number): RecordedPlateItem[]
   /** The live material each of these plate transactions used, summed per print and material. */
   plateMaterialUse(transactionIds: string[]): PlateMaterialUse[]
   /**
