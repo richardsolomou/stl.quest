@@ -147,6 +147,13 @@ describe('preloadSettingsSection', () => {
     ])
   })
 
+  it('loads the pricing section with its rates and the print-rate calibration', async () => {
+    expect(await preloadedKeys('pricing')).toEqual([
+      ['price-calculator-settings', 'workshop'],
+      ['estimate-calibration', 'workshop'],
+    ])
+  })
+
   it('loads the request form section with its settings', async () => {
     expect(await preloadedKeys('request-form')).toEqual([['request-form-settings', 'workshop']])
   })

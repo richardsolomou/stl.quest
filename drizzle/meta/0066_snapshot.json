@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c4128780-2ddb-42d3-993c-b4011f12493e",
+  "id": "c1aa3675-41ae-4a1f-849a-d05e4277e554",
   "prevId": "da5d6e8a-09a5-47e4-9e28-ae1b24f30ff8",
   "tables": {
     "asset_generation_jobs": {
@@ -2054,6 +2054,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "pinned_grams_per_hour": {
+          "name": "pinned_grams_per_hour",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "add_on_preset_ids_json": {
           "name": "add_on_preset_ids_json",
           "type": "text",
@@ -3893,82 +3900,6 @@
         }
       }
     },
-    "request_stage_emails": {
-      "name": "request_stage_emails",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "request_id": {
-          "name": "request_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "stage": {
-          "name": "stage",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "sent_at": {
-          "name": "sent_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "request_stage_emails_workspace_id_organization_id_fk": {
-          "name": "request_stage_emails_workspace_id_organization_id_fk",
-          "tableFrom": "request_stage_emails",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "request_stage_emails_workspace_request_fk": {
-          "name": "request_stage_emails_workspace_request_fk",
-          "tableFrom": "request_stage_emails",
-          "tableTo": "requests",
-          "columnsFrom": [
-            "workspace_id",
-            "request_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "request_stage_emails_workspace_id_request_id_stage_pk": {
-          "columns": [
-            "workspace_id",
-            "request_id",
-            "stage"
-          ],
-          "name": "request_stage_emails_workspace_id_request_id_stage_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "request_statuses": {
       "name": "request_statuses",
       "columns": {
@@ -4128,13 +4059,6 @@
         "contact_email": {
           "name": "contact_email",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "contact_unsubscribed_at": {
-          "name": "contact_unsubscribed_at",
-          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

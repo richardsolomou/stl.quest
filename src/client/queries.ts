@@ -2,6 +2,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import type { PublicQuoteRequest } from '../core/requestForm'
 import {
   getBoardSettings,
+  getEstimateCalibration,
   getPriceCalculatorSettings,
   getPublicModel,
   getPublicRequestForm,
@@ -265,6 +266,11 @@ export const publicQuoteQuery = (workspaceSlug: string, input: PublicQuoteReques
     refetchInterval: (query) => (query.state.data?.status === 'rate-limited' ? query.state.data.retryAfterSeconds * 1000 : false),
     retry: false,
   })
+export const estimateCalibrationQuery = (workspaceSlug: string) =>
+  queryOptions({
+    queryKey: ['estimate-calibration', workspaceSlug],
+    queryFn: () => getEstimateCalibration({ data: { workspaceSlug } }),
+  })
 export const diagnosticsQuery = (workspaceSlug: string) =>
   queryOptions({
     queryKey: ['diagnostics', workspaceSlug],
@@ -334,7 +340,7 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
         ...(usageTracking ? [prefetch(stockQuery(workspaceSlug)), prefetch(pendingOrdersQuery(workspaceSlug))] : []),
       ]
     case 'pricing':
-      return [prefetch(priceCalculatorSettingsQuery(workspaceSlug))]
+      return [prefetch(priceCalculatorSettingsQuery(workspaceSlug)), prefetch(estimateCalibrationQuery(workspaceSlug))]
     case 'request-form':
       return [prefetch(requestFormSettingsQuery(workspaceSlug))]
     case 'users':

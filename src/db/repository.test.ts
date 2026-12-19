@@ -2756,7 +2756,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 67 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 68 })
     await migrated.close()
   })
 
@@ -2819,6 +2819,16 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     await stock(repository, 'printers', [{ id: 'saturn', name: 'Saturn', printType: 'resin', purchasedOn: '2025-03-14' }])
 
     expect((await repository.listInventory('printers'))[0].purchasedOn).toBe('2025-03-14')
+  })
+
+  it('keeps a printer’s pinned rate, and clears it', async () => {
+    const printer = { id: 'x1', name: 'X1', printType: 'filament' as const }
+    await stock(repository, 'printers', [{ ...printer, pinnedGramsPerHour: 95.5 }])
+    expect((await repository.listInventory('printers'))[0].pinnedGramsPerHour).toBe(95.5)
+
+    await repository.changeInventory('printers', (items) => items.map((item) => ({ ...item, pinnedGramsPerHour: undefined })))
+
+    expect((await repository.listInventory('printers'))[0].pinnedGramsPerHour).toBeUndefined()
   })
 
   it('keeps a piece of equipment’s purchase date', async () => {

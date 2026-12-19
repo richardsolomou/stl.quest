@@ -163,4 +163,33 @@ export const calculator: typeof en = {
     filamentProfile:
       'Füllung und Wände wie in Ihrem Slicer-Profil. Stark gestützte Figuren können etwa 50–75 % mehr brauchen, einfache Teile fast nichts.',
   },
+  calibration: {
+    title: 'Kalibrierung der Druckzeit',
+    description: (prints: number) =>
+      `Die Druckzeiten eines Filamentdruckers nutzen die Gramm pro Stunde, die seine eigenen erfassten Platten gemessen haben, sobald er ${prints} geslicte oder Bambuddy-Drucke hat, die länger dauerten, als ihre Schichten allein brauchen. Bis dahin gilt die Standardrate. Eine festgelegte Rate ersetzt beide.`,
+    calibrated: (rate: string, prints: number) => `${rate} g/h, gemessen aus ${prints} Drucken`,
+    pinned: (rate: string) => `${rate} g/h, festgelegt`,
+    uncalibrated: (prints: number, needed: number) => `Standardrate: ${prints} von ${needed} Drucken erfasst`,
+    measured: (rate: string, prints: number) => `Seine Platten haben ${rate} g/h aus ${prints} Drucken gemessen`,
+    printer: 'Drucker',
+    pin: 'Festgelegte Rate (g/h)',
+    pinFor: (printer: string) => `Festgelegte Rate für ${printer} (g/h)`,
+    pinPlaceholder: 'Nicht festgelegt',
+    pinHint: 'Lassen Sie eine Rate leer, um die gemessene oder die Standardrate zu nutzen.',
+    pinRange: (min: number, max: number) => `Legen Sie eine Rate von ${min} bis ${max} g/h fest.`,
+    wasteDefault: (prints: number) =>
+      `Stützen und Verschnitt kommen aus Ihrer Einstellung unten, bis eine Druckart ${prints} erfasste Drucke hat.`,
+    wasteFitted: (printType: string, percent: string, prints: number) =>
+      `Stützen und Verschnitt für ${printType} liegen bei ${percent} %, angepasst aus ${prints} erfassten Drucken statt Ihrer Einstellung.`,
+    accuracy: (prints: number) => `Genauigkeit gegenüber ${prints} erfassten Drucken`,
+    accuracyEmpty: 'Die Genauigkeit erscheint, sobald eine erfasste Platte ihre eigenen Drucke misst.',
+    estimate: 'Schätzung',
+    time: 'Druckzeit',
+    material: 'Material',
+    calibratedRow: 'Kalibriert',
+    defaultRow: 'Standard',
+    spread: (median: string, p90: string) => `${median} % · ${p90} %`,
+    spreadHint:
+      'Wie weit Schätzungen von den erfassten Platten abweichen: die Hälfte innerhalb der ersten Zahl, 9 von 10 innerhalb der zweiten.',
+  },
 }
