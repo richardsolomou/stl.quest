@@ -57,7 +57,7 @@ export function costBasis(event: UsageEvent): 'slicer' | 'estimate' | undefined 
 }
 
 /** Whether an event belongs with spend in this currency: priced in it, or not priced at all. Spend is never converted. */
-function inCurrency(event: UsageEvent, currency: PriceCalculatorCurrency) {
+export function inCurrency(event: UsageEvent, currency: PriceCalculatorCurrency) {
   return !event.currency || event.currency === currency
 }
 

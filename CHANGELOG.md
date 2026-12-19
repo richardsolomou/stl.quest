@@ -1,5 +1,47 @@
 # Changelog
 
+## 2.26.0
+
+### Minor Changes
+
+- 851fa99: Let requesters turn on notifications for their phone in the STL Quest app's notification settings, and open the right workspace when they tap a print-ready notification, so that they hear about finished prints without checking the board.
+
+## 2.25.1
+
+### Patch Changes
+
+- 1a1c4de: Hide plan prices and upgrade links inside the STL Quest phone app, so that the app meets the app stores' rules for selling outside their own billing.
+
+## 2.25.0
+
+### Minor Changes
+
+- 0502073: Open a public page at `/r/<workspace>` from **Settings → Request form** where anyone can upload a model and see an instant estimate from the workspace's pricing, with an optional minimum order and price rounding, so that customers know what a print costs before they ask. Uploaded models are measured on the server and deleted after two hours.
+
+## 2.24.0
+
+### Minor Changes
+
+- 79cf0ae: Let signed-in users delete their own account from Account settings, cancelling any paid plan at once, and add a public account deletion page to the hosted service so that app store reviewers and users without the app can find how to delete an account.
+
+## 2.23.0
+
+### Minor Changes
+
+- 82abe5c: Create and revoke workspace API tokens in Settings → API and read the workspace's printers and materials from `/api/v1/`, so that your website, scripts, or an AI agent can start integrating without a browser session.
+
+## 2.22.0
+
+### Minor Changes
+
+- 68d8d54: Lay the wide board out as a workbench, with Up next above the Queue, printers in the centre, and Finishing above Ready, and let an idle printer offer the next print assigned to it from Up next or the Queue, so that what to print next is always in front of the printers.
+- 5ca4c10: Serve the hosted service's Apple and Android app-link files once its app identity is configured, so that invite, password-reset and workspace links can open in the STL Quest app.
+
+### Patch Changes
+
+- 03061e3: Tag anonymous browser analytics with the platform the page runs on (`web`, or `ios` or `android` inside the coming mobile app), so that app and browser usage can be compared.
+- 0ea129b: Record when copies move between stages or are deleted, so that the upcoming production report can show lead times from the day you upgrade.
+
 ## 2.21.1
 
 ### Patch Changes

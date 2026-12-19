@@ -4,6 +4,7 @@ import {
   member,
   memberNotificationPreferences,
   organization,
+  pushDevice,
   rateLimit,
   session,
   subscription,
@@ -26,6 +27,7 @@ import {
   spoolmanSpools,
 } from './inventory'
 import {
+  copyStageChanges,
   managedStorageAccounts,
   managedStorageEntitlements,
   managedStorageUsage,
@@ -37,10 +39,11 @@ import {
   printJobs,
   requests,
   requestStatuses,
+  guestUploads,
   uploadSessions,
   usageEvents,
 } from './production'
-import { assetMigrations, dataMigrations, deploymentSettings, invites, settings } from './settings'
+import { apiTokens, assetMigrations, dataMigrations, deploymentSettings, invites, settings } from './settings'
 
 export * from './analysis'
 export * from './auth'
@@ -50,12 +53,15 @@ export * from './settings'
 
 export const schema = {
   account,
+  apiTokens,
   assetGenerationJobs,
   assetMigrations,
   consumables,
+  copyStageChanges,
   dataMigrations,
   deploymentSettings,
   equipment,
+  guestUploads,
   invites,
   invitation,
   member,
@@ -72,6 +78,7 @@ export const schema = {
   printJobs,
   printers,
   organization,
+  pushDevice,
   rateLimit,
   requests,
   requestStatuses,

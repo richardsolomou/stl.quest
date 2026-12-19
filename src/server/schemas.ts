@@ -1,7 +1,9 @@
 import { z } from 'zod'
+import { API_TOKEN_SCOPES, MAX_API_TOKEN_NAME_LENGTH } from '../core/apiTokens'
 import { isSlicerFor, SLICER_IDS } from '../core/slicers'
 import { notificationKinds, type NotificationKind } from '../core/notifications'
 import { onboardingTaskIds } from '../core/onboarding'
+import { EXPO_PUSH_TOKEN, MAX_PUSH_TOKEN_LENGTH } from '../core/pushDevices'
 import { isPastPurchaseDate } from '../core/maintenance'
 import { MAX_AUTO_ARCHIVE_DAYS } from '../core/autoArchive'
 import { MAX_COVER_BYTES } from '../core/coverImage'
@@ -20,6 +22,7 @@ import { MAX_USER_NAME_LENGTH, normalizeEmail } from '../core/identity'
 import { MAX_PRINT_GROUP_NAME_LENGTH } from '../core/printGroups'
 import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
+import { REQUEST_FORM_LIMITS } from '../core/requestForm'
 import { MAX_SPOOLMAN_SPOOLS, type SpoolmanChange } from '../core/spoolman'
 import {
   MAX_PRINT_SKIPPED_OBJECTS,
@@ -244,6 +247,7 @@ export const notificationPreferenceSchema = z.object({
   kind: z.enum(notificationKinds.map((kind) => kind.id) as [NotificationKind, ...NotificationKind[]]),
   enabled: z.boolean(),
 })
+export const pushDeviceSchema = z.object({ token: z.string().max(MAX_PUSH_TOKEN_LENGTH).regex(EXPO_PUSH_TOKEN) })
 const onboardingTaskSchema = z.enum(onboardingTaskIds)
 export const onboardingUpdateSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('complete'), task: onboardingTaskSchema }),
@@ -260,6 +264,23 @@ export const boardSettingsSchema = z
   .refine(
     (value) => value.privateRequests !== undefined || value.autoArchiveDays !== undefined || value.manualPrinterAssignment !== undefined,
   )
+
+export const requestFormSettingsSchema = z.object({
+  enabled: z.boolean(),
+  showPrices: z.boolean(),
+  minimumOrderPrice: z.number().min(REQUEST_FORM_LIMITS.minimumOrderPrice.min).max(REQUEST_FORM_LIMITS.minimumOrderPrice.max),
+  priceRoundingStep: z.number().min(REQUEST_FORM_LIMITS.priceRoundingStep.min).max(REQUEST_FORM_LIMITS.priceRoundingStep.max),
+  priceNote: z.string().trim().max(REQUEST_FORM_LIMITS.priceNoteLength),
+})
+
+export const publicQuoteSchema = z.object({
+  printType: z.enum(PRINT_TYPES),
+  materialId: z.string().min(1).max(100).optional(),
+  quantity: z.number().int().min(MIN_REQUEST_QUANTITY).max(MAX_REQUEST_QUANTITY),
+  uploadId: z.string().uuid(),
+})
+
+export const publicUploadSchema = z.object({ uploadId: z.string().uuid() })
 
 export const printTypeChoiceSchema = z.object({ choice: z.enum(PRINT_TYPE_CHOICES) })
 
@@ -756,6 +777,10 @@ export const spoolmanRestockResultSchema = z.union([
   z.object({ id, error: z.string().trim().min(1).max(512) }),
 ]) satisfies z.ZodType<SpoolmanRestockResult>
 export const spoolmanRestockIdSchema = z.object({ id })
+export const createApiTokenSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_API_TOKEN_NAME_LENGTH),
+  scope: z.enum(API_TOKEN_SCOPES),
+})
 /** The query of a sliced file the bridge sends: the Bambuddy run it printed, and which plate of the file did. */
 export const bambuddySlicedFileSchema = z
   .object({

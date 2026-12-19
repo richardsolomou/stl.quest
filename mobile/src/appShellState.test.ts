@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   appShellRenderChanged,
+  backPressAction,
   confirmWebLoadSucceeded,
+  documentBeforeLoadStart,
   drainAppShell,
   initialAppShellState,
   isHistoryOnlyStart,
+  launchLinkReceived,
   navigationRequested,
+  webDownloadStarted,
   webLoadFailed,
   webLoadFinished,
   webNavigationChanged,
@@ -104,6 +108,10 @@ describe('the application shell', () => {
         navigationType: 'reload',
       },
     ],
+    [
+      'an Android load at an address with a fragment',
+      { platform: 'android', loading: true, url: 'https://stl.quest/#docker', previousUrl: 'https://stl.quest/#docker' },
+    ],
   ])('treats %s as a new document', (_, start: WebLoadStart) => {
     expect(isHistoryOnlyStart(start)).toBe(false)
   })
@@ -111,6 +119,57 @@ describe('the application shell', () => {
   it('ignores a stale finish from a web view it replaced', () => {
     const remounted = webViewRemounted(load(initialAppShellState()))
     expect(confirmWebLoadSucceeded(webLoadFinished(remounted, 'https://stl.quest/')).ready).toBe(false)
+  })
+
+  it('undoes the load start of a download, which no load finish follows', () => {
+    const ready = navigationRequested(load(initialAppShellState()), 'https://stl.quest/w/farm')
+    const started = webNavigationChanged(webNavigationStarted(ready), 'https://stl.quest/api/files/r1')
+    const restored = webDownloadStarted(started, ready)
+    expect(restored).toMatchObject({ ready: true, loadStarted: false, lastInternalUrl: 'https://stl.quest/' })
+    expect(drainAppShell(restored).command).toEqual({ kind: 'navigation', url: 'https://stl.quest/w/farm' })
+  })
+
+  it('goes back past every load start since the last finish, so a second download tap restores the page', () => {
+    const ready = load(initialAppShellState())
+    const first = documentBeforeLoadStart(null, ready, 'https://stl.quest/')
+    const started = webNavigationChanged(webNavigationStarted(ready), 'https://stl.quest/api/files/r1')
+    const second = documentBeforeLoadStart(first, started, 'https://stl.quest/api/files/r1')
+    const again = webNavigationChanged(webNavigationStarted(started), 'https://stl.quest/api/files/r1')
+    expect(second).toBe(first)
+    expect(webDownloadStarted(again, second.state)).toMatchObject({ ready: true, lastInternalUrl: 'https://stl.quest/' })
+  })
+
+  it('keeps work queued since the download started', () => {
+    const ready = load(initialAppShellState())
+    const queued = navigationRequested(webNavigationStarted(ready), 'https://stl.quest/w/farm')
+    expect(webDownloadStarted(queued, ready).pendingNavigation).toBe('https://stl.quest/w/farm')
+  })
+
+  it('keeps the error screen when a download undoes a load start after a failure', () => {
+    const ready = navigationRequested(load(initialAppShellState()), 'https://stl.quest/w/farm')
+    const restored = webDownloadStarted(webLoadFailed(webNavigationStarted(ready)), ready)
+    expect(restored).toMatchObject({ ready: false, loadFailed: true })
+    expect(drainAppShell(restored).command).toBeNull()
+  })
+
+  it('sends a move to a fragment of the page on screen without waiting for a load that never comes', () => {
+    const ready = webNavigationChanged(load(initialAppShellState()), 'https://stl.quest/w/farm')
+    const fragment = drainAppShell(navigationRequested(ready, 'https://stl.quest/w/farm#plates'))
+    const next = drainAppShell(navigationRequested(fragment.state, 'https://stl.quest/w/farm/board'))
+    expect([fragment.command, next.command]).toEqual([
+      { kind: 'navigation', url: 'https://stl.quest/w/farm#plates' },
+      { kind: 'navigation', url: 'https://stl.quest/w/farm/board' },
+    ])
+  })
+
+  it('goes back in the page on Android Back, and leaves Back to the system on the first page or the error screen', () => {
+    const ready = load(initialAppShellState())
+    const failed = webLoadFailed(webNavigationStarted(ready))
+    expect([backPressAction(ready, true), backPressAction(ready, false), backPressAction(failed, true)]).toEqual([
+      'web-back',
+      'system',
+      'system',
+    ])
   })
 
   it('keeps a failed load failed through later load starts until a remount', () => {
@@ -152,5 +211,25 @@ describe('the application shell', () => {
       appShellRenderChanged(state, webViewRemounted(state)),
       appShellRenderChanged(state, webLoadFailed(state)),
     ]).toEqual([false, true, true])
+  })
+})
+
+describe('a link that launched the app', () => {
+  it('opens the web view at the link, and a crash reopens it there', () => {
+    const launched = launchLinkReceived(initialAppShellState(), 'https://stl.quest/invite/abc')
+    expect(launched).toMatchObject({ sourceUrl: 'https://stl.quest/invite/abc' })
+    expect(appShellRenderChanged(initialAppShellState(), launched)).toBe(true)
+    expect(webViewRemounted(launched)).toMatchObject({ sourceUrl: 'https://stl.quest/invite/abc' })
+  })
+
+  it('starts over at the link when the first page had already failed', () => {
+    const launched = launchLinkReceived(webLoadFailed(webNavigationStarted(initialAppShellState())), 'https://stl.quest/plan')
+    expect(launched).toMatchObject({ sourceUrl: 'https://stl.quest/plan', loadFailed: false })
+  })
+
+  it('leaves the app at its first page for a link outside it', () => {
+    const state = initialAppShellState()
+    expect(launchLinkReceived(state, 'stlquest://native-auth?provider=google')).toBe(state)
+    expect(launchLinkReceived(state, 'https://evil.example/invite/abc')).toBe(state)
   })
 })

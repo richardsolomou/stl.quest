@@ -411,6 +411,10 @@ describe('request quotes', () => {
     expect(priceRequest({ rates, consumables: library }, request)?.result.material).toEqual({ cost: 12, typical: false })
   })
 
+  it('prices a material given for another print type in the first library material of the request’s own', () => {
+    expect(priceRequest({ rates, consumables: library, material: pla }, request)?.result.material).toEqual({ cost: 12, typical: false })
+  })
+
   it('prices a typical material when the library has none of its print type', () => {
     expect(priceRequest({ rates, consumables: [pla] }, request)?.result.material).toEqual({ cost: 5, typical: true })
   })

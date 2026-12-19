@@ -12,9 +12,9 @@
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#dcdfdd",
     "ios": {
-      "bundleIdentifier": "quest.stl",
       "supportsTablet": true,
       "infoPlist": {
+        "NSCameraUsageDescription": "STL Quest uses the camera only when you take a photo to attach.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         }
@@ -38,7 +38,6 @@
       }
     },
     "android": {
-      "package": "quest.stl",
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.SYSTEM_ALERT_WINDOW",
@@ -63,7 +62,8 @@
           }
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-notifications"
     ]
   }
 }

@@ -14,6 +14,10 @@ describe('shellUserAgent', () => {
     })
   })
 
+  it('offers push, which the shell answers and opens tapped notices for', () => {
+    expect(SHELL_CAPABILITIES).toContain('push')
+  })
+
   it('refuses a platform the app does not ship on', () => {
     expect(() => shellUserAgent('web', '1.0.0')).toThrow('does not run on web')
   })

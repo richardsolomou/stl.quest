@@ -23,6 +23,9 @@ export const server = {
     includedStorageFull: (workspaces: string[], limit: number) =>
       `the other owners of ${workspaces.join(', ')} already use included storage for ${limit} workspaces. Move ${workspaces.length === 1 ? 'that workspace' : 'those workspaces'} to other storage first`,
     activeSubscription: 'this user has an active subscription. Cancel it in Stripe first',
+    lastSuperAdmin: 'you are the only super admin, so nobody else could run this installation. Delete the other users first',
+    impersonatedDeletion: 'stop impersonating before deleting an account',
+    subscriptionNotCancelled: 'your subscription could not be cancelled, so nothing was deleted. Try again in a few minutes',
     passwordAuthDisabled: 'password authentication is disabled',
     alreadyHasPassword: 'this account already has a password',
     passwordBeforeEmailChange: 'create a password before changing your email address',
@@ -78,6 +81,15 @@ export const server = {
     remoteStorageRequired: 'an admin must configure cloud or S3-compatible storage before uploads are allowed',
     storageNotReady: 'storage is not ready — an admin needs to fix Settings → Storage first',
   },
+  publicUpload: {
+    formTokenRequired: 'open the request form again to upload a model',
+    tooLarge: (megabytes: number) => `models sent through the request form can be up to ${megabytes} MB`,
+    unsupported: 'only .stl, .3mf, and .obj files are accepted',
+    workspaceBusy: 'this request form has too many models in progress; try again later',
+    tooMany: 'too many uploads from this address; try again later',
+    expired: 'this model is no longer available; choose it again',
+    unreadable: 'this model could not be read or measured',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `the cover image is larger than ${megabytes} MB`,
     coverNotImage: 'the cover must be a PNG, JPEG, GIF, WebP, or AVIF image',
@@ -120,6 +132,17 @@ export const server = {
     managedBySpoolman: 'Spoolman manages the stock of this filament',
     pendingOrderNotFound: 'no such order is waiting to be confirmed',
   },
+  api: {
+    invalidTokenName: 'name the token in 80 characters or fewer',
+    tooManyTokens: (max: number) => `a workspace can hold at most ${max} API tokens; revoke one first`,
+    tokenNotFound: 'no such API token',
+    impersonating: 'stop impersonating to create an API token; one made now would outlive this session',
+    unauthorized: 'send a valid STL Quest API token as a Bearer token',
+    readOnly: 'this token can only read; create a read and write token to make changes',
+    rateLimited: 'too many requests with this token; wait a minute and try again',
+    notFound: 'no such endpoint',
+    methodNotAllowed: 'this endpoint does not take that method',
+  },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',
     tooManySpools: (max: number) => `send at most ${max} spools`,
@@ -154,5 +177,13 @@ export const server = {
     invalidSlicedFile: 'send the sliced file’s bytes with ?run_id=…, and &plate=… for a file of several plates',
     slicedUnreadable: 'this is not a sliced Bambu Studio or OrcaSlicer file with labelled objects',
     slicedPlateUnknown: 'this file holds several sliced plates; send the plate that printed with &plate=…',
+  },
+  /** Shown on a lock screen, so it names no request, person, or workspace. */
+  push: {
+    printReady: {
+      title: (copies: number): string => (copies === 1 ? 'Your print is ready' : 'Your prints are ready'),
+      body: (copies: number) =>
+        copies === 1 ? 'A copy of your requests is ready to collect.' : `${copies} copies of your requests are ready to collect.`,
+    },
   },
 }
