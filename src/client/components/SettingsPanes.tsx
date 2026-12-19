@@ -14,6 +14,7 @@ import { OnlineStoresPane } from './settings/OnlineStoresPane'
 import { ApiPane } from './settings/ApiPane'
 import { StoragePane } from './settings/StoragePane'
 import { UsersPane } from './settings/UsersPane'
+import { WebhooksPane } from './settings/WebhooksPane'
 
 export function SettingsPanes({
   me,
@@ -55,5 +56,7 @@ export function SettingsPanes({
       return <OnlineStoresPane />
     case 'api':
       return <ApiPane />
+    case 'webhooks':
+      return <WebhooksPane />
   }
 }

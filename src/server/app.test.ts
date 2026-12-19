@@ -6,7 +6,16 @@ import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAssetKey } from '../core/assetKeys'
-import { account as accountTable, member, organization, subscription, user, webhookDeliveries, webhookOutbox } from '../db/schema'
+import {
+  account as accountTable,
+  member,
+  organization,
+  subscription,
+  user,
+  webhookDeliveries,
+  webhookEndpoints,
+  webhookOutbox,
+} from '../db/schema'
 import type { AuthContext } from 'better-auth'
 import type { WorkLocker } from './workLock'
 
@@ -18,6 +27,17 @@ async function signUp(instance: Awaited<ReturnType<typeof import('./app').app>>,
       .map((cookie) => cookie.split(';')[0])
       .join('; '),
   })
+}
+
+/** Stores a webhook endpoint for `request.created` straight through a workspace's repository, as a seed. */
+async function seedWebhookEndpoint(
+  repository: { createWebhookEndpoint(endpoint: import('../core/webhooks').NewWebhookEndpoint, now: number): Promise<boolean> },
+  url: string,
+) {
+  const { webhookEndpointInput } = await import('./webhooks')
+  const { endpoint } = webhookEndpointInput({ url, events: ['request.created'] }, { publicOnly: false })
+  expect(await repository.createWebhookEndpoint(endpoint, Date.now())).toBe(true)
+  return endpoint
 }
 
 async function stubManagedStorage() {
@@ -383,14 +403,9 @@ describe('app initialization', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const { port } = server.address() as { port: number }
     const { DrizzleRepository } = await import('../db/repository')
-    const { createWebhookEndpoint } = await import('./webhooks')
     const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
     await seed.database.insert(organization).values({ id: 'farm', name: 'Farm', slug: 'farm', createdAt: new Date() }).run()
-    const { endpoint } = await createWebhookEndpoint(
-      await seed.scoped('farm'),
-      { url: `http://127.0.0.1:${port}/hooks`, events: ['request.created'] },
-      { publicOnly: false },
-    )
+    const endpoint = await seedWebhookEndpoint(await seed.scoped('farm'), `http://127.0.0.1:${port}/hooks`)
     const queue = async (database: typeof seed.database, id: string, createdAt: number) => {
       await database.insert(webhookOutbox).values({ workspaceId: 'farm', id, type: 'request.created', payloadJson: '{}', createdAt }).run()
       await database
@@ -430,6 +445,71 @@ describe('app initialization', () => {
       vi.useRealTimers()
       await new Promise((resolve) => server.close(resolve))
     }
+  })
+
+  it('emails the admins of a workspace whose endpoint its delivery sweep switches off', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-webhook-switch-off-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    // A port nothing listens on, so every attempt fails to connect.
+    const closed = http.createServer()
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve))
+    const { port } = closed.address() as { port: number }
+    await new Promise((resolve) => closed.close(resolve))
+    const { DrizzleRepository } = await import('../db/repository')
+    const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    const joined = new Date()
+    await seed.database.insert(organization).values({ id: 'farm', name: 'Farm', slug: 'farm', createdAt: joined }).run()
+    await seed.database
+      .insert(user)
+      .values({ id: 'owner', name: 'Owner', email: 'owner@example.com', emailVerified: true, createdAt: joined, updatedAt: joined })
+      .run()
+    await seed.database
+      .insert(member)
+      .values({ id: 'farm-owner', organizationId: 'farm', userId: 'owner', role: 'owner', createdAt: joined })
+      .run()
+    const url = `http://127.0.0.1:${port}/hooks`
+    const endpoint = await seedWebhookEndpoint(await seed.scoped('farm'), url)
+    const now = Date.now()
+    await seed.database
+      .update(webhookEndpoints)
+      .set({ failingSince: now - 4 * 24 * 3_600_000 })
+      .where(eq(webhookEndpoints.id, endpoint.id))
+      .run()
+    await seed.database
+      .insert(webhookOutbox)
+      .values({ workspaceId: 'farm', id: 'due', type: 'request.created', payloadJson: '{}', createdAt: now })
+      .run()
+    await seed.database
+      .insert(webhookDeliveries)
+      .values({
+        workspaceId: 'farm',
+        id: 'delivery-due',
+        endpointId: endpoint.id,
+        eventId: 'due',
+        status: 'pending',
+        nextAttemptAt: now,
+        createdAt: now,
+      })
+      .run()
+    await seed.close()
+    // The deployment's mail server, standing in for SMTP: it records each message the app sends through it.
+    const sent: import('../adapters/email').EmailMessage[] = []
+    const email = await import('../adapters/email')
+    vi.spyOn(email, 'buildEmailDelivery').mockReturnValue({
+      send: async (message) => void sent.push(message),
+      verify: async () => undefined,
+    })
+
+    const { app } = await import('./app')
+    const instance = await app()
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 10_000 })
+    expect(sent[0]).toMatchObject({ to: 'owner@example.com', subject: 'A webhook endpoint in Farm was switched off' })
+    expect(sent[0].text).toContain(`127.0.0.1:${port}/hooks`)
+    const [stored] = await instance.repository.database.select().from(webhookEndpoints).all()
+    expect(stored).toMatchObject({ enabled: false })
+    await instance.close()
+    expect(sent).toHaveLength(1)
   })
 
   it('reloads only the workspace whose storage migration completes', async () => {

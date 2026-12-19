@@ -51,6 +51,13 @@ export const email: typeof en = {
     action: 'Créer votre compte',
     note: 'Ce lien à usage unique expire dans sept jours.',
   },
+  webhookSwitchedOff: {
+    subject: (workspaceName) => `Un point de terminaison webhook de ${workspaceName} a été désactivé`,
+    intro: (workspaceName) =>
+      `Chaque envoi vers ce point de terminaison webhook de ${workspaceName} a échoué pendant trois jours, STL Quest l’a donc désactivé :`,
+    action: 'Ouvrir les paramètres des webhooks',
+    note: 'Ses envois attendent qu’un admin le réactive, et le journal des envois les conserve 30 jours.',
+  },
   mailServerTest: {
     subject: (workspaceName) => `${workspaceName} peut envoyer des e-mails depuis votre serveur de messagerie`,
     intro: (workspaceName) =>

@@ -103,6 +103,7 @@ export const settings: typeof en = {
     bambuddy: 'Bambuddy',
     'online-stores': 'Onlineshops',
     api: 'API',
+    webhooks: 'Webhooks',
   },
   pricing: {
     title: 'Preise',
@@ -1089,6 +1090,84 @@ export const settings: typeof en = {
     notConfigured: 'Der E-Mail-Versand ist noch nicht eingerichtet, daher warten diese E-Mails, bis er es ist.',
     templatesNone: 'Verbinden Sie Ihren eigenen Mailserver, um diese E-Mails selbst zu schreiben.',
     emailSettings: 'E-Mail-Einstellungen',
+  },
+  webhooks: {
+    title: 'Webhooks',
+    description:
+      'Sende Ereignisse an deinen eigenen Dienst, wenn in diesem Arbeitsbereich etwas passiert: eine Anfrage kommt an, Exemplare wandern weiter oder sind fertig, eine Platte ist fertig oder fehlgeschlagen. Jede Zustellung ist signiert, damit dein Dienst prüfen kann, dass sie von STL Quest kommt.',
+    loading: 'Webhooks werden geladen…',
+    loadError: 'Webhooks konnten nicht geladen werden',
+    add: 'Endpunkt hinzufügen',
+    full: (max) => `Ein Arbeitsbereich kann bis zu ${max} Endpunkte haben.`,
+    docs: 'Ereignisse, Nutzdaten und wie die Signatur geprüft wird',
+    endpoints: {
+      title: 'Endpunkte',
+      description:
+        'Jeder Endpunkt erhält die Ereignisse, die er abonniert. Eine fehlgeschlagene Zustellung wird etwa einen Tag lang wiederholt, und ein Endpunkt, bei dem drei Tage lang jeder Versuch fehlschlägt, wird abgeschaltet und die Admins erhalten eine E-Mail.',
+      empty: 'Noch keine Endpunkte. Füge einen hinzu, um Ereignisse zu senden.',
+    },
+    status: { on: 'An', off: 'Aus', switchedOff: 'Abgeschaltet', failing: 'Fehlerhaft' },
+    detail: {
+      events: (count) => `${count} ${count === 1 ? 'Ereignis' : 'Ereignisse'}`,
+      failing: (when) => `Fehlerhaft seit ${when}`,
+      switchedOff: (when) =>
+        `Am ${when} nach drei Tagen fehlgeschlagener Zustellungen abgeschaltet. Schalte ihn ein, um das Wartende zu senden.`,
+    },
+    enabled: (url) => `Ereignisse an ${url} senden`,
+    eventsLegend: 'Ereignisse',
+    events: {
+      'request.created': 'Anfrage erstellt',
+      'request.updated': 'Anfrage geändert',
+      'request.archived': 'Anfrage archiviert',
+      'request.deleted': 'Anfrage gelöscht',
+      'copies.moved': 'Exemplare verschoben',
+      'copies.ready': 'Exemplare fertig',
+      'plate.finished': 'Platte fertig',
+      'plate.failed': 'Platte fehlgeschlagen',
+      'webhook.test': 'Testereignis',
+    },
+    sendTest: 'Testereignis senden',
+    testQueued: 'Testereignis eingereiht. Seine Zustellung erscheint in wenigen Sekunden unten.',
+    showDeliveries: 'Zustellungen anzeigen',
+    hideDeliveries: 'Zustellungen ausblenden',
+    remove: 'Löschen',
+    removeConfirm: {
+      title: 'Diesen Endpunkt löschen?',
+      description:
+        'Er erhält sofort keine Ereignisse mehr, und sein Zustellprotokoll und alle noch wartenden Zustellungen werden gelöscht.',
+      confirm: 'Endpunkt löschen',
+    },
+    error: 'Der Endpunkt konnte nicht geändert werden.',
+    create: {
+      title: 'Endpunkt hinzufügen',
+      description:
+        'Wohin Ereignisse gesendet werden und welche. Um später an eine andere Adresse zu senden, füge einen weiteren Endpunkt hinzu.',
+      url: 'URL',
+      urlHint: (publicOnly) =>
+        publicOnly
+          ? 'Eine öffentliche http- oder https-Adresse.'
+          : 'Eine http- oder https-Adresse, die auch in deinem eigenen Netzwerk liegen kann.',
+      submit: 'Endpunkt hinzufügen',
+      error: 'Der Endpunkt konnte nicht hinzugefügt werden.',
+      secret: 'Signaturgeheimnis',
+      secretHint: 'Nur jetzt sichtbar. Dein Dienst prüft damit den STLQuest-Signature-Header jeder Zustellung.',
+      done: 'Fertig',
+    },
+    deliveries: {
+      title: 'Zustellungen',
+      description: 'Die letzten 30 Tage, neueste zuerst.',
+      loadError: 'Zustellungen konnten nicht geladen werden',
+      empty: 'Noch keine Zustellungen.',
+      status: { pending: 'Ausstehend', succeeded: 'Zugestellt', failed: 'Fehlgeschlagen' },
+      attempts: (count) => `${count} ${count === 1 ? 'Versuch' : 'Versuche'}`,
+      next: (when) => `Nächster Versuch ${when}`,
+      response: (code) => `HTTP ${code}`,
+      errors: { timeout: 'Zeitüberschreitung', network: 'Keine Verbindung', signing: 'Signieren fehlgeschlagen' },
+      duration: (milliseconds) => `${milliseconds} ms`,
+      resend: 'Erneut senden',
+      resendLabel: (event) => `Zustellung ${event} erneut senden`,
+      error: 'Die Zustellung konnte nicht erneut gesendet werden.',
+    },
   },
   email: {
     title: 'E-Mail',

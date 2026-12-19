@@ -51,6 +51,13 @@ export const email: typeof en = {
     action: 'Konto erstellen',
     note: 'Dieser Link kann nur einmal verwendet werden und läuft in sieben Tagen ab.',
   },
+  webhookSwitchedOff: {
+    subject: (workspaceName) => `Ein Webhook-Endpunkt in ${workspaceName} wurde abgeschaltet`,
+    intro: (workspaceName) =>
+      `Jede Zustellung an diesen Webhook-Endpunkt in ${workspaceName} ist drei Tage lang fehlgeschlagen, deshalb hat STL Quest ihn abgeschaltet:`,
+    action: 'Webhook-Einstellungen öffnen',
+    note: 'Seine Zustellungen warten, bis ein Admin ihn wieder einschaltet, und das Zustellprotokoll behält sie 30 Tage lang.',
+  },
   mailServerTest: {
     subject: (workspaceName) => `${workspaceName} kann E-Mails über Ihren Mailserver senden`,
     intro: (workspaceName) =>

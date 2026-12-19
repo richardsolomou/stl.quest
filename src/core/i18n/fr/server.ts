@@ -171,6 +171,15 @@ export const server: typeof en = {
     notFound: 'ce point de terminaison n’existe pas',
     methodNotAllowed: 'ce point de terminaison n’accepte pas cette méthode',
   },
+  webhooks: {
+    invalidUrl: 'saisissez une adresse http ou https sans nom d’utilisateur ni mot de passe',
+    privateAddress: 'saisissez une adresse publique ; ce service ne peut pas envoyer vers une adresse privée ou de bouclage',
+    noEvents: 'choisissez au moins un événement',
+    tooMany: (max: number) => `un espace de travail peut avoir au plus ${max} points de terminaison webhook`,
+    notFound: 'ce point de terminaison webhook n’existe plus',
+    switchedOff: 'activez le point de terminaison avant d’envoyer un événement de test',
+    notFailed: 'seul un envoi en échec peut être renvoyé',
+  },
   spoolman: {
     notConnected: 'ce jeton Spoolman n’est relié à aucun espace de travail',
     tooManySpools: (max: number) => `envoyez au plus ${max} bobines`,

@@ -76,7 +76,13 @@ import { channelPolicy } from './realtimeChannels'
 import { withWorkLease, type WorkLocker, type WorkLockOptions } from './workLock'
 import { startLeasedSweep } from './leasedSweep'
 import { prunePendingOrders } from './pendingOrderPrune'
-import { deliverDueWebhooks, pruneWebhookDeliveries, WEBHOOK_PRUNE_INTERVAL_MS, WEBHOOK_SWEEP_INTERVAL_MS } from './webhooks'
+import {
+  deliverDueWebhooks,
+  emailWebhookSwitchedOff,
+  pruneWebhookDeliveries,
+  WEBHOOK_PRUNE_INTERVAL_MS,
+  WEBHOOK_SWEEP_INTERVAL_MS,
+} from './webhooks'
 import { webhookSender } from './webhookSender'
 import { WorkspaceRuntimeRegistry } from './workspaceRuntimeRegistry'
 import { buildManagedAssetStore, clearManagedStoragePrefix, QuotaAssetStore, QuotaUploadStaging } from './managedStorage'
@@ -902,11 +908,29 @@ async function createApp() {
         await deliverDueWebhooks(repository!, {
           send: sendWebhook,
           telemetry: appTelemetry,
-          onSwitchedOff: (workspaceId, endpointId) =>
+          onSwitchedOff: (workspaceId, endpointId) => {
             logger.warn(
               { event: 'webhook_endpoint_switched_off', workspace_id: workspaceId, endpoint_id: endpointId },
               'a webhook endpoint failed every attempt for three days and was switched off',
-            ),
+            )
+            // Tracked rather than awaited, so a slow mail server holds no sender; shutdown waits for it like other mail.
+            const onError = (error: unknown) =>
+              logger.warn(
+                { err: error, event: 'webhook_switch_off_email_failed', workspace_id: workspaceId },
+                'could not email admins about a switched-off webhook endpoint',
+              )
+            void notificationDeliveries.track(
+              emailWebhookSwitchedOff({
+                repository: repository!,
+                workspaceId,
+                endpointId,
+                email,
+                hosted: hostedDeployment(),
+                appUrl: appUrl(authUrl),
+                onError,
+              }).then(() => undefined, onError),
+            )
+          },
           onError: (error, workspaceId) =>
             logger.warn({ err: error, event: 'webhook_delivery_failed', workspace_id: workspaceId }, 'delivering webhooks failed'),
         }),
