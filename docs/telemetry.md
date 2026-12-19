@@ -145,7 +145,7 @@ Batch queue events are emitted once after the complete mutation succeeds. Their 
 
 `webhook_delivery_completed` records that a webhook delivery finished, delivered or failed for good after its retries, with the workspace it belongs to. `status_class` is the class of its last attempt: `2xx`, `3xx`, `4xx`, or `5xx` for a response, or `timeout` or `network` when none came back. The endpoint URL, the event, its payload, and the response are never sent.
 
-STL Quest also records page navigation and the browser, operating system, and screen size reported by the PostHog library.
+STL Quest also records page navigation and the browser, operating system, and screen size reported by the PostHog library. Every browser event carries `app_platform`: `web` in an ordinary browser, or `ios` or `android` inside the STL Quest mobile app, so app and browser usage can be compared.
 
 Automatic interaction capture (`$autocapture`) records clicks, form submissions, and field changes as structural events: tag name, CSS classes, and position in the page. Element text content and attribute values are masked, so button labels and `data-*` attributes carrying request or workspace content are never sent. Links are the one exception: their `href` is still captured, the same in-app URLs already sent with page navigation.
 
