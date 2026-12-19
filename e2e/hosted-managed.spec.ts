@@ -77,7 +77,7 @@ test('shares included storage across three hosted workspaces and enforces the ow
 
   // The plan moved off the account page, which now only covers profile and sign-in.
   await page.goto('/account')
-  await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
   await expect(page.getByText('Change plan', { exact: true })).toHaveCount(0)
   await screenshot(page, 'hosted-account-page', true)
 
@@ -159,7 +159,6 @@ test('shares included storage across three hosted workspaces and enforces the ow
   await screenshot(page, 'hosted-allowance-off-board')
 })
 
-// Popovers fade in, so settle before capturing and freeze animations to avoid half-drawn panels.
 test('lets a hosted user find the public deletion page and delete their own account', async ({ page }) => {
   await page.goto('/delete-account')
   await expect(page.getByRole('heading', { name: 'Delete your account' })).toBeVisible()
@@ -167,7 +166,8 @@ test('lets a hosted user find the public deletion page and delete their own acco
   await screenshot(page, 'hosted-delete-account-page', true)
 
   await page.goto('/sign-in?signup=true')
-  await page.getByRole('button', { name: 'Set up STL Quest' }).click()
+  // The owner signed up first, so this visitor creates an account rather than setting up the installation.
+  await page.getByRole('button', { name: 'Create account' }).click()
   await page.getByLabel('Name').fill('Leaving Maker')
   await page.getByLabel('Email').fill('leaving-maker@example.com')
   await page.getByLabel('Password').fill('correct-horse-battery-staple')
@@ -193,6 +193,7 @@ test('lets a hosted user find the public deletion page and delete their own acco
   await expect(page.getByText('Email or password is incorrect.')).toBeVisible()
 })
 
+// Popovers fade in, so settle before capturing and freeze animations to avoid half-drawn panels.
 async function screenshot(page: Page, name: string, fullPage = false) {
   if (!captureScreenshots) return
   await page.waitForTimeout(400)
