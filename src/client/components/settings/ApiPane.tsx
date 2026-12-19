@@ -116,7 +116,7 @@ function TokenItem({ token, onRevoke }: { token: ApiToken; onRevoke: () => void 
     <Item variant="outline">
       <ItemContent className="min-w-48">
         <ItemTitle className="[overflow-wrap:anywhere]">{token.name}</ItemTitle>
-        <ItemDescription>
+        <ItemDescription className="line-clamp-none">
           {copy.created(token.createdBy.name, date.format(token.createdAt))} ·{' '}
           {token.lastUsedAt === undefined ? copy.neverUsed : copy.lastUsed(date.format(token.lastUsedAt))}
         </ItemDescription>
