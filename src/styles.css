@@ -145,6 +145,12 @@
     @apply min-h-full bg-background text-foreground;
   }
 
+  /* A public request form inside another site's frame shows that site behind its ticket. */
+  :root:has(main[data-embed]),
+  :root:has(main[data-embed]) body {
+    background: transparent;
+  }
+
   /* Long compounds in languages such as German would otherwise overflow narrow cards and headings. */
   html:not(:lang(en)) body {
     hyphens: auto;

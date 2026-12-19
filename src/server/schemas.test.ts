@@ -32,6 +32,8 @@ import {
   updateRequestSchema,
   restockFromOrderSchema,
   recordPlateSchema,
+  connectStoreSchema,
+  linkStoreProductSchema,
 } from './schemas'
 
 describe('board settings schema', () => {
@@ -660,6 +662,42 @@ describe('record plate schema', () => {
   })
 })
 
+describe('online store schemas', () => {
+  const connectionId = '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b01'
+  const credentials = { provider: 'shopify', shop: ' my-shop ', clientId: ' client ', clientSecret: ' secret ' }
+
+  it('trims what someone types to connect a store, the access token optional', () => {
+    expect(connectStoreSchema.parse(credentials)).toEqual({
+      provider: 'shopify',
+      shop: 'my-shop',
+      clientId: 'client',
+      clientSecret: 'secret',
+    })
+  })
+
+  it('refuses a store without its client secret, or of a provider it does not know', () => {
+    expect([
+      connectStoreSchema.safeParse({ ...credentials, clientSecret: '  ' }).success,
+      connectStoreSchema.safeParse({ ...credentials, provider: 'elsewhere' }).success,
+    ]).toEqual([false, false])
+  })
+
+  it('keeps the model and material of a product, printed or not', () => {
+    const printed = { productId: 'dragon', printed: true, modelRequestId: 'model', consumableId: 'red' }
+    expect([
+      linkStoreProductSchema.parse({ connectionId, link: printed }).link,
+      linkStoreProductSchema.parse({ connectionId, link: { ...printed, printed: false } }).link,
+    ]).toEqual([printed, { ...printed, printed: false }])
+  })
+
+  it('refuses a link for a connection that is not a UUID, or without whether it prints', () => {
+    expect([
+      linkStoreProductSchema.safeParse({ connectionId: 'store', link: { productId: 'dragon', printed: false } }).success,
+      linkStoreProductSchema.safeParse({ connectionId, link: { productId: 'dragon' } }).success,
+    ]).toEqual([false, false])
+  })
+})
+
 describe('public request form schemas', () => {
   const uploadId = '6f1c9a52-8b0e-4f4d-9a57-3c1e0d2b7a11'
 
@@ -680,6 +718,14 @@ describe('public request form schemas', () => {
         priceNote: 'x'.repeat(REQUEST_FORM_LIMITS.priceNoteLength + 1),
       }).success,
     ).toBe(false)
+  })
+
+  it('takes request form settings without the embed fields, as a tab opened before they existed saves', () => {
+    const { accentColor: _, embedOrigins: __, ...earlier } = DEFAULT_REQUEST_FORM_SETTINGS
+    const parsed = requestFormSettingsSchema.parse(earlier)
+    expect(['accentColor' in parsed, 'embedOrigins' in parsed]).toEqual([false, false])
+    expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, embedOrigins: ['https://*'] }).success).toBe(false)
+    expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, accentColor: 'red' }).success).toBe(false)
   })
 
   it('takes a quote for an upload id, a print type, and a whole quantity within the request limits', () => {

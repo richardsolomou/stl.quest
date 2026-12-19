@@ -8,7 +8,8 @@ import type { DeletedItemKind, UsageEvent } from './usage'
  * made in a deleted material go back to the first active material of their print type, usage
  * and stock movements keep their cost under the item's name (see `keepsDeletedName`), equipment stops using a deleted
  * supply, wear parts bound to a deleted custom printer stay in the library, grouped under a printer that is gone, and
- * consumables bought from a deleted store name no store.
+ * consumables bought from a deleted store name no store, and online store products printing in a deleted material print
+ * in their print type's default material instead.
  */
 export type InventoryReferences = {
   /** Prints assigned to the printer. */
@@ -26,6 +27,8 @@ export type InventoryReferences = {
   parts: number
   /** Consumables bought from the store. */
   bought: number
+  /** Online store products that print in the material. */
+  storeProducts: number
 }
 
 export const NO_REFERENCES: InventoryReferences = {
@@ -37,6 +40,7 @@ export const NO_REFERENCES: InventoryReferences = {
   supplies: 0,
   parts: 0,
   bought: 0,
+  storeProducts: 0,
 }
 
 /** Only an archived item can be deleted, so deleting is always a second step after archiving, which can be undone. */

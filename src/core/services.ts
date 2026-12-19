@@ -1,3 +1,4 @@
+import { EMAIL_LOGO_SETTING, type EmailLogo, emailLogoDataUrl } from './email'
 import { isPrintType, printGroupColors } from './types'
 import type {
   AssignableWorkspaceRole,
@@ -20,6 +21,7 @@ import type {
   PublicRequestQueryResult,
   Repository,
   RepeatOperation,
+  StoreConnectionRecord,
   RequestFilters,
   Telemetry,
   UploadOperation,
@@ -153,6 +155,7 @@ import {
   type SpoolmanMatch,
 } from './spoolman'
 import { SPOOLMAN_CATALOGUE } from './spoolmanCatalogue'
+import { MAX_STORE_CONNECTIONS, type StoreOrder, type StoreProductLink, type StoreProvider } from './storeOrders'
 import { apiTokenName, MAX_API_TOKENS, type ApiTokenScope } from './apiTokens'
 import {
   PUBLIC_UPLOAD_LIMITS,
@@ -161,6 +164,7 @@ import {
   REQUEST_FORM_SETTING,
   requestFormMaterials,
   storedRequestFormSettings,
+  validRequestFormSettings,
   type GuestUploadMeasurement,
   type PublicModel,
   type PublicQuoteRequest,
@@ -1198,6 +1202,84 @@ export class STLQuestService {
       if (!pendingDelete) throw error
       await this.resumeOperation(pendingDelete)
     }
+  }
+
+  async storeConnections(identity: Identity) {
+    this.requireAdmin(identity)
+    const [connections, products, models] = await Promise.all([
+      this.repository.listStoreConnections(),
+      this.repository.listStoreProducts(),
+      this.repository.listStoreModels(),
+    ])
+    return { connections, products, models }
+  }
+
+  /**
+   * Connects an online store: `register` sets up its webhook to the URL of the connection's new ID and hands back the
+   * encrypted credentials to keep, so nothing is stored for a store that refused.
+   */
+  async connectStore(
+    provider: StoreProvider,
+    shop: string,
+    register: (id: string) => Promise<Pick<StoreConnectionRecord, 'credentialsJson' | 'webhookId'>>,
+    identity: Identity,
+  ) {
+    this.requireAdmin(identity)
+    const connections = await this.repository.listStoreConnections()
+    if (connections.length >= MAX_STORE_CONNECTIONS) {
+      throw new Response(this.text.stores.tooMany(MAX_STORE_CONNECTIONS), { status: 409 })
+    }
+    // A second connection to one store would record each of its orders twice.
+    if (connections.some((connection) => connection.provider === provider && connection.shop === shop)) {
+      throw new Response(this.text.stores.alreadyConnected, { status: 409 })
+    }
+    const id = crypto.randomUUID()
+    const registered = await register(id)
+    await this.repository.createStoreConnection({ id, provider, shop, ...registered }, Date.now())
+    this.changed('stores.changed')
+    this.capture(identity.id, 'store_connected', { provider })
+    return id
+  }
+
+  /** Forgets a store, its product links, and its order lines, after `unregister` tried to remove its webhook. */
+  async disconnectStore(id: string, unregister: (connection: StoreConnectionRecord) => Promise<void>, identity: Identity) {
+    this.requireAdmin(identity)
+    const connection = await this.repository.storeConnection(id)
+    if (!connection) throw new Response(this.text.stores.notFound, { status: 404 })
+    await unregister(connection).catch((error: unknown) => this.telemetry.exception(error, { source: 'store_disconnect' }))
+    await this.repository.deleteStoreConnection(id)
+    this.changed('stores.changed')
+  }
+
+  /**
+   * Decides what a store product prints as: a request whose model it prints, a print type and material, or nothing. A
+   * product that is not printed keeps its model and material, so printing it again restores them.
+   */
+  async linkStoreProduct(connectionId: string, link: StoreProductLink, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.storeConnection(connectionId))) throw new Response(this.text.stores.notFound, { status: 404 })
+    await this.assertStoreLink(connectionId, link)
+    await this.repository.setStoreProductLink(connectionId, link, Date.now())
+    this.changed('stores.changed')
+  }
+
+  /** A newly chosen material must be in use; one archived after the product chose it stays while the rest changes. */
+  private async assertStoreLink(connectionId: string, link: StoreProductLink) {
+    const invalid = new Response(this.text.stores.invalidLink, { status: 400 })
+    if (link.modelRequestId && !(await this.repository.getRequest(link.modelRequestId))?.filePath) throw invalid
+    if (!link.consumableId) return
+    const material = (await this.repository.listInventory('consumables')).find((consumable) => consumable.id === link.consumableId)
+    if (!material || (material.kind !== 'filament' && material.kind !== 'resin')) throw invalid
+    if (material.archived && (await this.repository.storeProductLink(connectionId, link.productId))?.consumableId !== material.id)
+      throw invalid
+  }
+
+  /** Records the lines of a paid order a store sent, once each, so their products can be linked. */
+  async receiveStoreOrder(connectionId: string, provider: StoreProvider, order: StoreOrder) {
+    const recorded = await this.repository.recordStoreOrder(connectionId, order, Date.now())
+    if (!recorded) return
+    this.changed('stores.changed')
+    this.capture('server', 'store_order_received', { provider, line_count: recorded })
   }
 
   async recoverOperations() {
@@ -3033,8 +3115,19 @@ export class STLQuestService {
     return { settings: await this.storedRequestForm(), pricingSaved: await this.pricingSaved() }
   }
 
-  async saveRequestFormSettings(identity: Identity, settings: RequestFormSettings) {
+  /** Stores the form's settings; an accent or site list left out keeps the stored one, as a tab opened before they existed sends. */
+  async saveRequestFormSettings(
+    identity: Identity,
+    changes: Omit<RequestFormSettings, 'accentColor' | 'embedOrigins'> & Partial<Pick<RequestFormSettings, 'accentColor' | 'embedOrigins'>>,
+  ) {
     this.requireAdmin(identity)
+    const stored = await this.storedRequestForm()
+    const settings: RequestFormSettings = {
+      ...changes,
+      accentColor: changes.accentColor ?? stored.accentColor,
+      embedOrigins: changes.embedOrigins ?? stored.embedOrigins,
+    }
+    if (!validRequestFormSettings(settings)) throw new Response(this.text.requestForm.invalidSettings, { status: 400 })
     await this.repository.setSetting(REQUEST_FORM_SETTING, settings)
     this.changed('settings.changed')
     return settings
@@ -3048,7 +3141,14 @@ export class STLQuestService {
   async publicRequestForm() {
     const form = await this.quotingRequestForm()
     const printTypes = await storedWorkspacePrintTypes(this.repository)
-    return { printTypes, materials: requestFormMaterials(await this.consumables(), printTypes), priceNote: form.priceNote }
+    const logo = await this.repository.getSetting<EmailLogo>(EMAIL_LOGO_SETTING)
+    return {
+      printTypes,
+      materials: requestFormMaterials(await this.consumables(), printTypes),
+      priceNote: form.priceNote,
+      accentColor: form.accentColor,
+      ...(logo && { logo: emailLogoDataUrl(logo) }),
+    }
   }
 
   /**

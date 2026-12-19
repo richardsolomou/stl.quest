@@ -95,6 +95,9 @@ export const server: typeof en = {
     expired: 'ce modèle n’est plus disponible ; choisissez-le de nouveau',
     unreadable: 'ce modèle n’a pas pu être lu ni mesuré',
   },
+  requestForm: {
+    invalidSettings: 'réglages du formulaire de demande invalides',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `l’image de couverture dépasse ${megabytes} Mo`,
     coverNotImage: 'la couverture doit être une image PNG, JPEG, GIF, WebP ou AVIF',
@@ -139,6 +142,18 @@ export const server: typeof en = {
     trackingOff: 'le suivi de la consommation et du stock est désactivé pour cet espace de travail',
     managedBySpoolman: 'Spoolman gère le stock de ce filament',
     pendingOrderNotFound: 'aucune commande de ce type n’attend de confirmation',
+  },
+  stores: {
+    tooMany: (max: number) => `connectez au plus ${max} boutiques`,
+    notFound: 'connexion de boutique introuvable',
+    alreadyConnected: 'cette boutique est déjà connectée',
+    invalidLink: 'choisissez une impression avec un fichier de modèle et un matériau de son type d’impression',
+    invalidSignature: 'cet envoi n’est pas signé par la boutique connectée',
+    invalid: 'envoyez la commande de la boutique en JSON',
+    tooLarge: (megabytes: number) => `envoyez au plus ${megabytes} Mo à la fois`,
+    rateLimited: 'trop d’envois ; attendez une minute et réessayez',
+    invalidShop: 'saisissez la boutique avec son adresse myshopify.com',
+    unreachable: (detail: string) => `la boutique a refusé la connexion : ${detail}`,
   },
   api: {
     invalidTokenName: 'nommez le jeton en 80 caractères maximum',

@@ -201,7 +201,7 @@ jobs:
           for _ in {1..30}; do docker exec postgres pg_isready -U postgres -d stlquest_distributed_test && exit 0; sleep 2; done
           docker logs postgres
           exit 1
-      - run: pnpm exec vitest run src/adapters/storeContract.test.ts src/adapters/distributedUploads.integration.test.ts src/server/distributedUploadFlow.integration.test.ts
+      - run: pnpm exec vitest run src/adapters/storeContract.test.ts src/adapters/distributedUploads.integration.test.ts src/server/distributedUploadFlow.integration.test.ts src/server/webhookDelivery.integration.test.ts
         env:
           MINIO_TEST_URL: http://127.0.0.1:9000
           MINIO_TEST_ACCESS_KEY: minioadmin

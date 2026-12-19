@@ -90,6 +90,9 @@ export const server = {
     expired: 'this model is no longer available; choose it again',
     unreadable: 'this model could not be read or measured',
   },
+  requestForm: {
+    invalidSettings: 'invalid request form settings',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `the cover image is larger than ${megabytes} MB`,
     coverNotImage: 'the cover must be a PNG, JPEG, GIF, WebP, or AVIF image',
@@ -134,6 +137,18 @@ export const server = {
     trackingOff: 'usage and stock tracking is off for this workspace',
     managedBySpoolman: 'Spoolman manages the stock of this filament',
     pendingOrderNotFound: 'no such order is waiting to be confirmed',
+  },
+  stores: {
+    tooMany: (max: number) => `connect at most ${max} stores`,
+    notFound: 'store connection not found',
+    alreadyConnected: 'this store is already connected',
+    invalidLink: 'choose a print with a model file and a material of its print type',
+    invalidSignature: 'this delivery is not signed by the connected store',
+    invalid: 'send the store order as JSON',
+    tooLarge: (megabytes: number) => `send at most ${megabytes} MB at once`,
+    rateLimited: 'too many deliveries; wait a minute and send again',
+    invalidShop: 'enter the shop as its myshopify.com address',
+    unreachable: (detail: string) => `the store refused the connection: ${detail}`,
   },
   api: {
     invalidTokenName: 'name the token in 80 characters or fewer',

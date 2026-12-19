@@ -165,6 +165,13 @@ describe('preloadSettingsSection', () => {
     ])
   })
 
+  it('loads the online stores section with the materials its products print in', async () => {
+    expect(await preloadedKeys('online-stores')).toEqual([
+      ['store-connections', 'workshop'],
+      ['consumables', 'workshop'],
+    ])
+  })
+
   it('waits for the section’s data while rendering on the server', async () => {
     let settle = () => {}
     const prefetchQuery = vi.fn(() => new Promise<void>((resolve) => (settle = resolve)))

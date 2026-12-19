@@ -96,6 +96,9 @@ export const server: typeof en = {
     expired: 'dieses Modell ist nicht mehr verfügbar; wählen Sie es erneut',
     unreadable: 'dieses Modell konnte nicht gelesen oder vermessen werden',
   },
+  requestForm: {
+    invalidSettings: 'ungültige Einstellungen des Anfrageformulars',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `das Titelbild ist größer als ${megabytes} MB`,
     coverNotImage: 'das Titelbild muss ein PNG-, JPEG-, GIF-, WebP- oder AVIF-Bild sein',
@@ -140,6 +143,18 @@ export const server: typeof en = {
     trackingOff: 'Verbrauchs- und Bestandserfassung ist für diesen Arbeitsbereich aus',
     managedBySpoolman: 'Den Bestand dieses Filaments verwaltet Spoolman',
     pendingOrderNotFound: 'keine solche Bestellung wartet auf Bestätigung',
+  },
+  stores: {
+    tooMany: (max: number) => `verbinde höchstens ${max} Shops`,
+    notFound: 'Shop-Verbindung nicht gefunden',
+    alreadyConnected: 'dieser Shop ist bereits verbunden',
+    invalidLink: 'wähle einen Druck mit Modelldatei und ein Material seiner Druckart',
+    invalidSignature: 'diese Zustellung ist nicht vom verbundenen Shop signiert',
+    invalid: 'sende die Shop-Bestellung als JSON',
+    tooLarge: (megabytes: number) => `sende höchstens ${megabytes} MB auf einmal`,
+    rateLimited: 'zu viele Zustellungen; warte eine Minute und sende erneut',
+    invalidShop: 'gib den Shop mit seiner myshopify.com-Adresse an',
+    unreachable: (detail: string) => `der Shop hat die Verbindung abgelehnt: ${detail}`,
   },
   api: {
     invalidTokenName: 'geben Sie dem Token einen Namen mit höchstens 80 Zeichen',

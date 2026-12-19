@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type CSSProperties } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleAlert, FileBox, Upload } from 'lucide-react'
 import { useDropzone } from 'react-dropzone'
@@ -13,6 +13,7 @@ import { MODEL_FILE_TYPES, modelFormat } from '../../core/assetKeys'
 import { formatBytes } from '../../core/format'
 import { MAX_REQUEST_QUANTITY, MIN_REQUEST_QUANTITY, normalizeRequestQuantity } from '../../core/request'
 import {
+  accentForeground,
   PUBLIC_FORM_TOKEN_HEADER,
   PUBLIC_UPLOAD_LIMITS,
   PUBLIC_UPLOAD_PATH,
@@ -97,66 +98,85 @@ export function PublicRequestForm({ workspaceSlug, form }: { workspaceSlug: stri
     }
   }
 
+  // The workspace's accent replaces the application's red on the form's buttons, focus rings, and choices.
+  const accent = form.accentColor
+    ? ({
+        '--primary': form.accentColor,
+        '--primary-foreground': accentForeground(form.accentColor),
+        '--ring': form.accentColor,
+      } as CSSProperties)
+    : undefined
+
   return (
-    <AuthTicket title={copy.title(form.workspaceName)} description={copy.description(PUBLIC_UPLOAD_LIMITS.ttlMs / 3_600_000)}>
-      <CardContent className="flex flex-col gap-5">
-        <ModelPicker measurement={measurement} onFile={(file) => void measure(file)} />
-        {form.printTypes.length > 1 && (
+    <div style={accent}>
+      <AuthTicket
+        title={
+          <span className="flex items-center gap-3">
+            {form.logo && <img src={form.logo} alt="" className="size-10 shrink-0 rounded-[3px] object-contain" />}
+            <span className="min-w-0">{copy.title(form.workspaceName)}</span>
+          </span>
+        }
+        description={copy.description(PUBLIC_UPLOAD_LIMITS.ttlMs / 3_600_000)}
+      >
+        <CardContent className="flex flex-col gap-5">
+          <ModelPicker measurement={measurement} onFile={(file) => void measure(file)} />
+          {form.printTypes.length > 1 && (
+            <Field>
+              <SegmentedControl
+                legend={copy.printType}
+                value={printType}
+                options={form.printTypes.map((value) => ({ value, label: printTypeLabel(t, value) }))}
+                onChange={setPrintType}
+              />
+            </Field>
+          )}
+          {materials.length > 1 && (
+            <Field>
+              <FieldLabel htmlFor="public-request-material">{copy.material}</FieldLabel>
+              <Select
+                items={materials.map(({ id, name }) => ({ value: id, label: name }))}
+                value={materialId}
+                onValueChange={(id) => id && setMaterialId(id)}
+              >
+                <SelectTrigger id="public-request-material" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {materials.map((material) => (
+                    <SelectItem key={material.id} value={material.id}>
+                      <span className="flex min-w-0 items-center gap-2">
+                        {material.colourHex && <ColourSwatch hex={material.colourHex} />}
+                        <span className="truncate">{material.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <Field>
-            <SegmentedControl
-              legend={copy.printType}
-              value={printType}
-              options={form.printTypes.map((value) => ({ value, label: printTypeLabel(t, value) }))}
-              onChange={setPrintType}
+            <FieldLabel htmlFor="public-request-quantity">{copy.quantity}</FieldLabel>
+            <NumberInput
+              id="public-request-quantity"
+              className="w-28"
+              value={quantity}
+              min={MIN_REQUEST_QUANTITY}
+              max={MAX_REQUEST_QUANTITY}
+              step={1}
+              onChange={(value) => setQuantity(normalizeRequestQuantity(value))}
             />
           </Field>
-        )}
-        {materials.length > 1 && (
-          <Field>
-            <FieldLabel htmlFor="public-request-material">{copy.material}</FieldLabel>
-            <Select
-              items={materials.map(({ id, name }) => ({ value: id, label: name }))}
-              value={materialId}
-              onValueChange={(id) => id && setMaterialId(id)}
-            >
-              <SelectTrigger id="public-request-material" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {materials.map((material) => (
-                  <SelectItem key={material.id} value={material.id}>
-                    <span className="flex min-w-0 items-center gap-2">
-                      {material.colourHex && <ColourSwatch hex={material.colourHex} />}
-                      <span className="truncate">{material.name}</span>
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        )}
-        <Field>
-          <FieldLabel htmlFor="public-request-quantity">{copy.quantity}</FieldLabel>
-          <NumberInput
-            id="public-request-quantity"
-            className="w-28"
-            value={quantity}
-            min={MIN_REQUEST_QUANTITY}
-            max={MAX_REQUEST_QUANTITY}
-            step={1}
-            onChange={(value) => setQuantity(normalizeRequestQuantity(value))}
-          />
-        </Field>
-        {measurement.status === 'measured' && (
-          <Estimate
-            workspaceSlug={workspaceSlug}
-            workspaceName={form.workspaceName}
-            priceNote={form.priceNote}
-            choices={{ uploadId: measurement.uploadId, printType, materialId, quantity }}
-          />
-        )}
-      </CardContent>
-    </AuthTicket>
+          {measurement.status === 'measured' && (
+            <Estimate
+              workspaceSlug={workspaceSlug}
+              workspaceName={form.workspaceName}
+              priceNote={form.priceNote}
+              choices={{ uploadId: measurement.uploadId, printType, materialId, quantity }}
+            />
+          )}
+        </CardContent>
+      </AuthTicket>
+    </div>
   )
 }
 
