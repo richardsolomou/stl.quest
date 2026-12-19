@@ -106,6 +106,15 @@ describe('printer profiles', () => {
     )
   })
 
+  it('keeps a pinned rate only on a filament printer and within its limits', () => {
+    const printer = { id: 'x1', name: 'X1', printType: 'filament' as const }
+
+    expect(normalizePrinterProfile({ ...printer, pinnedGramsPerHour: 95.5 }).pinnedGramsPerHour).toBe(95.5)
+    expect(normalizePrinterProfile({ ...printer, pinnedGramsPerHour: 0 }).pinnedGramsPerHour).toBeUndefined()
+    expect(normalizePrinterProfile({ ...printer, pinnedGramsPerHour: 5_000 }).pinnedGramsPerHour).toBeUndefined()
+    expect(normalizePrinterProfile({ ...printer, printType: 'resin', pinnedGramsPerHour: 95 }).pinnedGramsPerHour).toBeUndefined()
+  })
+
   it("keeps a slicer for the printer's print type", () => {
     expect(normalizePrinterProfile({ id: 'x1', name: 'X1', printType: 'filament', slicer: 'orcaslicer' }).slicer).toBe('orcaslicer')
   })

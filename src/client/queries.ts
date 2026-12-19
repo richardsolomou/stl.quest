@@ -2,6 +2,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import type { PublicQuoteRequest } from '../core/requestForm'
 import {
   getBoardSettings,
+  getEstimateCalibration,
   getPriceCalculatorSettings,
   getPublicModel,
   getPublicRequestForm,
@@ -39,6 +40,8 @@ import {
   getStockLevels,
   getApiTokens,
   getSpoolman,
+  getWebhookDeliveries,
+  getWebhookEndpoints,
   getPendingOrders,
   getPrinterLifetimes,
   getStores,
@@ -208,6 +211,19 @@ export type SpoolmanView = Awaited<ReturnType<typeof getSpoolman>>
 export const storeConnectionsQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['store-connections', workspaceSlug], queryFn: () => getStoreConnections({ data: { workspaceSlug } }) })
 export type StoreConnectionsView = Awaited<ReturnType<typeof getStoreConnections>>
+export const webhookEndpointsQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['webhooks', workspaceSlug], queryFn: () => getWebhookEndpoints({ data: { workspaceSlug } }) })
+/**
+ * An endpoint's delivery log. While the endpoint is on and a delivery waits on its next attempt, it refreshes on its own
+ * to show how it went; an endpoint that is off sends nothing, so there is nothing to wait for.
+ */
+export const webhookDeliveriesQuery = (workspaceSlug: string, endpointId: string, endpointEnabled: boolean) =>
+  queryOptions({
+    queryKey: ['webhooks', workspaceSlug, 'deliveries', endpointId],
+    queryFn: () => getWebhookDeliveries({ data: { workspaceSlug, id: endpointId } }),
+    refetchInterval: (query) => (endpointEnabled && query.state.data?.some(({ status }) => status === 'pending') ? 5_000 : false),
+  })
+export type WebhookDeliveryView = Awaited<ReturnType<typeof getWebhookDeliveries>>[number]
 export const usagePrefillsQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['usage-prefills', workspaceSlug], queryFn: () => getUsagePrefills({ data: { workspaceSlug } }) })
 export const platesQuery = (workspaceSlug: string) =>
@@ -249,6 +265,11 @@ export const publicQuoteQuery = (workspaceSlug: string, input: PublicQuoteReques
     staleTime: (query) => (query.state.data?.status === 'rate-limited' ? 0 : Infinity),
     refetchInterval: (query) => (query.state.data?.status === 'rate-limited' ? query.state.data.retryAfterSeconds * 1000 : false),
     retry: false,
+  })
+export const estimateCalibrationQuery = (workspaceSlug: string) =>
+  queryOptions({
+    queryKey: ['estimate-calibration', workspaceSlug],
+    queryFn: () => getEstimateCalibration({ data: { workspaceSlug } }),
   })
 export const diagnosticsQuery = (workspaceSlug: string) =>
   queryOptions({
@@ -319,7 +340,7 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
         ...(usageTracking ? [prefetch(stockQuery(workspaceSlug)), prefetch(pendingOrdersQuery(workspaceSlug))] : []),
       ]
     case 'pricing':
-      return [prefetch(priceCalculatorSettingsQuery(workspaceSlug))]
+      return [prefetch(priceCalculatorSettingsQuery(workspaceSlug)), prefetch(estimateCalibrationQuery(workspaceSlug))]
     case 'request-form':
       return [prefetch(requestFormSettingsQuery(workspaceSlug))]
     case 'users':
@@ -343,6 +364,8 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
         prefetch(spoolmanQuery(workspaceSlug)),
         ...(usageTracking ? [prefetch(printJobsQuery(workspaceSlug)), prefetch(platesQuery(workspaceSlug))] : []),
       ]
+    case 'webhooks':
+      return [prefetch(webhookEndpointsQuery(workspaceSlug))]
   }
 }
 

@@ -153,7 +153,10 @@ export const server = {
     invalid: 'send the store order as JSON',
     tooLarge: (megabytes: number) => `send at most ${megabytes} MB at once`,
     rateLimited: 'too many deliveries; wait a minute and send again',
-    invalidShop: 'enter the shop as its myshopify.com address',
+    invalidShop: {
+      shopify: 'enter the shop as its myshopify.com address',
+      woocommerce: 'enter the site as its https:// address, such as https://shop.example.com',
+    },
     unreachable: (detail: string) => `the store refused the connection: ${detail}`,
   },
   api: {
@@ -166,6 +169,21 @@ export const server = {
     rateLimited: 'too many requests with this token; wait a minute and try again',
     notFound: 'no such endpoint',
     methodNotAllowed: 'this endpoint does not take that method',
+    unsupportedMediaType: 'send JSON, or multipart/form-data with the model in a part named file',
+    invalidBody: (detail: string) => `invalid request: ${detail}`,
+    modelTooLarge: (megabytes: number) => `models sent through the API can be up to ${megabytes} MB`,
+    pricingNotSet: 'save the workspace’s pricing in Settings → Pricing before asking for a quote',
+    noEstimate: 'this print has no estimate yet: it needs a print type and a model STL Quest has measured',
+    uploadsBusy: 'too many models are arriving in this workspace at once; try again shortly',
+  },
+  webhooks: {
+    invalidUrl: 'enter an http or https address without a user name or password',
+    privateAddress: 'enter a public address; this service cannot post to a private or loopback address',
+    noEvents: 'choose at least one event',
+    tooMany: (max: number) => `a workspace can have at most ${max} webhook endpoints`,
+    notFound: 'this webhook endpoint no longer exists',
+    switchedOff: 'switch the endpoint on before sending a test event',
+    notFailed: 'only a failed delivery can be resent',
   },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',

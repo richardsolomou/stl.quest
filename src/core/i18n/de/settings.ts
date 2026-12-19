@@ -102,6 +102,7 @@ export const settings: typeof en = {
     bambuddy: 'Bambuddy',
     'online-stores': 'Onlineshops',
     api: 'API',
+    webhooks: 'Webhooks',
   },
   pricing: {
     title: 'Preise',
@@ -1001,7 +1002,7 @@ export const settings: typeof en = {
   onlineStores: {
     title: 'Onlineshops',
     description:
-      'Verbinde einen Shopify-Shop, um die Produkte seiner bezahlten Bestellungen zu sammeln, und lege fest, was jedes davon druckt.',
+      'Verbinde einen Shopify- oder WooCommerce-Shop, um die Produkte seiner bezahlten Bestellungen zu sammeln, und lege fest, was jedes davon druckt.',
     loading: 'Onlineshops werden geladen…',
     loadError: 'Onlineshops konnten nicht geladen werden',
     connect: 'Shop verbinden',
@@ -1024,7 +1025,9 @@ export const settings: typeof en = {
       errorHint: 'Laden Sie die Seite neu, um zu sehen, ob der Shop noch verbunden ist, und versuchen Sie es dann erneut.',
     },
     dialog: {
-      title: 'Shopify-Shop verbinden',
+      title: 'Shop verbinden',
+      provider: 'Shop-Plattform',
+      providers: { shopify: 'Shopify', woocommerce: 'WooCommerce' },
       intro: 'Erstelle eine App für deinen Shop mit dem Scope read_orders, installiere sie und kopiere ihre Zugangsdaten hierher.',
       shop: 'Shop-Adresse',
       shopHint: 'Seine myshopify.com-Adresse, etwa my-shop.myshopify.com.',
@@ -1037,6 +1040,20 @@ export const settings: typeof en = {
       submit: 'Verbinden',
       notConnected: 'Shop nicht verbunden',
       notConnectedHint: 'Prüfe Adresse und Zugangsdaten und ob die App mit dem Scope read_orders installiert ist.',
+      woocommerce: {
+        intro:
+          'Lege in WooCommerce einen REST-API-Schlüssel mit Lese-/Schreibrechten an und kopiere ihn hierher. STL Quest richtet damit einen Webhook für bezahlte Bestellungen ein.',
+        site: 'Website-Adresse',
+        siteHint:
+          'Ihre https://-Adresse mit dem Ordner, in dem WordPress läuft, falls es einen gibt, etwa https://shop.example.com oder https://example.com/store.',
+        siteInvalid:
+          'Gib die https://-Adresse der Website ohne Query, #Fragment oder Anmeldedaten ein; WooCommerce nimmt Schlüssel nur über https an.',
+        consumerKey: 'Consumer Key',
+        consumerSecret: 'Consumer Secret',
+        consumerSecretHint:
+          'WooCommerce zeigt es nur einmal, wenn du den Schlüssel erzeugst. Bestellungen werden mit einem eigenen Secret signiert, das STL Quest wählt.',
+        notConnectedHint: 'Prüfe Adresse und Schlüssel und ob der Schlüssel Lese-/Schreibrechte hat.',
+      },
     },
     products: {
       title: 'Produkte',
@@ -1065,6 +1082,84 @@ export const settings: typeof en = {
       materialUnavailable: 'Material nicht mehr in Gebrauch',
       materialsLoading: 'Materialien werden geladen…',
       materialsFailed: 'Die Materialien konnten nicht geladen werden.',
+    },
+  },
+  webhooks: {
+    title: 'Webhooks',
+    description:
+      'Sende Ereignisse an deinen eigenen Dienst, wenn in diesem Arbeitsbereich etwas passiert: eine Anfrage kommt an, Exemplare wandern weiter oder sind fertig, eine Platte ist fertig oder fehlgeschlagen. Jede Zustellung ist signiert, damit dein Dienst prüfen kann, dass sie von STL Quest kommt.',
+    loading: 'Webhooks werden geladen…',
+    loadError: 'Webhooks konnten nicht geladen werden',
+    add: 'Endpunkt hinzufügen',
+    full: (max) => `Ein Arbeitsbereich kann bis zu ${max} Endpunkte haben.`,
+    docs: 'Ereignisse, Nutzdaten und wie die Signatur geprüft wird',
+    endpoints: {
+      title: 'Endpunkte',
+      description:
+        'Jeder Endpunkt erhält die Ereignisse, die er abonniert. Eine fehlgeschlagene Zustellung wird etwa einen Tag lang wiederholt, und ein Endpunkt, bei dem drei Tage lang jeder Versuch fehlschlägt, wird abgeschaltet und die Admins erhalten eine E-Mail.',
+      empty: 'Noch keine Endpunkte. Füge einen hinzu, um Ereignisse zu senden.',
+    },
+    status: { on: 'An', off: 'Aus', switchedOff: 'Abgeschaltet', failing: 'Fehlerhaft' },
+    detail: {
+      events: (count) => `${count} ${count === 1 ? 'Ereignis' : 'Ereignisse'}`,
+      failing: (when) => `Fehlerhaft seit ${when}`,
+      switchedOff: (when) =>
+        `Am ${when} nach drei Tagen fehlgeschlagener Zustellungen abgeschaltet. Schalte ihn ein, um das Wartende zu senden.`,
+    },
+    enabled: (url) => `Ereignisse an ${url} senden`,
+    eventsLegend: 'Ereignisse',
+    events: {
+      'request.created': 'Anfrage erstellt',
+      'request.updated': 'Anfrage geändert',
+      'request.archived': 'Anfrage archiviert',
+      'request.deleted': 'Anfrage gelöscht',
+      'copies.moved': 'Exemplare verschoben',
+      'copies.ready': 'Exemplare fertig',
+      'plate.finished': 'Platte fertig',
+      'plate.failed': 'Platte fehlgeschlagen',
+      'webhook.test': 'Testereignis',
+    },
+    sendTest: 'Testereignis senden',
+    testQueued: 'Testereignis eingereiht. Seine Zustellung erscheint in wenigen Sekunden unten.',
+    showDeliveries: 'Zustellungen anzeigen',
+    hideDeliveries: 'Zustellungen ausblenden',
+    remove: 'Löschen',
+    removeConfirm: {
+      title: 'Diesen Endpunkt löschen?',
+      description:
+        'Er erhält sofort keine Ereignisse mehr, und sein Zustellprotokoll und alle noch wartenden Zustellungen werden gelöscht.',
+      confirm: 'Endpunkt löschen',
+    },
+    error: 'Der Endpunkt konnte nicht geändert werden.',
+    create: {
+      title: 'Endpunkt hinzufügen',
+      description:
+        'Wohin Ereignisse gesendet werden und welche. Um später an eine andere Adresse zu senden, füge einen weiteren Endpunkt hinzu.',
+      url: 'URL',
+      urlHint: (publicOnly) =>
+        publicOnly
+          ? 'Eine öffentliche http- oder https-Adresse.'
+          : 'Eine http- oder https-Adresse, die auch in deinem eigenen Netzwerk liegen kann.',
+      submit: 'Endpunkt hinzufügen',
+      error: 'Der Endpunkt konnte nicht hinzugefügt werden.',
+      secret: 'Signaturgeheimnis',
+      secretHint: 'Nur jetzt sichtbar. Dein Dienst prüft damit den STLQuest-Signature-Header jeder Zustellung.',
+      done: 'Fertig',
+    },
+    deliveries: {
+      title: 'Zustellungen',
+      description: 'Die letzten 30 Tage, neueste zuerst.',
+      loadError: 'Zustellungen konnten nicht geladen werden',
+      empty: 'Noch keine Zustellungen.',
+      status: { pending: 'Ausstehend', succeeded: 'Zugestellt', failed: 'Fehlgeschlagen' },
+      attempts: (count) => `${count} ${count === 1 ? 'Versuch' : 'Versuche'}`,
+      next: (when) => `Nächster Versuch ${when}`,
+      response: (code) => `HTTP ${code}`,
+      errors: { timeout: 'Zeitüberschreitung', network: 'Keine Verbindung', signing: 'Signieren fehlgeschlagen' },
+      duration: (milliseconds) => `${milliseconds} ms`,
+      resend: 'Erneut senden',
+      resendLabel: (event) => `Zustellung ${event} erneut senden`,
+      error: 'Die Zustellung konnte nicht erneut gesendet werden.',
     },
   },
   email: {

@@ -52,6 +52,8 @@ export const webhookDeliveries = sqliteTable(
     eventId: text('event_id').notNull(),
     status: text({ enum: ['pending', 'succeeded', 'failed'] }).notNull(),
     attempts: integer().notNull().default(0),
+    /** The attempts made before its latest resend, so its counter never goes back and a resend still gets a full run. */
+    attemptBase: integer('attempt_base').notNull().default(0),
     nextAttemptAt: integer('next_attempt_at'),
     lastAttemptAt: integer('last_attempt_at'),
     responseStatus: integer('response_status'),

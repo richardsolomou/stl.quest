@@ -120,6 +120,7 @@ import {
   CALIBRATION_HISTORY_LIMIT,
   calibratedPrinters,
   calibrateEstimates,
+  calibrationReport,
   recordedPrints,
   type EstimateCalibration,
 } from './estimateCalibration'
@@ -135,6 +136,15 @@ import { activeItems, INVENTORY_LIMITS, type InventoryItems, type InventoryKind 
 import { dailyUse, USAGE_RATE_DAYS } from './shopping'
 import { landedConsumables, movedToStore, pricedStoreItems, type ShippingTakenOut, type Store } from './stores'
 import { canDeleteInventoryItem, deletedItemKind } from './inventoryDeletion'
+import {
+  MAX_WEBHOOK_ENDPOINTS,
+  WEBHOOK_DELIVERY_LOG_LIMIT,
+  webhookEventSelection,
+  webhookTestData,
+  type NewWebhookEndpoint,
+  type WebhookEndpoint,
+  type WebhookEventType,
+} from './webhooks'
 import { printerLifetimes } from './maintenance'
 import {
   DEFAULT_PRICE_CALCULATOR_SETTINGS,
@@ -189,8 +199,10 @@ import {
   type GuestUploadMeasurement,
   type PublicModel,
   type PublicQuoteRequest,
+  type QuoteInput,
   type RequestFormSettings,
 } from './requestForm'
+import { quotePrint, type PrintQuote } from './printQuote'
 import {
   MAX_SPOOLMAN_RESTOCKS,
   restockFilament,
@@ -406,6 +418,70 @@ export class STLQuestService {
 
   async getRequest(id: string) {
     return await this.repository.getRequest(id)
+  }
+
+  /** One request as the board lists it for this identity, archived or not. */
+  async listedRequest(id: string, identity: Identity) {
+    const request = await this.requiredRequest(id)
+    const { requests } = await this.listRequests(identity, false, { archived: Boolean(request.archivedAt) })
+    const listed = requests.find((candidate) => candidate.id === id)
+    if (!listed) throw new Response(this.text.access.notFound, { status: 404 })
+    return listed
+  }
+
+  /**
+   * Prices a print without making or changing a request, as the request estimate prices it (`quotePrint`): an existing
+   * request on its printer, in its material, at its quantity; or a measured model, unassigned, with the choices given.
+   */
+  async quote(
+    subject:
+      | { requestId: string }
+      | (Omit<QuoteInput, 'geometry'> & { model: Pick<PrintRequest, 'modelVolumeMm3' | 'modelSurfaceAreaMm2' | 'modelDimensions'> }),
+    identity: Identity,
+  ) {
+    this.requireAdmin(identity)
+    // A request another workspace holds is one that does not exist, whether or not this one has saved its pricing.
+    const request = 'requestId' in subject ? await this.listedRequest(subject.requestId, identity) : undefined
+    if (!(await this.pricingSaved())) throw new Response(this.text.api.pricingNotSet, { status: 409 })
+    const rates = await this.rates()
+    const workspace = {
+      rates,
+      consumables: await this.pricedConsumables(),
+      equipment: await this.repository.listInventory('equipment'),
+      printerRuns: printerRunCounts(await this.repository.listPrintJobs()),
+    }
+    let quote: PrintQuote | undefined
+    if (request) {
+      const estimate = requestPrintEstimate(request)
+      const printer = (await this.repository.listInventory('printers')).find(
+        ({ id, printType }) => id === request.printer?.id && printType === request.printType,
+      )
+      quote =
+        request.printType && estimate
+          ? quotePrint(
+              { ...workspace, printer },
+              { printType: request.printType, estimate, quantity: request.quantity, materialId: request.material?.id },
+            )
+          : undefined
+    } else if (!('requestId' in subject)) {
+      // Estimated and priced as a new request with this model would be now: on the printer it would be given, with
+      // calibration and the material's density, so a model's quote and the quote of the request it becomes agree. The
+      // target is resolved first, so a print type the workspace does not offer is refused before its material.
+      const { printerId } = await this.resolveTarget(subject.printType, undefined, undefined, subject.model.modelDimensions)
+      const materialId = await this.checkedMaterial(subject.printType, subject.materialId)
+      const printer = (await this.repository.listInventory('printers')).find(({ id }) => id === printerId)
+      const fields = this.estimateFields(await this.estimateBasis(), { ...subject.model, materialId, printerId }, subject.printType)
+      const estimate = fields.estimatedMaterialUnit && {
+        material: fields.automaticEstimatedMaterial,
+        materialUnit: fields.estimatedMaterialUnit,
+        minutes: fields.automaticEstimatedPrintMinutes,
+      }
+      quote =
+        estimate &&
+        quotePrint({ ...workspace, printer }, { printType: subject.printType, estimate, quantity: subject.quantity, materialId })
+    }
+    if (!quote) throw new Response(this.text.api.noEstimate, { status: 422 })
+    return quote
   }
 
   /** What a request's public tracking page shows, or undefined once the workspace no longer has the request. */
@@ -2049,6 +2125,75 @@ export class STLQuestService {
     this.capture(identity.id, 'spoolman_disconnected', {})
   }
 
+  /** The workspace's webhook endpoints, without their secrets. */
+  async webhookEndpoints(identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.repository.listWebhookEndpoints()
+  }
+
+  /**
+   * Adds an endpoint and returns it with its signing secret. `prepare` checks the URL and events and makes the
+   * encrypted secret on the server; it runs only once the caller is known to be an admin. The endpoint limit is checked
+   * under the workspace lock, so two admins saving at once cannot pass it.
+   */
+  async createWebhookEndpoint(
+    prepare: () => { endpoint: NewWebhookEndpoint; secret: string },
+    identity: Identity,
+  ): Promise<{ endpoint: WebhookEndpoint; secret: string }> {
+    this.requireAdmin(identity)
+    const { endpoint, secret } = prepare()
+    if (!(await this.repository.createWebhookEndpoint(endpoint, Date.now())))
+      throw new Response(this.text.webhooks.tooMany(MAX_WEBHOOK_ENDPOINTS), { status: 409 })
+    const created = (await this.repository.listWebhookEndpoints()).find(({ id }) => id === endpoint.id)
+    if (!created) throw new Response(this.text.webhooks.notFound, { status: 404 })
+    this.changed('settings.changed')
+    this.capture(identity.id, 'webhook_endpoint_created', { event_count: endpoint.events.length })
+    return { endpoint: created, secret }
+  }
+
+  /** Changes the events an endpoint wants or its switch; switching it on clears an automatic switch-off. */
+  async updateWebhookEndpoint(id: string, changes: { events?: readonly WebhookEventType[]; enabled?: boolean }, identity: Identity) {
+    this.requireAdmin(identity)
+    const update: { events?: WebhookEventType[]; enabled?: boolean } = {}
+    if (changes.events !== undefined) {
+      const events = webhookEventSelection(changes.events)
+      if (!events) throw new Response(this.text.webhooks.noEvents, { status: 400 })
+      update.events = events
+    }
+    if (changes.enabled !== undefined) update.enabled = changes.enabled
+    if (!(await this.repository.updateWebhookEndpoint(id, update, Date.now())))
+      throw new Response(this.text.webhooks.notFound, { status: 404 })
+    this.changed('settings.changed')
+  }
+
+  /** Deletes an endpoint and its delivery log; deliveries still waiting are never sent. */
+  async deleteWebhookEndpoint(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.deleteWebhookEndpoint(id))) throw new Response(this.text.webhooks.notFound, { status: 404 })
+    this.changed('settings.changed')
+  }
+
+  /** An endpoint's delivery log: its newest deliveries, kept for 30 days. */
+  async webhookDeliveries(endpointId: string, identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.repository.listWebhookDeliveries(endpointId, WEBHOOK_DELIVERY_LOG_LIMIT)
+  }
+
+  /** Queues the test event for one endpoint; the delivery sweep sends it within seconds and the log shows how it went. */
+  async sendWebhookTestEvent(endpointId: string, identity: Identity) {
+    this.requireAdmin(identity)
+    const endpoint = (await this.repository.listWebhookEndpoints()).find(({ id }) => id === endpointId)
+    if (!endpoint) throw new Response(this.text.webhooks.notFound, { status: 404 })
+    if (!(await this.repository.queueWebhookTestEvent(endpointId, webhookTestData(endpointId), Date.now())))
+      throw new Response(this.text.webhooks.switchedOff, { status: 409 })
+  }
+
+  /** Sends a failed delivery again from its first attempt, with the same `id` so a receiver can still dedupe. */
+  async resendWebhookDelivery(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.resendWebhookDelivery(id, Date.now()))) throw new Response(this.text.webhooks.notFailed, { status: 409 })
+  }
+
   /** Links a Spoolman filament to a library filament by its ID, to none with `none`, or back to matching with `auto`. */
   async linkSpoolmanFilament(input: { filamentId: number; choice: string }, identity: Identity) {
     this.requireAdmin(identity)
@@ -3522,11 +3667,23 @@ export class STLQuestService {
 
   /** Fits the estimate to what the workspace's recorded plates measured (see core/estimateCalibration). */
   private async calibration(settings: MaterialEstimateSettings, consumables: Consumable[]): Promise<EstimateCalibration> {
+    return calibrateEstimates(await this.recordedPrints(consumables), await this.repository.listInventory('printers'), settings)
+  }
+
+  /** Each filament printer's rate and where it came from, the fitted allowances, and how close estimates land. */
+  async calibrationReport() {
+    const settings = await this.rates()
+    const consumables = await this.consumables()
+    return calibrationReport(await this.recordedPrints(consumables), await this.repository.listInventory('printers'), settings)
+  }
+
+  /** The prints recorded plates measured for themselves, each in the density of the filament it names. */
+  private async recordedPrints(consumables: Consumable[]) {
     const items = (await this.repository.recordedPlateItems(CALIBRATION_HISTORY_LIMIT)).map((item) => ({
       ...item,
       densityGramsPerCm3: filamentDensity(requestMaterial(consumables, 'filament', item.materialId)),
     }))
-    return calibrateEstimates(recordedPrints(items), await this.repository.listInventory('printers'), settings)
+    return recordedPrints(items)
   }
 
   /** The business rates usage is priced at now. */

@@ -151,4 +151,31 @@ export const calculator = {
     filamentProfile:
       'Infill and walls as your slicer profile sets them. Heavily supported figures can need about 50–75% extra, while simple parts need almost none.',
   },
+  calibration: {
+    title: 'Print time calibration',
+    description: (prints: number) =>
+      `A filament printer’s print times use the grams per hour its own recorded plates measured once it has ${prints} sliced or Bambuddy prints that took longer than their layers alone need. Until then it uses the default rate. A pinned rate replaces both.`,
+    calibrated: (rate: string, prints: number) => `${rate} g/h, measured from ${prints} prints`,
+    pinned: (rate: string) => `${rate} g/h, pinned`,
+    uncalibrated: (prints: number, needed: number) => `Default rate: ${prints} of ${needed} prints recorded`,
+    measured: (rate: string, prints: number) => `Its plates measured ${rate} g/h from ${prints} prints`,
+    printer: 'Printer',
+    pin: 'Pinned rate (g/h)',
+    pinFor: (printer: string) => `Pinned rate for ${printer} (g/h)`,
+    pinPlaceholder: 'Not pinned',
+    pinHint: 'Leave a pin empty to use the measured or default rate.',
+    pinRange: (min: number, max: number) => `Pin a rate from ${min} to ${max} g/h.`,
+    wasteDefault: (prints: number) => `Supports and waste comes from your setting below until a print type has ${prints} recorded prints.`,
+    wasteFitted: (printType: string, percent: string, prints: number) =>
+      `${printType} supports and waste is ${percent}%, fitted from ${prints} recorded prints in place of your setting.`,
+    accuracy: (prints: number) => `Accuracy against ${prints} recorded prints`,
+    accuracyEmpty: 'Accuracy shows once a plate you record measures its own prints.',
+    estimate: 'Estimate',
+    time: 'Print time',
+    material: 'Material',
+    calibratedRow: 'Calibrated',
+    defaultRow: 'Default',
+    spread: (median: string, p90: string) => `${median}% · ${p90}%`,
+    spreadHint: 'How far estimates land from what the plates recorded: half within the first figure, 9 in 10 within the second.',
+  },
 }

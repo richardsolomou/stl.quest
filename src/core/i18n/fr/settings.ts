@@ -101,6 +101,7 @@ export const settings: typeof en = {
     bambuddy: 'Bambuddy',
     'online-stores': 'Boutiques en ligne',
     api: 'API',
+    webhooks: 'Webhooks',
   },
   pricing: {
     title: 'Tarifs',
@@ -1005,7 +1006,8 @@ export const settings: typeof en = {
   },
   onlineStores: {
     title: 'Boutiques en ligne',
-    description: 'Connectez une boutique Shopify pour réunir les produits de ses commandes payées, et choisissez ce que chacun imprime.',
+    description:
+      'Connectez une boutique Shopify ou WooCommerce pour réunir les produits de ses commandes payées, et choisissez ce que chacun imprime.',
     loading: 'Chargement des boutiques en ligne…',
     loadError: 'Impossible de charger les boutiques en ligne',
     connect: 'Connecter une boutique',
@@ -1028,7 +1030,9 @@ export const settings: typeof en = {
       errorHint: 'Rechargez la page pour vérifier si la boutique est toujours connectée, puis réessayez.',
     },
     dialog: {
-      title: 'Connecter une boutique Shopify',
+      title: 'Connecter une boutique',
+      provider: 'Plateforme de la boutique',
+      providers: { shopify: 'Shopify', woocommerce: 'WooCommerce' },
       intro: 'Créez une app pour votre boutique avec le scope read_orders, installez-la, puis copiez ses identifiants ici.',
       shop: 'Adresse de la boutique',
       shopHint: 'Son adresse myshopify.com, par exemple my-shop.myshopify.com.',
@@ -1041,6 +1045,20 @@ export const settings: typeof en = {
       submit: 'Connecter',
       notConnected: 'Boutique non connectée',
       notConnectedHint: 'Vérifiez l’adresse et les identifiants, et que l’app est installée avec le scope read_orders.',
+      woocommerce: {
+        intro:
+          'Ajoutez dans WooCommerce une clé d’API REST avec les droits lecture/écriture, puis copiez-la ici. STL Quest s’en sert pour ajouter un webhook des commandes payées.',
+        site: 'Adresse du site',
+        siteHint:
+          'Son adresse https://, avec le dossier où tourne WordPress s’il y en a un, par exemple https://shop.example.com ou https://example.com/store.',
+        siteInvalid:
+          'Saisissez l’adresse https:// du site, sans requête, #fragment ni identifiants ; WooCommerce n’accepte les clés qu’en https.',
+        consumerKey: 'Clé client',
+        consumerSecret: 'Secret client',
+        consumerSecretHint:
+          'WooCommerce ne l’affiche qu’une fois, quand vous générez la clé. Les commandes sont signées avec un autre secret, choisi par STL Quest.',
+        notConnectedHint: 'Vérifiez l’adresse et la clé, et que la clé a les droits lecture/écriture.',
+      },
     },
     products: {
       title: 'Produits',
@@ -1070,6 +1088,80 @@ export const settings: typeof en = {
       materialUnavailable: 'Matière plus utilisée',
       materialsLoading: 'Chargement des matières…',
       materialsFailed: 'Impossible de charger les matières.',
+    },
+  },
+  webhooks: {
+    title: 'Webhooks',
+    description:
+      'Envoyez des événements à votre propre service quand quelque chose se passe dans cet espace de travail : une demande arrive, des exemplaires avancent ou sont prêts, un plateau se termine ou échoue. Chaque envoi est signé, pour que votre service vérifie qu’il vient de STL Quest.',
+    loading: 'Chargement des webhooks…',
+    loadError: 'Impossible de charger les webhooks',
+    add: 'Ajouter un point de terminaison',
+    full: (max) => `Un espace de travail peut avoir jusqu’à ${max} points de terminaison.`,
+    docs: 'Événements, contenus et vérification de la signature',
+    endpoints: {
+      title: 'Points de terminaison',
+      description:
+        'Chaque point de terminaison reçoit les événements qu’il demande. Un envoi en échec est réessayé pendant environ un jour, et un point de terminaison dont chaque tentative échoue pendant trois jours est désactivé, et les admins reçoivent un e-mail.',
+      empty: 'Aucun point de terminaison. Ajoutez-en un pour envoyer des événements.',
+    },
+    status: { on: 'Activé', off: 'Désactivé', switchedOff: 'Coupé', failing: 'En échec' },
+    detail: {
+      events: (count) => `${count} ${count === 1 ? 'événement' : 'événements'}`,
+      failing: (when) => `En échec depuis ${when}`,
+      switchedOff: (when) => `Coupé le ${when} après trois jours d’envois en échec. Réactivez-le pour envoyer ce qui attendait.`,
+    },
+    enabled: (url) => `Envoyer les événements à ${url}`,
+    eventsLegend: 'Événements',
+    events: {
+      'request.created': 'Demande créée',
+      'request.updated': 'Demande modifiée',
+      'request.archived': 'Demande archivée',
+      'request.deleted': 'Demande supprimée',
+      'copies.moved': 'Exemplaires déplacés',
+      'copies.ready': 'Exemplaires prêts',
+      'plate.finished': 'Plateau terminé',
+      'plate.failed': 'Plateau en échec',
+      'webhook.test': 'Événement de test',
+    },
+    sendTest: 'Envoyer un événement de test',
+    testQueued: 'Événement de test en file. Son envoi apparaît ci-dessous dans quelques secondes.',
+    showDeliveries: 'Afficher les envois',
+    hideDeliveries: 'Masquer les envois',
+    remove: 'Supprimer',
+    removeConfirm: {
+      title: 'Supprimer ce point de terminaison ?',
+      description:
+        'Il cesse aussitôt de recevoir des événements, et son journal des envois et les envois encore en attente sont supprimés.',
+      confirm: 'Supprimer le point de terminaison',
+    },
+    error: 'Le point de terminaison n’a pas pu être modifié.',
+    create: {
+      title: 'Ajouter un point de terminaison',
+      description: 'Où envoyer les événements, et lesquels. Pour envoyer ailleurs plus tard, ajoutez un autre point de terminaison.',
+      url: 'URL',
+      urlHint: (publicOnly) =>
+        publicOnly ? 'Une adresse http ou https publique.' : 'Une adresse http ou https, qui peut se trouver sur votre propre réseau.',
+      submit: 'Ajouter le point de terminaison',
+      error: 'Le point de terminaison n’a pas pu être ajouté.',
+      secret: 'Secret de signature',
+      secretHint: 'Affiché une seule fois. Votre service s’en sert pour vérifier l’en-tête STLQuest-Signature de chaque envoi.',
+      done: 'Terminé',
+    },
+    deliveries: {
+      title: 'Envois',
+      description: 'Les 30 derniers jours, les plus récents d’abord.',
+      loadError: 'Impossible de charger les envois',
+      empty: 'Aucun envoi pour l’instant.',
+      status: { pending: 'En attente', succeeded: 'Livré', failed: 'En échec' },
+      attempts: (count) => `${count} ${count === 1 ? 'tentative' : 'tentatives'}`,
+      next: (when) => `Prochaine tentative ${when}`,
+      response: (code) => `HTTP ${code}`,
+      errors: { timeout: 'Délai dépassé', network: 'Connexion impossible', signing: 'Signature impossible' },
+      duration: (milliseconds) => `${milliseconds} ms`,
+      resend: 'Renvoyer',
+      resendLabel: (event) => `Renvoyer l’envoi ${event}`,
+      error: 'L’envoi n’a pas pu être renvoyé.',
     },
   },
   email: {

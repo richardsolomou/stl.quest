@@ -3,7 +3,7 @@ import type { PrintType } from './types'
 import { MAX_REQUEST_NAME_LENGTH, MAX_REQUEST_NOTES_LENGTH, MAX_REQUEST_QUANTITY } from './request'
 
 /** Online stores whose paid orders arrive by webhook. */
-export const STORE_PROVIDERS = ['shopify'] as const
+export const STORE_PROVIDERS = ['shopify', 'woocommerce'] as const
 export type StoreProvider = (typeof STORE_PROVIDERS)[number]
 
 export function isStoreProvider(value: unknown): value is StoreProvider {
@@ -85,12 +85,42 @@ export function shopifyShop(input: string) {
   return /^[a-z0-9][a-z0-9-]*$/.test(hostname.slice(0, -SHOPIFY_DOMAIN.length)) ? hostname : undefined
 }
 
-/** Each provider's name as people know it, for a request's notes. */
-export const STORE_PROVIDER_NAMES: Record<StoreProvider, string> = { shopify: 'Shopify' }
+/**
+ * A WooCommerce site's `https://` address from what someone typed, with any subfolder WordPress lives in and no trailing
+ * slash. Plain http is undefined, since the REST API takes its keys over https only, and so is an address with
+ * credentials, a query or a fragment. A host without a dot, such as a site on a self-hosted install's own network, needs
+ * its `https://` typed, so a bare word is not taken for one.
+ */
+export function wooCommerceSite(input: string) {
+  const trimmed = input.trim()
+  if (!trimmed) return undefined
+  const typedScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+  let url: URL
+  try {
+    url = new URL(typedScheme ? trimmed : `https://${trimmed}`)
+  } catch {
+    return undefined
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return undefined
+  if (!typedScheme && !url.hostname.includes('.')) return undefined
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+}
 
-/** Where the shop's admin opens an order, so a request made from it links back. */
+/** How a provider names a store from what someone typed, or undefined when it names none. */
+export function storeShop(provider: StoreProvider, input: string) {
+  return provider === 'shopify' ? shopifyShop(input) : wooCommerceSite(input)
+}
+
+/** Each provider's name as people know it, for a request's notes. */
+export const STORE_PROVIDER_NAMES: Record<StoreProvider, string> = { shopify: 'Shopify', woocommerce: 'WooCommerce' }
+
+/**
+ * Where the shop's admin opens an order, so a request made from it links back. WooCommerce's classic order screen
+ * redirects to the newer one on a site that stores orders in their own tables, so one address serves both.
+ */
 export function storeOrderUrl(provider: StoreProvider, shop: string, orderId: string) {
-  return { shopify: `https://${shop}/admin/orders/${encodeURIComponent(orderId)}` }[provider]
+  const id = encodeURIComponent(orderId)
+  return provider === 'shopify' ? `https://${shop}/admin/orders/${id}` : `${shop}/wp-admin/post.php?post=${id}&action=edit`
 }
 
 // An option that names something other than material or colour, such as a size, never picks a material.

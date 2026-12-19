@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5cc013cb-cbc5-427f-a52f-7906d18fe101",
+  "id": "da5d6e8a-09a5-47e4-9e28-ae1b24f30ff8",
   "prevId": "20ec848e-a0c0-4eee-affa-68c56cf8da4e",
   "tables": {
     "asset_generation_jobs": {
@@ -3127,7 +3127,7 @@
       "checkConstraints": {
         "operations_kind_check": {
           "name": "operations_kind_check",
-          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat', 'copyModel')"
+          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat')"
         },
         "operations_state_check": {
           "name": "operations_state_check",
@@ -4543,13 +4543,6 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "request_id": {
-          "name": "request_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
@@ -4559,14 +4552,6 @@
             "workspace_id",
             "connection_id",
             "product_id"
-          ],
-          "isUnique": false
-        },
-        "store_order_lines_request": {
-          "name": "store_order_lines_request",
-          "columns": [
-            "workspace_id",
-            "request_id"
           ],
           "isUnique": false
         }
@@ -4585,21 +4570,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "store_order_lines_workspace_request_fk": {
-          "name": "store_order_lines_workspace_request_fk",
-          "tableFrom": "store_order_lines",
-          "tableTo": "requests",
-          "columnsFrom": [
-            "workspace_id",
-            "request_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
@@ -5575,6 +5545,14 @@
         },
         "attempts": {
           "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "attempt_base": {
+          "name": "attempt_base",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,

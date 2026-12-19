@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Consumable } from './consumables'
 import { MAX_REQUEST_NAME_LENGTH, MAX_REQUEST_NOTES_LENGTH } from './request'
-import { lineMaterial, lineRequest, shopifyShop, storeOrderUrl, type StoreOrderLine } from './storeOrders'
+import { lineMaterial, lineRequest, shopifyShop, storeOrderUrl, storeShop, wooCommerceSite, type StoreOrderLine } from './storeOrders'
 
 describe('shopifyShop', () => {
   it.each([
@@ -23,6 +23,15 @@ describe('storeOrderUrl', () => {
       'https://my-shop.myshopify.com/admin/orders/820982911946154508',
     )
     expect(storeOrderUrl('shopify', 'my-shop.myshopify.com', '../x?y')).toBe('https://my-shop.myshopify.com/admin/orders/..%2Fx%3Fy')
+  })
+
+  it('opens a WooCommerce order on the site’s order screen, under the folder WordPress runs in', () => {
+    expect(storeOrderUrl('woocommerce', 'https://example.com/store', '727')).toBe(
+      'https://example.com/store/wp-admin/post.php?post=727&action=edit',
+    )
+    expect(storeOrderUrl('woocommerce', 'https://shop.example.com', '7&x=1')).toBe(
+      'https://shop.example.com/wp-admin/post.php?post=7%26x%3D1&action=edit',
+    )
   })
 })
 
@@ -87,6 +96,12 @@ describe('lineRequest', () => {
     ).toEqual({ name: 'Dragon — Red / Large', quantity: 3, notes: 'Shopify order #1001\nEngraving: For Sam', sourceUrl: url })
   })
 
+  it('names a WooCommerce order by the platform’s name', () => {
+    expect(lineRequest('woocommerce', { number: '#727' }, { id: 'l', title: 'Dragon', quantity: 1 }, url, text).notes).toBe(
+      'WooCommerce order #727',
+    )
+  })
+
   it('asks for as many copies as a request holds and notes how many were ordered', () => {
     expect(lineRequest('shopify', { number: '#1' }, { id: 'l', title: 'Clip', quantity: 120 }, url, text)).toMatchObject({
       quantity: 50,
@@ -105,5 +120,39 @@ describe('lineRequest', () => {
 
     expect([long.name.length, long.notes.length]).toEqual([MAX_REQUEST_NAME_LENGTH, MAX_REQUEST_NOTES_LENGTH])
     expect(lineRequest('shopify', { number: '#7' }, { id: 'l', title: '  ', quantity: 1 }, url, text).name).toBe('Shopify order #7')
+  })
+})
+
+describe('wooCommerceSite', () => {
+  it.each([
+    ['shop.example.com', 'https://shop.example.com'],
+    ['HTTPS://Shop.Example.com/', 'https://shop.example.com'],
+    ['https://example.com/store/', 'https://example.com/store'],
+    ['https://example.com:8443/store', 'https://example.com:8443/store'],
+    ['https://wordpress:8443', 'https://wordpress:8443'],
+  ])('reads %s as %s', (input, site) => {
+    expect(wooCommerceSite(input)).toBe(site)
+  })
+
+  it.each([
+    '',
+    'http://shop.example.com',
+    'shop',
+    'https://user:pass@shop.example.com',
+    'https://shop.example.com/?a=1',
+    'https://shop.example.com/#top',
+    'ftp://shop.example.com',
+  ])('refuses %j', (input) => {
+    expect(wooCommerceSite(input)).toBeUndefined()
+  })
+})
+
+describe('storeShop', () => {
+  it('reads what someone typed the way its provider names a store', () => {
+    expect([storeShop('shopify', 'my-shop'), storeShop('woocommerce', 'shop.example.com'), storeShop('woocommerce', 'my-shop')]).toEqual([
+      'my-shop.myshopify.com',
+      'https://shop.example.com',
+      undefined,
+    ])
   })
 })

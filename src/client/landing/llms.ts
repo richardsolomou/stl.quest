@@ -38,6 +38,7 @@ STL Quest replaces spreadsheets and chat threads for hobbyists printing for frie
 - Catalogues: printers, resins, filaments (from SpoolmanDB, with every colour), equipment, wear parts for each printer model, and supplies such as wash fluids and gloves ship with the app, so operators pick products instead of typing specifications and enter only their own prices.
 - Quotes: a calculator turns the slicer's material and print time into a suggested price from printer, material, wear-part, electricity, and labour costs, and prices a batch of prints selected on the board.
 - Slicers: each printer names the slicer its prints go to, and a material can name its own. A print opens straight in ${opensInSlicer} through a short-lived link, or downloads for any other slicer, named with its request tag such as \`SQ-142 Plasma.3mf\`. A plate opens the same way as one 3MF that holds every copy, each named with its request tag.
+- API: a workspace token from Settings → API lets a website, script, or agent list and read requests, create one from a link or a model, move its copies between stages, and price a model or a request without creating one, over JSON under \`/api/v1/\` with an OpenAPI document: [API guide](${LATEST_DOCUMENTATION_URL}/api.md).
 - Usage and stock, off until an admin turns it on: the board asks what each print used as it moves into printing and finishing, and counts stock against reorder levels, wear-part maintenance, each printer's print hours against its lifespan, and spend.
 
 ## Ways to run it

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { API_TOKEN_SCOPES, MAX_API_TOKEN_NAME_LENGTH } from '../core/apiTokens'
+import { PINNED_GRAMS_PER_HOUR_LIMITS } from '../core/estimateCalibration'
 import { isSlicerFor, SLICER_IDS } from '../core/slicers'
 import { notificationKinds, type NotificationKind } from '../core/notifications'
 import { onboardingTaskIds } from '../core/onboarding'
@@ -30,7 +31,7 @@ import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import { REQUEST_FORM_LIMITS, validAccentColor, validEmbedOrigins } from '../core/requestForm'
 import { MAX_SPOOLMAN_SPOOLS, type SpoolmanChange } from '../core/spoolman'
-import { STORE_PROVIDERS, type StoreProductLink } from '../core/storeOrders'
+import type { StoreProductLink } from '../core/storeOrders'
 import {
   MAX_PRINT_SKIPPED_OBJECTS,
   MAX_PRINT_SPOOLS,
@@ -43,6 +44,7 @@ import {
 } from '../core/printJobs'
 import { MAX_RESTOCK_SPOOLS, type SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import { workflow } from '../core/workflow'
+import { MAX_WEBHOOK_URL_LENGTH, WEBHOOK_EVENT_TYPES } from '../core/webhooks'
 import { isTrackingToken } from '../core/tracking'
 import { MAX_CONSUMABLES, SUPPLY_UNITS } from '../core/consumables'
 import { ORDER_VENDORS } from '../core/orders/orderEmail'
@@ -326,6 +328,7 @@ const printerProfileSchema = z.object({
   lifespanHours: z.number().positive().max(10_000_000).optional(),
   purchasedOn: purchaseDate.optional(),
   powerWatts: z.number().positive().max(100_000).optional(),
+  pinnedGramsPerHour: z.number().min(PINNED_GRAMS_PER_HOUR_LIMITS.min).max(PINNED_GRAMS_PER_HOUR_LIMITS.max).optional(),
   slicer: z.enum(SLICER_IDS).optional(),
   addOnPresetIds: z
     .array(id.refine(isPrinterAddOn, 'not a printer add-on'))
@@ -872,13 +875,18 @@ export const bambuddySkipsSchema = z
     objects: objects.map((object): PrintSkippedObject => ({ id: String(object.id), ...(object.name && { name: object.name }) })),
   })) satisfies z.ZodType<PrintSkipsReport>
 const storeConnectionId = z.uuid()
-export const connectStoreSchema = z.object({
-  provider: z.enum(STORE_PROVIDERS),
-  shop: z.string().trim().min(1).max(255),
-  clientId: z.string().trim().min(1).max(255),
-  clientSecret: z.string().trim().min(1).max(255),
-  accessToken: z.string().trim().max(255).optional(),
-})
+const storeShop = z.string().trim().min(1).max(255)
+const storeKey = z.string().trim().min(1).max(255)
+export const connectStoreSchema = z.discriminatedUnion('provider', [
+  z.object({
+    provider: z.literal('shopify'),
+    shop: storeShop,
+    clientId: storeKey,
+    clientSecret: storeKey,
+    accessToken: z.string().trim().max(255).optional(),
+  }),
+  z.object({ provider: z.literal('woocommerce'), shop: storeShop, consumerKey: storeKey, consumerSecret: storeKey }),
+])
 export const storeConnectionIdSchema = z.object({ connectionId: storeConnectionId })
 export const linkStoreProductSchema = z.object({
   connectionId: storeConnectionId,
@@ -893,3 +901,8 @@ export const linkSpoolmanFilamentSchema = z.object({
   filamentId: spoolmanKey,
   choice: z.union([z.literal('auto'), z.literal('none'), settingsItemId]),
 })
+
+const webhookEvents = z.array(z.enum(WEBHOOK_EVENT_TYPES)).min(1).max(WEBHOOK_EVENT_TYPES.length)
+export const createWebhookEndpointSchema = z.object({ url: z.string().trim().min(1).max(MAX_WEBHOOK_URL_LENGTH), events: webhookEvents })
+export const updateWebhookEndpointSchema = z.object({ id, events: webhookEvents.optional(), enabled: z.boolean().optional() })
+export const webhookIdSchema = z.object({ id })

@@ -9,6 +9,7 @@ import {
   publicQuoteQuery,
   removeRequestFromQueries,
   restoreRequestQueries,
+  webhookDeliveriesQuery,
 } from './queries'
 import type { SettingsSection } from './settingsSections'
 
@@ -146,6 +147,13 @@ describe('preloadSettingsSection', () => {
     ])
   })
 
+  it('loads the pricing section with its rates and the print-rate calibration', async () => {
+    expect(await preloadedKeys('pricing')).toEqual([
+      ['price-calculator-settings', 'workshop'],
+      ['estimate-calibration', 'workshop'],
+    ])
+  })
+
   it('loads the request form section with its settings', async () => {
     expect(await preloadedKeys('request-form')).toEqual([['request-form-settings', 'workshop']])
   })
@@ -163,6 +171,10 @@ describe('preloadSettingsSection', () => {
       ['spoolman', 'workshop'],
       ['consumables', 'workshop'],
     ])
+  })
+
+  it('loads the webhooks section with its endpoints', async () => {
+    expect(await preloadedKeys('webhooks')).toEqual([['webhooks', 'workshop']])
   })
 
   it('loads the online stores section with the materials its products print in', async () => {
@@ -225,5 +237,26 @@ describe('public quote query', () => {
       refetchInterval: false,
     })
     expect(options.retry).toBe(false)
+  })
+})
+
+describe('webhookDeliveriesQuery', () => {
+  const refetchInterval = (statuses: string[] | undefined, endpointEnabled = true) => {
+    const interval = webhookDeliveriesQuery('workshop', 'endpoint-1', endpointEnabled).refetchInterval as (query: unknown) => number | false
+    return interval({ state: { data: statuses?.map((status) => ({ status })) } })
+  }
+
+  it('keys an endpoint log by workspace and endpoint', () => {
+    expect(webhookDeliveriesQuery('workshop', 'endpoint-1', true).queryKey).toEqual(['webhooks', 'workshop', 'deliveries', 'endpoint-1'])
+  })
+
+  it('refreshes every 5 seconds only while a delivery is pending', () => {
+    expect(refetchInterval(['succeeded', 'pending'])).toBe(5_000)
+    expect(refetchInterval(['succeeded', 'failed'])).toBe(false)
+    expect(refetchInterval(undefined)).toBe(false)
+  })
+
+  it('stops refreshing while the endpoint is off, since nothing is sent to it', () => {
+    expect(refetchInterval(['pending'], false)).toBe(false)
   })
 })

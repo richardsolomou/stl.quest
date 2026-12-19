@@ -158,7 +158,10 @@ export const server: typeof en = {
     invalid: 'envoyez la commande de la boutique en JSON',
     tooLarge: (megabytes: number) => `envoyez au plus ${megabytes} Mo à la fois`,
     rateLimited: 'trop d’envois ; attendez une minute et réessayez',
-    invalidShop: 'saisissez la boutique avec son adresse myshopify.com',
+    invalidShop: {
+      shopify: 'saisissez la boutique avec son adresse myshopify.com',
+      woocommerce: 'saisissez le site avec son adresse https://, par exemple https://shop.example.com',
+    },
     unreachable: (detail: string) => `la boutique a refusé la connexion : ${detail}`,
   },
   api: {
@@ -171,6 +174,21 @@ export const server: typeof en = {
     rateLimited: 'trop de requêtes avec ce jeton ; attendez une minute et réessayez',
     notFound: 'ce point de terminaison n’existe pas',
     methodNotAllowed: 'ce point de terminaison n’accepte pas cette méthode',
+    unsupportedMediaType: 'envoie du JSON, ou du multipart/form-data avec le modèle dans une partie nommée file',
+    invalidBody: (detail: string) => `requête invalide : ${detail}`,
+    modelTooLarge: (megabytes: number) => `les modèles envoyés par l’API peuvent faire jusqu’à ${megabytes} Mo`,
+    pricingNotSet: 'enregistre la tarification de l’espace de travail dans Paramètres → Tarifs avant de demander un devis',
+    noEstimate: 'cette impression n’a pas encore d’estimation : il lui faut un type d’impression et un modèle mesuré par STL Quest',
+    uploadsBusy: 'trop de modèles arrivent en même temps dans cet espace de travail ; réessaie dans un instant',
+  },
+  webhooks: {
+    invalidUrl: 'saisissez une adresse http ou https sans nom d’utilisateur ni mot de passe',
+    privateAddress: 'saisissez une adresse publique ; ce service ne peut pas envoyer vers une adresse privée ou de bouclage',
+    noEvents: 'choisissez au moins un événement',
+    tooMany: (max: number) => `un espace de travail peut avoir au plus ${max} points de terminaison webhook`,
+    notFound: 'ce point de terminaison webhook n’existe plus',
+    switchedOff: 'activez le point de terminaison avant d’envoyer un événement de test',
+    notFailed: 'seul un envoi en échec peut être renvoyé',
   },
   spoolman: {
     notConnected: 'ce jeton Spoolman n’est relié à aucun espace de travail',

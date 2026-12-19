@@ -1,0 +1,1 @@
+ALTER TABLE `webhook_deliveries` ADD `attempt_base` integer DEFAULT 0 NOT NULL;

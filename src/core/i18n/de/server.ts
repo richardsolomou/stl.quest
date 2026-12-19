@@ -160,7 +160,10 @@ export const server: typeof en = {
     invalid: 'sende die Shop-Bestellung als JSON',
     tooLarge: (megabytes: number) => `sende höchstens ${megabytes} MB auf einmal`,
     rateLimited: 'zu viele Zustellungen; warte eine Minute und sende erneut',
-    invalidShop: 'gib den Shop mit seiner myshopify.com-Adresse an',
+    invalidShop: {
+      shopify: 'gib den Shop mit seiner myshopify.com-Adresse an',
+      woocommerce: 'gib die Website mit ihrer https://-Adresse an, etwa https://shop.example.com',
+    },
     unreachable: (detail: string) => `der Shop hat die Verbindung abgelehnt: ${detail}`,
   },
   api: {
@@ -174,6 +177,21 @@ export const server: typeof en = {
     rateLimited: 'zu viele Anfragen mit diesem Token; warten Sie eine Minute und versuchen Sie es erneut',
     notFound: 'diesen Endpunkt gibt es nicht',
     methodNotAllowed: 'dieser Endpunkt nimmt diese Methode nicht an',
+    unsupportedMediaType: 'sende JSON oder multipart/form-data mit dem Modell in einem Teil namens file',
+    invalidBody: (detail: string) => `ungültige Anfrage: ${detail}`,
+    modelTooLarge: (megabytes: number) => `über die API gesendete Modelle dürfen bis zu ${megabytes} MB groß sein`,
+    pricingNotSet: 'speichere die Preise des Arbeitsbereichs unter Einstellungen → Preise, bevor du ein Angebot anforderst',
+    noEstimate: 'für diesen Druck gibt es noch keine Schätzung: Er braucht eine Druckart und ein von STL Quest vermessenes Modell',
+    uploadsBusy: 'in diesem Arbeitsbereich kommen gerade zu viele Modelle gleichzeitig an; versuche es gleich erneut',
+  },
+  webhooks: {
+    invalidUrl: 'gib eine http- oder https-Adresse ohne Benutzername und Passwort ein',
+    privateAddress: 'gib eine öffentliche Adresse ein; dieser Dienst kann nicht an private oder Loopback-Adressen senden',
+    noEvents: 'wähle mindestens ein Ereignis',
+    tooMany: (max: number) => `ein Arbeitsbereich kann höchstens ${max} Webhook-Endpunkte haben`,
+    notFound: 'dieser Webhook-Endpunkt existiert nicht mehr',
+    switchedOff: 'schalte den Endpunkt ein, bevor du ein Testereignis sendest',
+    notFailed: 'nur eine fehlgeschlagene Zustellung kann erneut gesendet werden',
   },
   spoolman: {
     notConnected: 'dieses Spoolman-Token ist mit keinem Arbeitsbereich verbunden',
