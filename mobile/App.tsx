@@ -19,7 +19,6 @@ import {
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { WebView, type WebViewProps } from 'react-native-webview'
 import appConfig from './app.json'
-import { appLinkTarget } from './src/appLinks'
 import {
   appShellRenderChanged,
   backPressAction,
@@ -39,6 +38,7 @@ import {
   type AppShellState,
   type DocumentSnapshot,
 } from './src/appShellState'
+import { listenForAppLinks } from './src/appLinkListener'
 import {
   applicationNavigationScript,
   classifyNavigation,
@@ -182,6 +182,25 @@ function AppShell() {
   }, [])
   useEffect(() => cancelScheduledDrain, [cancelScheduledDrain])
 
+  /** Commits a state whose web view starts over, such as after a crash or at a launch link. */
+  const startOver = useCallback(
+    (state: AppShellState) => {
+      cancelScheduledDrain()
+      // A fresh web view has reported nothing yet, so its first load start always counts as a new document.
+      mainFrameUrl.current = null
+      canGoBack.current = false
+      beforeLoadStart.current = null
+      commit(state)
+    },
+    [cancelScheduledDrain, commit],
+  )
+
+  // A verified link opens the app at its page: the link that launched it, or one tapped while it runs.
+  useEffect(
+    () => listenForAppLinks(Linking, { current: () => shellRef.current, startOver, navigate: commitAndDrain }),
+    [commitAndDrain, startOver],
+  )
+
   // A load finishes before the web view reports an error for the same document, so readiness waits one turn for it.
   const finishWebLoad = (url: string) => {
     cancelScheduledDrain()
@@ -199,14 +218,7 @@ function AppShell() {
     commit(webLoadFailed(shellRef.current))
   }
 
-  const remount = () => {
-    cancelScheduledDrain()
-    // A fresh web view has reported nothing yet, so its first load start always counts as a new document.
-    mainFrameUrl.current = null
-    canGoBack.current = false
-    beforeLoadStart.current = null
-    commit(webViewRemounted(shellRef.current))
-  }
+  const remount = () => startOver(webViewRemounted(shellRef.current))
 
   const openWindow = (url: string) => {
     const decision = classifyNavigation(url)
@@ -215,26 +227,15 @@ function AppShell() {
     if (decision.kind === 'external') void openExternal(decision.url)
   }
 
+  // Back leaves the app only from its first page or the error screen.
   useEffect(() => {
-    let active = true
-    const openAppLink = (url: string | null | undefined) => {
-      const target = appLinkTarget(url)
-      if (active && target) commitAndDrain(navigationRequested(shellRef.current, target))
-    }
-    void Linking.getInitialURL().then(openAppLink, () => undefined)
-    const links = Linking.addEventListener('url', ({ url }) => openAppLink(url))
-    // Back leaves the app only from its first page or the error screen.
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       if (backPressAction(shellRef.current, canGoBack.current) === 'system') return false
       webView.current?.goBack()
       return true
     })
-    return () => {
-      active = false
-      links.remove()
-      back.remove()
-    }
-  }, [commitAndDrain])
+    return () => back.remove()
+  }, [])
 
   return (
     <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={[styles.safeArea, { backgroundColor: colors.background }]}>

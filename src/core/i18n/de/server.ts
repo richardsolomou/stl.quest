@@ -124,6 +124,18 @@ export const server: typeof en = {
     managedBySpoolman: 'Den Bestand dieses Filaments verwaltet Spoolman',
     pendingOrderNotFound: 'keine solche Bestellung wartet auf Bestätigung',
   },
+  api: {
+    invalidTokenName: 'geben Sie dem Token einen Namen mit höchstens 80 Zeichen',
+    tooManyTokens: (max: number) => `ein Arbeitsbereich kann höchstens ${max} API-Tokens haben; widerrufen Sie zuerst eines`,
+    tokenNotFound: 'dieses API-Token gibt es nicht',
+    impersonating:
+      'beenden Sie den Identitätswechsel, um ein API-Token zu erstellen; ein jetzt erstelltes Token würde diese Sitzung überdauern',
+    unauthorized: 'senden Sie ein gültiges STL-Quest-API-Token als Bearer-Token',
+    readOnly: 'dieses Token kann nur lesen; erstellen Sie ein Token zum Lesen und Schreiben, um etwas zu ändern',
+    rateLimited: 'zu viele Anfragen mit diesem Token; warten Sie eine Minute und versuchen Sie es erneut',
+    notFound: 'diesen Endpunkt gibt es nicht',
+    methodNotAllowed: 'dieser Endpunkt nimmt diese Methode nicht an',
+  },
   spoolman: {
     notConnected: 'dieses Spoolman-Token ist mit keinem Arbeitsbereich verbunden',
     tooManySpools: (max: number) => `sende höchstens ${max} Spulen`,
@@ -159,5 +171,14 @@ export const server: typeof en = {
     invalidSlicedFile: 'sende die Bytes der geslicten Datei mit ?run_id=… und bei mehreren Druckplatten &plate=…',
     slicedUnreadable: 'das ist keine geslicte Bambu-Studio- oder OrcaSlicer-Datei mit benannten Objekten',
     slicedPlateUnknown: 'diese Datei enthält mehrere geslicte Druckplatten; sende die gedruckte mit &plate=…',
+  },
+  push: {
+    printReady: {
+      title: (copies) => (copies === 1 ? 'Ihr Druck ist fertig' : 'Ihre Drucke sind fertig'),
+      body: (copies) =>
+        copies === 1
+          ? 'Eine Kopie Ihrer Anfragen liegt zur Abholung bereit.'
+          : `${copies} Kopien Ihrer Anfragen liegen zur Abholung bereit.`,
+    },
   },
 }

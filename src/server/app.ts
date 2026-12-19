@@ -17,6 +17,7 @@ import { OptionalPostHogTelemetry, setRpcTelemetry, withTelemetryContext } from 
 import { resolveAuthAdapterConfig } from '../adapters/auth'
 import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../adapters/email'
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
+import { apiTokenUseDue } from '../core/apiTokens'
 import { errorMessage } from '../core/error'
 import { oneAtATime, STLQuestService, type Serial } from '../core/services'
 import { normalizeBoardConfig, seesOnlyOwnRequests } from '../core/visibility'
@@ -27,6 +28,8 @@ import { PlateFiles, sweepPlateDirectories } from './plateFile'
 import { APIError } from 'better-auth/api'
 import { createAuth } from './auth'
 import { deliveryTracker, emailNotifier, readEmailBranding, workspaceMailer, type DeliveryTracker } from './notifications'
+import { everyChannel, pushNotifier } from './pushNotifications'
+import { expoPushSenderFromEnvironment, type PushSender } from '../adapters/expoPush'
 import type {
   AssignableWorkspaceRole,
   BoardConfig,
@@ -329,6 +332,10 @@ async function createApp() {
     const smtpConfig = resolveSmtpConfig(storedIntegrations)
     const email = buildEmailDelivery(smtpConfig)
     const notificationDeliveries = deliveryTracker()
+    const push = expoPushSenderFromEnvironment({
+      onUnregistered: (tokens) => repository!.forgetPushTokens(tokens),
+      log: (event, detail) => logger.warn({ event, ...detail }, 'push delivery problem'),
+    })
     type WorkspaceRuntime = Awaited<ReturnType<typeof createWorkspaceRuntime>>
     let runtimeRegistry: WorkspaceRuntimeRegistry<WorkspaceRecord, WorkspaceRuntime>
 
@@ -409,7 +416,7 @@ async function createApp() {
           workLocker: distributedRuntime?.workLocker,
           publish: realtime.publish,
           replicaEvents: distributedRuntime?.events,
-          notifications: { email, appUrl: () => appUrl(authUrl ?? currentRequestOrigin()), deliveries: notificationDeliveries },
+          notifications: { email, push, appUrl: () => appUrl(authUrl ?? currentRequestOrigin()), deliveries: notificationDeliveries },
           invalidate: async () => await runtimeRegistry.invalidate(workspace.id),
         }),
       current: async (runtime) => await storageRuntimeIsCurrent(runtime.repository, runtime.storageRevision),
@@ -668,6 +675,26 @@ async function createApp() {
       return runtime(found)
     }
 
+    /**
+     * The workspace an API token opens, as the admin who created it, or undefined once the token is revoked or that
+     * member is no longer an owner or admin there. Records the token's use, at most once a minute.
+     */
+    const apiWorkspace = async (tokenHash: string) => {
+      const found = await repository!.apiTokenForHash(tokenHash)
+      if (!found || identityRole(found.role) !== 'admin') return undefined
+      const now = Date.now()
+      if (apiTokenUseDue(found.lastUsedAt ?? undefined, now)) await repository!.recordApiTokenUse(found.workspace.id, found.id, now)
+      const apiIdentity: Identity = {
+        ...found.user,
+        role: 'admin',
+        workspaceRole: found.role,
+        workspaceId: found.workspace.id,
+        workspaceSlug: found.workspace.slug,
+      }
+      setRequestIdentity(apiIdentity)
+      return { ...(await runtime(found.workspace)), identity: apiIdentity, token: { scope: found.scope } }
+    }
+
     const defaultWorkspaceRuntime = async () => {
       const defaultWorkspace = (await repository!.listWorkspaces())[0]
       if (!defaultWorkspace) throw new Error('no workspace is available')
@@ -743,6 +770,7 @@ async function createApp() {
       slicerLinkWorkspace,
       publicWorkspace,
       spoolmanWorkspace,
+      apiWorkspace,
       defaultWorkspaceRuntime,
       listWorkspaces: async (userId: string) => await repository!.listWorkspacesForUser(userId),
       close,
@@ -781,7 +809,7 @@ type WorkspaceRuntimeOptions = {
   workLocker?: WorkLocker
   publish?: RealtimePublish
   replicaEvents?: import('../adapters/replicaEvents').ReplicaStorageEvents
-  notifications?: { email?: EmailDelivery; appUrl: () => string | undefined; deliveries: DeliveryTracker }
+  notifications?: { email?: EmailDelivery; push?: PushSender; appUrl: () => string | undefined; deliveries: DeliveryTracker }
 }
 
 /** A workspace's print reports one at a time, in this process and, with a work locker, across replicas. */
@@ -830,16 +858,30 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
   const notifications = options.notifications
   const notifier =
     notifications &&
-    emailNotifier({
-      appUrl: notifications.appUrl,
-      deliveries: notifications.deliveries,
-      mailer: () => workspaceMailer(repository, notifications.email, hostedDeployment()),
-      telemetry: workspaceTelemetry,
-      workspaceId: workspace.id,
-      workspaceName: async () => (await rootRepository.workspaceById(workspace.id))?.name ?? workspace.name,
-      branding: () => readEmailBranding(repository),
-      recipientLocale: (userId) => repository.userLocale(userId),
-    })
+    everyChannel([
+      emailNotifier({
+        appUrl: notifications.appUrl,
+        deliveries: notifications.deliveries,
+        mailer: () => workspaceMailer(repository, notifications.email, hostedDeployment()),
+        telemetry: workspaceTelemetry,
+        workspaceId: workspace.id,
+        workspaceName: async () => (await rootRepository.workspaceById(workspace.id))?.name ?? workspace.name,
+        branding: () => readEmailBranding(repository),
+        recipientLocale: (userId) => repository.userLocale(userId),
+      }),
+      ...(notifications.push
+        ? [
+            pushNotifier({
+              sender: notifications.push,
+              pushTokens: (userId) => rootRepository.pushTokens(userId),
+              workspaceId: workspace.id,
+              telemetry: workspaceTelemetry,
+              deliveries: notifications.deliveries,
+              recipientLocale: (userId) => repository.userLocale(userId),
+            }),
+          ]
+        : []),
+    ])
   const service = new STLQuestService(
     repository,
     assets,

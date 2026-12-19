@@ -120,6 +120,17 @@ export const server = {
     managedBySpoolman: 'Spoolman manages the stock of this filament',
     pendingOrderNotFound: 'no such order is waiting to be confirmed',
   },
+  api: {
+    invalidTokenName: 'name the token in 80 characters or fewer',
+    tooManyTokens: (max: number) => `a workspace can hold at most ${max} API tokens; revoke one first`,
+    tokenNotFound: 'no such API token',
+    impersonating: 'stop impersonating to create an API token; one made now would outlive this session',
+    unauthorized: 'send a valid STL Quest API token as a Bearer token',
+    readOnly: 'this token can only read; create a read and write token to make changes',
+    rateLimited: 'too many requests with this token; wait a minute and try again',
+    notFound: 'no such endpoint',
+    methodNotAllowed: 'this endpoint does not take that method',
+  },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',
     tooManySpools: (max: number) => `send at most ${max} spools`,
@@ -154,5 +165,13 @@ export const server = {
     invalidSlicedFile: 'send the sliced file’s bytes with ?run_id=…, and &plate=… for a file of several plates',
     slicedUnreadable: 'this is not a sliced Bambu Studio or OrcaSlicer file with labelled objects',
     slicedPlateUnknown: 'this file holds several sliced plates; send the plate that printed with &plate=…',
+  },
+  /** Shown on a lock screen, so it names no request, person, or workspace. */
+  push: {
+    printReady: {
+      title: (copies: number): string => (copies === 1 ? 'Your print is ready' : 'Your prints are ready'),
+      body: (copies: number) =>
+        copies === 1 ? 'A copy of your requests is ready to collect.' : `${copies} copies of your requests are ready to collect.`,
+    },
   },
 }

@@ -10,6 +10,7 @@ import { DrizzleRepository } from './repository'
 import { databasePath } from './paths'
 import { createDatabase, rawDatabase } from './connection'
 import type { AccountRole, PrinterProfile, WorkspaceRole } from '../core/types'
+import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import type { UsageEvent } from '../core/usage'
 import type { Consumable } from '../core/consumables'
@@ -1762,6 +1763,100 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect([(await repository.getRequest(id))?.counts.todo, (await repository.getGroup(tag))?.items[0]?.count]).toEqual([2, 2])
   })
 
+  it('logs every copy move and deletion of the prints changed since a time, for this workspace only', async () => {
+    const print = (name: string) =>
+      repository.createRequest({ name, fileName: `${name}.stl`, filePath: `todo/${name}.stl`, quantity: 4, ownerUserId: 'maker' })
+    const changed = await print('changed')
+    const earlier = await print('earlier')
+    await repository.database.update(requests).set({ createdAt: 0 }).run()
+    await repository.moveCopies({ id: changed, from: 'todo', to: 'in_progress', count: 2, movedAt: 2_000 })
+    await repository.moveCopiesBatch([{ id: changed, from: 'in_progress', to: 'done', count: 1, movedAt: 3_000 }])
+    await repository.deleteCopiesBatch([{ id: changed, status: 'todo', count: 1, deleteRequest: false }])
+    await repository.moveCopies({ id: earlier, from: 'todo', to: 'done', count: 1, movedAt: 500 })
+    const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
+    const elsewhere = await other.createRequest({
+      name: 'elsewhere',
+      fileName: 'e.stl',
+      filePath: 'todo/e.stl',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    await other.moveCopies({ id: elsewhere, from: 'todo', to: 'done', count: 1, movedAt: 2_000 })
+
+    expect(await repository.copyStageLogStart()).toBe(500)
+    expect(await other.copyStageLogStart()).toBe(2_000)
+    expect(await repository.copyStageHistory(1_000)).toEqual([
+      { requestId: changed, from: 'todo', to: 'in_progress', copies: 2, at: 2_000 },
+      { requestId: changed, from: 'in_progress', to: 'done', copies: 1, at: 3_000 },
+      { requestId: changed, from: 'todo', copies: 1, at: expect.any(Number) },
+    ])
+  })
+
+  it("keeps a deleted print's log, adding the copies it still had as deleted from their stages", async () => {
+    const print = (name: string) =>
+      repository.createRequest({ name, fileName: `${name}.stl`, filePath: `todo/${name}.stl`, quantity: 3, ownerUserId: 'maker' })
+    const single = await print('single')
+    const batch = await print('batch')
+    await repository.moveCopies({ id: single, from: 'todo', to: 'done', count: 2, movedAt: 500 })
+    await repository.moveCopies({ id: batch, from: 'todo', to: 'done', count: 3, movedAt: 600 })
+
+    await repository.deleteRequest(single)
+    await repository.deleteCopiesBatch([{ id: batch, status: 'done', count: 3, deleteRequest: true }])
+
+    const history = await repository.copyStageHistory(0)
+    const deleted = (id: string) =>
+      history.filter((change) => change.requestId === id && !change.to).map(({ from, copies }) => ({ from, copies }))
+    expect(deleted(single)).toEqual(
+      expect.arrayContaining([
+        { from: 'todo', copies: 1 },
+        { from: 'done', copies: 2 },
+      ]),
+    )
+    expect(deleted(single)).toHaveLength(2)
+    expect(deleted(batch)).toEqual([{ from: 'done', copies: 3 }])
+    expect(await repository.copyStageLogStart()).toBe(500)
+  })
+
+  it('logs copies cut from or added to the first stage by changing the quantity', async () => {
+    const id = await repository.createRequest({
+      name: 'cut',
+      fileName: 'cut.stl',
+      filePath: 'todo/cut.stl',
+      quantity: 5,
+      ownerUserId: 'maker',
+    })
+    await repository.moveCopies({ id, from: 'todo', to: 'done', count: 1, movedAt: 500 })
+
+    await repository.updateRequest(id, { quantity: 3 })
+    await repository.updateRequest(id, { quantity: 6 })
+    await repository.updateRequest(id, { name: 'renamed' })
+
+    expect((await repository.copyStageHistory(0)).map(({ from, to, copies }) => ({ from, to, copies }))).toEqual([
+      { from: 'todo', to: 'done', copies: 1 },
+      { from: 'todo', to: undefined, copies: 2 },
+      { from: undefined, to: 'todo', copies: 3 },
+    ])
+  })
+
+  it("logs a change after the print's latest, so a move timed before a concurrent one or in the same millisecond replays after it", async () => {
+    const id = await repository.createRequest({
+      name: 'late',
+      fileName: 'late.stl',
+      filePath: 'todo/late.stl',
+      quantity: 2,
+      ownerUserId: 'maker',
+    })
+    await repository.moveCopies({ id, from: 'todo', to: 'in_progress', count: 1, movedAt: 2_000 })
+    await repository.moveCopies({ id, from: 'in_progress', to: 'done', count: 1, movedAt: 1_000 })
+    await repository.moveCopies({ id, from: 'todo', to: 'in_progress', count: 1, movedAt: 2_001 })
+
+    expect((await repository.copyStageHistory(0)).map(({ from, at }) => ({ from, at }))).toEqual([
+      { from: 'todo', at: 2_000 },
+      { from: 'in_progress', at: 2_001 },
+      { from: 'todo', at: 2_002 },
+    ])
+  })
+
   it('rejects deleting more untagged copies than the stage holds and keeps every copy', async () => {
     const id = await repository.createRequest({
       name: 'Mostly tagged model',
@@ -2300,8 +2395,49 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 55 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 58 })
     await migrated.close()
+  })
+
+  describe('push devices', () => {
+    async function signedIn(userId: string, sessionId: string, expiresAt: Date) {
+      const now = new Date()
+      await repository.database
+        .insert(session)
+        .values({ id: sessionId, token: `${sessionId}-token`, userId, createdAt: now, updatedAt: now, expiresAt })
+        .run()
+    }
+    const live = new Date(Date.now() + 86_400_000)
+
+    it('moves a token to the account that registered it last', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      await signedIn('other', 'other-phone', live)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[shared]', userId: 'owner', sessionId: 'owner-phone' }, 1)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[shared]', userId: 'other', sessionId: 'other-phone' }, 2)
+
+      expect(await repository.pushTokens('owner')).toEqual([])
+      expect(await repository.pushTokens('other')).toEqual(['ExponentPushToken[shared]'])
+    })
+
+    it('keeps an account’s most recently seen devices', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      for (let index = 0; index <= PUSH_DEVICES_PER_USER; index += 1) {
+        await repository.registerPushDevice({ token: `ExponentPushToken[${index}]`, userId: 'owner', sessionId: 'owner-phone' }, index)
+      }
+
+      const tokens = await repository.pushTokens('owner')
+      expect(tokens).toHaveLength(PUSH_DEVICES_PER_USER)
+      expect(tokens).not.toContain('ExponentPushToken[0]')
+    })
+
+    it('stops sending to a device whose session lapsed unused', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      await signedIn('owner', 'owner-old-phone', new Date(Date.now() - 1_000))
+      await repository.registerPushDevice({ token: 'ExponentPushToken[phone]', userId: 'owner', sessionId: 'owner-phone' }, 1)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[old]', userId: 'owner', sessionId: 'owner-old-phone' }, 2)
+
+      expect(await repository.pushTokens('owner')).toEqual(['ExponentPushToken[phone]'])
+    })
   })
 
   it('lists inventory in the order it was added, archived items included', async () => {
@@ -3223,7 +3359,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const file = path.join(directory, 'test.sqlite')
     const expires = Date.now() + 60_000
     const first = await DrizzleRepository.open(file)
-    await insertUser(first, { id: 'owner', name: 'Owner', email: 'owner@example.com' })
+    await insertUser(first, { id: 'owner', name: 'Owner', email: 'push-owner@example.com' })
     await first.createUploadSession('restart-upload-one', 'owner', expires, 3)
     expect(await first.reserveUpload('restart-upload-one', 'owner', 70, expires, { count: 2, bytes: 100 })).toBe(true)
     await first.createUploadSession('restart-upload-two', 'owner', expires, 2)

@@ -78,6 +78,7 @@ import {
 } from './integrations'
 import { userImage } from './avatar'
 import { readEmailBranding, readWorkspaceSmtp, sendInviteEmail, workspaceEmailConfigured, workspaceMailer } from './notifications'
+import { registerPushDeviceRequest, unregisterPushDeviceRequest } from './pushDevices'
 import {
   acceptInviteSchema,
   addAdminWorkspaceMemberSchema,
@@ -149,10 +150,12 @@ import {
   priceCalculatorSettingsSchema,
   onboardingUpdateSchema,
   notificationPreferenceSchema,
+  pushDeviceSchema,
   unlinkOwnAccountSchema,
   updateRequestSchema,
   slicerLinkSchema,
   plateSlicerLinkSchema,
+  createApiTokenSchema,
 } from './schemas'
 import { authorizedRequestAsset, requestPrintType } from './requestAssetAccess'
 import { beginCloudStorageAuthorization } from './cloudConnections'
@@ -187,6 +190,7 @@ import { LOCALES } from '../core/i18n/locales'
 import { workspaceMutation } from './workspaceRpc'
 import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
+import { API_TOKEN_PREFIX } from '../core/apiTokens'
 
 const INVITE_TTL = 7 * 24 * 60 * 60 * 1000
 
@@ -1174,6 +1178,14 @@ export const updateNotificationPreference = createServerFn({ method: 'POST' })
     ),
   )
 
+export const registerPushDevice = createServerFn({ method: 'POST' })
+  .validator(pushDeviceSchema)
+  .handler(async ({ data }) => registerPushDeviceRequest(getRequest(), data.token))
+
+export const unregisterPushDevice = createServerFn({ method: 'POST' })
+  .validator(pushDeviceSchema)
+  .handler(async ({ data }) => unregisterPushDeviceRequest(getRequest(), data.token))
+
 export const updateTelemetrySettings = createServerFn({ method: 'POST' })
   .validator(telemetrySettingsSchema)
   .handler(async ({ data }) =>
@@ -1952,6 +1964,33 @@ export function spoolmanUrls(request: Request) {
     printsUrl: publicUrl(request, '/api/bambuddy/events'),
   }
 }
+
+export const getApiTokens = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return { tokens: await context.service.listApiTokens(context.identity), apiUrl: publicUrl(getRequest(), '/api/v1') }
+    }),
+  )
+
+export const createApiToken = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(createApiTokenSchema))
+  .handler(async ({ data }) => {
+    const { workspaceSlug, ...input } = data
+    return workspaceMutation(workspaceSlug, async (context) => {
+      // The raw token exists only in this response; the database keeps a hash.
+      const token = `${API_TOKEN_PREFIX}${crypto.randomBytes(32).toString('base64url')}`
+      await context.service.createApiToken(input, hashToken(token), context.identity)
+      return { token }
+    })
+  })
+
+export const revokeApiToken = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(idSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.revokeApiToken(data.id, context.identity)),
+  )
 
 export const getSpoolman = createServerFn({ method: 'GET' })
   .validator(workspaceInputSchema)

@@ -18,7 +18,7 @@ The shell's own tests run with the rest of the unit tests (`just test`), and `pn
 
 ## Links, files and Back
 
-- A link to a page of the app opens it in the shell, whether it starts the app or arrives while the app runs. It waits until the current page is ready, so it survives a trip to the background. Links to other sites, `mailto:`, `tel:` and the slicer schemes in `src/core/slicers.ts` open in other apps. The shell copies the slicer list into `mobile/src/navigation.ts`, and a test keeps them in step.
+- A verified link to a page of the app, claimed in `src/contracts/appLinks.ts`, opens it in the shell. The link that launches the app opens the web view at it; one tapped while the app runs waits until the current page is ready, so it survives a trip to the background. Links to other sites, `mailto:`, `tel:` and the slicer schemes in `src/core/slicers.ts` open in other apps. The shell copies the slicer list into `mobile/src/navigation.ts`, and a test keeps them in step.
 - File inputs work through each platform's picker. iOS offers the camera there, so `app.json` explains it.
 - A download on Android goes to the system's download manager. On iOS the shell downloads the file with the web view's session and opens the share sheet, so it can be saved to Files or opened in another app. Only the app's own files are downloaded this way, one at a time: a tap while one downloads does nothing.
 - Android Back goes back through the web view's history, and leaves the app from its first page and from the error screen. The iOS back swipe is always on.
