@@ -124,6 +124,15 @@ export const server: typeof en = {
     managedBySpoolman: 'Spoolman gère le stock de ce filament',
     pendingOrderNotFound: 'aucune commande de ce type n’attend de confirmation',
   },
+  api: {
+    invalidTokenName: 'nommez le jeton en 80 caractères maximum',
+    tooManyTokens: (max: number) => `un espace de travail peut avoir au plus ${max} jetons d’API ; révoquez-en un d’abord`,
+    tokenNotFound: 'ce jeton d’API n’existe pas',
+    unauthorized: 'envoyez un jeton d’API STL Quest valide comme jeton Bearer',
+    readOnly: 'ce jeton peut seulement lire ; créez un jeton de lecture et d’écriture pour modifier',
+    rateLimited: 'trop de requêtes avec ce jeton ; attendez une minute et réessayez',
+    notFound: 'ce point de terminaison n’existe pas',
+  },
   spoolman: {
     notConnected: 'ce jeton Spoolman n’est relié à aucun espace de travail',
     tooManySpools: (max: number) => `envoyez au plus ${max} bobines`,

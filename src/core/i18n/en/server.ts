@@ -120,6 +120,15 @@ export const server = {
     managedBySpoolman: 'Spoolman manages the stock of this filament',
     pendingOrderNotFound: 'no such order is waiting to be confirmed',
   },
+  api: {
+    invalidTokenName: 'name the token in 80 characters or fewer',
+    tooManyTokens: (max: number) => `a workspace can hold at most ${max} API tokens; revoke one first`,
+    tokenNotFound: 'no such API token',
+    unauthorized: 'send a valid STL Quest API token as a Bearer token',
+    readOnly: 'this token can only read; create a read and write token to make changes',
+    rateLimited: 'too many requests with this token; wait a minute and try again',
+    notFound: 'no such endpoint',
+  },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',
     tooManySpools: (max: number) => `send at most ${max} spools`,
