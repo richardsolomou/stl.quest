@@ -104,7 +104,7 @@ export const server = {
     unknownPrinter: 'unknown printer',
     printerArchived: 'printer is archived',
     materialUnknown: 'unknown material',
-    materialPrintType: 'choose a material of the print’s print type',
+    materialPrintType: 'choose a resin or filament that matches this print’s type',
     materialArchived: 'material is archived',
   },
   inventory: {

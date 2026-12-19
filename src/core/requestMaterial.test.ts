@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Consumable } from './consumables'
-import { requestMaterial, validateRequestMaterial } from './requestMaterial'
+import { namedRequestMaterial, requestMaterial, validateRequestMaterial } from './requestMaterial'
 
 const grey: Consumable = { id: 'grey', kind: 'resin', name: 'Grey', pricePerLitre: 120, densityGramsPerMl: 1.2 }
 const clear: Consumable = { id: 'clear', kind: 'resin', name: 'Clear', pricePerLitre: 300, densityGramsPerMl: 1.1 }
@@ -22,6 +22,20 @@ describe('request material', () => {
   it('falls back to the first active material when the one named is archived or of the other print type', () => {
     expect(requestMaterial(workspace.consumables, 'resin', 'old')).toBe(grey)
     expect(requestMaterial(workspace.consumables, 'resin', 'pla')).toBe(grey)
+  })
+})
+
+describe('the material a request names', () => {
+  it('is the stored material while it is of the print type, archived or not', () => {
+    expect(namedRequestMaterial(workspace.consumables, 'resin', 'clear')).toBe(clear)
+    expect(namedRequestMaterial(workspace.consumables, 'resin', 'old')).toBe(old)
+  })
+
+  it('is nothing once the printer changed print type, or when the request names none', () => {
+    expect(namedRequestMaterial(workspace.consumables, 'filament', 'clear')).toBeUndefined()
+    expect(namedRequestMaterial(workspace.consumables, undefined, 'clear')).toBeUndefined()
+    expect(namedRequestMaterial(workspace.consumables, 'resin', 'tank')).toBeUndefined()
+    expect(namedRequestMaterial(workspace.consumables, 'resin', undefined)).toBeUndefined()
   })
 })
 

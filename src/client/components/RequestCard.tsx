@@ -287,7 +287,7 @@ export function RequestCard({
   const swatch = material?.hex && (
     <span className="mr-1.5 inline-flex align-[-1px]" title={t.requests.material.madeIn(material.name)}>
       <ColourSwatch hex={material.hex} className="size-2.5" />
-      <span className="sr-only">{t.requests.material.madeIn(material.name)}</span>
+      <span className="sr-only">{t.requests.material.madeIn(material.name)}, </span>
     </span>
   )
   const countLabel = count === request.quantity ? `×${count}` : t.requests.card.partialCount(count, request.quantity)

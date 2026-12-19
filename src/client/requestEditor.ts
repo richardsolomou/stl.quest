@@ -1,5 +1,6 @@
 import { consumablesOfKind, type Consumable, type FilamentConsumable, type ResinConsumable } from '../core/consumables'
 import { normalizeRequestQuantity } from '../core/request'
+import { namedRequestMaterial } from '../core/requestMaterial'
 import type { PrintType, PublicPrintRequest } from '../core/types'
 
 export type RequestEditorValues = {
@@ -125,8 +126,8 @@ export type RequestMaterialOption =
  */
 export function requestMaterialOptions(library: Consumable[], printType: PrintType, materialId: string): RequestMaterialOption[] {
   const materials = consumablesOfKind(library, printType)
-  const stored = materialId ? library.find(({ id }) => id === materialId) : undefined
-  const archived = stored?.archived && stored.kind === printType ? stored : undefined
+  const stored = namedRequestMaterial(library, printType, materialId)
+  const archived = stored?.archived ? stored : undefined
   if (!materials.length && !archived) return []
   return [
     { material: materials[0] },

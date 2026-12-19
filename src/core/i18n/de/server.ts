@@ -108,7 +108,7 @@ export const server: typeof en = {
     unknownPrinter: 'unbekannter Drucker',
     printerArchived: 'der Drucker ist archiviert',
     materialUnknown: 'unbekanntes Material',
-    materialPrintType: 'wähle ein Material der Druckart dieses Drucks',
+    materialPrintType: 'wähle ein Harz oder Filament, das zur Druckart passt',
     materialArchived: 'das Material ist archiviert',
   },
   inventory: {

@@ -36,8 +36,9 @@ export type UsageBackfillSummary = { prints: number; copies: number; events: num
 
 /**
  * The printing step each past print would have recorded: its estimate times its Ready copies (every copy once
- * archived) on its assigned printer while that is still in use, with the first material of its print type in the
- * library, the one quotes default to. A print without a print type, a full estimate, or anything to record is skipped.
+ * archived) on its assigned printer while that is still in use, in the material it is made in: the one it names while
+ * that is active and of its print type, otherwise the first of its print type in the library, the one quotes default
+ * to. A print without a print type, a full estimate, or anything to record is skipped.
  */
 export function usageBackfill(
   requests: BackfillRequest[],

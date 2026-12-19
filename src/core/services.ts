@@ -2804,6 +2804,7 @@ export class STLQuestService {
       equipment_count: references.supplies,
       part_count: references.parts,
       consumable_count: references.bought,
+      material_count: references.materials,
     })
     return items
   }

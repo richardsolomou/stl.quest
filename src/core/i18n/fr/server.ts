@@ -108,7 +108,7 @@ export const server: typeof en = {
     unknownPrinter: 'imprimante inconnue',
     printerArchived: 'l’imprimante est archivée',
     materialUnknown: 'matériau inconnu',
-    materialPrintType: 'choisissez un matériau du type d’impression de cette impression',
+    materialPrintType: 'choisissez une résine ou un filament adapté à ce type d’impression',
     materialArchived: 'le matériau est archivé',
   },
   inventory: {

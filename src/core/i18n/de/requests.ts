@@ -78,6 +78,9 @@ export const requests: typeof en = {
     defaultUnnamed: 'Standardmaterial',
     archived: 'Archiviert · wie das Standardmaterial berechnet',
     madeIn: (name: string) => `Aus ${name}`,
+    archivedChoice: (name: string) => `${name} (archiviert)`,
+    loading: 'Materialien werden geladen…',
+    loadFailed: 'Die Materialien konnten nicht geladen werden',
   },
   details: {
     anyCompatiblePrinter: 'Beliebiger kompatibler Drucker',

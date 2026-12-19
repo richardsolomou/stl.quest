@@ -76,6 +76,9 @@ export const requests = {
     defaultUnnamed: 'Default material',
     archived: 'Archived · priced as the default',
     madeIn: (name: string) => `Made in ${name}`,
+    archivedChoice: (name: string) => `${name} (archived)`,
+    loading: 'Loading materials…',
+    loadFailed: 'Could not load the materials',
   },
   details: {
     anyCompatiblePrinter: 'Any compatible printer',

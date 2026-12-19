@@ -78,6 +78,9 @@ export const requests: typeof en = {
     defaultUnnamed: 'Matériau par défaut',
     archived: 'Archivé · chiffré comme le matériau par défaut',
     madeIn: (name: string) => `En ${name}`,
+    archivedChoice: (name: string) => `${name} (archivé)`,
+    loading: 'Chargement des matériaux…',
+    loadFailed: 'Impossible de charger les matériaux',
   },
   details: {
     anyCompatiblePrinter: 'Toute imprimante compatible',

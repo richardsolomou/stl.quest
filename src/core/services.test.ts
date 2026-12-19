@@ -1353,6 +1353,25 @@ describe('STLQuestService crash recovery', () => {
       expect((await repository.getRequest(id))?.materialId).toBeUndefined()
     })
 
+    it('refuses a bad material on a file-backed print and on an upload too', async () => {
+      const part = staging.uploadPart('upload-in-bad-material')
+      await fs.promises.writeFile(part, 'stl')
+      await repository.createUploadSession('upload-in-bad-material', requester.id, Date.now() + 60_000, 3)
+      const file = { name: 'Bracket', fileName: 'bracket.stl', quantity: 1, requestedPrintType: 'resin' as const }
+
+      for (const materialId of [pla.id, old.id, 'missing']) {
+        await expect(service.createRequest({ ...file, filePath: 'todo/bracket.stl', materialId }, requester)).rejects.toMatchObject({
+          status: 400,
+        })
+        await expect(
+          service.createUploadedRequest('upload-in-bad-material', part, { ...file, materialId }, requester),
+        ).rejects.toMatchObject({
+          status: 400,
+        })
+      }
+      expect((await service.listRequests(admin)).requests).toEqual([])
+    })
+
     it('refuses another workspace’s material', async () => {
       const other = await repository.scoped((await repository.createWorkspace({ id: admin.id }, 'Second farm')).id)
       await other.changeInventory('consumables', () => [{ ...clear, id: 'their-clear' }])
@@ -3324,6 +3343,7 @@ describe('STLQuestService crash recovery', () => {
         await service.update(requestId, { materialId: resin.id }, admin)
         await archive('consumables', resin.id)
 
+        capture.mockClear()
         await service.deleteInventoryItem('consumables', resin.id, admin)
 
         expect(await repository.getRequest(requestId)).toMatchObject({
@@ -3331,6 +3351,7 @@ describe('STLQuestService crash recovery', () => {
           estimatedMaterialOverride: 12,
           estimatedPrintMinutesOverride: 90,
         })
+        expect(capture).toHaveBeenCalledWith(admin.id, 'inventory_item_deleted', expect.objectContaining({ material_count: 1 }))
       })
 
       it('counts the prints made in a material', async () => {
@@ -3434,6 +3455,7 @@ describe('STLQuestService crash recovery', () => {
               equipment_count: 1,
               part_count: 0,
               consumable_count: 0,
+              material_count: 0,
             },
           ],
         ])

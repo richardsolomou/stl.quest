@@ -30,6 +30,7 @@ import { railStretch } from './EmptyZone'
 import { StationPlates } from './plates/StationPlates'
 import { useQuery } from '@tanstack/react-query'
 import type { Consumable } from '../../core/consumables'
+import { namedRequestMaterial } from '../../core/requestMaterial'
 import { consumablesQuery } from '../queries'
 import { useWorkspaceSlug } from '../workspace'
 import { materialHex } from './RequestMaterial'
@@ -651,8 +652,8 @@ function ShelfRequester({ entries }: { entries: BoardRequestEntry[] }) {
   )
 }
 
-/** The material a card names, with the colour its swatch shows; none while it uses the default. */
+/** The material a card names, with the colour its swatch shows; none while it uses the default or names one of the other print type. */
 function cardMaterial(library: Consumable[] | undefined, request: PublicPrintRequest) {
-  const material = request.material && library?.find(({ id }) => id === request.material?.id)
+  const material = library && namedRequestMaterial(library, request.printType, request.material?.id)
   return material ? { name: material.name, hex: materialHex(material) } : undefined
 }

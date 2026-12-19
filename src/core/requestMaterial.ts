@@ -26,6 +26,16 @@ export function validateRequestMaterial(
 }
 
 /**
+ * The material a request names while it still applies to its print type, archived or not: what the request shows as
+ * chosen. A material of the other print type, left behind when its printer changed type, names nothing.
+ */
+export function namedRequestMaterial(consumables: Consumable[], printType: PrintType | undefined, materialId: string | undefined) {
+  if (!printType || !materialId) return undefined
+  const material = consumables.find(({ id }) => id === materialId)
+  return material?.kind === printType ? material : undefined
+}
+
+/**
  * The material a request is made in: the one it names while that is still active and of its print type, otherwise the
  * first active material of the print type, as for a request that names none.
  */
