@@ -124,6 +124,15 @@ export const server: typeof en = {
     managedBySpoolman: 'Den Bestand dieses Filaments verwaltet Spoolman',
     pendingOrderNotFound: 'keine solche Bestellung wartet auf Bestätigung',
   },
+  webhooks: {
+    invalidUrl: 'gib eine http- oder https-Adresse ohne Benutzername und Passwort ein',
+    privateAddress: 'gib eine öffentliche Adresse ein; dieser Dienst kann nicht an private oder Loopback-Adressen senden',
+    noEvents: 'wähle mindestens ein Ereignis',
+    tooMany: (max: number) => `ein Arbeitsbereich kann höchstens ${max} Webhook-Endpunkte haben`,
+    notFound: 'dieser Webhook-Endpunkt existiert nicht mehr',
+    switchedOff: 'schalte den Endpunkt ein, bevor du ein Testereignis sendest',
+    notFailed: 'nur eine fehlgeschlagene Zustellung kann erneut gesendet werden',
+  },
   spoolman: {
     notConnected: 'dieses Spoolman-Token ist mit keinem Arbeitsbereich verbunden',
     tooManySpools: (max: number) => `sende höchstens ${max} Spulen`,

@@ -17,13 +17,23 @@ import {
 } from '../core/webhooks'
 import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
-import { organization, user, webhookDeliveries, webhookOutbox } from '../db/schema'
-import { createWebhookEndpoint, deliverDueWebhooks, pruneWebhookDeliveries, WebhookEndpointError, webhookEndpointUrl } from './webhooks'
+import { member, organization, user, webhookDeliveries, webhookOutbox } from '../db/schema'
+import type { EmailDelivery } from '../adapters/email'
+import {
+  createWebhookEndpoint,
+  deliverDueWebhooks,
+  emailWebhookSwitchedOff,
+  pruneWebhookDeliveries,
+  WebhookEndpointError,
+  webhookEndpointInput,
+  webhookEndpointUrl,
+} from './webhooks'
 import { webhookSender } from './webhookSender'
 
 const admin: Identity = { id: 'admin', email: 'op@example.com', name: 'Admin', role: 'admin' }
 const requester: Identity = { id: 'requester', email: 'owner@example.com', name: 'Owner', role: 'requester' }
-const telemetry: Telemetry = { capture: vi.fn(), exception: vi.fn() }
+const captureService = vi.fn()
+const telemetry: Telemetry = { capture: captureService, exception: vi.fn() }
 const captureDelivery = vi.fn()
 const deliveryTelemetry: Telemetry = { capture: captureDelivery, exception: vi.fn() }
 const START = Date.UTC(2026, 11, 1, 12)
@@ -566,5 +576,151 @@ describe('outbound webhooks', () => {
     expect(await pruneWebhookDeliveries(repository, START + WEBHOOK_DELIVERY_RETENTION_MS + 1)).toBe(1)
     expect(await repository.database.select().from(webhookDeliveries).all()).toHaveLength(1)
     expect(await repository.database.select().from(webhookOutbox).all()).toHaveLength(1)
+  })
+
+  it('lets only admins manage endpoints through the service, counting each new one in telemetry', async () => {
+    const { endpoint: input } = webhookEndpointInput(
+      { url: endpoint.url, events: ['copies.ready', 'request.created'] },
+      { publicOnly: false },
+    )
+    await expect(service.createWebhookEndpoint(input, requester)).rejects.toMatchObject({ status: 403 })
+    await expect(service.webhookEndpoints(requester)).rejects.toMatchObject({ status: 403 })
+
+    captureService.mockClear()
+    const created = await service.createWebhookEndpoint(input, admin)
+    expect(created).toMatchObject({ url: endpoint.url, events: ['request.created', 'copies.ready'], enabled: true })
+    expect(created).not.toHaveProperty('secretEncrypted')
+    expect(captureService).toHaveBeenCalledWith('admin', 'webhook_endpoint_created', { event_count: 2 })
+
+    await service.updateWebhookEndpoint(created.id, { events: ['plate.failed'], enabled: false }, admin)
+    expect(await service.webhookEndpoints(admin)).toMatchObject([{ events: ['plate.failed'], enabled: false }])
+    await expect(service.updateWebhookEndpoint(created.id, { events: ['nope'] }, admin)).rejects.toMatchObject({ status: 400 })
+    await expect(service.updateWebhookEndpoint(created.id, { enabled: true }, requester)).rejects.toMatchObject({ status: 403 })
+    await service.deleteWebhookEndpoint(created.id, admin)
+    await expect(service.deleteWebhookEndpoint(created.id, admin)).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('sends a signed test event to one endpoint whatever it asks for, and refuses one that is off', async () => {
+    const { endpoint: created, secret } = await subscribe(['plate.failed'])
+    const other = await subscribe(['plate.failed'])
+    await service.sendWebhookTestEvent(created.id, admin)
+    expect(await deliver()).toBe(1)
+
+    expect(endpoint.received).toHaveLength(1)
+    const [{ headers, body }] = endpoint.received
+    expect(verifySignature(secret, String(headers['stlquest-signature']), body)).toBe(true)
+    expect(JSON.parse(body)).toMatchObject({ type: 'webhook.test', data: { endpoint_id: created.id } })
+    expect(await service.webhookDeliveries(other.endpoint.id, admin)).toEqual([])
+
+    await service.updateWebhookEndpoint(created.id, { enabled: false }, admin)
+    await expect(service.sendWebhookTestEvent(created.id, admin)).rejects.toMatchObject({ status: 409 })
+    await expect(service.sendWebhookTestEvent('gone', admin)).rejects.toMatchObject({ status: 404 })
+    await expect(service.sendWebhookTestEvent(created.id, requester)).rejects.toMatchObject({ status: 403 })
+  })
+
+  it('resends a failed delivery from its first attempt with the same ids, and nothing that has not failed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START })
+    endpoint.state.status = 410
+    const { endpoint: created } = await subscribe(['request.created'])
+    await linkedRequest()
+    await deliver()
+    const [failed] = await service.webhookDeliveries(created.id, admin)
+    expect(failed).toMatchObject({ type: 'request.created', status: 'failed', attempts: 1, responseStatus: 410 })
+
+    endpoint.state.status = 204
+    await expect(service.resendWebhookDelivery(failed.id, requester)).rejects.toMatchObject({ status: 403 })
+    await service.resendWebhookDelivery(failed.id, admin)
+    const [resent] = await service.webhookDeliveries(created.id, admin)
+    // A fresh run shows no outcome until its first attempt, not the failure it replaced.
+    expect(resent).toEqual({
+      id: failed.id,
+      eventId: failed.eventId,
+      type: 'request.created',
+      status: 'pending',
+      attempts: 0,
+      createdAt: failed.createdAt,
+      nextAttemptAt: START,
+    })
+    expect(await deliver()).toBe(1)
+
+    expect(endpoint.received).toHaveLength(2)
+    expect(endpoint.received[1].headers['stlquest-event-id']).toBe(endpoint.received[0].headers['stlquest-event-id'])
+    expect(endpoint.received[1].body).toBe(endpoint.received[0].body)
+    expect(await service.webhookDeliveries(created.id, admin)).toMatchObject([
+      { id: failed.id, eventId: failed.eventId, status: 'succeeded', attempts: 1, responseStatus: 204 },
+    ])
+    await expect(service.resendWebhookDelivery(failed.id, admin)).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('lists an endpoint’s deliveries newest first, with when a pending one is next due', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START })
+    endpoint.state.status = 500
+    const { endpoint: created } = await subscribe(['request.created'])
+    await linkedRequest()
+    await deliver()
+    vi.setSystemTime(START + 1_000)
+    await linkedRequest()
+
+    expect(await service.webhookDeliveries(created.id, admin)).toMatchObject([
+      { status: 'pending', attempts: 0, nextAttemptAt: START + 1_000, createdAt: START + 1_000 },
+      { status: 'pending', attempts: 1, responseStatus: 500, nextAttemptAt: START + WEBHOOK_RETRY_DELAYS_MS[0], createdAt: START },
+    ])
+  })
+
+  it('emails each owner and admin in their language when an endpoint is switched off, naming it without its query', async () => {
+    const { endpoint: created } = await subscribe(['request.created'], `${endpoint.url}?token=receiver-secret`)
+    const workspaceId = (await repository.database.select({ id: organization.id }).from(organization).get())!.id
+    const now = new Date()
+    await repository.database
+      .insert(user)
+      .values({
+        id: 'owner',
+        name: 'Owner',
+        email: 'owner-admin@example.com',
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+        locale: 'de',
+      })
+      .run()
+    await repository.database
+      .insert(member)
+      .values([
+        { id: 'm-owner', organizationId: workspaceId, userId: 'owner', role: 'owner', createdAt: now },
+        { id: 'm-admin', organizationId: workspaceId, userId: admin.id, role: 'admin', createdAt: now },
+        { id: 'm-requester', organizationId: workspaceId, userId: requester.id, role: 'member', createdAt: now },
+      ])
+      .run()
+    const sent: { to: string; subject: string; text: string }[] = []
+    const email = { send: vi.fn(async (message: { to: string; subject: string; text: string }) => void sent.push(message)) }
+
+    const count = await emailWebhookSwitchedOff({
+      repository,
+      workspaceId,
+      endpointId: created.id,
+      email: email as unknown as EmailDelivery,
+      hosted: false,
+      appUrl: 'https://print.example.com',
+      onError: vi.fn(),
+    })
+
+    expect(count).toBe(2)
+    expect(sent.map(({ to }) => to).sort()).toEqual(['op@example.com', 'owner-admin@example.com'])
+    const german = sent.find(({ to }) => to === 'owner-admin@example.com')!
+    expect(german.subject).toContain('abgeschaltet')
+    expect(german.text).toContain(`127.0.0.1:${new URL(endpoint.url).port}/hooks`)
+    expect(german.text).toContain('https://print.example.com/settings/webhooks')
+    expect(sent.every(({ text }) => !text.includes('receiver-secret'))).toBe(true)
+    expect(
+      await emailWebhookSwitchedOff({
+        repository,
+        workspaceId,
+        endpointId: 'gone',
+        email: email as unknown as EmailDelivery,
+        hosted: false,
+        appUrl: undefined,
+        onError: vi.fn(),
+      }),
+    ).toBe(0)
   })
 })

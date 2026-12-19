@@ -109,6 +109,9 @@ import {
   confirmPendingOrderSchema,
   linkSpoolmanFilamentSchema,
   spoolmanRestockIdSchema,
+  createWebhookEndpointSchema,
+  updateWebhookEndpointSchema,
+  webhookIdSchema,
   movePlateSchema,
   attachPrintJobSchema,
   printJobPersonalSchema,
@@ -185,6 +188,7 @@ import { mutationRpc, rpc } from './rpc'
 import { requestLocale, serverMessages } from './locale'
 import { LOCALES } from '../core/i18n/locales'
 import { workspaceMutation } from './workspaceRpc'
+import { WebhookEndpointError, webhookEndpointInput, webhookEndpointResponse } from './webhooks'
 import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
 
@@ -1995,6 +1999,65 @@ export const removeSpoolmanRestock = createServerFn({ method: 'POST' })
   .validator(inWorkspace(spoolmanRestockIdSchema))
   .handler(async ({ data }) =>
     workspaceMutation(data.workspaceSlug, (context) => context.service.removeSpoolmanRestock(data.id, context.identity)),
+  )
+
+export const getWebhookEndpoints = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return { endpoints: await context.service.webhookEndpoints(context.identity), publicOnly: hostedDeployment() }
+    }),
+  )
+
+export const createWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(createWebhookEndpointSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, async (context) => {
+      let input: ReturnType<typeof webhookEndpointInput>
+      try {
+        // The hosted service refuses private and loopback addresses; a self-hosted install may post to its own network.
+        input = webhookEndpointInput(data, { publicOnly: hostedDeployment() })
+      } catch (error) {
+        throw error instanceof WebhookEndpointError ? webhookEndpointResponse(error) : error
+      }
+      // The secret exists in plain text only in this response; the database keeps it encrypted.
+      return { endpoint: await context.service.createWebhookEndpoint(input.endpoint, context.identity), secret: input.secret }
+    }),
+  )
+
+export const updateWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(updateWebhookEndpointSchema))
+  .handler(async ({ data }) => {
+    const { workspaceSlug, id, ...changes } = data
+    return workspaceMutation(workspaceSlug, (context) => context.service.updateWebhookEndpoint(id, changes, context.identity))
+  })
+
+export const deleteWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.deleteWebhookEndpoint(data.id, context.identity)),
+  )
+
+export const getWebhookDeliveries = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return await context.service.webhookDeliveries(data.id, context.identity)
+    }),
+  )
+
+export const sendWebhookTestEvent = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.sendWebhookTestEvent(data.id, context.identity)),
+  )
+
+export const resendWebhookDelivery = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.resendWebhookDelivery(data.id, context.identity)),
   )
 
 export const getPrinterLifetimes = createServerFn({ method: 'GET' })
