@@ -60,12 +60,14 @@ export function ApiPane() {
 
 function ApiSettings({ workspaceSlug, view }: { workspaceSlug: string; view: ApiTokensView }) {
   const copy = useI18n().t.settings.api
+  // The dialog keeps the last token while it animates closed, so its title never flashes an empty name.
   const [revoking, setRevoking] = useState<ApiToken>()
+  const [confirming, setConfirming] = useState(false)
   const queryClient = useQueryClient()
   const revoke = useMutation({
     mutationFn: useServerFn(revokeApiToken),
     onSuccess: async () => {
-      setRevoking(undefined)
+      setConfirming(false)
       await invalidateQueries(queryClient, 'apiTokens')
     },
   })
@@ -75,7 +77,14 @@ function ApiSettings({ workspaceSlug, view }: { workspaceSlug: string; view: Api
         {view.tokens.length ? (
           <ItemGroup data-api-tokens>
             {view.tokens.map((token) => (
-              <TokenItem key={token.id} token={token} onRevoke={() => setRevoking(token)} />
+              <TokenItem
+                key={token.id}
+                token={token}
+                onRevoke={() => {
+                  setRevoking(token)
+                  setConfirming(true)
+                }}
+              />
             ))}
           </ItemGroup>
         ) : (
@@ -91,7 +100,7 @@ function ApiSettings({ workspaceSlug, view }: { workspaceSlug: string; view: Api
         </div>
       </SettingsSection>
       <ConfirmDialog
-        open={revoking !== undefined}
+        open={confirming}
         title={copy.revoke.title(revoking?.name ?? '')}
         description={copy.revoke.description}
         confirmLabel={copy.revoke.confirm}
@@ -101,7 +110,7 @@ function ApiSettings({ workspaceSlug, view }: { workspaceSlug: string; view: Api
         onConfirm={() => revoking && revoke.mutate({ data: { workspaceSlug, id: revoking.id } })}
         onCancel={() => {
           revoke.reset()
-          setRevoking(undefined)
+          setConfirming(false)
         }}
       />
     </>
