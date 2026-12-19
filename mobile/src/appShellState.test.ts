@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   appShellRenderChanged,
   authReceived,
+  authSettled,
   confirmWebLoadSucceeded,
   drainAppShell,
   initialAppShellState,
@@ -177,5 +178,17 @@ describe('a sign-in answer from the system browser', () => {
   it('goes back in the queue when the page fails or the web view remounts before it lands', () => {
     const delivering = drainAppShell(authReceived(load(initialAppShellState()), answer)).state
     expect([webLoadFailed(delivering).pendingAuth, webViewRemounted(delivering).pendingAuth]).toEqual([answer, answer])
+  })
+
+  it('stays settled once a page lands, even one the server fails, since the form post may have spent it', () => {
+    const delivering = drainAppShell(authReceived(load(initialAppShellState()), answer)).state
+    const failedFirst = authSettled(webLoadFailed(delivering), answer.id)
+    const settledFirst = webLoadFailed(authSettled(delivering, answer.id))
+    expect([failedFirst.pendingAuth, failedFirst.delivering, settledFirst.pendingAuth, settledFirst.delivering]).toEqual([null, null, null, null])
+  })
+
+  it('settles only the answer that landed', () => {
+    const queued = authReceived(initialAppShellState(), answer)
+    expect(authSettled(queued, 'o'.repeat(32))).toBe(queued)
   })
 })

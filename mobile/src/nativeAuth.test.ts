@@ -99,17 +99,25 @@ describe('the system browser answering', () => {
   })
 
   it.each<[string, (started: PendingNativeAuth) => PendingNativeAuth]>([
-    ['another challenge', (started) => ({ ...started, challenge: 'c'.repeat(43) })],
     ['another provider', (started) => ({ ...started, provider: 'discord' })],
     ['another action', (started) => ({ ...started, action: 'link' })],
     ['another destination', (started) => ({ ...started, next: '/plan' })],
-  ])('refuses an answer to a sign-in with %s', async (_, other) => {
+  ])('refuses an answer to the sign-in in flight with %s', async (_, other) => {
     const started = await pending()
     expect(readNativeAuthCallback(answerFor(other(started)), started)).toEqual({ kind: 'refused', error: 'authentication_failed' })
   })
 
-  it('refuses an answer when no sign-in is in flight', async () => {
-    expect(readNativeAuthCallback(answerFor(await pending()), null)).toEqual({ kind: 'refused', error: 'authentication_failed' })
+  it('ignores an answer when no sign-in is in flight, such as one Android hands over again on a later launch', async () => {
+    expect(readNativeAuthCallback(answerFor(await pending()), null)).toEqual({ kind: 'ignored' })
+  })
+
+  it('ignores an answer to another sign-in, so it leaves the one in flight alone', async () => {
+    const started = await pending()
+    const other = { ...started, challenge: 'c'.repeat(43) }
+    expect([
+      readNativeAuthCallback(answerFor(other), started),
+      readNativeAuthCallback(nativeAuthCallback(other, { error: 'access_denied' }), started),
+    ]).toEqual([{ kind: 'ignored' }, { kind: 'ignored' }])
   })
 
   it('passes on the reason the provider gave', async () => {
@@ -185,10 +193,11 @@ describe('collecting the answer in the web view', () => {
   })
 
   it.each([
-    [`https://stl.quest/plan?__native_auth=${'i'.repeat(32)}`, 'signed-in'],
+    [`https://stl.quest/plan?__native_auth=${'i'.repeat(32)}`, 'collected'],
     [`https://stl.quest/sign-in?__native_auth_error=${'i'.repeat(32)}`, 'refused'],
-    [`https://stl.quest/plan?__native_auth=${'o'.repeat(32)}`, null],
-    ['https://stl.quest/plan', null],
+    [`https://stl.quest/sign-in?__native_auth_error=${'o'.repeat(32)}`, 'collected'],
+    // A page that redirects, such as an invite the sign-up already joined, drops the outcome from the address.
+    ['https://stl.quest/', 'collected'],
   ])('reads where %s landed', (url, landing) => {
     expect(nativeAuthLanding(url, answer)).toBe(landing)
   })
@@ -209,6 +218,21 @@ describe('collecting the answer in the web view', () => {
       { id: answer.id, token: answer.token, verifier: answer.verifier },
     ])
     expect(new URL(replace.mock.calls[0]![0] as string).search).toBe('?tab=1')
+    vi.unstubAllGlobals()
+  })
+
+  it('leaves a page the shell moved to meanwhile where it is', async () => {
+    let spent!: (response: Response) => void
+    vi.stubGlobal('fetch', vi.fn<typeof window.fetch>(() => new Promise((resolve) => (spent = resolve))))
+    const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => undefined)
+    window.history.replaceState(null, '', `/plan?__native_auth=${answer.id}`)
+
+    window.eval(nativeAuthConsumeScript(answer, 'https://print.example/stlquest/'))
+    window.history.pushState(null, '', '/queue')
+    spent(new Response('{}'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(replace).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
   })
 })

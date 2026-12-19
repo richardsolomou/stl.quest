@@ -12,6 +12,7 @@ import { NATIVE_AUTH_CALLBACK } from '../src/contracts/nativeAuth.ts'
 import {
   appShellRenderChanged,
   authReceived,
+  authSettled,
   confirmWebLoadSucceeded,
   drainAppShell,
   initialAppShellState,
@@ -182,6 +183,7 @@ function AppShell() {
       const pending = known ?? (await storedSignIn())
       if (pending?.answer) return commitAndDrain(authReceived(shellRef.current, pending.answer))
       const read = readNativeAuthCallback(url, pending)
+      if (read.kind === 'ignored') return
       if (read.kind === 'refused') {
         await forgetSignIn()
         return signInDidNotFinish(read.error)
@@ -210,14 +212,14 @@ function AppShell() {
     }
   }
 
-  /** Spends an answer once the page it landed on is signed in, or drops it when the server refused it. */
+  /** Settles an answer on the first page that loads after its form post: spends it, or says the server refused it. */
   const settleCollecting = (url: string) => {
     const answer = collecting.current
-    const landing = answer && nativeAuthLanding(url, answer)
-    if (!answer || !landing) return
+    if (!answer) return
     collecting.current = null
+    commit(authSettled(shellRef.current, answer.id))
     void forgetSignIn()
-    if (landing === 'signed-in') webView.current?.injectJavaScript(nativeAuthConsumeScript(answer))
+    if (nativeAuthLanding(url, answer) === 'collected') webView.current?.injectJavaScript(nativeAuthConsumeScript(answer))
     else signInDidNotFinish('authentication_failed')
   }
 

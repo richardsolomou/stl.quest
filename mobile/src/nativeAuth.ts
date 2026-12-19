@@ -106,21 +106,19 @@ export function isNativeAuthCallback(url: string) {
 }
 
 /**
- * Reads the system browser's answer against the sign-in in flight. It is an answer only when it repeats the request the
- * shell made, so an answer to some other sign-in, or one another app sends to the scheme, is refused.
+ * Reads the system browser's answer against the sign-in in flight. An answer that names another challenge, or arrives with
+ * no sign-in in flight, is ignored, so an old answer Android hands over again on a later launch, or one another app sends
+ * to the scheme, leaves the sign-in in flight alone. An answer that names the challenge but not the rest of the request is
+ * refused.
  */
 export function readNativeAuthCallback(
   url: string,
   pending: PendingNativeAuth | null,
   now = Date.now(),
-): { kind: 'answer'; pending: PendingNativeAuth } | { kind: 'refused'; error: string } {
+): { kind: 'answer'; pending: PendingNativeAuth } | { kind: 'refused'; error: string } | { kind: 'ignored' } {
   const query = URL.parse(url)?.searchParams
-  if (!query || !isNativeAuthCallback(url) || !pending) return { kind: 'refused', error: 'authentication_failed' }
-  const repeats =
-    query.get('action') === pending.action &&
-    query.get('challenge') === pending.challenge &&
-    query.get('next') === pending.next &&
-    query.get('provider') === pending.provider
+  if (!query || !isNativeAuthCallback(url) || !pending || query.get('challenge') !== pending.challenge) return { kind: 'ignored' }
+  const repeats = query.get('action') === pending.action && query.get('next') === pending.next && query.get('provider') === pending.provider
   if (!repeats) return { kind: 'refused', error: 'authentication_failed' }
   const id = query.get('id')
   const token = query.get('token')
@@ -177,25 +175,29 @@ export function nativeAuthExchangeScript(answer: NativeAuthAnswer, appUrl = APP_
 })(); true;`
 }
 
-/** Whether the page the web view loaded is where collecting `answer` landed: signed in, refused, or neither. */
-export function nativeAuthLanding(url: string, answer: NativeAuthAnswer): 'signed-in' | 'refused' | null {
-  const query = URL.parse(url)?.searchParams
-  if (query?.get(NATIVE_AUTH_SUCCESS_QUERY) === answer.id) return 'signed-in'
-  if (query?.get(NATIVE_AUTH_ERROR_QUERY) === answer.id) return 'refused'
-  return null
+/**
+ * How collecting `answer` went, read from the first page the web view loads after the form post. It was refused only when
+ * that page is the refusal; any other page counts as collected, since a page that redirects, such as an invite the sign-up
+ * already joined, drops the outcome from the address.
+ */
+export function nativeAuthLanding(url: string, answer: NativeAuthAnswer): 'collected' | 'refused' {
+  return URL.parse(url)?.searchParams.get(NATIVE_AUTH_ERROR_QUERY) === answer.id ? 'refused' : 'collected'
 }
 
 /**
  * Spends the collected answer, so nobody, this shell included, collects it again, then takes the outcome out of the
- * address and reloads, so the page renders with the session it now holds.
+ * address and reloads, so the page renders with the session it now holds. A page the shell moved to meanwhile stays.
  */
 export function nativeAuthConsumeScript(answer: NativeAuthAnswer, appUrl = APP_URL) {
   const body = JSON.stringify(JSON.stringify({ id: answer.id, token: answer.token, verifier: answer.verifier }))
   return `(() => {
-  const settled = new URL(location.href);
+  const landed = location.href;
+  const settled = new URL(landed);
   settled.searchParams.delete(${JSON.stringify(NATIVE_AUTH_SUCCESS_QUERY)});
   settled.searchParams.delete(${JSON.stringify(NATIVE_AUTH_ERROR_QUERY)});
-  const reload = () => location.replace(settled.href);
+  const reload = () => {
+    if (location.href === landed) location.replace(settled.href);
+  };
   fetch(${JSON.stringify(apiPath('consume', appUrl))}, {
     method: 'POST',
     credentials: 'same-origin',

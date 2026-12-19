@@ -56,6 +56,17 @@ export function authReceived(state: AppShellState, answer: NativeAuthAnswer): Ap
   return { ...state, pendingAuth: answer }
 }
 
+/**
+ * Drops an answer once a page has loaded after its form post, even a page the server failed, since the post may have
+ * spent it; collecting it again could only be refused.
+ */
+export function authSettled(state: AppShellState, id: string): AppShellState {
+  const delivering = state.delivering?.kind === 'auth' && state.delivering.answer.id === id
+  const pending = state.pendingAuth?.id === id
+  if (!delivering && !pending) return state
+  return { ...state, pendingAuth: pending ? null : state.pendingAuth, delivering: delivering ? null : state.delivering }
+}
+
 export function webNavigationChanged(state: AppShellState, url: string): AppShellState {
   const decision = classifyNavigation(url)
   return decision.kind === 'internal' ? { ...state, lastInternalUrl: decision.url } : state
