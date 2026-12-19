@@ -1,4 +1,4 @@
-import { storeAdapters, StoreRequestError, type StoreCredentialInput } from '../adapters/stores'
+import { storeAdapters, StoreRequestError } from '../adapters/stores'
 import type { StoreProvider } from '../core/storeOrders'
 import type { StoreConnectionRecord } from '../core/types'
 import { decryptSetting, encryptSetting, type EncryptedSetting } from './integrations'
@@ -22,11 +22,10 @@ export function registerStore(
   request: Request,
   provider: StoreProvider,
   shop: string,
-  input: StoreCredentialInput,
+  credentials: unknown,
   refused: (detail: string) => string,
 ) {
   const adapter = storeAdapters[provider]
-  const credentials = adapter.credentials(input)
   return async (connectionId: string) => {
     try {
       const { webhookId } = await adapter.register(shop, credentials, storeWebhookUrl(request, provider, connectionId))

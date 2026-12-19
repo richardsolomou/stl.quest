@@ -463,13 +463,11 @@ export const storeProductLinks = pgTable(
     productId: text('product_id').notNull(),
     printed: integer().notNull(),
     modelRequestId: text('model_request_id'),
-    printType: text('print_type', { enum: ['resin', 'filament'] }),
     consumableId: text('consumable_id'),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.connectionId, table.productId] }),
-    check('store_product_links_print_type_check', sql`${table.printType} IN ('resin', 'filament') OR ${table.printType} IS NULL`),
     foreignKey({
       columns: [table.workspaceId, table.connectionId],
       foreignColumns: [storeConnections.workspaceId, storeConnections.id],

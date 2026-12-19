@@ -384,9 +384,9 @@ function ProductDialog({
   const chooseMaterial = (id: string) =>
     setDraft((current) => {
       if (id === current.consumableId) return current
-      const { consumableId: _material, printType: _printType, ...rest } = current
+      const { consumableId: _material, ...rest } = current
       const chosen = materials?.find((item) => item.id === id)
-      return chosen ? { ...rest, consumableId: chosen.id, printType: chosen.kind } : rest
+      return chosen ? { ...rest, consumableId: chosen.id } : rest
     })
   return (
     <DialogShell

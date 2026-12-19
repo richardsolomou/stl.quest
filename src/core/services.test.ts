@@ -6612,23 +6612,18 @@ describe('STLQuestService crash recovery', () => {
       ])
     })
 
-    it('links a product to a model, print type, and material', async () => {
+    it('links a product to a model and a material', async () => {
       const id = await connected()
       const model = await request()
       await service.receiveStoreOrder(id, 'shopify', order)
 
-      await service.linkStoreProduct(
-        id,
-        { productId: 'dragon', printed: true, modelRequestId: model, printType: 'filament', consumableId: red.id },
-        admin,
-      )
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model, consumableId: red.id }, admin)
 
       expect((await service.storeConnections(admin)).models).toEqual([{ id: model, name: 'Model', fileName: 'model.stl', archived: false }])
       expect((await service.storeConnections(admin)).products[0]?.link).toEqual({
         productId: 'dragon',
         printed: true,
         modelRequestId: model,
-        printType: 'filament',
         consumableId: red.id,
       })
     })
@@ -6637,7 +6632,7 @@ describe('STLQuestService crash recovery', () => {
       const id = await connected()
       const model = await request()
       await service.receiveStoreOrder(id, 'shopify', order)
-      const chosen = { productId: 'dragon', printed: false, modelRequestId: model, printType: 'filament' as const, consumableId: red.id }
+      const chosen = { productId: 'dragon', printed: false, modelRequestId: model, consumableId: red.id }
 
       await service.linkStoreProduct(id, chosen, admin)
 
@@ -6658,7 +6653,6 @@ describe('STLQuestService crash recovery', () => {
 
       for (const link of [
         { productId: 'dragon', printed: true, modelRequestId: unmodelled },
-        { productId: 'dragon', printed: true, printType: 'resin' as const, consumableId: red.id },
         { productId: 'dragon', printed: true, consumableId: grey.id },
         { productId: 'dragon', printed: true, consumableId: 'missing' },
       ]) {
@@ -6674,7 +6668,7 @@ describe('STLQuestService crash recovery', () => {
       const id = await connected()
       const model = await request()
       await service.receiveStoreOrder(id, 'shopify', order)
-      const chosen = { productId: 'dragon', printed: true, printType: 'filament' as const, consumableId: red.id }
+      const chosen = { productId: 'dragon', printed: true, consumableId: red.id }
       await service.linkStoreProduct(id, chosen, admin)
       await service.setInventoryItemArchived('consumables', red.id, true, admin)
 
@@ -6683,9 +6677,8 @@ describe('STLQuestService crash recovery', () => {
       await service.linkStoreProduct(id, { ...chosen, modelRequestId: model }, admin)
 
       expect((await service.storeConnections(admin)).products[0]?.link).toEqual({ ...chosen, modelRequestId: model })
-      await expect(
-        service.linkStoreProduct(id, { productId: 'dragon', printed: true, printType: 'resin', consumableId: red.id }, admin),
-      ).rejects.toMatchObject({ status: 400 })
+      await service.setInventoryItemArchived('consumables', grey.id, true, admin)
+      await expect(service.linkStoreProduct(id, { ...chosen, consumableId: grey.id }, admin)).rejects.toMatchObject({ status: 400 })
     })
 
     it('unlinks a deleted model and a deleted material, counting the material’s products first', async () => {

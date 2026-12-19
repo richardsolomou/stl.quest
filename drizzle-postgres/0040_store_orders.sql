@@ -30,11 +30,9 @@ CREATE TABLE "store_product_links" (
 	"product_id" text NOT NULL,
 	"printed" integer NOT NULL,
 	"model_request_id" text,
-	"print_type" text,
 	"consumable_id" text,
 	"updated_at" bigint NOT NULL,
-	CONSTRAINT "store_product_links_workspace_id_connection_id_product_id_pk" PRIMARY KEY("workspace_id","connection_id","product_id"),
-	CONSTRAINT "store_product_links_print_type_check" CHECK ("store_product_links"."print_type" IN ('resin', 'filament') OR "store_product_links"."print_type" IS NULL)
+	CONSTRAINT "store_product_links_workspace_id_connection_id_product_id_pk" PRIMARY KEY("workspace_id","connection_id","product_id")
 );
 --> statement-breakpoint
 ALTER TABLE "store_connections" ADD CONSTRAINT "store_connections_workspace_id_organization_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

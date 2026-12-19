@@ -828,7 +828,6 @@ export const linkStoreProductSchema = z.object({
     productId: z.string().min(1).max(64),
     printed: z.boolean(),
     modelRequestId: id.optional(),
-    printType: z.enum(PRINT_TYPES).optional(),
     consumableId: settingsItemId.optional(),
   }) satisfies z.ZodType<StoreProductLink>,
 })

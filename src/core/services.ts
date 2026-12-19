@@ -1167,8 +1167,12 @@ export class STLQuestService {
 
   async storeConnections(identity: Identity) {
     this.requireAdmin(identity)
-    const [connections, products] = await Promise.all([this.repository.listStoreConnections(), this.repository.listStoreProducts()])
-    return { connections, products, models: products.length ? await this.repository.listStoreModels() : [] }
+    const [connections, products, models] = await Promise.all([
+      this.repository.listStoreConnections(),
+      this.repository.listStoreProducts(),
+      this.repository.listStoreModels(),
+    ])
+    return { connections, products, models }
   }
 
   /**
@@ -1229,7 +1233,6 @@ export class STLQuestService {
     if (!material || (material.kind !== 'filament' && material.kind !== 'resin')) throw invalid
     if (material.archived && (await this.repository.storeProductLink(connectionId, link.productId))?.consumableId !== material.id)
       throw invalid
-    if (link.printType && material.kind !== link.printType) throw invalid
   }
 
   /** Records the lines of a paid order a store sent, once each, so their products can be linked. */

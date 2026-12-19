@@ -675,18 +675,18 @@ describe('online store schemas', () => {
     ]).toEqual([false, false])
   })
 
-  it('keeps the model, print type, and material of a product, printed or not', () => {
-    const printed = { productId: 'dragon', printed: true, modelRequestId: 'model', printType: 'filament', consumableId: 'red' }
+  it('keeps the model and material of a product, printed or not', () => {
+    const printed = { productId: 'dragon', printed: true, modelRequestId: 'model', consumableId: 'red' }
     expect([
       linkStoreProductSchema.parse({ connectionId, link: printed }).link,
       linkStoreProductSchema.parse({ connectionId, link: { ...printed, printed: false } }).link,
     ]).toEqual([printed, { ...printed, printed: false }])
   })
 
-  it('refuses a link for a connection that is not a UUID, or to a print type it does not know', () => {
+  it('refuses a link for a connection that is not a UUID, or without whether it prints', () => {
     expect([
       linkStoreProductSchema.safeParse({ connectionId: 'store', link: { productId: 'dragon', printed: false } }).success,
-      linkStoreProductSchema.safeParse({ connectionId, link: { productId: 'dragon', printed: true, printType: 'laser' } }).success,
+      linkStoreProductSchema.safeParse({ connectionId, link: { productId: 'dragon' } }).success,
     ]).toEqual([false, false])
   })
 })

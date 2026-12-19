@@ -145,11 +145,6 @@ const DELETE_WEBHOOK = `mutation webhookSubscriptionDelete($id: ID!) {
 
 export function shopifyAdapter(origin: ShopifyOrigin = shopOrigin): StoreAdapter<ShopifyCredentials> {
   return {
-    credentials: ({ clientId, clientSecret, accessToken: token }) => ({
-      clientId: clientId.trim(),
-      clientSecret: clientSecret.trim(),
-      ...(token?.trim() && { accessToken: token.trim() }),
-    }),
     verify: verifyShopifyWebhook,
     paid: (headers) => headers.get('x-shopify-topic') === 'orders/paid',
     order: shopifyOrder,

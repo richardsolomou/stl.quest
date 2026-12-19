@@ -4322,7 +4322,6 @@ export class DrizzleRepository implements Repository {
     const values = {
       printed: link.printed,
       modelRequestId: link.modelRequestId ?? null,
-      printType: link.printType ?? null,
       consumableId: link.consumableId ?? null,
       updatedAt: now,
     }

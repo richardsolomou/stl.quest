@@ -1,10 +1,6 @@
-import type { PrintType } from './types'
-
 /** Online stores whose paid orders arrive by webhook. */
 export const STORE_PROVIDERS = ['shopify'] as const
 export type StoreProvider = (typeof STORE_PROVIDERS)[number]
-
-export const STORE_PROVIDER_NAMES: Record<StoreProvider, string> = { shopify: 'Shopify' }
 
 export function isStoreProvider(value: unknown): value is StoreProvider {
   return (STORE_PROVIDERS as readonly unknown[]).includes(value)
@@ -34,8 +30,7 @@ export type StoreProductLink = {
   printed: boolean
   /** The request whose model each order of this product copies. */
   modelRequestId?: string
-  printType?: PrintType
-  /** The material it prints in; without one, the print type's default material. */
+  /** The material it prints in, which also names its print type; without one, the print type's default material. */
   consumableId?: string
 }
 

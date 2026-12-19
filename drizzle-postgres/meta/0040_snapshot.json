@@ -4424,12 +4424,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "print_type": {
-          "name": "print_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "consumable_id": {
           "name": "consumable_id",
           "type": "text",
@@ -4503,12 +4497,7 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "store_product_links_print_type_check": {
-          "name": "store_product_links_print_type_check",
-          "value": "\"store_product_links\".\"print_type\" IN ('resin', 'filament') OR \"store_product_links\".\"print_type\" IS NULL"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.upload_sessions": {

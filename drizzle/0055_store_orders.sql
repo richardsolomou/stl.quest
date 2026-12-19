@@ -34,12 +34,10 @@ CREATE TABLE `store_product_links` (
 	`product_id` text NOT NULL,
 	`printed` integer NOT NULL,
 	`model_request_id` text,
-	`print_type` text,
 	`consumable_id` text,
 	`updated_at` integer NOT NULL,
 	PRIMARY KEY(`workspace_id`, `connection_id`, `product_id`),
 	FOREIGN KEY (`workspace_id`,`connection_id`) REFERENCES `store_connections`(`workspace_id`,`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`workspace_id`,`model_request_id`) REFERENCES `requests`(`workspace_id`,`id`) ON UPDATE no action ON DELETE no action,
-	FOREIGN KEY (`workspace_id`,`consumable_id`) REFERENCES `consumables`(`workspace_id`,`id`) ON UPDATE no action ON DELETE no action,
-	CONSTRAINT "store_product_links_print_type_check" CHECK("store_product_links"."print_type" IN ('resin', 'filament') OR "store_product_links"."print_type" IS NULL)
+	FOREIGN KEY (`workspace_id`,`consumable_id`) REFERENCES `consumables`(`workspace_id`,`id`) ON UPDATE no action ON DELETE no action
 );

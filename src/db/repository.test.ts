@@ -1107,12 +1107,8 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
 
       await repository.setStoreProductLink(shop.id, { productId: 'stickers', printed: false }, 3)
       await repository.setStoreProductLink(shop.id, { productId: 'dragon', printed: false }, 3)
-      await repository.setStoreProductLink(
-        shop.id,
-        { productId: 'dragon', printed: true, modelRequestId, printType: 'filament', consumableId: red.id },
-        4,
-      )
-      const dragon = { productId: 'dragon', printed: true, modelRequestId, printType: 'filament', consumableId: red.id }
+      await repository.setStoreProductLink(shop.id, { productId: 'dragon', printed: true, modelRequestId, consumableId: red.id }, 4)
+      const dragon = { productId: 'dragon', printed: true, modelRequestId, consumableId: red.id }
       expect((await repository.listStoreProducts()).map(({ link }) => link)).toEqual([dragon, { productId: 'stickers', printed: false }])
       expect(await repository.listStoreModels()).toEqual([{ id: modelRequestId, name: 'Dragon', fileName: 'dragon.stl', archived: false }])
       expect((await repository.inventoryReferences('consumables', red.id)).storeProducts).toBe(1)
@@ -1120,7 +1116,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       await repository.deleteInventoryItem('consumables', red.id, () => undefined)
       await repository.deleteRequest(modelRequestId)
 
-      expect((await repository.listStoreProducts())[0]?.link).toEqual({ productId: 'dragon', printed: true, printType: 'filament' })
+      expect((await repository.listStoreProducts())[0]?.link).toEqual({ productId: 'dragon', printed: true })
     })
 
     it('finds a connection by its webhook ID from any workspace, and keeps it to its own', async () => {

@@ -215,7 +215,6 @@ export function mapStoreProductLink(row: typeof storeProductLinks.$inferSelect):
     productId: row.productId,
     printed: row.printed,
     ...(row.modelRequestId !== null && { modelRequestId: row.modelRequestId }),
-    ...(row.printType !== null && { printType: row.printType }),
     ...(row.consumableId !== null && { consumableId: row.consumableId }),
   }
 }
