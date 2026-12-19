@@ -7,9 +7,5 @@ declare module 'occt-import-js' {
     ReadStepFile(content: Uint8Array, params: Record<string, string | number> | null): { success: boolean; meshes?: Mesh[] }
   }
 
-  export default function occtImportJs(module?: {
-    wasmBinary?: Uint8Array
-    print?: (text: string) => void
-    printErr?: (text: string) => void
-  }): Promise<OcctModule>
+  export default function occtImportJs(module?: { print?: (text: string) => void; printErr?: (text: string) => void }): Promise<OcctModule>
 }

@@ -326,6 +326,33 @@ describe('asset generation queue', () => {
     expect((await repository.getRequest(meshId))!.hasThumbnail).toBe(true)
   })
 
+  it('converts one STEP model at a time while the budget is under the tessellator’s heap', async () => {
+    const step = stepFixture('cube-with-hole.step')
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { concurrency: 2, sourceByteBudget: 1024 * 1024 * 1024 })
+    const first = await requestWithFile(step, 'first.step')
+    const second = await requestWithFile(step, 'second.step')
+    const order: string[] = []
+    const start = repository.startAssetGeneration.bind(repository)
+    const finish = repository.finishAssetGeneration.bind(repository)
+    vi.spyOn(repository, 'startAssetGeneration').mockImplementation(async (id, stages) => {
+      order.push(`start ${id}`)
+      return start(id, stages)
+    })
+    vi.spyOn(repository, 'finishAssetGeneration').mockImplementation(async (id, stage, outcome) => {
+      if (stage === 'geometry') order.push(`finish ${id}`)
+      return finish(id, stage, outcome)
+    })
+
+    await queue.enqueue(first)
+    await queue.enqueue(second)
+    await queue.idle()
+
+    expect(order.filter((entry) => entry.startsWith('start'))).toHaveLength(2)
+    // Each reserves the whole budget, so the second starts only once the first has finished.
+    expect(order[1]).toMatch(/^finish /)
+    expect((await repository.getRequest(second))!.meshPath).toBeTruthy()
+  })
+
   it('replaces the mesh of a STEP model when the model is replaced', async () => {
     const staging = new UploadStaging(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-assets-staging-')))
     await staging.initialize()

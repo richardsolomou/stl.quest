@@ -34,7 +34,7 @@ export const plates: typeof en = {
     opensPlate:
       'Die Druckplatte öffnet sich als eigenes Projekt, jedes Exemplar als Objekt mit dem SQ-Kennzeichen seiner Anfrage. Ist schon eine Druckplatte geladen, fragt der Slicer zuerst.',
     skipped: (count: number) =>
-      `${count} ${count === 1 ? 'Druck hat' : 'Drucke haben'} keine Modelldatei und ${count === 1 ? 'fehlt' : 'fehlen'} darin.`,
+      `${count} ${count === 1 ? 'Druck hat' : 'Drucke haben'} keine Modelldatei oder noch keine STL und ${count === 1 ? 'fehlt' : 'fehlen'} darin.`,
   },
   plan: {
     description: (prints, copies) =>

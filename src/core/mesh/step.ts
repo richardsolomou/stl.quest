@@ -17,6 +17,13 @@ export const STEP_TESSELLATION = {
   angularDeflection: 0.2,
 } as const
 
+/**
+ * The most triangles a STEP model may tessellate into. The fixed tolerance makes the count follow the part's physical
+ * size rather than the file's, so a tiny file of a huge curved part would otherwise fill memory with copies of its mesh;
+ * a 20 MB assembly came to about 600,000 triangles.
+ */
+export const MAX_STEP_TRIANGLES = 5_000_000
+
 /** What the tessellator returns: one indexed mesh per body, each already placed where its assembly puts it. */
 export type TessellatedStep = {
   success: boolean
@@ -29,6 +36,8 @@ export function stepPositions(result: TessellatedStep): Float32Array {
   const meshes = result.meshes ?? []
   const corners = meshes.reduce((sum, mesh) => sum + mesh.index.array.length, 0)
   if (!corners) throw new InvalidMeshError('STEP file holds no solid geometry')
+  if (corners / 3 > MAX_STEP_TRIANGLES)
+    throw new InvalidMeshError(`STEP model tessellates into ${corners / 3} triangles; the limit is ${MAX_STEP_TRIANGLES}`)
   const positions = new Float32Array(corners * 3)
   let offset = 0
   for (const mesh of meshes) {

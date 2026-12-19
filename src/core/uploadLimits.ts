@@ -9,7 +9,19 @@ export const ASSET_GENERATION_MEMORY_BUDGET = MAX_UPLOAD_BYTES * ASSET_GENERATIO
  */
 export const TESSELLATION_MEMORY_MULTIPLIER = 64
 
+/** The tessellator's WebAssembly heap grows to at most 2 GiB, which a small file of a large curved part can fill. */
+export const TESSELLATION_HEAP_BYTES = 2 * 1024 * 1024 * 1024
+
 /** How many bytes of the generation memory budget each byte of a model reserves while its assets are generated. */
 export function assetGenerationMemoryMultiplier(filePath: string) {
   return isTessellatedFormat(modelFormat(filePath)) ? TESSELLATION_MEMORY_MULTIPLIER : ASSET_GENERATION_MEMORY_MULTIPLIER
+}
+
+/**
+ * How much of the generation memory budget a model's asset pass reserves: its size times its format's multiplier, and
+ * for a CAD model at least the tessellator's whole heap, since its mesh grows with the part rather than the file.
+ */
+export function assetGenerationReservation(filePath: string, bytes: number) {
+  const scaled = bytes * assetGenerationMemoryMultiplier(filePath)
+  return isTessellatedFormat(modelFormat(filePath)) ? Math.max(scaled, TESSELLATION_HEAP_BYTES) : scaled
 }

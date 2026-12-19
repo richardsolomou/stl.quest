@@ -12,6 +12,7 @@ import {
   ASSET_GENERATION_MEMORY_BUDGET,
   ASSET_GENERATION_MEMORY_MULTIPLIER,
   assetGenerationMemoryMultiplier,
+  assetGenerationReservation,
 } from '../../core/uploadLimits'
 import { generateVisualAssets, type GeneratedAssets, type VisualAssetWants } from './pipeline'
 import { type PlateFootprint, type PlateObject, writePlateObject } from './plateObject'
@@ -275,7 +276,11 @@ export class AssetGenerationQueue {
       return undefined
     })
     const priority = size ? -size.size : Number.MIN_SAFE_INTEGER
-    const memory = size && { bytes: size.size, multiplier: assetGenerationMemoryMultiplier(request.filePath) }
+    const memory = size && {
+      bytes: size.size,
+      multiplier: assetGenerationMemoryMultiplier(request.filePath),
+      reservation: assetGenerationReservation(request.filePath, size.size),
+    }
     if (!this.workLocker) {
       void this.queue
         .add(() => this.processWithinBudget(requestId, memory), { priority })
@@ -289,8 +294,12 @@ export class AssetGenerationQueue {
     return true
   }
 
-  /** Generating a print's assets reserves its model's size times its format's multiplier of the memory budget. */
-  private async processWithinBudget(requestId: string, memory: { bytes: number; multiplier: number } | undefined, signal?: AbortSignal) {
+  /** Generating a print's assets reserves its model's share of the memory budget (see `assetGenerationReservation`). */
+  private async processWithinBudget(
+    requestId: string,
+    memory: { bytes: number; multiplier: number; reservation: number } | undefined,
+    signal?: AbortSignal,
+  ) {
     signal?.throwIfAborted()
     const request = await this.repository.getRequest(requestId)
     if (!request) return
@@ -299,7 +308,7 @@ export class AssetGenerationQueue {
       await this.failOversizedGeneration(requestId, memory.bytes, limit)
       return
     }
-    const release = await this.sourceBytes.acquire(memory ? memory.bytes * memory.multiplier : Number.POSITIVE_INFINITY)
+    const release = await this.sourceBytes.acquire(memory ? memory.reservation : Number.POSITIVE_INFINITY)
     try {
       await this.process(requestId, signal)
     } finally {

@@ -1,4 +1,3 @@
-import { isTessellatedFormat, modelFormat } from '../core/assetKeys'
 import {
   and,
   asc,
@@ -1872,12 +1871,11 @@ export class DrizzleRepository implements Repository {
   async queueAssetGeneration(id: string) {
     const request = await this.getRequest(id)
     if (!request?.filePath) return
-    const missingMesh = isTessellatedFormat(modelFormat(request.filePath)) && !request.meshPath
     const workspaceId = await this.workspace()
     const now = Date.now()
     await this.database.transaction(async (tx) => {
       const jobs: (typeof assetGenerationJobs.$inferInsert)[] = [
-        ...(!request.modelDimensions || request.modelVolumeMm3 === undefined || request.modelSurfaceAreaMm2 === undefined || missingMesh
+        ...(!request.modelDimensions || request.modelVolumeMm3 === undefined || request.modelSurfaceAreaMm2 === undefined
           ? ([{ workspaceId, requestId: id, stage: 'geometry', status: 'pending', queuedAt: now }] as const)
           : []),
         ...(!request.thumbnailPath
