@@ -9,6 +9,7 @@ import {
   type NativePushAnswer,
   type NativeShell,
 } from '../contracts/nativeBridge'
+import { createId } from './id'
 
 declare global {
   interface Window {
@@ -61,6 +62,9 @@ export function postNative(capability: NativeCapability, message: NativeMessage)
  */
 export function requestNativePush(prompt: boolean, timeoutMs = prompt ? 120_000 : 10_000): Promise<NativePushAnswer | null> {
   if (!supportsNative('push')) return Promise.resolve(null)
+  const id = createId()
+  // A shell built before question ids answers without one; it keeps answering the latest question as before.
+  const namesQuestions = supportsNative('push-question-ids')
   return new Promise((resolve) => {
     const finish = (answer: NativePushAnswer | null) => {
       clearTimeout(timer)
@@ -68,11 +72,11 @@ export function requestNativePush(prompt: boolean, timeoutMs = prompt ? 120_000 
       resolve(answer)
     }
     const listener = (event: Event) => {
-      const answer = parseNativePushAnswer((event as CustomEvent<unknown>).detail)
+      const answer = parseNativePushAnswer((event as CustomEvent<unknown>).detail, namesQuestions ? id : undefined)
       if (answer) finish(answer)
     }
     const timer = setTimeout(() => finish(null), timeoutMs)
     window.addEventListener(NATIVE_EVENTS.push, listener)
-    postNative('push', { type: 'push-token', prompt })
+    postNative('push', { type: 'push-token', prompt, id })
   })
 }

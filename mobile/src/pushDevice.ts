@@ -83,5 +83,5 @@ export function openTappedNotices(openOnce: (identifier: string) => boolean, nav
 export function answerPushMessage(url: string, data: string, inject: (script: string) => void) {
   if (!messageFromApp(url)) return
   const message = parseNativeMessage(data)
-  if (message?.type === 'push-token') void pushAnswer(message.prompt).then((answer) => inject(pushAnswerScript(answer)))
+  if (message?.type === 'push-token') void pushAnswer(message.prompt).then((answer) => inject(pushAnswerScript(answer, message.id)))
 }

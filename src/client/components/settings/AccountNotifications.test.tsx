@@ -44,10 +44,13 @@ afterEach(async () => {
 /** Puts the page inside an app shell with `push` that answers every ask with `answer`. */
 function inApp(answer: NativePushAnswer) {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
-    `${browserAgent} ${nativeUserAgent({ version: '1.0.0', platform: 'ios', capabilities: ['push'] })}`,
+    `${browserAgent} ${nativeUserAgent({ version: '1.0.0', platform: 'ios', capabilities: ['push', 'push-question-ids'] })}`,
   )
   window.ReactNativeWebView = {
-    postMessage: () => queueMicrotask(() => window.dispatchEvent(new CustomEvent(NATIVE_EVENTS.push, { detail: answer }))),
+    postMessage: (sent) => {
+      const { id } = JSON.parse(sent) as { id: string }
+      queueMicrotask(() => window.dispatchEvent(new CustomEvent(NATIVE_EVENTS.push, { detail: { ...answer, id } })))
+    },
   }
 }
 

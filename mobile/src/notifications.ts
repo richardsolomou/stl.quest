@@ -22,9 +22,13 @@ export function messageFromApp(url: string, appUrl = APP_URL) {
   return classifyNavigation(url, appUrl).kind === 'internal'
 }
 
-/** The script that hands the page the shell's push answer, as the event the page waits for. */
-export function pushAnswerScript(answer: NativePushAnswer) {
-  return `window.dispatchEvent(new CustomEvent(${JSON.stringify(NATIVE_EVENTS.push)}, { detail: ${JSON.stringify(answer)} })); true;`
+/**
+ * The script that hands the page the shell's push answer, as the event the page waits for, naming the question `id` it
+ * answers; a page built before ids asks with none and gets none back.
+ */
+export function pushAnswerScript(answer: NativePushAnswer, id?: string) {
+  const detail = id === undefined ? answer : { ...answer, id }
+  return `window.dispatchEvent(new CustomEvent(${JSON.stringify(NATIVE_EVENTS.push)}, { detail: ${JSON.stringify(detail)} })); true;`
 }
 
 /**

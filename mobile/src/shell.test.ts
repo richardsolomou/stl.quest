@@ -18,6 +18,10 @@ describe('shellUserAgent', () => {
     expect(SHELL_CAPABILITIES).toContain('push')
   })
 
+  it('tells the page its push answers name their question, which older shells leave out', () => {
+    expect(SHELL_CAPABILITIES).toContain('push-question-ids')
+  })
+
   it('tells the page it runs Sign in with Apple, which older shells drop', () => {
     expect(SHELL_CAPABILITIES).toContain('auth-session-apple')
   })
