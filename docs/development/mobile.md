@@ -16,6 +16,13 @@ The native `ios/` and `android/` folders are generated and ignored. To point a d
 
 The shell's own tests run with the rest of the unit tests (`just test`), and `pnpm typecheck` checks it.
 
+## Links, files and Back
+
+- A link to a page of the app opens it in the shell, whether it starts the app or arrives while the app runs. It waits until the current page is ready, so it survives a trip to the background. Links to other sites, `mailto:`, `tel:` and the slicer schemes in `src/core/slicers.ts` open in other apps. The shell copies the slicer list into `mobile/src/navigation.ts`, and a test keeps them in step.
+- File inputs work through each platform's picker. iOS offers the camera there, so `app.json` explains it.
+- A download on Android goes to the system's download manager. On iOS the shell downloads the file with the web view's session and opens the share sheet, so it can be saved to Files or opened in another app. Only the app's own files are downloaded this way.
+- Android Back goes back through the web view's history and leaves the app from its first page. The iOS back swipe is always on.
+
 ## The native bridge
 
 The shell names itself in its web view's user agent as `STLQuestNative/<version> (<platform>; <capabilities>)`. `src/contracts/nativeBridge.ts` defines the token, and `src/client/nativeBridge.ts` reads it. The web checks one capability at a time and never a version, so it keeps working in an ordinary browser and in an older app that lacks a capability. A feature that needs the shell adds its capability and message types to the contract, and the shell announces the capability in `mobile/src/shell.ts`.

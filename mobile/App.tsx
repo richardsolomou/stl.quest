@@ -2,10 +2,24 @@ import { nativeApplicationVersion } from 'expo-application'
 import { StatusBar } from 'expo-status-bar'
 import * as WebBrowser from 'expo-web-browser'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Animated, Easing, Image, Linking, Platform, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native'
+import {
+  Alert,
+  Animated,
+  BackHandler,
+  Easing,
+  Image,
+  Linking,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useColorScheme,
+  View,
+} from 'react-native'
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { WebView, type WebViewProps } from 'react-native-webview'
 import appConfig from './app.json'
+import { appLinkTarget } from './src/appLinks'
 import {
   appShellRenderChanged,
   confirmWebLoadSucceeded,
@@ -27,8 +41,10 @@ import {
   externalOpenStrategies,
   isServerFailure,
   leftTheApp,
+  nativeDownloadUrl,
   requestDecision,
 } from './src/navigation'
+import { shareDownload } from './src/downloads'
 import { shellUserAgent } from './src/shell'
 
 /** The web application's `--background` in each theme, so the safe areas continue its header and the splash hands over to it. */
@@ -57,6 +73,16 @@ async function openExternal(url: string) {
     }
   }
   Alert.alert('Could not open link', 'No application on this device can open that link.')
+}
+
+async function downloadFile(url: string) {
+  const download = nativeDownloadUrl(url)
+  if (!download) return openExternal(url)
+  try {
+    await shareDownload(download)
+  } catch {
+    Alert.alert('Could not download', 'The file could not be saved. Try again.')
+  }
 }
 
 function LoadingView({ colors }: { colors: Colors }) {
@@ -116,6 +142,8 @@ function AppShell() {
   const [rendered, setRendered] = useState(shellRef.current)
   /** The address the web view last reported, to tell a same-document load start from a new document. */
   const mainFrameUrl = useRef<string | null>(null)
+  /** Whether the web view has a page to go back to, so Android Back stays in the app until the first page. */
+  const canGoBack = useRef(false)
   const loadGeneration = useRef(0)
   const loadDrainTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -167,6 +195,7 @@ function AppShell() {
     cancelScheduledDrain()
     // A fresh web view has reported nothing yet, so its first load start always counts as a new document.
     mainFrameUrl.current = null
+    canGoBack.current = false
     commit(webViewRemounted(shellRef.current))
   }
 
@@ -176,6 +205,27 @@ function AppShell() {
     if (decision.kind === 'internal') commitAndDrain(navigationRequested(shellRef.current, decision.url))
     if (decision.kind === 'external') void openExternal(decision.url)
   }
+
+  useEffect(() => {
+    let active = true
+    const openAppLink = (url: string | null | undefined) => {
+      const target = appLinkTarget(url)
+      if (active && target) commitAndDrain(navigationRequested(shellRef.current, target))
+    }
+    void Linking.getInitialURL().then(openAppLink, () => undefined)
+    const links = Linking.addEventListener('url', ({ url }) => openAppLink(url))
+    // Back leaves the app only from its first page.
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!canGoBack.current) return false
+      webView.current?.goBack()
+      return true
+    })
+    return () => {
+      active = false
+      links.remove()
+      back.remove()
+    }
+  }, [commitAndDrain])
 
   return (
     <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
@@ -220,8 +270,9 @@ function AppShell() {
         }}
         onContentProcessDidTerminate={remount}
         onRenderProcessGone={remount}
-        onNavigationStateChange={({ url }) => {
+        onNavigationStateChange={({ url, canGoBack: back }) => {
           mainFrameUrl.current = url
+          canGoBack.current = back
           commit(webNavigationChanged(shellRef.current, url))
         }}
         onShouldStartLoadWithRequest={(request) => {
@@ -230,6 +281,7 @@ function AppShell() {
           return decision.kind === 'internal' || decision.kind === 'frame'
         }}
         onOpenWindow={({ nativeEvent }) => openWindow(nativeEvent.targetUrl)}
+        onFileDownload={({ nativeEvent }) => void downloadFile(nativeEvent.downloadUrl)}
       />
       {rendered.loadFailed && <ErrorView colors={colors} retry={remount} />}
     </SafeAreaView>
@@ -277,6 +329,8 @@ const WEB_VIEW_PROPS = {
   sharedCookiesEnabled: true,
   thirdPartyCookiesEnabled: false,
   allowsLinkPreview: false,
+  // A fresh web view's first entry is the app's first page, so the iOS back swipe has no blank page to land on.
+  allowsBackForwardNavigationGestures: true,
   decelerationRate: WEB_DECELERATION,
   setBuiltInZoomControls: false,
   setSupportMultipleWindows: true,
