@@ -1,9 +1,6 @@
-require 'json'
-
 opt_out_usage
 
-# mobile/app.json is the one source of the app's identity.
-expo = JSON.parse(File.read(File.expand_path('../mobile/app.json', __dir__))).fetch('expo')
+# The delivery plan resolves the app's identity from Expo's config, which takes it from src/contracts/appLinks.ts.
 
 platform :ios do
   lane :upload do |options|
@@ -15,7 +12,7 @@ platform :ios do
 
     upload_to_testflight(
       api_key: api_key,
-      app_identifier: expo.fetch('ios').fetch('bundleIdentifier'),
+      app_identifier: ENV.fetch('MOBILE_APPLICATION_ID'),
       ipa: options.fetch(:archive),
       distribute_external: false,
       skip_waiting_for_build_processing: false,
@@ -28,7 +25,7 @@ platform :android do
   # Canary builds reach internal testers at once; stable builds go to closed testing, from which Play Console promotes them.
   lane :upload do |options|
     upload_to_play_store(
-      package_name: expo.fetch('android').fetch('package'),
+      package_name: ENV.fetch('MOBILE_APPLICATION_ID'),
       aab: options.fetch(:archive),
       track: options.fetch(:channel) == 'stable' ? 'alpha' : 'internal',
       json_key_data: ENV.fetch('GOOGLE_PLAY_SERVICE_ACCOUNT_JSON'),

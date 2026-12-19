@@ -76,6 +76,11 @@ function expoConfig(root: string) {
     .parse(getConfig(mobile).exp)
 }
 
+/** The bundle ID or package the platform's build carries, as Expo resolves it from the app's identity contract. */
+function applicationId(config: ReturnType<typeof expoConfig>, platform: Platform) {
+  return platform === 'ios' ? config.ios.bundleIdentifier : config.android.package
+}
+
 /** The installed app's native runtime, as Expo's fingerprint resolves it, and its store version. */
 export function nativeRuntime(root: string, platform: Platform) {
   const mobile = path.join(root, 'mobile')
@@ -181,12 +186,12 @@ function run([command, ...args]: string[]) {
       ...runtimeSchema.parse({ runtimeVersion: process.env.MOBILE_RUNTIME_VERSION, appVersion: process.env.MOBILE_APP_VERSION }),
       channel: channelSchema.parse(process.env.MOBILE_UPDATE_CHANNEL),
     }
-    if (platform === 'ios') verifyIosArchive(args[1], { ...expected, applicationId: config.ios.bundleIdentifier })
+    if (platform === 'ios') verifyIosArchive(args[1], { ...expected, applicationId: applicationId(config, platform) })
     else {
       const { androidTargetSdk } = z
         .object({ androidTargetSdk: z.number().int() })
         .parse(JSON.parse(readFileSync(path.join(root, 'mobile/toolchain.json'), 'utf8')))
-      verifyAndroidBundle(args[1], { ...expected, applicationId: config.android.package, targetSdk: androidTargetSdk })
+      verifyAndroidBundle(args[1], { ...expected, applicationId: applicationId(config, platform), targetSdk: androidTargetSdk })
     }
     return
   }
@@ -208,7 +213,7 @@ function run([command, ...args]: string[]) {
           process.env.FORCE_MOBILE_BUILD === 'true',
         )
       : { build: true, update: false }
-    stepOutput({ ...payload, ...plan })
+    stepOutput({ ...payload, applicationId: applicationId(expoConfig(root), platform), ...plan })
   } else if (command === 'record') {
     const kind = z.enum(receiptKinds).parse(args[2])
     if (!main) throw new Error('Only main deliveries can be recorded')

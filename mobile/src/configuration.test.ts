@@ -1,5 +1,5 @@
 import type { ExpoConfig } from 'expo/config'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mobileAppId } from '../../src/contracts/appLinks.ts'
 import resolveConfig from '../app.config.ts'
 import appConfig from '../app.json'
@@ -29,6 +29,25 @@ const appLinkFilters = () => resolved.android?.intentFilters?.filter((filter) =>
 const appLinkData = () => appLinkFilters().flatMap((filter) => (filter.data ?? []) as IntentData[])
 
 describe('mobile application configuration', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it("points a delivery build's updates at the Expo project and the channel it listens on", () => {
+    vi.stubEnv('MOBILE_UPDATE_CHANNEL', 'canary')
+    const withProject = resolveConfig({
+      config: { ...appConfig.expo, extra: { eas: { projectId: 'project-1' } } } as ExpoConfig,
+      projectRoot: '',
+      staticConfigPath: null,
+      packageJsonPath: null,
+    })
+    expect(withProject.updates).toEqual({ url: 'https://u.expo.dev/project-1', requestHeaders: { 'expo-channel-name': 'canary' } })
+  })
+
+  it('names no update service or channel outside a delivery build without an Expo project', () => {
+    expect(resolved.updates).toEqual({})
+  })
+
   it('takes its store version from the package, which a @stl.quest/mobile changeset bumps', () => {
     expect(appConfig.expo).not.toHaveProperty('version')
   })

@@ -9,7 +9,7 @@
 Until these exist, `mobile.yml` delivers nothing: its first job names each missing item in the run summary and every platform without its setup skips.
 
 1. Create the iOS app `quest.stl` in App Store Connect and the Android app `quest.stl` in Google Play Console with Play App Signing.
-2. From `mobile/`, run `pnpm dlx eas-cli@23.2.0 init` and commit the `extra.eas.projectId` it writes to `mobile/app.json`, the one source of the app's identity.
+2. From `mobile/`, run `pnpm dlx eas-cli@23.2.0 init` and commit the `extra.eas.projectId` it writes to `mobile/app.json`. The bundle ID and package come from `src/contracts/appLinks.ts`, which `mobile/app.config.ts` applies; delivery reads them from Expo's resolved config.
 3. From `mobile/`, create the managed signing credentials with `pnpm dlx eas-cli@23.2.0 credentials`: an iOS distribution certificate and App Store profile, and an Android upload keystore. Delivery builds with `--freeze-credentials`, so it only reuses them.
 4. Create an App Store Connect team API key with App Manager access, and a Google Cloud service account invited to Play Console with release access to the testing tracks.
 5. In EAS, keep the `preview` (canary) and `production` (stable) environments: their `EXPO_PUBLIC_*` variables ship in each OTA update.

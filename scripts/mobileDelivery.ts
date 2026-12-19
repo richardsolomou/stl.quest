@@ -192,15 +192,13 @@ async function run(command: string | undefined) {
   } else if (command === 'check-ios-version') {
     // Expo takes the store version from the package, which a @stl.quest/mobile changeset bumps.
     const { version } = z.object({ version: z.string().min(1) }).parse(readJson('mobile/package.json'))
-    const { bundleIdentifier } = z
-      .object({ expo: z.object({ ios: z.object({ bundleIdentifier: z.string().min(1) }) }) })
-      .parse(readJson('mobile/app.json')).expo.ios
     const env = (name: string) => z.string().min(1, `${name} is not set`).parse(process.env[name])
     const versions = await appStoreVersions({
       keyId: env('APP_STORE_CONNECT_KEY_ID'),
       issuerId: env('APP_STORE_CONNECT_ISSUER_ID'),
       privateKey: readFileSync(env('APP_STORE_CONNECT_KEY_PATH'), 'utf8'),
-      bundleId: bundleIdentifier,
+      // The plan step resolves the bundle ID from Expo's config, which takes it from the app's identity contract.
+      bundleId: env('MOBILE_APPLICATION_ID'),
     })
     checkIosAppVersion(version, versions)
     console.log(`iOS ${version} is above every approved App Store version`)

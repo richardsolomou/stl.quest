@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
+import { mobileAppId } from '../src/contracts/appLinks'
 import { mobileInputDigest, mobileInputFingerprint, planMobileDelivery, releaseChangesMobile } from './mobileDeliveryPlan'
 
 const repository = path.resolve(import.meta.dirname, '..')
@@ -67,6 +68,23 @@ describe('the native runtime', () => {
     const byFile = Object.fromEntries(sources.filter(({ filePath }) => filePath).map(({ filePath, reasons }) => [filePath, reasons]))
     expect(byFile).toMatchObject({ 'eas.json': ['nativeBuildProfiles'], '../src/contracts/nativeBridge.ts': ['nativeCapabilities'] })
   }, 60_000)
+})
+
+describe("the app's resolved Expo config", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('carries the channel a delivery build listens on and the identity the plan hands to its uploads', () => {
+    vi.stubEnv('MOBILE_UPDATE_CHANNEL', 'canary')
+    const mobile = path.join(repository, 'mobile')
+    const { getConfig } = createRequire(path.join(mobile, 'package.json'))('expo/config') as {
+      getConfig: (projectRoot: string) => { exp: { updates?: { requestHeaders?: unknown }; ios?: { bundleIdentifier?: string } } }
+    }
+    const { exp } = getConfig(mobile)
+    expect(exp.updates?.requestHeaders).toEqual({ 'expo-channel-name': 'canary' })
+    expect(exp.ios?.bundleIdentifier).toBe(mobileAppId)
+  })
 })
 
 describe('mobileInputFingerprint', () => {

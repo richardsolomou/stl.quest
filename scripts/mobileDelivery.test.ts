@@ -327,6 +327,16 @@ describe('delivery workflows', () => {
     expect(steps.some(({ run }) => /vitest run scripts\/mobileArchive\.test\.ts/.test(run ?? ''))).toBe(true)
   })
 
+  it("hands the iOS version check and the store upload the plan's resolved application ID, since app.json holds none", () => {
+    const steps = workflow('mobile.yml').jobs.deliver!.steps
+    const readers = steps.filter(({ run }) => /check-ios-version|bundle exec fastlane/.test(run ?? ''))
+    expect(readers.map(({ env }) => env?.MOBILE_APPLICATION_ID)).toEqual([
+      '${{ steps.plan.outputs.applicationId }}',
+      '${{ steps.plan.outputs.applicationId }}',
+    ])
+    expect(read('fastlane/Fastfile')).not.toContain('app.json')
+  })
+
   it('checks the iOS marketing version before it builds anything', () => {
     const steps = workflow('mobile.yml').jobs.deliver!.steps
     const checked = steps.findIndex(({ run }) => /mobileDelivery\.ts check-ios-version/.test(run ?? ''))
