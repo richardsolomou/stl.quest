@@ -148,11 +148,23 @@ export type ReportPeriodPreset = (typeof REPORT_PERIODS)[number]
 const DAY = 86_400_000
 const HOUR = 3_600_000
 
-/** Every preset runs to the end of today; a custom range covers both of its days, in either order. */
+/** The longest period the report reads, so one request cannot load a whole farm's history at once. */
+export const MAX_REPORT_DAYS = 400
+
+/**
+ * Every preset runs to the end of today; a custom range covers both of its days, in either order, and at most
+ * `MAX_REPORT_DAYS` days back from its last one. A range before 1970 falls back to the last 30 days.
+ */
 export function reportPeriod(preset: ReportPeriodPreset, now: number, custom?: { from?: string; to?: string }): SpendPeriod {
-  if (preset !== '7-days') return spendPeriod(preset, now, custom)
-  const today = new Date(now)
-  return { from: new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6).getTime(), to: spendPeriod('30-days', now).to }
+  if (preset === '7-days') {
+    const today = new Date(now)
+    return { from: new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6).getTime(), to: spendPeriod('30-days', now).to }
+  }
+  const period = spendPeriod(preset, now, custom)
+  const end = new Date(period.to)
+  const earliest = new Date(end.getFullYear(), end.getMonth(), end.getDate() - MAX_REPORT_DAYS).getTime()
+  const from = Math.max(period.from, earliest)
+  return from < 0 ? spendPeriod('30-days', now) : { from, to: period.to }
 }
 
 /** The period of the same length just before. */

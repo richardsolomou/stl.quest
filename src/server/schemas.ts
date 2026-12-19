@@ -4,6 +4,7 @@ import { notificationKinds, type NotificationKind } from '../core/notifications'
 import { onboardingTaskIds } from '../core/onboarding'
 import { isPastPurchaseDate } from '../core/maintenance'
 import { MAX_AUTO_ARCHIVE_DAYS } from '../core/autoArchive'
+import { MAX_REPORT_DAYS } from '../core/report'
 import { MAX_COVER_BYTES } from '../core/coverImage'
 import {
   MAX_REQUEST_NAME_LENGTH,
@@ -560,12 +561,10 @@ export const restockFromOrderSchema = z
 /** Confirming an order that arrived by email: which one, and what someone chose to restock from it. */
 export const confirmPendingOrderSchema = z.object({ id, restock: restockFromOrderSchema })
 export const undoUsageSchema = z.object({ transactionId: id })
-/** The longest period the production report reads, so one request cannot load a whole farm's history at once. */
-export const MAX_REPORT_DAYS = 400
-
+// An hour of slack for a clock change inside the period, which `reportPeriod` counts in calendar days.
 export const reportPeriodSchema = z
   .object({ from: z.number().int().nonnegative(), to: z.number().int().nonnegative() })
-  .refine(({ from, to }) => to > from && to - from <= MAX_REPORT_DAYS * 86_400_000, 'invalid report period')
+  .refine(({ from, to }) => to > from && to - from <= MAX_REPORT_DAYS * 86_400_000 + 3_600_000, 'invalid report period')
 
 export const usageFiltersSchema = z.object({
   requestId: id.optional(),

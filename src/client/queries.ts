@@ -194,7 +194,6 @@ export const productionReportQuery = (workspaceSlug: string, period: { from: num
     queryFn: () => getProductionReport({ data: { workspaceSlug, ...period } }),
     placeholderData: (previousData, previousQuery) => (previousQuery?.queryKey[1] === workspaceSlug ? previousData : undefined),
   })
-export type ProductionReportView = Awaited<ReturnType<typeof getProductionReport>>
 export const usageBackfillQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['usage-backfill', workspaceSlug], queryFn: () => getUsageBackfillPreview({ data: { workspaceSlug } }) })
 

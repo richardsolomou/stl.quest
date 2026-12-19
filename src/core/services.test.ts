@@ -5840,12 +5840,13 @@ describe('STLQuestService crash recovery', () => {
     })
 
     describe('the production report', () => {
+      // The last hour, so a run that crosses midnight still holds what it just made.
       const day = () => {
-        const now = new Date()
-        return { from: new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(), to: now.getTime() + 60_000 }
+        const now = Date.now()
+        return { from: now - 3_600_000, to: now + 60_000 }
       }
 
-      it('counts what came in and finished today, valued at its charge, against the day before', async () => {
+      it('counts what came in and finished in the period, valued at its charge, against the period before', async () => {
         const requestId = await request()
         await service.setRequestCharge(requestId, 30, admin)
         await service.moveCopies({ id: requestId, from: 'todo', to: 'done', count: 1 }, admin)
@@ -5860,13 +5861,19 @@ describe('STLQuestService crash recovery', () => {
         expect(report.previous.period.to).toBe(report.current.period.from)
       })
 
-      it('has no copies before the first stage change was logged, and no printer time while usage is not recorded', async () => {
-        await repository.setSetting(USAGE_TRACKING_SETTING, false)
+      it('has no copies before the first stage change was logged', async () => {
         await request()
 
         const report = await service.productionReport(admin, day())
 
         expect(report.current.throughput).toEqual({ requests: 1 })
+      })
+
+      it('has no printing cost while usage is not recorded', async () => {
+        await repository.setSetting(USAGE_TRACKING_SETTING, false)
+
+        const report = await service.productionReport(admin, day())
+
         expect(report.current.value.cost).toBeUndefined()
       })
 

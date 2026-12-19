@@ -18,7 +18,9 @@ const HOUR = 3_600_000
 export function reportTables(report: ProductionReport, t: Messages, locale: Locale): Record<ReportTableId, ReportTable> {
   const copy = t.report
   const hours = (label: string) => `${label} (${copy.csv.hours})`
-  const percent = (fraction: number) => `${formatNumber(fraction * 100, locale, 0)}%`
+  // A small share that rounds to nothing still ran, so it reads as under 1% rather than a zero.
+  const percent = (fraction: number) =>
+    fraction > 0 && fraction < 0.005 ? `<${formatNumber(1, locale, 0)}%` : `${formatNumber(fraction * 100, locale, 0)}%`
   const spreadRow = (key: string, measure: string, spread: Spread | undefined): ReportRow => ({
     key,
     cells: [

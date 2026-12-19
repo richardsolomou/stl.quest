@@ -14,6 +14,7 @@ export const report: typeof en = {
     custom: 'Personnalisée',
     from: 'Du',
     to: 'Au',
+    limit: (days) => `Jusqu’à ${days} jours`,
   },
   previous: (value) => `${value} sur la période précédente`,
   exportCsv: 'Exporter en CSV',
@@ -73,6 +74,5 @@ export const report: typeof en = {
   },
   csv: {
     hours: 'Heures',
-    period: 'Période',
   },
 }

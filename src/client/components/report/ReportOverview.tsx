@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { cn } from '@/lib/utils'
-import { REPORT_PERIODS, reportPeriod, type ProductionReport, type ReportPeriodPreset } from '../../../core/report'
+import { MAX_REPORT_DAYS, REPORT_PERIODS, reportPeriod, type ProductionReport, type ReportPeriodPreset } from '../../../core/report'
 import { dayString } from '../../../core/spend'
 import { useI18n } from '../../i18n'
 import { productionReportQuery } from '../../queries'
@@ -62,11 +62,12 @@ export function ReportOverview({
                 <Input
                   type="date"
                   className="w-40"
-                  value={search[edge] ?? dayString(edge === 'from' ? period.from : period.to - 1)}
+                  value={dayString(edge === 'from' ? period.from : period.to - 1)}
                   onChange={(event) => event.target.value && onSearchChange({ ...search, period: 'custom', [edge]: event.target.value })}
                 />
               </label>
             ))}
+            <p className="pb-2 text-xs text-muted-foreground">{copy.period.limit(MAX_REPORT_DAYS)}</p>
           </div>
         )}
       </div>
@@ -227,7 +228,7 @@ function TableSection({ table, period }: { table: ReportTable; period: { from: n
   const hidden = expanded ? 0 : Math.max(0, table.rows.length - TABLE_LIMIT)
   const rows = hidden ? table.rows.slice(0, TABLE_LIMIT) : table.rows
   const download = () => {
-    const url = URL.createObjectURL(new Blob([tableCsv(table)], { type: 'text/csv;charset=utf-8' }))
+    const url = URL.createObjectURL(new Blob(['\uFEFF', tableCsv(table)], { type: 'text/csv;charset=utf-8' }))
     const link = document.createElement('a')
     link.href = url
     link.download = tableFileName(table, period)

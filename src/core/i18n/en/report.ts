@@ -12,6 +12,7 @@ export const report = {
     custom: 'Custom',
     from: 'From',
     to: 'To',
+    limit: (days: number) => `Up to ${days} days`,
   },
   previous: (value: string) => `${value} the period before`,
   exportCsv: 'Export CSV',
@@ -67,6 +68,5 @@ export const report = {
   },
   csv: {
     hours: 'Hours',
-    period: 'Period',
   },
 }
