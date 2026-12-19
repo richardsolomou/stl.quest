@@ -106,6 +106,7 @@ import {
   plates,
   printJobs,
   printers,
+  pushDevice,
   consumables,
   copyStageChanges,
   equipment,
@@ -118,6 +119,7 @@ import {
   workspaceOnboarding,
 } from './schema'
 import { notificationPreferences, type NotificationKind } from '../core/notifications'
+import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { messagesFor, type Messages } from '../core/i18n'
 import { isLocale, type Locale } from '../core/i18n/locales'
 import { normalizeOnboardingTasks, onboardingTaskScope, type OnboardingProgress } from '../core/onboarding'
@@ -3708,6 +3710,55 @@ export class DrizzleRepository implements Repository {
         set: { enabled, updatedAt: values.updatedAt },
       })
       .run()
+  }
+
+  async registerPushDevice(device: { token: string; userId: string; sessionId: string }, now: number) {
+    const { userId, sessionId } = device
+    await this.database.transaction(async (transaction) => {
+      // Serializes one account's registrations so two at once cannot both stay under the cap.
+      await this.lockUserRow(transaction, userId)
+      await transaction
+        .insert(pushDevice)
+        .values({ ...device, lastSeenAt: now })
+        .onConflictDoUpdate({ target: pushDevice.token, set: { userId, sessionId, lastSeenAt: now } })
+        .run()
+      const devices = await transaction
+        .select({ token: pushDevice.token })
+        .from(pushDevice)
+        .where(eq(pushDevice.userId, userId))
+        .orderBy(desc(pushDevice.lastSeenAt), desc(pushDevice.token))
+        .all()
+      const forgotten = devices.slice(PUSH_DEVICES_PER_USER).map(({ token }) => token)
+      if (forgotten.length > 0) {
+        await transaction
+          .delete(pushDevice)
+          .where(and(eq(pushDevice.userId, userId), inArray(pushDevice.token, forgotten)))
+          .run()
+      }
+    })
+  }
+
+  async unregisterPushDevice(userId: string, token: string) {
+    await this.database
+      .delete(pushDevice)
+      .where(and(eq(pushDevice.token, token), eq(pushDevice.userId, userId)))
+      .run()
+  }
+
+  async forgetPushTokens(tokens: string[]) {
+    if (tokens.length === 0) return
+    await this.database.delete(pushDevice).where(inArray(pushDevice.token, tokens)).run()
+  }
+
+  /** The account's devices whose session is still live: nothing deletes a session that lapses unused, so its device stays until then. */
+  async pushTokens(userId: string) {
+    const devices = await this.database
+      .select({ token: pushDevice.token })
+      .from(pushDevice)
+      .innerJoin(authSession, eq(authSession.id, pushDevice.sessionId))
+      .where(and(eq(pushDevice.userId, userId), gt(authSession.expiresAt, new Date())))
+      .all()
+    return devices.map(({ token }) => token)
   }
 
   async countOwnedWorkspaces(userId: string) {

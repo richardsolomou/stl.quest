@@ -5,6 +5,7 @@ import {
   drainAppShell,
   initialAppShellState,
   isHistoryOnlyStart,
+  launchLinkReceived,
   navigationRequested,
   webLoadFailed,
   webLoadFinished,
@@ -152,5 +153,25 @@ describe('the application shell', () => {
       appShellRenderChanged(state, webViewRemounted(state)),
       appShellRenderChanged(state, webLoadFailed(state)),
     ]).toEqual([false, true, true])
+  })
+})
+
+describe('a link that launched the app', () => {
+  it('opens the web view at the link, and a crash reopens it there', () => {
+    const launched = launchLinkReceived(initialAppShellState(), 'https://stl.quest/invite/abc')
+    expect(launched).toMatchObject({ sourceUrl: 'https://stl.quest/invite/abc' })
+    expect(appShellRenderChanged(initialAppShellState(), launched)).toBe(true)
+    expect(webViewRemounted(launched)).toMatchObject({ sourceUrl: 'https://stl.quest/invite/abc' })
+  })
+
+  it('starts over at the link when the first page had already failed', () => {
+    const launched = launchLinkReceived(webLoadFailed(webNavigationStarted(initialAppShellState())), 'https://stl.quest/plan')
+    expect(launched).toMatchObject({ sourceUrl: 'https://stl.quest/plan', loadFailed: false })
+  })
+
+  it('leaves the app at its first page for a link outside it', () => {
+    const state = initialAppShellState()
+    expect(launchLinkReceived(state, 'stlquest://native-auth?provider=google')).toBe(state)
+    expect(launchLinkReceived(state, 'https://evil.example/invite/abc')).toBe(state)
   })
 })
