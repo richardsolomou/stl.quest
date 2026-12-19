@@ -886,23 +886,19 @@ export function Board({
         ref={lanesCallback}
         className="grid min-h-0 flex-1 gap-4 p-3 @max-[959px]:snap-x @max-[959px]:snap-mandatory @max-[959px]:scroll-px-3 @max-[959px]:auto-cols-[min(86cqw,24rem)] @max-[959px]:grid-flow-col @max-[959px]:overflow-x-auto @min-[960px]:grid-cols-[minmax(15rem,clamp(17rem,22cqw,21rem))_minmax(22rem,1fr)_minmax(13rem,clamp(15rem,20cqw,19rem))]"
       >
-        {/* Up next sits above the queue it is drawn from, and each holds half the column; narrow lanes keep stage order. */}
-        <div className="grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-4 @max-[959px]:contents">
-          {zone(
-            'todo',
-            'list',
-            pass.queueDetail(new Set(entriesOf('todo').map(({ request }) => request.id)).size),
-            '@min-[960px]:row-start-2',
-          )}
-          {zone('up_next', wide ? 'next' : 'rail', pass.upNextDetail, '@min-[960px]:row-start-1')}
+        {/* Up next sits above the queue it is drawn from, sized to what it holds up to half the column, so an empty up next
+            leaves the queue its room; narrow lanes keep stage order. */}
+        <div className="flex min-h-0 min-w-0 flex-col gap-4 @max-[959px]:contents">
+          {zone('todo', 'list', pass.queueDetail(new Set(entriesOf('todo').map(({ request }) => request.id)).size), shrinkingHalf.rest)}
+          {zone('up_next', wide ? 'next' : 'rail', pass.upNextDetail, shrinkingHalf.first)}
         </div>
         <div className="app-scrollbar flex min-h-0 min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-y-contain @max-[959px]:contents">
           {zone('in_progress', 'stations', pass.stationsDetail(stations.filter(({ printer }) => printer).length, idlePrinters))}
         </div>
-        {/* Finishing and ready each hold half the column, so neither shelf's height depends on what the other holds. */}
-        <div className="grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-4 @max-[959px]:contents">
-          {zone('post_processing', 'shelf')}
-          {zone('done', 'shelf', showRequesters && readyPeople ? pass.shelfDetail(readyPeople) : undefined)}
+        {/* Finishing is sized to what it holds up to half the column, so ready takes the room a quiet finishing stage leaves. */}
+        <div className="flex min-h-0 min-w-0 flex-col gap-4 @max-[959px]:contents">
+          {zone('post_processing', 'shelf', undefined, shrinkingHalf.first)}
+          {zone('done', 'shelf', showRequesters && readyPeople ? pass.shelfDetail(readyPeople) : undefined, shrinkingHalf.rest)}
         </div>
       </div>
       {selection && selectedEntries.length > 0 && (
@@ -1179,6 +1175,12 @@ function platesOnStations(
     byPrinter.set(plate.printerId, [...(byPrinter.get(plate.printerId) ?? []), plate])
   }
   return byPrinter
+}
+
+/** A wide side column's two stages: the first sized to its prints up to half the column, the second taking the rest. */
+const shrinkingHalf = {
+  first: '@min-[960px]:order-1 @min-[960px]:max-h-[calc(50%-0.5rem)] @min-[960px]:flex-[0_1_auto]',
+  rest: '@min-[960px]:order-2 @min-[960px]:flex-1',
 }
 
 /** Whether the board is at least 960px wide, where up next becomes a list beside the printers rather than a lane of tickets. */
