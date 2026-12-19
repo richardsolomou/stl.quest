@@ -1,0 +1,415 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LocalAssetStore } from '../adapters/filesystem'
+import { UploadStaging } from '../adapters/staging'
+import { STLQuestService } from '../core/services'
+import type { Identity, Telemetry } from '../core/types'
+import {
+  WEBHOOK_DELIVERY_RETENTION_MS,
+  WEBHOOK_RETRY_DELAYS_MS,
+  WEBHOOK_SWITCH_OFF_AFTER_MS,
+  type WebhookEventType,
+} from '../core/webhooks'
+import { createDatabase } from '../db'
+import { DrizzleRepository } from '../db/repository'
+import { organization, user, webhookDeliveries, webhookOutbox } from '../db/schema'
+import { createWebhookEndpoint, deliverDueWebhooks, pruneWebhookDeliveries, WebhookEndpointError, webhookEndpointUrl } from './webhooks'
+import { webhookSender } from './webhookSender'
+
+const admin: Identity = { id: 'admin', email: 'op@example.com', name: 'Admin', role: 'admin' }
+const requester: Identity = { id: 'requester', email: 'owner@example.com', name: 'Owner', role: 'requester' }
+const telemetry: Telemetry = { capture: vi.fn(), exception: vi.fn() }
+const captureDelivery = vi.fn()
+const deliveryTelemetry: Telemetry = { capture: captureDelivery, exception: vi.fn() }
+const START = Date.UTC(2026, 11, 1, 12)
+
+type Received = { headers: http.IncomingHttpHeaders; body: string; at: number }
+
+/** A local endpoint that records each delivery and answers with `status`. */
+async function receiver() {
+  const received: Received[] = []
+  const state = { status: 204 }
+  const server = http.createServer((request, response) => {
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Buffer) => chunks.push(chunk))
+    request.on('end', () => {
+      received.push({ headers: request.headers, body: Buffer.concat(chunks).toString('utf8'), at: Date.now() })
+      response.writeHead(state.status).end()
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as { port: number }
+  return { url: `http://127.0.0.1:${port}/hooks`, received, state, close: () => new Promise((resolve) => server.close(resolve)) }
+}
+
+/** The documented check: HMAC-SHA256 of `<t>.<raw body>` keyed by the secret, compared in constant time. */
+function verifySignature(secret: string, header: string, body: string) {
+  const parts = Object.fromEntries(header.split(',').map((part) => part.split('=') as [string, string]))
+  const expected = crypto.createHmac('sha256', secret).update(`${parts.t}.${body}`).digest()
+  const given = Buffer.from(parts.v1, 'hex')
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected)
+}
+
+describe('outbound webhooks', () => {
+  let directory: string
+  let file: string
+  let repository: DrizzleRepository
+  let service: STLQuestService
+  let endpoint: Awaited<ReturnType<typeof receiver>>
+  const send = webhookSender({ guarded: false })
+
+  async function open() {
+    repository = await DrizzleRepository.create(createDatabase(file))
+    const assets = new LocalAssetStore(path.join(directory, 'assets'))
+    const staging = new UploadStaging(path.join(directory, 'staging'))
+    await Promise.all([assets.initialize(), staging.initialize()])
+    service = new STLQuestService(repository, assets, staging, { publish: vi.fn() }, telemetry, { remove: async () => undefined })
+  }
+
+  async function subscribe(events: WebhookEventType[], url = endpoint.url) {
+    return await createWebhookEndpoint(repository, { url, events }, { publicOnly: false })
+  }
+
+  async function linkedRequest(quantity = 2) {
+    return await service.createLinkedRequest({ name: 'Bracket', quantity, sourceUrl: 'https://models.example.com/bracket' }, requester)
+  }
+
+  const deliver = (options: Partial<Parameters<typeof deliverDueWebhooks>[1]> = {}) =>
+    deliverDueWebhooks(repository, { send, telemetry: deliveryTelemetry, ...options })
+
+  beforeEach(async () => {
+    vi.stubEnv('INTEGRATIONS_ENCRYPTION_KEY', Buffer.alloc(32, 7).toString('base64url'))
+    captureDelivery.mockClear()
+    directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-webhooks-'))
+    file = path.join(directory, 'stlquest.sqlite')
+    await open()
+    const now = new Date()
+    for (const identity of [admin, requester])
+      await repository.database
+        .insert(user)
+        .values({
+          id: identity.id,
+          name: identity.name,
+          email: identity.email,
+          emailVerified: true,
+          createdAt: now,
+          updatedAt: now,
+          role: 'requester',
+        })
+        .run()
+    endpoint = await receiver()
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+    await endpoint.close()
+    await repository.close()
+    await fs.promises.rm(directory, { recursive: true, force: true })
+  })
+
+  it('posts one signed copies.ready delivery when copies move to Ready', async () => {
+    const { secret } = await subscribe(['copies.ready'])
+    const id = await linkedRequest()
+
+    await service.moveCopies({ id, from: 'todo', to: 'done', count: 2 }, admin)
+    expect(await deliver()).toBe(1)
+    expect(await deliver()).toBe(0)
+
+    expect(endpoint.received).toHaveLength(1)
+    const [delivery] = endpoint.received
+    expect(delivery.headers['content-type']).toBe('application/json')
+    expect(verifySignature(secret, String(delivery.headers['stlquest-signature']), delivery.body)).toBe(true)
+    expect(verifySignature('whsec_wrong', String(delivery.headers['stlquest-signature']), delivery.body)).toBe(false)
+    const body = JSON.parse(delivery.body)
+    expect(body).toMatchObject({
+      type: 'copies.ready',
+      data: { count: 2, from: { id: 'todo', name: 'Queue' }, request: { id, name: 'Bracket', stages: { todo: 0, done: 2 } } },
+    })
+    expect(delivery.headers['stlquest-event-id']).toBe(body.id)
+    expect(new Date(body.created_at).toISOString()).toBe(body.created_at)
+    expect(captureDelivery).toHaveBeenCalledWith('server', 'webhook_delivery_completed', {
+      status_class: '2xx',
+      workspace_id: 'test-workspace',
+    })
+  })
+
+  it('records each change an endpoint asks for, and nothing without one', async () => {
+    const id = await linkedRequest()
+    await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+    expect(await repository.database.select().from(webhookOutbox).all()).toEqual([])
+
+    await subscribe(['request.created', 'request.updated', 'request.archived', 'request.deleted', 'copies.moved', 'copies.ready'])
+    const second = await linkedRequest(3)
+    await service.update(second, { name: 'Bracket v2' }, admin)
+    await service.moveCopies({ id: second, from: 'todo', to: 'in_progress', count: 1 }, admin)
+    await service.archiveRequests([second], admin)
+    await service.remove(second, admin)
+
+    const types = (await repository.database.select().from(webhookOutbox).all()).map((event) => [
+      event.type,
+      JSON.parse(event.payloadJson).request,
+    ])
+    expect(types.map(([type]) => type)).toEqual([
+      'request.created',
+      'request.updated',
+      'copies.moved',
+      'request.archived',
+      'request.deleted',
+    ])
+    expect(types[1][1]).toMatchObject({ name: 'Bracket v2' })
+    expect(types[4][1]).toEqual({ id: second, number: 2, tag: 'SQ-2', name: 'Bracket v2' })
+  })
+
+  it('writes events in the transaction of their change, so a change that fails records none', async () => {
+    await subscribe(['copies.moved'])
+    const id = await linkedRequest(2)
+    await expect(
+      repository.moveCopiesBatch([
+        { id, from: 'todo', to: 'up_next', count: 1 },
+        { id, from: 'in_progress', to: 'done', count: 1 },
+      ]),
+    ).rejects.toThrow()
+    expect(await repository.database.select().from(webhookOutbox).all()).toEqual([])
+    expect(await repository.database.select().from(webhookDeliveries).all()).toEqual([])
+  })
+
+  it('sends only to endpoints of the workspace the change happened in', async () => {
+    // The unscoped test repository takes the first workspace, so the test workspace must exist before the other one.
+    await repository.listWebhookEndpoints()
+    await repository.database
+      .insert(organization)
+      .values({ id: 'other-workspace', name: 'Other', slug: 'other', createdAt: new Date() })
+      .run()
+    const other = await repository.scoped('other-workspace')
+    await createWebhookEndpoint(other, { url: endpoint.url, events: ['request.created'] }, { publicOnly: false })
+    await linkedRequest()
+    expect(await deliver()).toBe(0)
+    expect(endpoint.received).toEqual([])
+  })
+
+  it('finishes a plate that leaves Printing forward and fails one sent back to print again', async () => {
+    await subscribe(['plate.finished', 'plate.failed'])
+    const id = await linkedRequest(4)
+    const plate = async (plateId: string) => {
+      await repository.createPlate(
+        { id: plateId, otherStuff: false, items: [{ requestId: id, copies: 2 }], stage: 'in_progress', createdAt: Date.now() },
+        [{ id, from: 'todo', to: 'in_progress', count: 2 }],
+      )
+    }
+    await plate('plate-1')
+    await repository.movePlate('plate-1', [{ id, from: 'in_progress', to: 'post_processing', count: 2 }], 'post_processing', Date.now())
+    await plate('plate-2')
+    await repository.movePlate('plate-2', [{ id, from: 'in_progress', to: 'up_next', count: 2 }], undefined, Date.now())
+
+    const events = (await repository.database.select().from(webhookOutbox).all()).map((event) => ({
+      type: event.type,
+      ...JSON.parse(event.payloadJson),
+    }))
+    expect(events).toEqual([
+      {
+        type: 'plate.finished',
+        plate: { id: 'plate-1', number: 1, printer_id: null },
+        from: { id: 'in_progress', name: 'Printing' },
+        to: { id: 'post_processing', name: 'Finishing' },
+        copies: [{ request_id: id, count: 2 }],
+      },
+      {
+        type: 'plate.failed',
+        plate: { id: 'plate-2', number: 2, printer_id: null },
+        from: { id: 'in_progress', name: 'Printing' },
+        to: { id: 'up_next', name: 'Up next' },
+        copies: [{ request_id: id, count: 2 }],
+      },
+    ])
+  })
+
+  it('retries a failing receiver on the schedule, then switches the endpoint off after three days of failures', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START })
+    endpoint.state.status = 500
+    const switchedOff = vi.fn()
+    const { endpoint: created } = await subscribe(['request.created'])
+    await linkedRequest()
+
+    let at = START
+    expect(await deliver({ onSwitchedOff: switchedOff })).toBe(1)
+    for (const delay of WEBHOOK_RETRY_DELAYS_MS) {
+      vi.setSystemTime(at + delay - 1)
+      expect(await deliver({ onSwitchedOff: switchedOff })).toBe(0)
+      at += delay
+      vi.setSystemTime(at)
+      expect(await deliver({ onSwitchedOff: switchedOff })).toBe(1)
+    }
+    vi.setSystemTime(at + 7 * 24 * 3_600_000)
+    expect(await deliver({ onSwitchedOff: switchedOff })).toBe(0)
+
+    const schedule = [0]
+    for (const delay of WEBHOOK_RETRY_DELAYS_MS) schedule.push(schedule.at(-1)! + delay)
+    expect(endpoint.received.map((delivery) => delivery.at - START)).toEqual(schedule)
+    expect(new Set(endpoint.received.map((delivery) => JSON.parse(delivery.body).id)).size).toBe(1)
+    const [failed] = await repository.database.select().from(webhookDeliveries).all()
+    expect(failed).toMatchObject({ status: 'failed', attempts: 8, responseStatus: 500, nextAttemptAt: null })
+    expect(captureDelivery).toHaveBeenCalledTimes(1)
+    expect(captureDelivery).toHaveBeenCalledWith('server', 'webhook_delivery_completed', {
+      status_class: '5xx',
+      workspace_id: 'test-workspace',
+    })
+
+    vi.setSystemTime(START + WEBHOOK_SWITCH_OFF_AFTER_MS - 60_000)
+    await linkedRequest()
+    expect(await deliver({ onSwitchedOff: switchedOff })).toBe(1)
+    expect(switchedOff).not.toHaveBeenCalled()
+    expect((await repository.listWebhookEndpoints())[0]).toMatchObject({ enabled: true, failingSince: START })
+
+    // The day-three event fails, and so does the retry of the one before, due now too; only one of them switches it off.
+    vi.setSystemTime(START + WEBHOOK_SWITCH_OFF_AFTER_MS)
+    await linkedRequest()
+    expect(await deliver({ onSwitchedOff: switchedOff })).toBe(2)
+    expect(switchedOff).toHaveBeenCalledExactlyOnceWith('test-workspace', created.id)
+    expect((await repository.listWebhookEndpoints())[0]).toMatchObject({
+      enabled: false,
+      switchedOffAt: START + WEBHOOK_SWITCH_OFF_AFTER_MS,
+    })
+
+    // A switched-off endpoint gets nothing new, and turning it back on starts its failing streak afresh.
+    await linkedRequest()
+    vi.setSystemTime(START + 10 * 24 * 3_600_000)
+    expect(await deliver({ onSwitchedOff: switchedOff })).toBe(0)
+    await repository.updateWebhookEndpoint(created.id, { enabled: true }, Date.now())
+    expect((await repository.listWebhookEndpoints())[0]).toMatchObject({ enabled: true, failingSince: undefined, switchedOffAt: undefined })
+  })
+
+  it('fails a delivery the receiver refuses with a 4xx without retrying it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START })
+    endpoint.state.status = 410
+    await subscribe(['request.created'])
+    await linkedRequest()
+    expect(await deliver()).toBe(1)
+    vi.setSystemTime(START + 2 * 24 * 3_600_000)
+    expect(await deliver()).toBe(0)
+    expect(endpoint.received).toHaveLength(1)
+    expect((await repository.database.select().from(webhookDeliveries).all())[0]).toMatchObject({
+      status: 'failed',
+      attempts: 1,
+      responseStatus: 410,
+    })
+  })
+
+  it('delivers after a restart events recorded before it, and an attempt a dead sender claimed once its claim lapses', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START })
+    const { secret } = await subscribe(['copies.ready'])
+    const id = await linkedRequest()
+    await service.moveCopies({ id, from: 'todo', to: 'done', count: 2 }, admin)
+
+    // The process dies after the change commits and before anything is sent.
+    await repository.close()
+    await open()
+    const [due] = await repository.dueWebhookDeliveries(Date.now(), 10)
+    // A sender claims the attempt, then dies mid-send.
+    expect(await repository.claimWebhookDelivery(due.id, 0, Date.now(), Date.now() + 60_000)).toBe(true)
+    await repository.close()
+    await open()
+
+    expect(await deliver()).toBe(0)
+    vi.setSystemTime(START + 60_000)
+    expect(await deliver()).toBe(1)
+    expect(endpoint.received).toHaveLength(1)
+    expect(verifySignature(secret, String(endpoint.received[0].headers['stlquest-signature']), endpoint.received[0].body)).toBe(true)
+    expect((await repository.database.select().from(webhookDeliveries).all())[0]).toMatchObject({ status: 'succeeded', attempts: 2 })
+  })
+
+  it('sends a delivery again with the same id when the receiver accepted it and the sender died before recording that', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START })
+    await subscribe(['copies.ready'])
+    const id = await linkedRequest()
+    await service.moveCopies({ id, from: 'todo', to: 'done', count: 2 }, admin)
+
+    // The receiver answers 2xx, then the process dies before the attempt is recorded.
+    const crashed = vi.fn()
+    const crashAfterSend: typeof send = async (...args) => {
+      await send(...args)
+      throw new Error('crashed before recording')
+    }
+    await deliver({ send: crashAfterSend, onError: crashed })
+    expect(crashed).toHaveBeenCalledOnce()
+    expect(endpoint.received).toHaveLength(1)
+    await repository.close()
+    await open()
+
+    vi.setSystemTime(START + 60_000)
+    expect(await deliver()).toBe(1)
+    expect(await deliver()).toBe(0)
+    expect(endpoint.received).toHaveLength(2)
+    const [first, again] = endpoint.received
+    expect(again.body).toBe(first.body)
+    expect(again.headers['stlquest-event-id']).toBe(first.headers['stlquest-event-id'])
+    expect(JSON.parse(again.body).id).toBe(first.headers['stlquest-event-id'])
+    expect((await repository.database.select().from(webhookDeliveries).all())[0]).toMatchObject({ status: 'succeeded', attempts: 2 })
+  })
+
+  it('refuses private and loopback addresses on the hosted service and accepts them self-hosted', async () => {
+    for (const url of ['http://127.0.0.1/hooks', 'http://10.0.0.5/hooks', 'http://localhost:8123/hooks', 'http://[::1]/hooks']) {
+      expect(() => webhookEndpointUrl(url, true)).toThrow(WebhookEndpointError)
+      expect(webhookEndpointUrl(url, false)).toBe(new URL(url).toString())
+    }
+    await expect(
+      createWebhookEndpoint(repository, { url: 'http://10.0.0.5/hooks', events: ['request.created'] }, { publicOnly: true }),
+    ).rejects.toMatchObject({
+      reason: 'private_address',
+    })
+    expect(webhookEndpointUrl('https://hooks.example.com/stl', true)).toBe('https://hooks.example.com/stl')
+
+    // The hosted sender also refuses at connect time, which covers names that resolve to a private address.
+    expect(await webhookSender({ guarded: true })(endpoint.url, '{}', {})).toMatchObject({ kind: 'network' })
+    expect(endpoint.received).toEqual([])
+  })
+
+  it('stores the signing secret encrypted and refuses a bad endpoint', async () => {
+    const { secret, endpoint: created } = await subscribe(['request.created'])
+    expect(secret).toMatch(/^whsec_[\w-]{43}$/)
+    expect(JSON.stringify(await repository.database.select().from(webhookDeliveries).all())).not.toContain(secret)
+    expect(created).toMatchObject({ url: endpoint.url, events: ['request.created'], enabled: true })
+    const stored = await repository.database.query.webhookEndpoints.findFirst()
+    expect(stored?.secretEncrypted).not.toContain(secret)
+    await expect(
+      createWebhookEndpoint(repository, { url: 'ftp://example.com', events: ['request.created'] }, { publicOnly: false }),
+    ).rejects.toMatchObject({
+      reason: 'invalid_url',
+    })
+    await expect(createWebhookEndpoint(repository, { url: endpoint.url, events: [] }, { publicOnly: false })).rejects.toMatchObject({
+      reason: 'no_events',
+    })
+  })
+
+  it('times out a receiver that does not answer within the limit', async () => {
+    const silent = http.createServer(() => undefined)
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve))
+    const { port } = silent.address() as { port: number }
+    try {
+      expect(await webhookSender({ guarded: false, timeoutMs: 100 })(`http://127.0.0.1:${port}/`, '{}', {})).toMatchObject({
+        kind: 'timeout',
+      })
+    } finally {
+      silent.closeAllConnections()
+      await new Promise((resolve) => silent.close(resolve))
+    }
+  })
+
+  it('prunes deliveries past the 30-day log with the events they leave behind', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: START })
+    await subscribe(['request.created'])
+    await linkedRequest()
+    await deliver()
+    vi.setSystemTime(START + WEBHOOK_DELIVERY_RETENTION_MS - 1)
+    await linkedRequest()
+    await deliver()
+
+    expect(await pruneWebhookDeliveries(repository, START + WEBHOOK_DELIVERY_RETENTION_MS + 1)).toBe(1)
+    expect(await repository.database.select().from(webhookDeliveries).all()).toHaveLength(1)
+    expect(await repository.database.select().from(webhookOutbox).all()).toHaveLength(1)
+  })
+})

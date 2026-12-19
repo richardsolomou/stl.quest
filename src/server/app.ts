@@ -71,6 +71,8 @@ import { channelPolicy } from './realtimeChannels'
 import { withWorkLease, type WorkLocker, type WorkLockOptions } from './workLock'
 import { startLeasedSweep } from './leasedSweep'
 import { prunePendingOrders } from './pendingOrderPrune'
+import { deliverDueWebhooks, pruneWebhookDeliveries, WEBHOOK_PRUNE_INTERVAL_MS, WEBHOOK_SWEEP_INTERVAL_MS } from './webhooks'
+import { webhookSender } from './webhookSender'
 import { WorkspaceRuntimeRegistry } from './workspaceRuntimeRegistry'
 import { buildManagedAssetStore, clearManagedStoragePrefix, QuotaAssetStore, QuotaUploadStaging } from './managedStorage'
 import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
@@ -675,12 +677,14 @@ async function createApp() {
     }
     let closed = false
     let pendingOrderPrune: ReturnType<typeof startLeasedSweep> | undefined
+    let webhookDelivery: ReturnType<typeof startLeasedSweep> | undefined
+    let webhookPrune: ReturnType<typeof startLeasedSweep> | undefined
     const close = async () => {
       if (closed) return
       closed = true
       logger.info({ event: 'application_stopping', active_workspaces: runtimeRegistry.size }, 'application stopping')
       try {
-        await pendingOrderPrune?.stop()
+        await Promise.all([pendingOrderPrune?.stop(), webhookDelivery?.stop(), webhookPrune?.stop()])
         await runtimeRegistry.close()
       } finally {
         if (!(await notificationDeliveries.drain(NOTIFICATION_SHUTDOWN_TIMEOUT_MS))) {
@@ -711,6 +715,32 @@ async function createApp() {
       intervalMs: PENDING_ORDER_PRUNE_INTERVAL_MS,
       workLocker: distributedRuntime?.workLocker,
       onError: (error) => logger.warn({ err: error, event: 'pending_order_prune_failed' }, 'pruning expired orders failed'),
+    })
+    const sendWebhook = webhookSender({ guarded: hostedDeployment() })
+    webhookDelivery = startLeasedSweep({
+      lockId: 'webhook-delivery',
+      sweep: async () =>
+        await deliverDueWebhooks(repository!, {
+          send: sendWebhook,
+          telemetry: appTelemetry,
+          onSwitchedOff: (workspaceId, endpointId) =>
+            logger.warn(
+              { event: 'webhook_endpoint_switched_off', workspace_id: workspaceId, endpoint_id: endpointId },
+              'a webhook endpoint failed every attempt for three days and was switched off',
+            ),
+          onError: (error, workspaceId) =>
+            logger.warn({ err: error, event: 'webhook_delivery_failed', workspace_id: workspaceId }, 'delivering webhooks failed'),
+        }),
+      intervalMs: WEBHOOK_SWEEP_INTERVAL_MS,
+      workLocker: distributedRuntime?.workLocker,
+      onError: (error) => logger.warn({ err: error, event: 'webhook_delivery_failed' }, 'delivering webhooks failed'),
+    })
+    webhookPrune = startLeasedSweep({
+      lockId: 'webhook-prune',
+      sweep: async () => await pruneWebhookDeliveries(repository!, Date.now()),
+      intervalMs: WEBHOOK_PRUNE_INTERVAL_MS,
+      workLocker: distributedRuntime?.workLocker,
+      onError: (error) => logger.warn({ err: error, event: 'webhook_prune_failed' }, 'pruning old webhook deliveries failed'),
     })
 
     return {
@@ -745,6 +775,7 @@ async function createApp() {
       spoolmanWorkspace,
       defaultWorkspaceRuntime,
       listWorkspaces: async (userId: string) => await repository!.listWorkspacesForUser(userId),
+      sweepWebhooks: async () => await webhookDelivery?.sweepNow(),
       close,
     }
   } catch (error) {
