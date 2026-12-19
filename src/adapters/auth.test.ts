@@ -27,6 +27,40 @@ describe('auth adapter configuration', () => {
     expect(() => resolveAuthAdapterConfig(undefined, { AUTH_PASSWORD_ENABLED: 'false' })).toThrow(/at least one social provider/)
   })
 
+  it('offers Sign in with Apple only once its Services ID, team, key ID, and private key are all set', () => {
+    const apple = {
+      AUTH_APPLE_CLIENT_ID: 'quest.stl.web',
+      AUTH_APPLE_TEAM_ID: 'abcde12345',
+      AUTH_APPLE_KEY_ID: 'KEY1234567',
+      AUTH_APPLE_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\\nkey\\n-----END PRIVATE KEY-----',
+    }
+
+    expect(resolveAuthAdapterConfig(undefined, {}).socialProviders).not.toContain('apple')
+    expect(resolveAuthAdapterConfig(undefined, apple)).toMatchObject({
+      socialProviders: ['apple'],
+      apple: {
+        enabled: true,
+        clientId: 'quest.stl.web',
+        teamId: 'ABCDE12345',
+        keyId: 'KEY1234567',
+        clientSecret: apple.AUTH_APPLE_PRIVATE_KEY,
+      },
+    })
+    expect(resolveAuthAdapterConfig(undefined, { ...apple, AUTH_APPLE_ENABLED: 'false' }).socialProviders).toEqual([])
+    for (const missing of Object.keys(apple)) {
+      expect(() => resolveAuthAdapterConfig(undefined, { ...apple, [missing]: '' })).toThrow(/AUTH_APPLE_/)
+    }
+    // The hosted app links' team ID names the iOS app, not a sign-in provider.
+    expect(resolveAuthAdapterConfig(undefined, { STLQUEST_HOSTED_APPLE_TEAM_ID: 'ABCDE12345' }).socialProviders).toEqual([])
+  })
+
+  it('offers a stored Apple provider only while it is enabled', () => {
+    const apple = { clientId: 'quest.stl.web', clientSecret: 'private-key', teamId: 'ABCDE12345', keyId: 'KEY1234567' }
+
+    expect(resolveAuthAdapterConfig({ passwordEnabled: true, apple: { ...apple, enabled: false } }, {}).socialProviders).toEqual([])
+    expect(resolveAuthAdapterConfig({ passwordEnabled: true, apple: { ...apple, enabled: true } }, {}).socialProviders).toEqual(['apple'])
+  })
+
   it('configures OpenID Connect from the environment', () => {
     expect(
       resolveAuthAdapterConfig(undefined, {

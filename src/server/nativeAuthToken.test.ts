@@ -10,12 +10,13 @@ import { createAuth } from './auth'
 const SECRET = 'test-secret-0123456789abcdef0123456789abcdef'
 const ORIGIN = 'http://localhost:3000'
 const ISSUER = 'https://sso.example.com'
+const APPLE = 'https://appleid.apple.com'
 const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex')
 
 type Identity = { sub: string; email: string; name?: string }
 
 /**
- * Plays Google, Discord, and an OpenID Connect issuer for the server: each answers the token exchange of the sign-in it was
+ * Plays Apple, Google, Discord, and an OpenID Connect issuer for the server: each answers the token exchange of the sign-in it was
  * last sent to (`authorized`) for whoever `signsIn` names, refusing a wrong redirect address or PKCE verifier as a real
  * provider does, and `hold` makes the token endpoints wait until released, as a slow provider does.
  */
@@ -27,6 +28,7 @@ function providers() {
   let held: Promise<void> | undefined
   let release = () => {}
   const exchanged: string[] = []
+  // Apple's ID token carries no name: Apple sends it once, beside the code, on the first sign-in.
   const idToken = (issuer: string, audience: string) => {
     const now = Math.floor(Date.now() / 1000)
     const unsigned = `${encode({ alg: 'RS256', kid: 'key', typ: 'JWT' })}.${encode({
@@ -35,7 +37,7 @@ function providers() {
       sub: identity.sub,
       email: identity.email,
       email_verified: true,
-      name: identity.name ?? 'Native User',
+      ...(issuer === APPLE ? {} : { name: identity.name ?? 'Native User' }),
       ...(authorization.nonce ? { nonce: authorization.nonce } : {}),
       iat: now,
       exp: now + 300,
@@ -56,7 +58,8 @@ function providers() {
           jwks_uri: `${ISSUER}/jwks`,
           id_token_signing_alg_values_supported: ['RS256'],
         })
-      if (url.href === `${ISSUER}/jwks` || url.href === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json(jwks)
+      if (url.href === `${ISSUER}/jwks` || url.href === 'https://www.googleapis.com/oauth2/v3/certs' || url.href === `${APPLE}/auth/keys`)
+        return Response.json(jwks)
       if (url.href === 'https://discord.com/api/users/%40me')
         return Response.json({
           id: identity.sub,
@@ -70,7 +73,7 @@ function providers() {
       exchanged.push(url.href)
       await held
       const asked = new URLSearchParams(init?.body instanceof URLSearchParams || typeof init?.body === 'string' ? init.body : '')
-      const callback = `${ORIGIN}/api/auth/callback/${{ [`${ISSUER}/token`]: 'oidc', 'https://discord.com/api/oauth2/token': 'discord' }[url.href] ?? 'google'}`
+      const callback = `${ORIGIN}/api/auth/callback/${{ [`${ISSUER}/token`]: 'oidc', 'https://discord.com/api/oauth2/token': 'discord', [`${APPLE}/auth/token`]: 'apple' }[url.href] ?? 'google'}`
       const verifier = asked.get('code_verifier')
       // Discord's sign-in asks for no PKCE challenge, so its exchange carries no verifier.
       const proven = verifier
@@ -80,6 +83,7 @@ function providers() {
       if (url.href === `${ISSUER}/token`) return tokens(idToken(ISSUER, 'oidc-id'))
       if (url.href === 'https://oauth2.googleapis.com/token') return tokens(idToken('https://accounts.google.com', 'google-id'))
       if (url.href === 'https://discord.com/api/oauth2/token') return tokens()
+      if (url.href === `${APPLE}/auth/token`) return tokens(idToken(APPLE, 'apple-id'))
       return new Response('not found', { status: 404 })
     }),
   )
@@ -98,6 +102,8 @@ function providers() {
   }
 }
 
+const APPLE_PRIVATE_KEY = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' })
+
 async function nativeAuth(options: { selfSignup?: boolean; oidcAllowSignup?: boolean; socialProviders?: SocialAuthProvider[] } = {}) {
   const provider = providers()
   const repository = await DrizzleRepository.create(createDatabase(':memory:'))
@@ -111,6 +117,7 @@ async function nativeAuth(options: { selfSignup?: boolean; oidcAllowSignup?: boo
       password: true,
       passwordReset: true,
       socialProviders: options.socialProviders ?? ['google', 'discord', 'oidc'],
+      apple: { enabled: true, clientId: 'apple-id', clientSecret: APPLE_PRIVATE_KEY, teamId: 'ABCDE12345', keyId: 'KEY1234567' },
       google: { enabled: true, clientId: 'google-id', clientSecret: 'google-secret' },
       discord: { enabled: true, clientId: 'discord-id', clientSecret: 'discord-secret' },
       oidc: { enabled: true, clientId: 'oidc-id', clientSecret: 'oidc-secret', issuer: ISSUER, scopes: ['openid', 'email'], name: 'SSO' },
@@ -140,6 +147,25 @@ async function nativeAuth(options: { selfSignup?: boolean; oidcAllowSignup?: boo
   /** The provider sending the system browser back, which holds no cookie of this site. */
   const callback = async (name: SocialAuthProvider, authorization: URL, code = 'code') =>
     await auth.handler(new Request(`${ORIGIN}/api/auth/callback/${name}?code=${code}&state=${authorization.searchParams.get('state')}`))
+  /**
+   * Apple sending the system browser back: a cross-site form post of the code, and of the person's name on their first
+   * sign-in, which Better Auth turns into the GET the browser then follows.
+   */
+  const appleCallback = async (authorization: URL, name?: { firstName: string; lastName: string }) => {
+    const posted = await auth.handler(
+      new Request(`${ORIGIN}/api/auth/callback/apple`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', origin: APPLE, 'sec-fetch-site': 'cross-site' },
+        body: new URLSearchParams({
+          code: 'code',
+          state: authorization.searchParams.get('state')!,
+          ...(name ? { user: JSON.stringify({ name }) } : {}),
+        }).toString(),
+      }),
+    )
+    expect(posted.status).toBe(302)
+    return await auth.handler(new Request(posted.headers.get('location')!))
+  }
   const signIn = async (name: SocialAuthProvider, identity: Identity, extra: Record<string, unknown> = {}) => {
     const authorization = await authorize(name, extra)
     provider.signsIn(identity)
@@ -236,6 +262,7 @@ async function nativeAuth(options: { selfSignup?: boolean; oidcAllowSignup?: boo
     start,
     authorize,
     callback,
+    appleCallback,
     signIn,
     answered,
     challenge,
@@ -354,6 +381,45 @@ describe('native sign-in through the system browser', () => {
     expect(new URL(uninvited.headers.get('location')!).searchParams.get('error')).toBe('signup_disabled')
     expect(await native.answered(uninvited)).toBeUndefined()
     expect(await native.answered(requested)).toMatchObject({ email: 'new@example.com' })
+  })
+
+  it('signs up with Apple through the system browser, keeping the name Apple sends only once', async () => {
+    const native = await open({ socialProviders: ['apple'] })
+    const authorization = await native.authorize('apple', { requestSignUp: true })
+    native.signsIn({ sub: '001234.apple', email: 'relay@privaterelay.appleid.com' })
+
+    expect(`${authorization.origin}${authorization.pathname}`).toBe('https://appleid.apple.com/auth/authorize')
+    expect(authorization.searchParams.get('response_mode')).toBe('form_post')
+    const response = await native.appleCallback(authorization, { firstName: 'Ada', lastName: 'Lovelace' })
+
+    expect(await native.answered(response)).toMatchObject({ email: 'relay@privaterelay.appleid.com', provider: 'apple' })
+    expect(response.headers.getSetCookie().filter((cookie) => cookie.includes('session_token'))).toEqual([])
+    const created = await native.repository.database
+      .select({ name: user.name, accountId: account.accountId })
+      .from(user)
+      .innerJoin(account, eq(account.userId, user.id))
+      .where(eq(user.email, 'relay@privaterelay.appleid.com'))
+      .get()
+    expect(created).toEqual({ name: 'Ada Lovelace', accountId: '001234.apple' })
+  })
+
+  it('signs an existing Apple account in through the system browser without the name', async () => {
+    const native = await open({ socialProviders: ['apple'] })
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'apple', '001234.apple')
+    const authorization = await native.authorize('apple')
+    native.signsIn({ sub: '001234.apple', email: 'member@example.com' })
+
+    expect(await native.answered(await native.appleCallback(authorization))).toMatchObject({
+      email: 'member@example.com',
+      provider: 'apple',
+    })
+  })
+
+  it('keeps Apple out of native sign-in until the deployment enables it', async () => {
+    const native = await open({ socialProviders: ['google'] })
+
+    expect((await native.start('apple')).status).toBe(403)
   })
 
   it('keeps self-signup closed for native sign-up', async () => {
@@ -665,6 +731,19 @@ describe('collecting a native sign-in in the shell', () => {
     // Unlinking stays the WebView's own account action, the same one the web uses.
     await native.auth.manageAccount.unlinkAccount({ headers: new Headers({ cookie: webView }), providerId: 'discord' })
     expect(await native.accountsOf('second@example.com')).toEqual(['credential'])
+  })
+
+  it('links Apple to the account the WebView is signed in as', async () => {
+    const native = await member({ socialProviders: ['google', 'apple'] })
+    const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+    const authorization = await native.authorize('apple', { action: 'link', next: '/account' })
+    native.signsIn({ sub: '001234.apple', email: 'relay@privaterelay.appleid.com' })
+    const answer = native.fragment(await native.appleCallback(authorization))
+
+    const exchanged = await native.proof('exchange', answer, { cookie: webView })
+
+    expect(await exchanged.json()).toEqual({ id: answer.id, action: 'link', provider: 'apple', next: '/account' })
+    expect((await native.accountsOf('second@example.com')).sort()).toEqual(['apple', 'credential'])
   })
 
   it('links nothing for a WebView that is not signed in', async () => {

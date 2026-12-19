@@ -228,7 +228,24 @@ async function answerShell(context: GenericEndpointContext, state: string) {
   }
 }
 
-const callbackQuery = z.object({ code: z.string().optional(), error: z.string().optional(), iss: z.string().optional() })
+const callbackQuery = z.object({
+  code: z.string().optional(),
+  error: z.string().optional(),
+  iss: z.string().optional(),
+  // Apple sends the person's name beside the code, once, on their first sign-in, and never puts it in the ID token.
+  user: z.string().max(4096).optional(),
+})
+
+/** Apple's `user` field as Better Auth's own callback reads it: JSON, or nothing when it is not. */
+function providerUser(value: string | undefined) {
+  if (!value) return undefined
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** Runs the checks Better Auth's own callback runs on the provider's answer, then signs the person in without a cookie. */
 async function answerStarted(context: GenericEndpointContext, started: Started) {
@@ -249,7 +266,8 @@ async function answerStarted(context: GenericEndpointContext, started: Started) 
       codeVerifier: started.codeVerifier,
       redirectURI: `${context.context.baseURL}${getOAuthCallbackPath(provider)}`,
     })
-    const result = tokens && (await provider.getUserInfo({ ...tokens, expectedIdTokenNonce: started.idTokenNonce }))
+    const result =
+      tokens && (await provider.getUserInfo({ ...tokens, user: providerUser(query.user), expectedIdTokenNonce: started.idTokenNonce }))
     if (!tokens || !result?.user) return back({ error: 'provider_refused' })
     // Kept exactly as the provider names it, as Better Auth's own callback does, so it matches the account a web sign-in linked.
     const accountId = String(await provider.accountSubject({ tokens, profile: result.data }))

@@ -3,6 +3,7 @@ import { messagesFor } from './i18n'
 import {
   authErrorMessage,
   linkedAccountActive,
+  normalizeAppleIdentifier,
   normalizeOidcIssuer,
   oidcDiscoveryUrl,
   oidcDisplayName,
@@ -132,9 +133,24 @@ describe('social provider credentials', () => {
   it('requires another sign-in when social provider credentials change', () => {
     const current = { enabled: false, clientId: 'client', clientSecret: 'secret' }
 
-    expect(socialProviderCredentialsChanged(current, 'client', 'replacement')).toBe(true)
-    expect(socialProviderCredentialsChanged(current, 'replacement', '')).toBe(true)
-    expect(socialProviderCredentialsChanged(current, 'client', '')).toBe(false)
+    expect(socialProviderCredentialsChanged(current, { clientId: 'client', clientSecret: 'replacement' })).toBe(true)
+    expect(socialProviderCredentialsChanged(current, { clientId: 'replacement', clientSecret: '' })).toBe(true)
+    expect(socialProviderCredentialsChanged(current, { clientId: 'client', clientSecret: '' })).toBe(false)
+  })
+
+  it('requires another sign-in when the Apple team or key changes', () => {
+    const current = { enabled: true, clientId: 'quest.stl.web', clientSecret: 'private-key', teamId: 'ABCDE12345', keyId: 'KEY1234567' }
+    const unchanged = { clientId: 'quest.stl.web', clientSecret: '', teamId: 'ABCDE12345', keyId: 'KEY1234567' }
+
+    expect(socialProviderCredentialsChanged(current, unchanged)).toBe(false)
+    expect(socialProviderCredentialsChanged(current, { ...unchanged, teamId: 'FGHIJ67890' })).toBe(true)
+    expect(socialProviderCredentialsChanged(current, { ...unchanged, keyId: 'KEY7654321' })).toBe(true)
+  })
+
+  it('reads Apple team and key identifiers as Apple shows them', () => {
+    expect(normalizeAppleIdentifier(' abcde12345 ')).toBe('ABCDE12345')
+    expect(normalizeAppleIdentifier('ABCDE1234')).toBeUndefined()
+    expect(normalizeAppleIdentifier('ABCDE-1234')).toBeUndefined()
   })
 
   it('requires another sign-in when the OIDC issuer changes', () => {
@@ -147,7 +163,7 @@ describe('social provider credentials', () => {
       name: 'SSO',
     }
 
-    expect(socialProviderCredentialsChanged(current, 'client', '', 'https://b.example.com')).toBe(true)
-    expect(socialProviderCredentialsChanged(current, 'client', '', 'https://a.example.com')).toBe(false)
+    expect(socialProviderCredentialsChanged(current, { clientId: 'client', clientSecret: '', issuer: 'https://b.example.com' })).toBe(true)
+    expect(socialProviderCredentialsChanged(current, { clientId: 'client', clientSecret: '', issuer: 'https://a.example.com' })).toBe(false)
   })
 })

@@ -314,6 +314,9 @@ importers:
       ioredis:
         specifier: 6.1.0
         version: 6.1.0(supports-color@8.1.1)
+      jose:
+        specifier: 6.2.12
+        version: 6.2.12
       lucide-react:
         specifier: ^1.84.0
         version: 1.84.0(@types/react@19.3.3)(react@19.3.1)

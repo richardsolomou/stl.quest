@@ -7,7 +7,7 @@ import { sourceCoverChange } from '../core/request'
 import { inviteIsActive } from '../core/invites'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
-import { resolveAuthAdapterConfig } from '../adapters/auth'
+import { resolveAuthAdapterConfig, socialProviderSetByEnvironment } from '../adapters/auth'
 import {
   brandedEmailParts,
   buildEmailDelivery,
@@ -78,6 +78,7 @@ import {
   oidcDiscoveryProblem,
 } from './integrations'
 import { userImage } from './avatar'
+import { appleClientSecret } from './appleAuth'
 import { readEmailBranding, readWorkspaceSmtp, sendInviteEmail, workspaceEmailConfigured, workspaceMailer } from './notifications'
 import { registerPushDeviceRequest, unregisterPushDeviceRequest } from './pushDevices'
 import {
@@ -249,8 +250,7 @@ async function resolvedOnboardingProgress(
 }
 
 function assertSocialProviderMutable(provider: (typeof SOCIAL_AUTH_PROVIDERS)[number]) {
-  const prefix = `AUTH_${provider.toUpperCase()}`
-  if (process.env[`${prefix}_CLIENT_ID`] || process.env[`${prefix}_CLIENT_SECRET`]) {
+  if (socialProviderSetByEnvironment(provider)) {
     throw new Response(errors().auth.providerControlledByEnvironment(provider), { status: 409 })
   }
 }
@@ -684,11 +684,15 @@ export const saveSocialProvider = createServerFn({ method: 'POST' })
       assertSocialProviderMutable(data.provider)
       const config = await integrationConfig(deploymentSettings(instance.repository))
       const current = config[data.provider]
-      const issuer = data.provider === 'oidc' ? data.issuer : undefined
-      const requiresRetest = socialProviderNeedsRetest(current, {
+      const credentials = {
         clientId: data.clientId,
         clientSecret: data.clientSecret,
-        issuer,
+        issuer: data.provider === 'oidc' ? data.issuer : undefined,
+        teamId: data.provider === 'apple' ? data.teamId : undefined,
+        keyId: data.provider === 'apple' ? data.keyId : undefined,
+      }
+      const requiresRetest = socialProviderNeedsRetest(current, {
+        ...credentials,
         scopes: data.provider === 'oidc' ? parseOidcScopes(data.scopes) : undefined,
       })
       const enabled = Boolean(current?.enabled && !requiresRetest)
@@ -700,7 +704,15 @@ export const saveSocialProvider = createServerFn({ method: 'POST' })
       if (!clientSecret) throw new Response(errors().auth.clientSecretRequired, { status: 400 })
       const discoveryProblem = data.provider === 'oidc' && requiresRetest ? await oidcDiscoveryProblem(data.issuer) : undefined
       if (discoveryProblem) throw new Response(discoveryProblem, { status: 400 })
-      if (current && socialProviderCredentialsChanged(current, data.clientId, data.clientSecret, issuer)) {
+      if (data.provider === 'apple') {
+        // Sign with the key now, so a bad paste is refused here rather than leaving Apple unavailable after the restart.
+        try {
+          await appleClientSecret({ clientId: data.clientId, clientSecret, teamId: data.teamId, keyId: data.keyId })
+        } catch {
+          throw new Response(errors().auth.applePrivateKeyInvalid, { status: 400 })
+        }
+      }
+      if (current && socialProviderCredentialsChanged(current, credentials)) {
         const linked = await instance.auth.manageAccount.linkedProviders(getRequestHeaders())
         if (linked.includes(data.provider)) {
           await instance.auth.manageAccount.unlinkAccount({ headers: getRequestHeaders(), providerId: data.provider })
@@ -722,7 +734,9 @@ export const saveSocialProvider = createServerFn({ method: 'POST' })
                 scopes: parseOidcScopes(data.scopes),
                 name: oidcDisplayName(data.name),
               }
-            : { enabled, clientId: data.clientId, clientSecret },
+            : data.provider === 'apple'
+              ? { enabled, clientId: data.clientId, clientSecret, teamId: data.teamId, keyId: data.keyId }
+              : { enabled, clientId: data.clientId, clientSecret },
       })
       await resetApp()
       return { provider: data.provider, configured: true, enabled }

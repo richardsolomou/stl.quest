@@ -7,7 +7,14 @@ describe('social provider settings', () => {
     expect(SOCIAL_PROVIDER_OPTIONS.map(({ id }) => id)).toEqual(SOCIAL_AUTH_PROVIDERS)
   })
 
-  it('only requests an origin where the provider requires it', () => {
-    expect(SOCIAL_AUTH_PROVIDERS.filter((provider) => SOCIAL_PROVIDER_SETTINGS[provider].showOrigin)).toEqual(['google'])
+  it('only asks for the values each provider’s console requires', () => {
+    expect(Object.fromEntries(SOCIAL_AUTH_PROVIDERS.map((provider) => [provider, SOCIAL_PROVIDER_SETTINGS[provider].setupValues]))).toEqual(
+      {
+        apple: ['domain', 'notifications'],
+        google: ['origin'],
+        discord: [],
+        oidc: [],
+      },
+    )
   })
 })

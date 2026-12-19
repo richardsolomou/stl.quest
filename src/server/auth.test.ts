@@ -1,4 +1,6 @@
 import crypto from 'node:crypto'
+import type { AuthContext } from 'better-auth'
+import { setTokenUtil } from 'better-auth/oauth2'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EmailDelivery, EmailMessage } from '../adapters/email'
@@ -217,6 +219,131 @@ describe('better-auth integration', () => {
     )
 
     expect(response.status).toBe(401)
+  })
+
+  describe('Sign in with Apple', () => {
+    const apple = {
+      enabled: true,
+      clientId: 'quest.stl.web',
+      clientSecret: crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' }),
+      teamId: 'ABCDE12345',
+      keyId: 'KEY1234567',
+    }
+    const withApple = (socialProviders: AuthAdapterConfig['socialProviders'] = ['apple']): AuthAdapterConfig => ({
+      password: true,
+      passwordReset: true,
+      socialProviders,
+      apple,
+    })
+    const startSignIn = (auth: ReturnType<typeof createAuth>) =>
+      auth.handler(
+        new Request('http://localhost/api/auth/sign-in/social', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: 'http://localhost' },
+          body: JSON.stringify({ provider: 'apple', callbackURL: '/' }),
+        }),
+      )
+    /** Apple's form post back to the callback, from a browser that sends the cookie it just set. */
+    const crossSitePost = (auth: ReturnType<typeof createAuth>, path: string, { json = false } = {}) =>
+      auth.handler(
+        new Request(`http://localhost/api/auth${path}`, {
+          method: 'POST',
+          headers: {
+            'content-type': json ? 'application/json' : 'application/x-www-form-urlencoded',
+            origin: 'https://appleid.apple.com',
+            cookie: 'better-auth.state=state',
+          },
+          body: json ? '{}' : new URLSearchParams({ code: 'code', state: 'state' }).toString(),
+        }),
+      )
+
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('offers Apple sign-in only while it is configured and enabled', async () => {
+      const enabled = await build({ auth: withApple() })
+      const configuredOnly = await build({ auth: withApple([]) })
+      const unconfigured = await build()
+      cleanup = () => [enabled, configuredOnly, unconfigured].forEach(({ repository }) => repository.close())
+
+      const started = await startSignIn(enabled.auth)
+
+      expect(started.status).toBe(200)
+      const url = new URL(((await started.json()) as { url: string }).url)
+      expect(`${url.origin}${url.pathname}`).toBe('https://appleid.apple.com/auth/authorize')
+      expect(Object.fromEntries(url.searchParams)).toMatchObject({
+        client_id: 'quest.stl.web',
+        response_mode: 'form_post',
+        redirect_uri: 'http://localhost/api/auth/callback/apple',
+      })
+      expect((await startSignIn(configuredOnly.auth)).status).toBe(403)
+      expect((await startSignIn(unconfigured.auth)).status).toBe(403)
+    })
+
+    it('keeps the other sign-in methods working when the Apple key cannot sign', async () => {
+      const errors: unknown[] = []
+      const repository = await DrizzleRepository.create(createDatabase(':memory:'))
+      cleanup = () => repository.close()
+      const auth = createAuth(repository.database, SECRET, {
+        auth: { ...withApple(), apple: { ...apple, clientSecret: 'not a key' } },
+        onError: (error) => errors.push(error),
+      })
+
+      expect((await startSignIn(auth)).status).not.toBe(200)
+      await expect(
+        auth.api.signUpEmail({ body: { email: 'user@example.com', password: 'password1234', name: 'User' } }),
+      ).resolves.toMatchObject({ user: { email: 'user@example.com' } })
+    })
+
+    it('accepts Apple’s cross-site form post only on its own callback, and only once Apple is configured', async () => {
+      const configured = await build({ auth: withApple() })
+      const unconfigured = await build()
+      cleanup = () => [configured, unconfigured].forEach(({ repository }) => repository.close())
+
+      const callback = await crossSitePost(configured.auth, '/callback/apple')
+
+      expect(callback.status).toBe(302)
+      expect(new URL(callback.headers.get('location')!).pathname).toBe('/api/auth/callback/apple')
+      expect((await crossSitePost(configured.auth, '/sign-out', { json: true })).status).toBe(403)
+      expect((await crossSitePost(unconfigured.auth, '/callback/apple')).status).toBe(403)
+    })
+
+    it('revokes the Apple grant when the person removes Apple sign-in, and removes it even when Apple cannot be reached', async () => {
+      const revoked: string[] = []
+      let reachable = true
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          if ((input instanceof Request ? input.url : input.toString()) !== 'https://appleid.apple.com/auth/revoke')
+            return new Response('not found', { status: 404 })
+          if (!reachable) throw new TypeError('fetch failed')
+          revoked.push(new URLSearchParams(init?.body as URLSearchParams).get('token')!)
+          return new Response(null, { status: 200 })
+        }),
+      )
+      const { repository, auth } = await build({ auth: withApple() })
+      cleanup = () => repository.close()
+      const link = async (email: string) => {
+        const { headers, response } = await auth.api.signUpEmail({
+          body: { email, password: 'password1234', name: 'Member' },
+          returnHeaders: true,
+        })
+        const context = await auth.$context
+        await context.internalAdapter.createAccount({
+          userId: response.user.id,
+          providerId: 'apple',
+          accountId: `apple-${email}`,
+          refreshToken: await setTokenUtil(`refresh-${email}`, context as unknown as AuthContext),
+        })
+        return cookieHeaders(headers)
+      }
+
+      await auth.manageAccount.unlinkAccount({ headers: await link('first@example.com'), providerId: 'apple' })
+      reachable = false
+      await auth.manageAccount.unlinkAccount({ headers: await link('second@example.com'), providerId: 'apple' })
+
+      expect(revoked).toEqual(['refresh-first@example.com'])
+      expect(await repository.database.select().from(account).where(eq(account.providerId, 'apple')).all()).toEqual([])
+    })
   })
 
   it('only allows different-email identities through explicit account linking', async () => {
