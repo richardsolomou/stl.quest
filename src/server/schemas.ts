@@ -37,6 +37,7 @@ import {
 } from '../core/printJobs'
 import { MAX_RESTOCK_SPOOLS, type SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import { workflow } from '../core/workflow'
+import { MAX_WEBHOOK_URL_LENGTH, WEBHOOK_EVENT_TYPES } from '../core/webhooks'
 import { MAX_CONSUMABLES, SUPPLY_UNITS } from '../core/consumables'
 import { ORDER_VENDORS } from '../core/orders/orderEmail'
 import type { OrderRestockInput } from '../core/orders/orderRestock'
@@ -864,3 +865,8 @@ export const linkSpoolmanFilamentSchema = z.object({
   filamentId: spoolmanKey,
   choice: z.union([z.literal('auto'), z.literal('none'), settingsItemId]),
 })
+
+const webhookEvents = z.array(z.enum(WEBHOOK_EVENT_TYPES)).min(1).max(WEBHOOK_EVENT_TYPES.length)
+export const createWebhookEndpointSchema = z.object({ url: z.string().trim().min(1).max(MAX_WEBHOOK_URL_LENGTH), events: webhookEvents })
+export const updateWebhookEndpointSchema = z.object({ id, events: webhookEvents.optional(), enabled: z.boolean().optional() })
+export const webhookIdSchema = z.object({ id })

@@ -161,6 +161,15 @@ export const server = {
     notFound: 'no such endpoint',
     methodNotAllowed: 'this endpoint does not take that method',
   },
+  webhooks: {
+    invalidUrl: 'enter an http or https address without a user name or password',
+    privateAddress: 'enter a public address; this service cannot post to a private or loopback address',
+    noEvents: 'choose at least one event',
+    tooMany: (max: number) => `a workspace can have at most ${max} webhook endpoints`,
+    notFound: 'this webhook endpoint no longer exists',
+    switchedOff: 'switch the endpoint on before sending a test event',
+    notFailed: 'only a failed delivery can be resent',
+  },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',
     tooManySpools: (max: number) => `send at most ${max} spools`,

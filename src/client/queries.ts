@@ -39,6 +39,8 @@ import {
   getStockLevels,
   getApiTokens,
   getSpoolman,
+  getWebhookDeliveries,
+  getWebhookEndpoints,
   getPendingOrders,
   getPrinterLifetimes,
   getStores,
@@ -194,6 +196,17 @@ export type SpoolmanView = Awaited<ReturnType<typeof getSpoolman>>
 export const storeConnectionsQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['store-connections', workspaceSlug], queryFn: () => getStoreConnections({ data: { workspaceSlug } }) })
 export type StoreConnectionsView = Awaited<ReturnType<typeof getStoreConnections>>
+export const webhookEndpointsQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['webhooks', workspaceSlug], queryFn: () => getWebhookEndpoints({ data: { workspaceSlug } }) })
+export type WebhooksView = Awaited<ReturnType<typeof getWebhookEndpoints>>
+/** An endpoint's delivery log; while a delivery waits on its next attempt, it refreshes on its own to show how it went. */
+export const webhookDeliveriesQuery = (workspaceSlug: string, endpointId: string) =>
+  queryOptions({
+    queryKey: ['webhooks', workspaceSlug, 'deliveries', endpointId],
+    queryFn: () => getWebhookDeliveries({ data: { workspaceSlug, id: endpointId } }),
+    refetchInterval: (query) => (query.state.data?.some(({ status }) => status === 'pending') ? 5_000 : false),
+  })
+export type WebhookDeliveryView = Awaited<ReturnType<typeof getWebhookDeliveries>>[number]
 export const usagePrefillsQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['usage-prefills', workspaceSlug], queryFn: () => getUsagePrefills({ data: { workspaceSlug } }) })
 export const platesQuery = (workspaceSlug: string) =>
@@ -329,6 +342,8 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
         prefetch(spoolmanQuery(workspaceSlug)),
         ...(usageTracking ? [prefetch(printJobsQuery(workspaceSlug)), prefetch(platesQuery(workspaceSlug))] : []),
       ]
+    case 'webhooks':
+      return [prefetch(webhookEndpointsQuery(workspaceSlug))]
   }
 }
 
