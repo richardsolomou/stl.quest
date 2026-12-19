@@ -165,6 +165,25 @@ describe('Store webhook ingest', () => {
     expect(response.status).toBe(401)
   })
 
+  it('refuses a connection that does not exist without reading what it sent', async () => {
+    let read = false
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          read = true
+          controller.enqueue(new TextEncoder().encode(JSON.stringify(paidOrder)))
+          controller.close()
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const request = new Request('http://localhost/api/stores/shopify/missing', { method: 'POST', body, duplex: 'half' } as RequestInit)
+
+    const response = await receive({ request, provider: 'shopify', connection: 'missing' })
+
+    expect({ status: response.status, read }).toEqual({ status: 401, read: false })
+  })
+
   it('refuses a delivery for the connection under another provider', async () => {
     const response = await receive(delivery(paidOrder, { provider: 'woocommerce' }))
 

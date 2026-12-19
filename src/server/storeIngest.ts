@@ -15,16 +15,17 @@ const takeDelivery = fixedWindowLimiter(120, 60_000)
 /**
  * Receives a store's webhook for the connection its URL names. Only a delivery the store signed with the connection's
  * secret is parsed; a paid order's lines are recorded, and anything else the store sends is acknowledged and dropped so
- * it stops retrying. An unknown connection answers like a bad signature, so the URL alone tells nothing.
+ * it stops retrying. An unknown connection answers like a bad signature before its body is read, so the URL alone tells
+ * nothing and a made-up one costs one lookup.
  */
 export async function receiveStoreWebhook(request: Request, provider: string, connectionId: string) {
   const text = serverMessages().server.stores
   const limit = takeDelivery(connectionId)
   if (!limit.allowed) return ingestProblem(429, text.rateLimited, { 'Retry-After': String(limit.retryAfterSeconds) })
-  const body = await readLimitedBody(request, MAX_ORDER_BYTES)
-  if (!body) return ingestProblem(413, text.tooLarge(MAX_ORDER_BYTES / 1024 / 1024))
   const target = isStoreProvider(provider) ? await (await app()).storeWebhookTarget(connectionId) : undefined
   if (!target || target.connection.provider !== provider) return ingestProblem(401, text.invalidSignature)
+  const body = await readLimitedBody(request, MAX_ORDER_BYTES)
+  if (!body) return ingestProblem(413, text.tooLarge(MAX_ORDER_BYTES / 1024 / 1024))
   const adapter = storeAdapters[target.connection.provider]
   if (!adapter.verify(request.headers, body, storeCredentials(target.connection))) return ingestProblem(401, text.invalidSignature)
   let json: unknown
