@@ -1,6 +1,6 @@
 # API
 
-STL Quest has a token-authenticated HTTP API for one workspace, so your website, a script, a home-automation flow, or an AI agent can work with it without a browser session. Every endpoint lives under `/api/v1/` and speaks JSON.
+STL Quest has a token-authenticated HTTP API for one workspace, so your website, a script, a home-automation flow, or an AI agent can work with it without a browser session. Every endpoint lives under `/api/v1/` and speaks JSON, and an [MCP server](#mcp) offers the same operations to AI agents as tools.
 
 ## Tokens
 
@@ -198,3 +198,60 @@ The workspace's filaments and then its resins in use, each in the order **Settin
   ]
 }
 ```
+
+## MCP
+
+STL Quest is also a [Model Context Protocol](https://modelcontextprotocol.io) server at `/api/mcp`, so an AI agent can work with the queue through tools rather than HTTP calls. It speaks streamable HTTP and takes the same tokens, with the same rate limit, as the REST endpoints. Each tool runs the same operation as its endpoint and answers with the same JSON, so a tool's result has the shape this guide shows for the endpoint.
+
+| Tool             | Does what                                         | Endpoint                                 |
+| ---------------- | ------------------------------------------------- | ---------------------------------------- |
+| `list_requests`  | Lists requests, with the same filters and paging. | `GET /api/v1/requests`                   |
+| `get_request`    | Reads one request.                                | `GET /api/v1/requests/{id}`              |
+| `create_request` | Creates a request from a link.                    | `POST /api/v1/requests` with JSON        |
+| `move_copies`    | Moves copies between stages.                      | `POST /api/v1/requests/{id}/copies:move` |
+| `quote_request`  | Prices a request.                                 | `POST /api/v1/quotes` with a `requestId` |
+| `list_printers`  | Lists printers.                                   | `GET /api/v1/printers`                   |
+| `list_materials` | Lists materials.                                  | `GET /api/v1/materials`                  |
+
+A read-only token is offered only the tools that change nothing, so an agent you give one cannot create or move anything. Tools take JSON, so models are not sent through MCP: create a request from a model, or price one, through the REST endpoints. A tool that fails answers with a tool error whose text is the API's error shape, such as `{ "error": { "code": "not_found", "message": "…" } }`.
+
+The server keeps no session between calls, so it answers `405` to `GET` and `DELETE` and every message is a `POST`.
+
+### Connect an agent
+
+Use the address you open STL Quest at, followed by `/api/mcp`, and send the token as a Bearer token. Most agent clients take a URL and headers for a remote server.
+
+In Claude Code:
+
+```sh
+claude mcp add --transport http stl-quest https://stl.quest/api/mcp --header "Authorization: Bearer stlq_api_…"
+```
+
+In clients configured with an `mcp.json` file, such as Cursor:
+
+```json
+{
+  "mcpServers": {
+    "stl-quest": {
+      "url": "https://stl.quest/api/mcp",
+      "headers": { "Authorization": "Bearer stlq_api_…" }
+    }
+  }
+}
+```
+
+In VS Code, in `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "stl-quest": {
+      "type": "http",
+      "url": "https://stl.quest/api/mcp",
+      "headers": { "Authorization": "Bearer stlq_api_…" }
+    }
+  }
+}
+```
+
+Keep the token out of files you commit: most clients can read it from an environment variable or ask for it when they start.

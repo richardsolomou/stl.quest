@@ -45,7 +45,7 @@ export async function apiWorkspace(request: Request) {
 }
 
 /** Answers an error the service threw as a plain-text Response in the API's error shape. */
-async function apiProblem(error: unknown) {
+export async function apiProblem(error: unknown) {
   if (!(error instanceof Response)) {
     logger.error({ err: error, event: 'api_request_failed' }, 'API request failed')
     return apiError('internal', serverMessages().server.unknownError)

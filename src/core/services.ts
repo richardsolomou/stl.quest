@@ -1953,6 +1953,11 @@ export class STLQuestService {
     this.capture(identity.id, 'api_request_completed', { endpoint, status })
   }
 
+  /** Records an MCP tool call that succeeded, by the tool's name alone. */
+  mcpToolCalled(identity: Identity, tool: string) {
+    this.capture(identity.id, 'mcp_tool_called', { tool })
+  }
+
   /** Starts or replaces the workspace's connection with the hash of a new token; the old token stops working at once. */
   async connectSpoolman(tokenHash: string, identity: Identity) {
     this.requireAdmin(identity)

@@ -24,6 +24,9 @@ async function route(pathname: string) {
     [/^\/api\/v1\/requests\/(?<id>[^/]+)\/(?<action>[^/]+)$/, () => import('../routes/api/v1/requests.$id.$action')],
     [/^\/api\/v1\/quotes$/, () => import('../routes/api/v1/quotes')],
     [/^\/api\/v1\/openapi\.json$/, () => import('../routes/api/v1/openapi[.]json')],
+    [/^\/api\/v1\/printers$/, () => import('../routes/api/v1/printers')],
+    [/^\/api\/v1\/materials$/, () => import('../routes/api/v1/materials')],
+    [/^\/api\/mcp$/, () => import('../routes/api/mcp')],
   ]
   for (const [pattern, load] of routes) {
     const match = pattern.exec(pathname)
@@ -50,6 +53,26 @@ async function call(token: string | undefined, method: string, target: string, b
   const { handlers, params } = await route(url.pathname)
   const response = await handlers[method]!({ request: new Request(url, { method, headers, body: payload }), params })
   return { status: response.status, headers: response.headers, body: response.status === 204 ? undefined : await response.json() }
+}
+
+/** An MCP client from the official SDK, talking to the /api/mcp route as an agent would over HTTP. */
+async function mcpClient(token: string) {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js')
+  const { handlers } = await route('/api/mcp')
+  const transport = new StreamableHTTPClientTransport(new URL('http://localhost/api/mcp'), {
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
+    fetch: async (input, init) => await handlers[init?.method ?? 'GET']!({ request: new Request(input, init), params: {} }),
+  })
+  const client = new Client({ name: 'stl-quest-test', version: '1.0.0' })
+  await client.connect(transport)
+  return client
+}
+
+/** A tool's error, in the API's error shape. */
+function toolError(result: Record<string, unknown>) {
+  expect(result.isError).toBe(true)
+  return JSON.parse((result.content as [{ text: string }])[0].text) as { error: { code: string; message: string } }
 }
 
 const link = (fields: Record<string, unknown> = {}) => ({
@@ -628,5 +651,118 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
         )
         .filter((pathname) => !documented.has(pathname)),
     ).toEqual([])
+  })
+
+  describe('MCP server', () => {
+    it('lists its tools, creates a request from a link, moves a copy, and reads it back through the SDK client', async () => {
+      const { app } = await import('./app')
+      const { vi } = await import('vitest')
+      const capture = vi.spyOn((await app()).telemetry, 'capture')
+      const client = await mcpClient(writeToken)
+
+      const { tools } = await client.listTools()
+      const created = await client.callTool({ name: 'create_request', arguments: link() })
+      const id = (created.structuredContent as { id: string }).id
+      const moved = await client.callTool({ name: 'move_copies', arguments: { id, from: 'todo', to: 'in_progress', count: 1 } })
+      const read = await client.callTool({ name: 'get_request', arguments: { id } })
+      await client.close()
+
+      expect(tools.map(({ name }) => name).sort()).toEqual(
+        ['create_request', 'get_request', 'list_materials', 'list_printers', 'list_requests', 'move_copies', 'quote_request'].sort(),
+      )
+      expect(tools.find(({ name }) => name === 'create_request')?.annotations).toMatchObject({ readOnlyHint: false })
+      expect(created.isError).toBeFalsy()
+      expect(apiRequestSchema.parse(read.structuredContent)).toMatchObject({
+        name: 'Bracket',
+        requester: { kind: 'contact', email: 'ada@example.com' },
+        copies: expect.arrayContaining([
+          { stage: 'todo', count: 1 },
+          { stage: 'in_progress', count: 1 },
+        ]),
+      })
+      expect(read.structuredContent).toEqual(moved.structuredContent)
+      expect(JSON.parse((read.content as [{ text: string }])[0].text)).toEqual(read.structuredContent)
+      const board = await (await context()).service.listRequests((await context()).identity)
+      expect(board.requests.find((request) => request.id === id)?.counts).toMatchObject({ todo: 1, in_progress: 1 })
+      expect(capture.mock.calls.filter(([, event]) => event === 'mcp_tool_called').map(([, , properties]) => properties)).toEqual([
+        { tool: 'create_request', workspace_id: workspaces.home },
+        { tool: 'move_copies', workspace_id: workspaces.home },
+        { tool: 'get_request', workspace_id: workspaces.home },
+      ])
+    })
+
+    it('answers the same as the REST endpoints', async () => {
+      const created = await call(writeToken, 'POST', '/api/v1/requests', link())
+      const client = await mcpClient(readToken)
+
+      const listed = await client.callTool({ name: 'list_requests', arguments: { limit: 10 } })
+      const printers = await client.callTool({ name: 'list_printers', arguments: {} })
+      const materials = await client.callTool({ name: 'list_materials', arguments: {} })
+      await client.close()
+
+      expect(listed.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/requests?limit=10')).body)
+      expect((listed.structuredContent as { data: { id: string }[] }).data.map(({ id }) => id)).toEqual([created.body.id])
+      expect(printers.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/printers')).body)
+      expect(materials.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/materials')).body)
+    })
+
+    it('offers a read-only token only the tools that change nothing', async () => {
+      const client = await mcpClient(readToken)
+
+      const { tools } = await client.listTools()
+      const refused = await client.callTool({ name: 'create_request', arguments: link() })
+      await client.close()
+
+      expect(tools.map(({ name }) => name).sort()).toEqual(
+        ['get_request', 'list_materials', 'list_printers', 'list_requests', 'quote_request'].sort(),
+      )
+      expect(refused.isError).toBe(true)
+      expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(0)
+    })
+
+    it('answers errors in the API’s shape and keeps every workspace to itself', async () => {
+      const created = await call(writeToken, 'POST', '/api/v1/requests', link())
+      const stranger = await mcpClient(otherToken)
+      const client = await mcpClient(writeToken)
+
+      const elsewhere = await stranger.callTool({ name: 'get_request', arguments: { id: created.body.id } })
+      const moved = await stranger.callTool({
+        name: 'move_copies',
+        arguments: { id: created.body.id, from: 'todo', to: 'done', count: 1 },
+      })
+      const unpriced = await client.callTool({ name: 'quote_request', arguments: { requestId: created.body.id } })
+      const invalid = await client.callTool({ name: 'create_request', arguments: link({ requester: undefined }) })
+      await Promise.all([stranger.close(), client.close()])
+
+      expect(toolError(elsewhere).error.code).toBe('not_found')
+      expect(toolError(moved).error.code).toBe('not_found')
+      expect(toolError(unpriced).error.code).toBe('conflict')
+      expect(invalid.isError).toBe(true)
+      expect((await call(readToken, 'GET', `/api/v1/requests/${created.body.id}`)).body.copies[0]).toEqual({ stage: 'todo', count: 2 })
+      expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(1)
+    })
+
+    it('refuses a call without a valid token, and the methods a stateless server has no use for', async () => {
+      const message = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+      const { handlers } = await route('/api/mcp')
+      const post = (token?: string) =>
+        handlers.POST!({
+          request: new Request('http://localhost/api/mcp', {
+            method: 'POST',
+            headers: {
+              ...(token && { authorization: `Bearer ${token}` }),
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+            },
+            body: JSON.stringify(message),
+          }),
+          params: {},
+        })
+
+      expect((await post()).status).toBe(401)
+      expect((await post(`stlq_api_${'x'.repeat(43)}`)).status).toBe(401)
+      expect((await call(readToken, 'GET', '/api/mcp')).status).toBe(405)
+      expect((await call(readToken, 'DELETE', '/api/mcp')).status).toBe(405)
+    })
   })
 })
