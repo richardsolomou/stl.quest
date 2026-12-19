@@ -2,17 +2,20 @@ import fs from 'node:fs/promises'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
-import type { Page } from '@playwright/test'
+import type { BrowserContext, Page } from '@playwright/test'
 import { expect, test } from './fixtures/test'
 import { boxStl } from './fixtures/stl'
 import { enterAdminWorkspace } from './fixtures/workspace'
 
 const captureScreenshots = process.env.CAPTURE_E2E_SCREENSHOTS === '1'
+// The owner's session from the first test, so the spec signs in once: sign-in allows only ten attempts a minute per address.
+let ownerSession: Awaited<ReturnType<BrowserContext['cookies']>> | undefined
 
 test('a signed-out visitor measures a model on the public form and sees the workspace estimate', async ({ page, browser }) => {
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1280, height: 800 })
   await enterAdminWorkspace(page)
+  ownerSession = await page.context().cookies()
 
   // The form quotes from saved rates only, so the workspace prices its work first.
   await page.goto('/settings/pricing')
@@ -83,7 +86,8 @@ test('a signed-out visitor measures a model on the public form and sees the work
 test('a site the workspace lists frames the form, sized to fit, and any other site is refused', async ({ page, browser }) => {
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1280, height: 800 })
-  await enterAdminWorkspace(page)
+  if (ownerSession) await page.context().addCookies(ownerSession)
+  else await enterAdminWorkspace(page)
   await page.goto('/settings/pricing')
   await page.getByLabel(/^Labour \(/).fill('19')
   await expect(autosaveStatus(page)).toHaveText('Saved')
