@@ -218,6 +218,37 @@ export const uploadSessions = sqliteTable(
   ],
 )
 
+/**
+ * A model a visitor uploaded to a workspace's public request form, before any request exists. It is measured once it
+ * arrives; an upload that stops arriving expires within minutes, and a measured one a few hours after it was measured. A
+ * submitted form attaches it to the new request.
+ */
+export const guestUploads = sqliteTable(
+  'guest_uploads',
+  {
+    id: text().primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    fileName: text('file_name').notNull(),
+    /** A keyed hash of the visitor's address, so one visitor can hold only a few of the workspace's uploads at once. */
+    client: text().notNull(),
+    bytes: integer().notNull(),
+    /** Set once the asset worker measured the finished upload; until then the upload is still arriving. */
+    widthMm: real('width_mm'),
+    depthMm: real('depth_mm'),
+    heightMm: real('height_mm'),
+    volumeMm3: real('volume_mm3'),
+    surfaceAreaMm2: real('surface_area_mm2'),
+    createdAt: integer('created_at').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (table) => [
+    index('guest_uploads_workspace_expiry').on(table.workspaceId, table.expiresAt),
+    index('guest_uploads_workspace_client').on(table.workspaceId, table.client, table.expiresAt),
+  ],
+)
+
 export const managedStorageUsage = sqliteTable('managed_storage_usage', {
   workspaceId: text('workspace_id')
     .primaryKey()

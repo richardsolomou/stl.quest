@@ -6,8 +6,10 @@ import {
   externalOpenStrategies,
   isServerFailure,
   leftTheApp,
+  nativeDownloadUrl,
   requestDecision,
   resolveApplicationUrl,
+  SLICER_PROTOCOLS,
 } from './navigation'
 
 describe('resolveApplicationUrl', () => {
@@ -44,6 +46,7 @@ describe('classifyNavigation', () => {
     'https://stl.quest.evil.example/',
     'mailto:help@stl.quest',
     'tel:+441234',
+    'orcaslicer://open?file=https%3A%2F%2Fstl.quest%2Fapi%2Fslicer%2Fa%2Fb',
   ])('hands %s to another app', (url) => {
     expect(classifyNavigation(url).kind).toBe('external')
   })
@@ -55,6 +58,7 @@ describe('classifyNavigation', () => {
     'intent://scan#Intent;end',
     'not a url',
     'about:blank',
+    'bambustudio://open?file=https%3A%2F%2Fstl.quest%2F',
   ])('blocks %s', (url) => {
     expect(classifyNavigation(url)).toEqual({ kind: 'blocked' })
   })
@@ -114,5 +118,28 @@ describe('applicationNavigationScript', () => {
 
   it('refuses an address outside the app', () => {
     expect(applicationNavigationScript('https://evil.example/')).toBeNull()
+  })
+})
+
+describe('nativeDownloadUrl', () => {
+  it('downloads a file of the app with the session', () => {
+    expect(nativeDownloadUrl('https://stl.quest/api/files/r1')).toBe('https://stl.quest/api/files/r1')
+  })
+
+  it.each(['https://cdn.example/model.stl', 'https://stl.quest.evil.example/api/files/r1', 'blob:https://stl.quest/1'])(
+    'never sends the session along with %s',
+    (url) => {
+      expect(nativeDownloadUrl(url)).toBeNull()
+    },
+  )
+})
+
+describe('SLICER_PROTOCOLS', () => {
+  it('lists the scheme of every slicer the web opens a file in', async () => {
+    // A path in a variable keeps the web's core out of the shell's typecheck, and Vitest still loads it.
+    const core = '../../src/core/slicers.ts'
+    const { SLICERS } = (await import(core)) as { SLICERS: { openUrl?: (fileUrl: string) => string }[] }
+    const schemes = SLICERS.flatMap(({ openUrl }) => (openUrl ? [new URL(openUrl('https://stl.quest/f')).protocol] : []))
+    expect(SLICER_PROTOCOLS).toEqual(schemes)
   })
 })

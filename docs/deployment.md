@@ -96,6 +96,8 @@ whitelist:
     - evt.Meta.http_path startsWith '/api/upload'
 ```
 
+When a workspace opens its public request form, visitors without an account upload models to `/api/public-upload` the same way. STL Quest limits each visitor address to 10 of these uploads every 10 minutes, of at most 200 MB each, and each workspace to 100 at once, so a proxy rule that counts requests can treat that path like `/api/upload`.
+
 ### Serving under a subpath
 
 To serve STL Quest from a path such as `https://example.com/stlquest/` instead of its own hostname, set `BASE_PATH=/stlquest`. Every page, asset, API route, sign-in callback, upload, and realtime WebSocket then lives below that path, and the published image needs no rebuild. The proxy may forward requests with or without the prefix. If you set `BETTER_AUTH_URL`, give the origin or include the same path, for example `https://example.com/stlquest`. Sign-in cookies are scoped to the path, so other sites on the same host don't receive them.

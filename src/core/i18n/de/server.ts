@@ -25,6 +25,11 @@ export const server: typeof en = {
     includedStorageFull: (workspaces, limit) =>
       `die anderen Eigentümer von ${workspaces.join(', ')} nutzen den inklusiven Speicher bereits für ${limit} Arbeitsbereiche. Verschieben Sie ${workspaces.length === 1 ? 'diesen Arbeitsbereich' : 'diese Arbeitsbereiche'} zuerst in einen anderen Speicher`,
     activeSubscription: 'diese Person hat ein aktives Abonnement. Kündigen Sie es zuerst in Stripe',
+    lastSuperAdmin:
+      'Sie sind der einzige Super-Administrator, daher könnte niemand sonst diese Installation verwalten. Löschen Sie zuerst die anderen Benutzer',
+    impersonatedDeletion: 'beenden Sie die Identitätsübernahme, bevor Sie ein Konto löschen',
+    subscriptionNotCancelled:
+      'Ihr Abonnement konnte nicht gekündigt werden, daher wurde nichts gelöscht. Versuchen Sie es in ein paar Minuten erneut',
     passwordAuthDisabled: 'die Anmeldung mit Passwort ist deaktiviert',
     alreadyHasPassword: 'dieses Konto hat bereits ein Passwort',
     passwordBeforeEmailChange: 'legen Sie ein Passwort fest, bevor Sie Ihre E-Mail-Adresse ändern',
@@ -81,6 +86,15 @@ export const server: typeof en = {
     crossOrigin: 'ursprungsübergreifender Upload abgelehnt',
     remoteStorageRequired: 'ein Administrator muss Cloud- oder S3-kompatiblen Speicher konfigurieren, bevor Uploads möglich sind',
     storageNotReady: 'der Speicher ist nicht bereit – ein Administrator muss zuerst Einstellungen → Speicher korrigieren',
+  },
+  publicUpload: {
+    formTokenRequired: 'öffnen Sie das Anfrageformular erneut, um ein Modell hochzuladen',
+    tooLarge: (megabytes: number) => `über das Anfrageformular gesendete Modelle dürfen bis zu ${megabytes} MB groß sein`,
+    unsupported: 'nur .stl-, .3mf- und .obj-Dateien werden akzeptiert',
+    workspaceBusy: 'dieses Anfrageformular hat zu viele Modelle in Bearbeitung; versuchen Sie es später erneut',
+    tooMany: 'zu viele Uploads von dieser Adresse; versuchen Sie es später erneut',
+    expired: 'dieses Modell ist nicht mehr verfügbar; wählen Sie es erneut',
+    unreadable: 'dieses Modell konnte nicht gelesen oder vermessen werden',
   },
   request: {
     coverTooLarge: (megabytes: number) => `das Titelbild ist größer als ${megabytes} MB`,

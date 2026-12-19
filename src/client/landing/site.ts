@@ -46,6 +46,11 @@ export const PAGES: readonly SitePage[] = [
     description: 'Terms governing use of the STL Quest website and hosted service.',
   },
   { path: '/privacy', title: 'Privacy Policy — STL Quest', description: 'How STL Quest collects, uses, and protects information.' },
+  {
+    path: '/delete-account',
+    title: 'Delete your account — STL Quest',
+    description: 'How to delete your STL Quest account and what deleting it removes.',
+  },
 ]
 
 /** The hosted service greets signed-out visitors with the landing page; a self-hosted install shows its sign-in and setup screen. */

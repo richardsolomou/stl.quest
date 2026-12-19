@@ -2,17 +2,33 @@ import { nativeApplicationVersion } from 'expo-application'
 import { StatusBar } from 'expo-status-bar'
 import * as WebBrowser from 'expo-web-browser'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Animated, Easing, Image, Linking, Platform, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native'
+import {
+  Alert,
+  Animated,
+  BackHandler,
+  Easing,
+  Image,
+  Linking,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useColorScheme,
+  View,
+} from 'react-native'
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { WebView, type WebViewProps } from 'react-native-webview'
 import appConfig from './app.json'
 import {
   appShellRenderChanged,
+  backPressAction,
   confirmWebLoadSucceeded,
+  documentBeforeLoadStart,
   drainAppShell,
   initialAppShellState,
   isHistoryOnlyStart,
   navigationRequested,
+  webDownloadStarted,
   webLoadFailed,
   webLoadFinished,
   webNavigationChanged,
@@ -20,6 +36,7 @@ import {
   webViewRemounted,
   type AppShellCommand,
   type AppShellState,
+  type DocumentSnapshot,
 } from './src/appShellState'
 import { listenForAppLinks } from './src/appLinkListener'
 import {
@@ -28,11 +45,14 @@ import {
   externalOpenStrategies,
   isServerFailure,
   leftTheApp,
+  nativeDownloadUrl,
   requestDecision,
 } from './src/navigation'
 import { parseNativeMessage } from '../src/contracts/nativeBridge.ts'
 import { messageFromApp, notificationUrl, pushAnswerScript, tapOnce } from './src/notifications'
 import { onNoticeOpened, pushAnswer, showNoticesInTheForeground } from './src/pushDevice'
+import { shareDownload } from './src/downloads'
+import { oneAtATime } from './src/oneAtATime'
 import { shellUserAgent } from './src/shell'
 
 /** The web application's `--background` in each theme, so the safe areas continue its header and the splash hands over to it. */
@@ -64,6 +84,17 @@ async function openExternal(url: string) {
   }
   Alert.alert('Could not open link', 'No application on this device can open that link.')
 }
+
+/** One download at a time: a second tap while one runs would open a second share sheet, which iOS refuses. */
+const downloadFile = oneAtATime(async (url: string) => {
+  const download = nativeDownloadUrl(url)
+  if (!download) return openExternal(url)
+  try {
+    await shareDownload(download)
+  } catch {
+    Alert.alert('Could not download', 'The file could not be saved. Try again.')
+  }
+})
 
 function LoadingView({ colors }: { colors: Colors }) {
   const insets = useSafeAreaInsets()
@@ -122,6 +153,10 @@ function AppShell() {
   const [rendered, setRendered] = useState(shellRef.current)
   /** The address the web view last reported, to tell a same-document load start from a new document. */
   const mainFrameUrl = useRef<string | null>(null)
+  /** Whether the web view has a page to go back to, so Android Back stays in the app until the first page. */
+  const canGoBack = useRef(false)
+  /** The document on screen before the load starts since the last finish, which a download's load start goes back to. */
+  const beforeLoadStart = useRef<DocumentSnapshot | null>(null)
   const loadGeneration = useRef(0)
   const loadDrainTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -158,6 +193,8 @@ function AppShell() {
       cancelScheduledDrain()
       // A fresh web view has reported nothing yet, so its first load start always counts as a new document.
       mainFrameUrl.current = null
+      canGoBack.current = false
+      beforeLoadStart.current = null
       commit(state)
     },
     [cancelScheduledDrain, commit],
@@ -213,6 +250,16 @@ function AppShell() {
     if (decision.kind === 'external') void openExternal(decision.url)
   }
 
+  // Back leaves the app only from its first page or the error screen.
+  useEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (backPressAction(shellRef.current, canGoBack.current) === 'system') return false
+      webView.current?.goBack()
+      return true
+    })
+    return () => back.remove()
+  }, [])
+
   return (
     <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
       {/* oxlint-disable-next-line react/style-prop-object -- Expo's style prop selects a color scheme. */}
@@ -243,10 +290,12 @@ function AppShell() {
           mainFrameUrl.current = nativeEvent.url
           // A history change has no load finish to wait for, so it must not cancel the one a loading page has scheduled.
           if (isHistoryOnlyStart(start)) return commit(webNavigationChanged(shellRef.current, start.url))
+          beforeLoadStart.current = documentBeforeLoadStart(beforeLoadStart.current, shellRef.current, start.previousUrl)
           cancelScheduledDrain()
           commit(webNavigationStarted(shellRef.current))
         }}
         onLoad={({ nativeEvent }) => {
+          beforeLoadStart.current = null
           mainFrameUrl.current = nativeEvent.url
           finishWebLoad(nativeEvent.url)
         }}
@@ -256,8 +305,9 @@ function AppShell() {
         }}
         onContentProcessDidTerminate={remount}
         onRenderProcessGone={remount}
-        onNavigationStateChange={({ url }) => {
+        onNavigationStateChange={({ url, canGoBack: back }) => {
           mainFrameUrl.current = url
+          canGoBack.current = back
           commit(webNavigationChanged(shellRef.current, url))
         }}
         onShouldStartLoadWithRequest={(request) => {
@@ -267,6 +317,16 @@ function AppShell() {
         }}
         onOpenWindow={({ nativeEvent }) => openWindow(nativeEvent.targetUrl)}
         onMessage={({ nativeEvent }) => answerPage(nativeEvent.url, nativeEvent.data)}
+        onFileDownload={({ nativeEvent }) => {
+          // Only a download that cut a load start short has one to undo; a finish or remount clears it.
+          const before = beforeLoadStart.current
+          beforeLoadStart.current = null
+          if (before) {
+            mainFrameUrl.current = before.url
+            commitAndDrain(webDownloadStarted(shellRef.current, before.state))
+          }
+          void downloadFile(nativeEvent.downloadUrl)
+        }}
       />
       {rendered.loadFailed && <ErrorView colors={colors} retry={remount} />}
     </SafeAreaView>
@@ -314,6 +374,8 @@ const WEB_VIEW_PROPS = {
   sharedCookiesEnabled: true,
   thirdPartyCookiesEnabled: false,
   allowsLinkPreview: false,
+  // A fresh web view's first entry is the app's first page, so the iOS back swipe has no blank page to land on.
+  allowsBackForwardNavigationGestures: true,
   decelerationRate: WEB_DECELERATION,
   setBuiltInZoomControls: false,
   setSupportMultipleWindows: true,

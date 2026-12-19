@@ -28,7 +28,7 @@ Explain STL Quest well enough for the right person to start using it, and honest
 
 ## Operating Context
 
-- One page plus two legal pages (`/terms`, `/privacy`). No blog, docs, changelog, or pricing page lives here; plans are a short table on the home page.
+- One page plus two legal pages (`/terms`, `/privacy`) and the account deletion page app stores link to (`/delete-account`). No blog, docs, changelog, or pricing page lives here; plans are a short table on the home page.
 - The landing pages are part of the application and only the hosted service routes them (`STLQUEST_HOSTED=true`): `/` for signed-out visitors and `/home` for everyone. They render the application's components and design tokens and read product facts from `src/core` instead of restating them. Sign-in lives at `/sign-in`.
 - They follow the visitor's light or dark scheme, like the application, and are server-rendered so first paint carries content before the bundle parses.
 - `src/client/landing/discovery.ts` builds each page's head (title, description, social tags, canonical address, the home page's JSON-LD, and the `robots` override) and `sitemap.xml`. `src/client/landing/llms.ts` writes `llms.txt`, the answer-engine summary of the product, which is held to the same rule as the page: no claim may outrun the product. A new page is added to `PAGES` in `src/client/landing/site.ts` and given a route.
