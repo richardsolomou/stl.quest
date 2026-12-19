@@ -973,12 +973,14 @@ export const settings: typeof en = {
         confirm: 'Trennen',
       },
       error: 'Der Shop konnte nicht getrennt werden',
+      errorHint: 'Laden Sie die Seite neu, um zu sehen, ob der Shop noch verbunden ist, und versuchen Sie es dann erneut.',
     },
     dialog: {
       title: 'Shopify-Shop verbinden',
       intro: 'Erstelle eine App für deinen Shop mit dem Scope read_orders, installiere sie und kopiere ihre Zugangsdaten hierher.',
       shop: 'Shop-Adresse',
       shopHint: 'Seine myshopify.com-Adresse, etwa my-shop.myshopify.com.',
+      shopInvalid: 'Geben Sie die myshopify.com-Adresse des Shops ein; eine eigene Domain funktioniert hier nicht.',
       clientId: 'Client-ID',
       clientSecret: 'Client-Secret',
       clientSecretHint: 'Damit signiert Shopify jede Bestellung, die es sendet.',
@@ -1012,6 +1014,8 @@ export const settings: typeof en = {
       material: 'Material',
       defaultMaterial: 'Standardmaterial seiner Druckart',
       materialUnavailable: 'Material nicht mehr in Gebrauch',
+      materialsLoading: 'Materialien werden geladen…',
+      materialsFailed: 'Die Materialien konnten nicht geladen werden.',
     },
   },
   email: {
@@ -1390,7 +1394,7 @@ export const settings: typeof en = {
         : `${count} Verschleißteile bleiben ohne Drucker in den Verbrauchsmaterialien`,
     bought: (count: number) => `${count} ${count === 1 ? 'Verbrauchsmaterial nennt' : 'Verbrauchsmaterialien nennen'} keinen Shop mehr`,
     storeProducts: (count: number) =>
-      `${count} ${count === 1 ? 'Onlineshop-Produkt wählt sein' : 'Onlineshop-Produkte wählen ihr'} Material stattdessen aus jeder Bestellung`,
+      `${count} ${count === 1 ? 'Onlineshop-Produkt druckt stattdessen im Standardmaterial seiner' : 'Onlineshop-Produkte drucken stattdessen im Standardmaterial ihrer'} Druckart`,
     pending: 'Wird gelöscht…',
     failed: 'Nicht gelöscht',
     failedHint: 'Es wurde nichts gelöscht. Versuchen Sie es erneut.',

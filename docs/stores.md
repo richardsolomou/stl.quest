@@ -45,12 +45,12 @@ The **Products** list shows each product that a paid order named, with how many 
 
 - **Model**: a request whose model file this product prints. Archived requests count, so a finished print can be the model for every later order. Deleting that request clears the model.
 - **Material**: a filament or resin that is not archived, or the default material of the print type. A material archived after you chose it shows as no longer in use until you choose another. Deleting the archived material clears it from every product first; its delete dialog counts them.
-- **Print this product**: turn it off for products you sell without printing them.
+- **Print this product**: turn it off for products you sell without printing them. The product keeps its model and material, so turning it back on restores them.
 
 ## How deliveries are checked
 
 - STL Quest reads at most 2 MB of each delivery, then checks its `X-Shopify-Hmac-Sha256` signature against the client secret before it parses anything. A bad or missing signature, an unknown connection, or a provider that does not match the URL gets 401 and nothing is recorded.
-- Only `orders/paid` deliveries are read. Any other topic Shopify sends is acknowledged with 204 and dropped, so Shopify stops retrying it.
+- Only `orders/paid` deliveries are read. Any other topic Shopify sends is acknowledged with 204 and dropped, so Shopify stops retrying it. A signed paid order that does not have the shape STL Quest expects is acknowledged too, and the server logs a `store_order_unreadable` warning.
 - Each order line is recorded once, by its order and line ID, so a delivery Shopify retries or replays records nothing new.
 - Each connection takes at most 120 deliveries a minute, on each replica; more get 429 and Shopify retries them later.
 

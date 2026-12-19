@@ -145,10 +145,23 @@ describe('Shopify webhooks', () => {
     })
   })
 
-  it('reads only paid orders', () => {
+  it('reads every line of a large order', () => {
+    const lines = Array.from({ length: 300 }, (_, index) => ({
+      ...paidOrder.line_items[0],
+      id: index + 1,
+      admin_graphql_api_id: undefined,
+    }))
+
+    expect(shopifyOrder({ ...paidOrder, line_items: lines })?.lines).toHaveLength(300)
+  })
+
+  it('tells a paid order from the other deliveries a store sends', () => {
     const adapter = shopifyAdapter()
 
-    expect(adapter.order(new Headers({ 'x-shopify-topic': 'orders/paid' }), paidOrder)?.number).toBe('#1001')
-    expect(adapter.order(new Headers({ 'x-shopify-topic': 'orders/create' }), paidOrder)).toBeUndefined()
+    expect([
+      adapter.paid(new Headers({ 'x-shopify-topic': 'orders/paid' })),
+      adapter.paid(new Headers({ 'x-shopify-topic': 'orders/create' })),
+    ]).toEqual([true, false])
+    expect([adapter.order(paidOrder)?.number, adapter.order({ id: 'order' })]).toEqual(['#1001', undefined])
   })
 })

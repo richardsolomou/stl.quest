@@ -34,17 +34,15 @@ const orderSchema = z.object({
   id,
   admin_graphql_api_id: gid,
   name: text(64),
-  line_items: z
-    .array(
-      z.object({
-        id,
-        admin_graphql_api_id: gid,
-        product_id: id.nullish(),
-        title: text(256),
-        quantity: z.number().int().min(0),
-      }),
-    )
-    .max(250),
+  line_items: z.array(
+    z.object({
+      id,
+      admin_graphql_api_id: gid,
+      product_id: id.nullish(),
+      title: text(256),
+      quantity: z.number().int().min(0),
+    }),
+  ),
 })
 
 /** The products a Shopify paid order names, by their exact IDs. */
@@ -153,7 +151,8 @@ export function shopifyAdapter(origin: ShopifyOrigin = shopOrigin): StoreAdapter
       ...(token?.trim() && { accessToken: token.trim() }),
     }),
     verify: verifyShopifyWebhook,
-    order: (headers, json) => (headers.get('x-shopify-topic') === 'orders/paid' ? shopifyOrder(json) : undefined),
+    paid: (headers) => headers.get('x-shopify-topic') === 'orders/paid',
+    order: shopifyOrder,
     async register(shop, credentials, url) {
       const data = await graphql<{ webhookSubscriptionCreate?: UserErrors & { webhookSubscription?: { id: string } } }>(
         shop,

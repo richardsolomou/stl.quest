@@ -824,16 +824,13 @@ export const connectStoreSchema = z.object({
 export const storeConnectionIdSchema = z.object({ connectionId: storeConnectionId })
 export const linkStoreProductSchema = z.object({
   connectionId: storeConnectionId,
-  link: z.union([
-    z.object({ productId: z.string().min(1).max(64), printed: z.literal(false) }),
-    z.object({
-      productId: z.string().min(1).max(64),
-      printed: z.literal(true),
-      modelRequestId: id.optional(),
-      printType: z.enum(PRINT_TYPES).optional(),
-      consumableId: settingsItemId.optional(),
-    }),
-  ]) satisfies z.ZodType<StoreProductLink>,
+  link: z.object({
+    productId: z.string().min(1).max(64),
+    printed: z.boolean(),
+    modelRequestId: id.optional(),
+    printType: z.enum(PRINT_TYPES).optional(),
+    consumableId: settingsItemId.optional(),
+  }) satisfies z.ZodType<StoreProductLink>,
 })
 export const linkSpoolmanFilamentSchema = z.object({
   filamentId: spoolmanKey,

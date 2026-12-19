@@ -574,6 +574,7 @@ interface RepositoryShape {
   storeConnection(id: string): StoreConnectionRecord | undefined
   deleteStoreConnection(id: string): boolean
   setStoreProductLink(connectionId: string, link: StoreProductLink, now: number): void
+  storeProductLink(connectionId: string, productId: string): StoreProductLink | undefined
   /** The products that arrived in each connection's orders, newest title first. */
   listStoreProducts(): StoreProductView[]
   /** Every request with a model file, archived ones included, that a store product can print: newest first. */

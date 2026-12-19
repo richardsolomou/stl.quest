@@ -7,11 +7,11 @@ import { ReferenceSummary } from './ArchivedInventory'
 vi.mock('../../queries', () => ({ inventoryReferencesQuery: () => ({}) }))
 
 describe('what names an archived item before it is deleted', () => {
-  it('lists the online store products that pick their material from each order instead', () => {
+  it('lists the online store products that print in their print type’s default material instead', () => {
     const html = renderToStaticMarkup(
       createElement(ReferenceSummary, { references: { ...NO_REFERENCES, requests: 1, storeProducts: 2 }, loading: false, failed: false }),
     )
 
-    expect(html).toContain('2 online store products pick their material from each order instead')
+    expect(html).toContain('2 online store products print in their print type’s default material instead')
   })
 })

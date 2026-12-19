@@ -6572,10 +6572,20 @@ describe('STLQuestService crash recovery', () => {
       expect(register).not.toHaveBeenCalled()
     })
 
-    it('connects at most ten stores', async () => {
-      for (let count = 0; count < 10; count++) await connected()
+    it('refuses a store that is already connected', async () => {
+      await connected()
+      const register = vi.fn(async () => registered)
 
-      await expect(connected()).rejects.toMatchObject({ status: 409 })
+      await expect(service.connectStore('shopify', 'my-shop.myshopify.com', register, admin)).rejects.toMatchObject({ status: 409 })
+      expect(register).not.toHaveBeenCalled()
+      expect((await service.storeConnections(admin)).connections).toHaveLength(1)
+    })
+
+    it('connects at most ten stores', async () => {
+      const connect = (shop: string) => service.connectStore('shopify', shop, async () => registered, admin)
+      for (let count = 0; count < 10; count++) await connect(`shop-${count}.myshopify.com`)
+
+      await expect(connect('shop-10.myshopify.com')).rejects.toMatchObject({ status: 409 })
     })
 
     it('forgets a store even when its webhook cannot be removed', async () => {
@@ -6623,13 +6633,16 @@ describe('STLQuestService crash recovery', () => {
       })
     })
 
-    it('keeps only that a product is not printed', async () => {
+    it('keeps the model and material of a product that is not printed, for when it is again', async () => {
       const id = await connected()
+      const model = await request()
       await service.receiveStoreOrder(id, 'shopify', order)
+      const chosen = { productId: 'dragon', printed: false, modelRequestId: model, printType: 'filament' as const, consumableId: red.id }
 
-      await service.linkStoreProduct(id, { productId: 'dragon', printed: false, modelRequestId: 'ignored', consumableId: red.id }, admin)
+      await service.linkStoreProduct(id, chosen, admin)
 
-      expect((await service.storeConnections(admin)).products[0]?.link).toEqual({ productId: 'dragon', printed: false })
+      expect((await service.storeConnections(admin)).products[0]?.link).toEqual(chosen)
+      await expect(service.linkStoreProduct(id, { ...chosen, modelRequestId: 'missing' }, admin)).rejects.toMatchObject({ status: 400 })
     })
 
     it('refuses a model without a file, a material of another print type, and an archived material', async () => {
@@ -6655,6 +6668,24 @@ describe('STLQuestService crash recovery', () => {
         status: 404,
       })
       expect((await service.storeConnections(admin)).products[0]?.link).toBeUndefined()
+    })
+
+    it('keeps a material archived after the product chose it while the rest of its link changes', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.receiveStoreOrder(id, 'shopify', order)
+      const chosen = { productId: 'dragon', printed: true, printType: 'filament' as const, consumableId: red.id }
+      await service.linkStoreProduct(id, chosen, admin)
+      await service.setInventoryItemArchived('consumables', red.id, true, admin)
+
+      await service.linkStoreProduct(id, { ...chosen, printed: false }, admin)
+      await service.linkStoreProduct(id, chosen, admin)
+      await service.linkStoreProduct(id, { ...chosen, modelRequestId: model }, admin)
+
+      expect((await service.storeConnections(admin)).products[0]?.link).toEqual({ ...chosen, modelRequestId: model })
+      await expect(
+        service.linkStoreProduct(id, { productId: 'dragon', printed: true, printType: 'resin', consumableId: red.id }, admin),
+      ).rejects.toMatchObject({ status: 400 })
     })
 
     it('unlinks a deleted model and a deleted material, counting the material’s products first', async () => {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import { ExternalLink, Plus, Store } from 'lucide-react'
@@ -12,13 +12,13 @@ import {
   ComboboxList,
   useComboboxAnchor,
 } from '@/components/ui/combobox'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import type { Consumable, FilamentConsumable, ResinConsumable } from '../../../core/consumables'
-import type { StoreModelView, StoreProductLink, StoreProductView } from '../../../core/storeOrders'
+import { shopifyShop, type StoreModelView, type StoreProductLink, type StoreProductView } from '../../../core/storeOrders'
 import { connectStore, disconnectStore, linkStoreProduct } from '../../../server/fns'
 import { useI18n } from '../../i18n'
 import { consumablesQuery, storeConnectionsQuery, type StoreConnectionsView } from '../../queries'
@@ -123,7 +123,16 @@ function Connections({ workspaceSlug, connections }: { workspaceSlug: string; co
               status={connection.receivedAt ? { label: copy.receiving, tone: 'on' } : { label: copy.waiting, tone: 'ready' }}
               detail={connection.receivedAt ? copy.received(when.format(connection.receivedAt)) : copy.none}
               actions={
-                <Button type="button" variant="outline" size="sm" disabled={disconnect.isPending} onClick={() => setConfirming(connection)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={disconnect.isPending}
+                  onClick={() => {
+                    disconnect.reset()
+                    setConfirming(connection)
+                  }}
+                >
                   {copy.disconnect}
                 </Button>
               }
@@ -142,9 +151,12 @@ function Connections({ workspaceSlug, connections }: { workspaceSlug: string; co
         confirmLabel={copy.disconnectConfirm.confirm}
         destructive
         pending={disconnect.isPending}
-        problem={disconnect.error ? { title: copy.error, hint: '' } : undefined}
+        problem={disconnect.error ? { title: copy.error, hint: copy.errorHint, error: disconnect.error.message } : undefined}
         onConfirm={() => confirming && disconnect.mutate({ data: { workspaceSlug, connectionId: confirming.id } })}
-        onCancel={() => setConfirming(undefined)}
+        onCancel={() => {
+          setConfirming(undefined)
+          disconnect.reset()
+        }}
       />
     </SettingsSection>
   )
@@ -155,6 +167,7 @@ function ConnectDialog({ workspaceSlug, onDone }: { workspaceSlug: string; onDon
   const copy = t.settings.onlineStores
   const queryClient = useQueryClient()
   const [shop, setShop] = useState('')
+  const [shopTouched, setShopTouched] = useState(false)
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [accessToken, setAccessToken] = useState('')
@@ -165,7 +178,8 @@ function ConnectDialog({ workspaceSlug, onDone }: { workspaceSlug: string; onDon
       onDone()
     },
   })
-  const ready = shop.trim() && clientId.trim() && clientSecret.trim()
+  const shopInvalid = Boolean(shop.trim()) && !shopifyShop(shop)
+  const ready = !shopInvalid && shop.trim() && clientId.trim() && clientSecret.trim()
   return (
     <DialogShell open title={copy.dialog.title} className="sm:max-w-[560px]" onClose={onDone}>
       <form
@@ -192,9 +206,12 @@ function ConnectDialog({ workspaceSlug, onDone }: { workspaceSlug: string; onDon
             value={shop}
             autoComplete="off"
             placeholder="my-shop.myshopify.com"
+            aria-invalid={shopTouched && shopInvalid}
             onChange={(event) => setShop(event.target.value)}
+            onBlur={() => setShopTouched(true)}
           />
           <FieldDescription>{copy.dialog.shopHint}</FieldDescription>
+          {shopTouched && shopInvalid && <FieldError>{copy.dialog.shopInvalid}</FieldError>}
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field>
@@ -252,7 +269,8 @@ function Products({
 }) {
   const t = useI18n().t.settings.onlineStores
   const copy = t.products
-  const consumables = useQuery(consumablesQuery(workspaceSlug)).data?.consumables
+  const consumablesState = useQuery(consumablesQuery(workspaceSlug))
+  const consumables = consumablesState.data?.consumables
   const materials = consumables && printMaterials(consumables)
   const [editing, setEditing] = useState<StoreProductView>()
   const shops = new Map(connections.map((connection) => [connection.id, connection.shop]))
@@ -302,6 +320,8 @@ function Products({
           product={editing}
           models={models}
           materials={materials}
+          materialsError={consumablesState.error ?? undefined}
+          onRetryMaterials={() => void consumablesState.refetch()}
           onDone={() => setEditing(undefined)}
         />
       )}
@@ -314,28 +334,32 @@ function ProductDialog({
   product,
   models,
   materials,
+  materialsError,
+  onRetryMaterials,
   onDone,
 }: {
   workspaceSlug: string
   product: StoreProductView
   models: StoreModelView[]
+  /** Undefined until the materials load. */
   materials?: Material[]
+  materialsError?: Error
+  onRetryMaterials: () => void
   onDone: () => void
 }) {
   const { t } = useI18n()
   const copy = t.settings.onlineStores.productDialog
   const anchor = useComboboxAnchor()
   const queryClient = useQueryClient()
-  // The draft keeps the model and material while printing is off, so turning it back on restores them.
+  // A product that is not printed keeps its model and material, so turning printing back on restores them.
   const [draft, setDraft] = useState<StoreProductLink>(() => product.link ?? { productId: product.productId, printed: true })
-  const value = useMemo(() => storeLinkToSave(draft), [draft])
-  const [initial] = useState(value)
+  const [initial] = useState(draft)
   const link = useMutation({
     mutationFn: useServerFn(linkStoreProduct),
     onSuccess: () => invalidateQueries(queryClient, 'store-connections'),
   })
   const autosave = useAutosave({
-    value,
+    value: draft,
     initial,
     save: (next) => link.mutateAsync({ data: { workspaceSlug, connectionId: product.connectionId, link: next } }),
   })
@@ -344,7 +368,8 @@ function ProductDialog({
   }
   const model = models.find(({ id }) => id === draft.modelRequestId) ?? null
   const material = materials?.find(({ id }) => id === draft.consumableId)
-  const materialLabel = material?.name ?? (draft.consumableId ? copy.materialUnavailable : copy.defaultMaterial)
+  const unavailable = materials ? copy.materialUnavailable : copy.materialsLoading
+  const materialLabel = material?.name ?? (draft.consumableId ? unavailable : copy.defaultMaterial)
   const materialOptions = [
     { value: DEFAULT_MATERIAL, label: copy.defaultMaterial, hex: undefined as string | undefined },
     ...(draft.consumableId && materials && !material
@@ -425,6 +450,7 @@ function ProductDialog({
               <Select
                 items={materialOptions}
                 value={draft.consumableId ?? DEFAULT_MATERIAL}
+                disabled={!materials}
                 onValueChange={(next) => next && chooseMaterial(next)}
               >
                 <SelectTrigger className="w-full" id="store-product-material">
@@ -442,15 +468,18 @@ function ProductDialog({
                   ))}
                 </SelectContent>
               </Select>
+              {!materials && materialsError && (
+                <FieldError>
+                  {copy.materialsFailed}{' '}
+                  <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={onRetryMaterials}>
+                    {t.common.retry}
+                  </Button>
+                </FieldError>
+              )}
             </Field>
           </>
         )}
       </div>
     </DialogShell>
   )
-}
-
-/** What a product's link stores: a product that is not printed keeps no model or material. */
-function storeLinkToSave(draft: StoreProductLink): StoreProductLink {
-  return draft.printed ? draft : { productId: draft.productId, printed: false }
 }

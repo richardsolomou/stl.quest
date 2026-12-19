@@ -123,6 +123,7 @@ export const server = {
   stores: {
     tooMany: (max: number) => `connect at most ${max} stores`,
     notFound: 'store connection not found',
+    alreadyConnected: 'this store is already connected',
     invalidLink: 'choose a print with a model file and a material of its print type',
     invalidSignature: 'this delivery is not signed by the connected store',
     invalid: 'send the store order as JSON',

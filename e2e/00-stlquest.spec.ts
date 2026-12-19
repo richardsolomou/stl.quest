@@ -2328,6 +2328,17 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   expect((await sendOrder(storeSecret)).status()).toBe(204)
   await page.reload()
   await expect(storeProduct('Planter')).toContainText('1 order ·')
+  // Only a myshopify.com address serves the Admin API, so a custom domain is refused before anything is sent.
+  await page.getByRole('button', { name: 'Connect store' }).click()
+  const connectStoreDialog = page.getByRole('dialog', { name: 'Connect a Shopify store' })
+  await connectStoreDialog.getByLabel('Store address').fill('shop.example.com')
+  await connectStoreDialog.getByLabel('Client ID').fill('client-id')
+  await connectStoreDialog.getByLabel('Client secret').fill('client-secret')
+  await expect(connectStoreDialog.getByRole('alert')).toHaveText(
+    'Enter the store’s myshopify.com address; a custom domain doesn’t work here.',
+  )
+  await expect(connectStoreDialog.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
+  await connectStoreDialog.getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('region', { name: 'northside-prints.myshopify.com' }).getByRole('button', { name: 'Disconnect' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click()
   await expect(page.getByText('No stores connected yet.')).toBeVisible()

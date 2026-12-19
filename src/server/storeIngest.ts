@@ -2,12 +2,13 @@ import { storeAdapters } from '../adapters/stores'
 import { isStoreProvider } from '../core/storeOrders'
 import { app } from './app'
 import { ingestProblem } from './ingest'
+import { logger } from './logger'
 import { serverMessages } from './locale'
 import { fixedWindowLimiter } from './rateLimit'
 import { readLimitedBody } from './readLimitedBody'
 import { storeCredentials } from './stores'
 
-/** A store order with its 250 lines stays well under this. */
+/** A store order with hundreds of lines stays well under this. */
 const MAX_ORDER_BYTES = 2 * 1024 * 1024
 /** Stores send one delivery per paid order, and retry; this leaves room for a sale. */
 const takeDelivery = fixedWindowLimiter(120, 60_000)
@@ -34,7 +35,14 @@ export async function receiveStoreWebhook(request: Request, provider: string, co
   } catch {
     return ingestProblem(400, text.invalid)
   }
-  const order = adapter.order(request.headers, json)
-  if (order) await target.runtime.service.receiveStoreOrder(connectionId, target.connection.provider, order)
+  if (!adapter.paid(request.headers)) return new Response(null, { status: 204 })
+  const order = adapter.order(json)
+  // Refusing it would only bring the same body back until the store gave up on the webhook, so it is reported instead.
+  if (!order)
+    logger.warn(
+      { event: 'store_order_unreadable', provider: target.connection.provider },
+      'a signed paid order did not have the expected shape',
+    )
+  else await target.runtime.service.receiveStoreOrder(connectionId, target.connection.provider, order)
   return new Response(null, { status: 204 })
 }

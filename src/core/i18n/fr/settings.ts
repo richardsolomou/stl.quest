@@ -977,12 +977,14 @@ export const settings: typeof en = {
         confirm: 'Déconnecter',
       },
       error: 'Impossible de déconnecter la boutique',
+      errorHint: 'Rechargez la page pour vérifier si la boutique est toujours connectée, puis réessayez.',
     },
     dialog: {
       title: 'Connecter une boutique Shopify',
       intro: 'Créez une app pour votre boutique avec le scope read_orders, installez-la, puis copiez ses identifiants ici.',
       shop: 'Adresse de la boutique',
       shopHint: 'Son adresse myshopify.com, par exemple my-shop.myshopify.com.',
+      shopInvalid: 'Saisissez l’adresse myshopify.com de la boutique ; un domaine personnalisé ne fonctionne pas ici.',
       clientId: 'ID client',
       clientSecret: 'Secret client',
       clientSecretHint: 'Shopify signe chaque commande qu’il envoie avec ce secret.',
@@ -1016,6 +1018,8 @@ export const settings: typeof en = {
       material: 'Matière',
       defaultMaterial: 'Matière par défaut de son type d’impression',
       materialUnavailable: 'Matière plus utilisée',
+      materialsLoading: 'Chargement des matières…',
+      materialsFailed: 'Impossible de charger les matières.',
     },
   },
   email: {
@@ -1389,7 +1393,7 @@ export const settings: typeof en = {
         : `${count} pièces d’usure restent dans les consommables, sans imprimante`,
     bought: (count: number) => `${count} ${count === 1 ? 'consommable ne nomme' : 'consommables ne nomment'} plus de boutique`,
     storeProducts: (count: number) =>
-      `${count} ${count === 1 ? 'produit de boutique en ligne prend' : 'produits de boutique en ligne prennent'} plutôt le matériau de chaque commande`,
+      `${count} ${count === 1 ? 'produit de boutique en ligne s’imprime plutôt dans la matière par défaut de son' : 'produits de boutique en ligne s’impriment plutôt dans la matière par défaut de leur'} type d’impression`,
     pending: 'Suppression…',
     failed: 'Non supprimé',
     failedHint: 'Rien n’a été supprimé. Réessayez.',

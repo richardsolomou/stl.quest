@@ -127,6 +127,7 @@ export const server: typeof en = {
   stores: {
     tooMany: (max: number) => `verbinde höchstens ${max} Shops`,
     notFound: 'Shop-Verbindung nicht gefunden',
+    alreadyConnected: 'dieser Shop ist bereits verbunden',
     invalidLink: 'wähle einen Druck mit Modelldatei und ein Material seiner Druckart',
     invalidSignature: 'diese Zustellung ist nicht vom verbundenen Shop signiert',
     invalid: 'sende die Shop-Bestellung als JSON',

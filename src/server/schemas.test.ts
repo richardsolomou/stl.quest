@@ -675,12 +675,12 @@ describe('online store schemas', () => {
     ]).toEqual([false, false])
   })
 
-  it('keeps the model, print type, and material of a printed product, and only that a product is not printed', () => {
+  it('keeps the model, print type, and material of a product, printed or not', () => {
     const printed = { productId: 'dragon', printed: true, modelRequestId: 'model', printType: 'filament', consumableId: 'red' }
     expect([
       linkStoreProductSchema.parse({ connectionId, link: printed }).link,
       linkStoreProductSchema.parse({ connectionId, link: { ...printed, printed: false } }).link,
-    ]).toEqual([printed, { productId: 'dragon', printed: false }])
+    ]).toEqual([printed, { ...printed, printed: false }])
   })
 
   it('refuses a link for a connection that is not a UUID, or to a print type it does not know', () => {

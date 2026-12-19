@@ -953,12 +953,14 @@ export const settings = {
         confirm: 'Disconnect',
       },
       error: 'Couldn’t disconnect the store',
+      errorHint: 'Reload the page to see whether the store is still connected, then try again.',
     },
     dialog: {
       title: 'Connect a Shopify store',
       intro: 'Make an app for your store with the read_orders scope and install it, then copy its credentials here.',
       shop: 'Store address',
       shopHint: 'Its myshopify.com address, such as my-shop.myshopify.com.',
+      shopInvalid: 'Enter the store’s myshopify.com address; a custom domain doesn’t work here.',
       clientId: 'Client ID',
       clientSecret: 'Client secret',
       clientSecretHint: 'Shopify signs every order it sends with this secret.',
@@ -992,6 +994,8 @@ export const settings = {
       material: 'Material',
       defaultMaterial: 'Default material of its print type',
       materialUnavailable: 'Material no longer in use',
+      materialsLoading: 'Loading materials…',
+      materialsFailed: 'Couldn’t load the materials.',
     },
   },
   email: {
@@ -1357,7 +1361,7 @@ export const settings = {
     parts: (count: number) => `${count} wear ${count === 1 ? 'part stays' : 'parts stay'} in Consumables, without a printer`,
     bought: (count: number) => `${count} ${count === 1 ? 'consumable no longer names' : 'consumables no longer name'} a store`,
     storeProducts: (count: number) =>
-      `${count} online store ${count === 1 ? 'product picks its' : 'products pick their'} material from each order instead`,
+      `${count} online store ${count === 1 ? 'product prints in its' : 'products print in their'} print type’s default material instead`,
     pending: 'Deleting…',
     failed: 'Not deleted',
     failedHint: 'Nothing was deleted. Try again.',

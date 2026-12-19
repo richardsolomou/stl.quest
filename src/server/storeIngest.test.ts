@@ -202,6 +202,16 @@ describe('Store webhook ingest', () => {
     expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 413, lines: [] })
   })
 
+  it('acknowledges a signed paid order it cannot read and reports it, so the store does not retry it forever', async () => {
+    const { logger } = await import('./logger')
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+
+    const response = await receive(delivery({ id: 'order', line_items: 'not lines' }))
+
+    expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 204, lines: [] })
+    expect(warn).toHaveBeenCalledWith({ event: 'store_order_unreadable', provider: 'shopify' }, expect.any(String))
+  })
+
   it('acknowledges and drops a signed delivery of another topic', async () => {
     const response = await receive(delivery(paidOrder, { topic: 'orders/create' }))
 

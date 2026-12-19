@@ -1182,8 +1182,13 @@ export class STLQuestService {
     identity: Identity,
   ) {
     this.requireAdmin(identity)
-    if ((await this.repository.listStoreConnections()).length >= MAX_STORE_CONNECTIONS) {
+    const connections = await this.repository.listStoreConnections()
+    if (connections.length >= MAX_STORE_CONNECTIONS) {
       throw new Response(this.text.stores.tooMany(MAX_STORE_CONNECTIONS), { status: 409 })
+    }
+    // A second connection to one store would record each of its orders twice.
+    if (connections.some((connection) => connection.provider === provider && connection.shop === shop)) {
+      throw new Response(this.text.stores.alreadyConnected, { status: 409 })
     }
     const id = crypto.randomUUID()
     const registered = await register(id)
@@ -1203,22 +1208,27 @@ export class STLQuestService {
     this.changed('stores.changed')
   }
 
-  /** Decides what a store product prints as: a request whose model it prints, a print type and material, or nothing. */
+  /**
+   * Decides what a store product prints as: a request whose model it prints, a print type and material, or nothing. A
+   * product that is not printed keeps its model and material, so printing it again restores them.
+   */
   async linkStoreProduct(connectionId: string, link: StoreProductLink, identity: Identity) {
     this.requireAdmin(identity)
     if (!(await this.repository.storeConnection(connectionId))) throw new Response(this.text.stores.notFound, { status: 404 })
-    const stored: StoreProductLink = link.printed ? link : { productId: link.productId, printed: false }
-    if (stored.printed) await this.assertStoreLink(stored)
-    await this.repository.setStoreProductLink(connectionId, stored, Date.now())
+    await this.assertStoreLink(connectionId, link)
+    await this.repository.setStoreProductLink(connectionId, link, Date.now())
     this.changed('stores.changed')
   }
 
-  private async assertStoreLink(link: StoreProductLink) {
+  /** A newly chosen material must be in use; one archived after the product chose it stays while the rest changes. */
+  private async assertStoreLink(connectionId: string, link: StoreProductLink) {
     const invalid = new Response(this.text.stores.invalidLink, { status: 400 })
     if (link.modelRequestId && !(await this.repository.getRequest(link.modelRequestId))?.filePath) throw invalid
     if (!link.consumableId) return
     const material = (await this.repository.listInventory('consumables')).find((consumable) => consumable.id === link.consumableId)
-    if (!material || material.archived || (material.kind !== 'filament' && material.kind !== 'resin')) throw invalid
+    if (!material || (material.kind !== 'filament' && material.kind !== 'resin')) throw invalid
+    if (material.archived && (await this.repository.storeProductLink(connectionId, link.productId))?.consumableId !== material.id)
+      throw invalid
     if (link.printType && material.kind !== link.printType) throw invalid
   }
 

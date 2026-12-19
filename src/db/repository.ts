@@ -2,6 +2,7 @@ import {
   and,
   asc,
   count,
+  countDistinct,
   desc,
   eq,
   gt,
@@ -4335,39 +4336,66 @@ export class DrizzleRepository implements Repository {
       .run()
   }
 
+  async storeProductLink(connectionId: string, productId: string) {
+    const row = await this.database
+      .select()
+      .from(storeProductLinks)
+      .where(
+        and(
+          eq(storeProductLinks.workspaceId, await this.workspace()),
+          eq(storeProductLinks.connectionId, connectionId),
+          eq(storeProductLinks.productId, productId),
+        ),
+      )
+      .get()
+    return row && mapStoreProductLink(row)
+  }
+
   async listStoreProducts(): Promise<StoreProductView[]> {
     const workspaceId = await this.workspace()
-    const lines = await this.database
+    // One row per product, so the list costs the products orders named, not every line ever received.
+    const seen = this.database
       .select({
         connectionId: storeOrderLines.connectionId,
         productId: storeOrderLines.productId,
-        orderId: storeOrderLines.orderId,
-        title: storeOrderLines.title,
+        orders: countDistinct(storeOrderLines.orderId).as('orders'),
+        latestAt: max(storeOrderLines.receivedAt).as('latest_at'),
       })
       .from(storeOrderLines)
       .where(and(eq(storeOrderLines.workspaceId, workspaceId), isNotNull(storeOrderLines.productId)))
-      .orderBy(desc(storeOrderLines.receivedAt), asc(storeOrderLines.orderId), asc(storeOrderLines.lineId))
+      .groupBy(storeOrderLines.connectionId, storeOrderLines.productId)
+      .as('store_products')
+    // The lines of each product's latest delivery give its title; the first of them by order and line wins.
+    const latest = await this.database
+      .select({
+        connectionId: seen.connectionId,
+        productId: seen.productId,
+        orders: seen.orders,
+        latestAt: seen.latestAt,
+        title: storeOrderLines.title,
+      })
+      .from(seen)
+      .innerJoin(
+        storeOrderLines,
+        and(
+          eq(storeOrderLines.workspaceId, workspaceId),
+          eq(storeOrderLines.connectionId, seen.connectionId),
+          eq(storeOrderLines.productId, seen.productId),
+          eq(storeOrderLines.receivedAt, seen.latestAt),
+        ),
+      )
+      .orderBy(desc(seen.latestAt), asc(storeOrderLines.orderId), asc(storeOrderLines.lineId))
       .all()
     const links = await this.database.select().from(storeProductLinks).where(eq(storeProductLinks.workspaceId, workspaceId)).all()
-    const products = new Map<string, StoreProductView & { orderIds: Set<string> }>()
-    for (const line of lines) {
-      const key = `${line.connectionId}\u0000${line.productId}`
-      // Lines come newest first, so a product keeps the title of its latest order.
-      const product = products.get(key) ?? {
-        connectionId: line.connectionId,
-        productId: line.productId!,
-        title: line.title,
-        orders: 0,
-        orderIds: new Set<string>(),
-      }
-      product.orderIds.add(line.orderId)
-      products.set(key, product)
+    const linked = new Map(links.map((link) => [`${link.connectionId}\u0000${link.productId}`, mapStoreProductLink(link)]))
+    const products = new Map<string, StoreProductView>()
+    for (const { connectionId, productId, orders, title } of latest) {
+      const key = `${connectionId}\u0000${productId}`
+      if (products.has(key)) continue
+      const link = linked.get(key)
+      products.set(key, { connectionId, productId: productId!, title, orders, ...(link && { link }) })
     }
-    for (const link of links) {
-      const product = products.get(`${link.connectionId}\u0000${link.productId}`)
-      if (product) product.link = mapStoreProductLink(link)
-    }
-    return [...products.values()].map(({ orderIds, ...product }) => ({ ...product, orders: orderIds.size }))
+    return [...products.values()]
   }
 
   async listStoreModels(): Promise<StoreModelView[]> {

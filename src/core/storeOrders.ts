@@ -30,6 +30,7 @@ export type StoreOrderLine = {
 /** What a store product prints as, chosen by an admin. */
 export type StoreProductLink = {
   productId: string
+  /** Whether its orders are printed; a product that is not keeps its model and material for when it is again. */
   printed: boolean
   /** The request whose model each order of this product copies. */
   modelRequestId?: string
