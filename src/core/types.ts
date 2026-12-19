@@ -8,6 +8,7 @@ import type { StockTotal, UsageEvent, UsageFilters } from './usage'
 import type { InventoryItems, InventoryKind } from './inventory'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
+import type { RequestContact } from './tracking'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
@@ -110,9 +111,15 @@ export type PrintRequest = {
   fileName?: string
   filePath?: string
   quantity: number
-  ownerUserId: string
+  /** The member who asked for the print, or null when a contact without an account did. */
+  ownerUserId: string | null
+  /** The requester's email and name: the member's, or the contact's when there is no member. */
   ownerEmail: string
   ownerName: string
+  /** Who asked for the print when they have no account; a request has either this or an owner, never neither. */
+  contact: RequestContact | null
+  /** The secret in the request's public tracking link (see `trackingPath`). */
+  trackingToken: string
   counts: Record<string, number>
   orders: Record<string, number | undefined>
   completedAt?: number
@@ -196,8 +203,15 @@ export type PublicPrintRequest = Omit<
   | 'modelDimensions'
   | 'modelVolumeMm3'
   | 'modelSurfaceAreaMm2'
+  | 'contact'
+  | 'trackingToken'
 > & {
+  /** A member's user ID, or `contact:<request ID>` for a contact's request. */
   requesterId: string
+  /** Only admins see who a contact is beyond their name. */
+  contact?: RequestContact
+  /** Only for admins and the requester, who can share the tracking link. */
+  trackingToken?: string
   requesterImage?: string
   requesterName: string
   mine: boolean
@@ -326,7 +340,7 @@ export type NewPrintRequest = Pick<
   | 'printerId'
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'
->
+> & { contact?: RequestContact | null }
 
 export type MoveOperation = {
   kind: 'move'
@@ -412,6 +426,7 @@ interface RepositoryShape {
   listRequests(): PrintRequest[]
   queryRequests(query?: RequestQuery): RequestQueryResult
   getRequest(id: string): PrintRequest | undefined
+  rotateTrackingToken(id: string): string | undefined
   listGroups(): PrintGroup[]
   getGroup(id: string): PrintGroup | undefined
   createGroup(

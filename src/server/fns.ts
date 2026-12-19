@@ -91,6 +91,7 @@ import {
   changeOwnEmailSchema,
   createInviteSchema,
   createLinkedRequestSchema,
+  trackedRequestSchema,
   requestCoverSchema,
   createPrintGroupSchema,
   emailLogoSchema,
@@ -2092,6 +2093,26 @@ export const deletePlate = createServerFn({ method: 'POST' })
   .validator(inWorkspace(plateIdSchema))
   .handler(async ({ data }) =>
     workspaceMutation(data.workspaceSlug, (context) => context.service.deletePlate(data.plateId, context.identity)),
+  )
+
+/** A request's public tracking page: anyone with its link sees it, so it reads nothing about who is asking. */
+export const trackedRequest = createServerFn({ method: 'GET' })
+  .validator(trackedRequestSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await (await app()).trackingWorkspace(data.token)
+      const tracked = context && (await context.service.trackedRequest(context.requestId, context.workspace.name))
+      // Null rather than an error: a link replaced while its page is open is an expected state, not a failure.
+      if (!tracked) return null
+      if (data.view) context.service.recordTrackingView(context.requestId)
+      return tracked
+    }),
+  )
+
+export const rotateTrackingLink = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(idSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.rotateTrackingToken(data.id, context.identity)),
   )
 
 export const setRequestCharge = createServerFn({ method: 'POST' })

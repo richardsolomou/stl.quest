@@ -28,6 +28,9 @@ import type {
 } from './types'
 import { recordOnboardingTask, type OnboardingTaskId } from './onboarding'
 import { initialStatus, isReadyStatus, requestStarted, statusById } from './workflow'
+import { EMAIL_LOGO_SETTING, emailLogoDataUrl, type EmailLogo } from './email'
+import { trackingStages, type TrackedRequest } from './tracking'
+import { requesterColumns, storedRequester, type Requester } from './requester'
 import { readyPrintsByRequester, type NotificationKind, type NotificationPreferences } from './notifications'
 import {
   automaticallyAssignedPrinter,
@@ -160,14 +163,19 @@ import {
   type SpoolmanRestockResult,
 } from './spoolmanRestocks'
 
-export type NewRequestInput = Omit<NewPrintRequest, 'ownerUserId'> & { fileName: string; filePath: string }
-export type NewUploadedRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'filePath' | 'previewPath' | 'thumbnailPath'> & {
+export type NewRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'contact'> & {
   fileName: string
+  filePath: string
+  requester?: Requester
+}
+export type NewUploadedRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'contact' | 'filePath' | 'previewPath' | 'thumbnailPath'> & {
+  fileName: string
+  requester?: Requester
 }
 export type NewLinkedRequestInput = Pick<
   NewPrintRequest,
   'name' | 'quantity' | 'notes' | 'sourceUrl' | 'sourceImageUrl' | 'printerId' | 'requestedPrintType' | 'automaticPrinterAssignment'
-> & { sourceUrl: string; cover?: Uint8Array }
+> & { sourceUrl: string; cover?: Uint8Array; requester?: Requester }
 type CopyMoveInput = Pick<CopyMove, 'id' | 'from' | 'to' | 'count' | 'tagIds' | 'order'>
 /** What a finished print's run printed: its plate's prints with any copies sent back, those skipped, and those sent back. */
 type PrintRun = { items: PlateItem[]; skipped: SkippedPrint[]; returned?: PrintSkips['returned'] }
@@ -263,6 +271,8 @@ export class STLQuestService {
         modelVolumeMm3,
         modelSurfaceAreaMm2,
         charged,
+        contact,
+        trackingToken,
         ...request
       }) => {
         const mine = ownerUserId === identity.id
@@ -288,7 +298,9 @@ export class STLQuestService {
         return {
           ...request,
           ...(admin && charged && { charged }),
-          requesterId: ownerUserId,
+          ...(admin && contact && { contact }),
+          ...((admin || mine) && { trackingToken }),
+          requesterId: ownerUserId ?? `contact:${request.id}`,
           requesterName: ownerName,
           mine,
           printType,
@@ -339,14 +351,42 @@ export class STLQuestService {
     return await this.repository.getRequest(id)
   }
 
+  /** What a request's public tracking page shows, or undefined once the workspace no longer has the request. */
+  async trackedRequest(id: string, workspaceName: string): Promise<TrackedRequest | undefined> {
+    const request = await this.repository.getRequest(id)
+    if (!request) return undefined
+    const logo = await this.repository.getSetting<EmailLogo>(EMAIL_LOGO_SETTING)
+    return {
+      name: request.name,
+      quantity: request.quantity,
+      // A cover only its source has is never fetched for a signed-out page.
+      hasCover: Boolean(request.thumbnailPath || request.sourceImagePath),
+      stages: trackingStages(request.counts),
+      archived: request.archivedAt !== undefined,
+      workspace: { name: workspaceName, ...(logo && { logoSrc: emailLogoDataUrl(logo) }) },
+    }
+  }
+
+  /** Counts someone opening a request's tracking page; the request is all it names. */
+  recordTrackingView(requestId: string) {
+    this.capture(requestId, 'request_tracking_viewed', {})
+  }
+
+  /** Gives a request a new tracking link; the old one stops working at once. */
+  async rotateTrackingToken(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    const token = await this.repository.rotateTrackingToken(id)
+    if (!token) throw new Response(this.text.access.notFound, { status: 404 })
+    this.changed('request.updated')
+    return token
+  }
+
   async createRequest(input: NewRequestInput, identity: Identity) {
     await this.assertAssetsMutable()
+    const { requester, ...request } = input
+    const owner = await this.requester(requester, identity)
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
-    const id = await this.repository.createRequest({
-      ...input,
-      ownerUserId: identity.id,
-      ...target,
-    })
+    const id = await this.repository.createRequest({ ...request, ...owner, ...target })
     const printType = await this.requestPrintType(target)
     this.changed('request.created')
     this.capture(identity.id, 'request_created', {
@@ -370,12 +410,13 @@ export class STLQuestService {
     ) {
       throw new Response(this.text.request.invalidLinkedRequest, { status: 400 })
     }
+    const owner = await this.requester(input.requester, identity)
     if (input.cover) await this.assertCover(input.cover)
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
     const id = await this.repository.createRequest({
       name,
       quantity: input.quantity,
-      ownerUserId: identity.id,
+      ...owner,
       notes: notes || undefined,
       sourceUrl,
       sourceImageUrl: input.sourceImageUrl,
@@ -428,10 +469,12 @@ export class STLQuestService {
     await this.assertAssetsMutable()
     const completed = await this.repository.getCompletedUpload(uploadId, identity.id)
     if (completed) return completed
+    const { requester, ...fields } = input
+    const owner = await this.requester(requester, identity)
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
     const request: Omit<NewPrintRequest, 'filePath' | 'previewPath' | 'thumbnailPath'> & { fileName: string } = {
-      ...input,
-      ownerUserId: identity.id,
+      ...fields,
+      ...owner,
       ...target,
     }
     const printType = await this.requestPrintType(request)
@@ -520,11 +563,13 @@ export class STLQuestService {
     if (!validRequestUpdate({ quantity })) throw new Response(this.text.request.invalidQuantity, { status: 400 })
     const source = await this.requiredRequest(id)
     if (identity.role !== 'admin' && source.ownerUserId !== identity.id) throw new Response(this.text.access.forbidden, { status: 403 })
+    // A contact's print repeats for the same contact, who has no account to ask again from; a member's goes to whoever repeats it.
+    const requester = await this.requester(source.contact ? storedRequester(source) : undefined, identity)
     if (!source.fileName || !source.filePath) {
       const repeatedId = await this.repository.createRequest({
         name: source.name,
         quantity,
-        ownerUserId: identity.id,
+        ...requester,
         notes: source.notes,
         sourceUrl: source.sourceUrl!,
         sourceImageUrl: source.sourceImageUrl,
@@ -556,7 +601,7 @@ export class STLQuestService {
         name: source.name,
         fileName: source.fileName,
         quantity,
-        ownerUserId: identity.id,
+        ...requester,
         notes: source.notes,
         sourceUrl: source.sourceUrl,
         sourceImageUrl: source.sourceImageUrl,
@@ -1144,7 +1189,7 @@ export class STLQuestService {
     const operation: DeleteOperation = {
       kind: 'delete',
       requestId: request.id,
-      ownerUserId: request.ownerUserId,
+      ownerUserId: request.ownerUserId ?? undefined,
       purgeBeforeDelete,
       assets: this.requestTrashAssets(request, operationId),
     }
@@ -2963,6 +3008,20 @@ export class STLQuestService {
     }
   }
 
+  /**
+   * Who a new request belongs to, apart from who makes it: the actor's own unless named. Only an admin names someone else,
+   * whether another workspace member or a contact without an account.
+   */
+  private async requester(requested: Requester | undefined, actor: Identity) {
+    const requester = requested ?? { kind: 'member', userId: actor.id }
+    if (requester.kind === 'member' && requester.userId === actor.id) return requesterColumns(requester)
+    this.requireAdmin(actor)
+    if (requester.kind === 'member' && !(await this.repository.listPeople()).some(({ id }) => id === requester.userId)) {
+      throw new Response(this.text.account.notFound, { status: 404 })
+    }
+    return requesterColumns(requester)
+  }
+
   private requireAdmin(identity: Pick<Identity, 'role'>) {
     if (identity.role !== 'admin') throw new Response(this.text.access.forbidden, { status: 403 })
   }
@@ -3036,7 +3095,9 @@ export class STLQuestService {
     const ready = moves.filter(({ to }) => isReadyStatus(to))
     if (!this.notifier || ready.length === 0 || !(await this.notifier.canSend())) return
     const requesters = readyPrintsByRequester(
-      ready.map(({ request, count }) => ({ requestId: request.id, name: request.name, ownerUserId: request.ownerUserId, count })),
+      ready.flatMap(({ request, count }) =>
+        request.ownerUserId ? [{ requestId: request.id, name: request.name, ownerUserId: request.ownerUserId, count }] : [],
+      ),
       actor.id,
     )
     for (const [ownerUserId, prints] of requesters) {

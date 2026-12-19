@@ -63,6 +63,17 @@ describe('upload metadata', () => {
     expect(uploadFingerprint('workspace', attach)).not.toBe(uploadFingerprint('workspace', entry))
   })
 
+  it('names whoever an admin uploads for', () => {
+    const contact = { kind: 'contact', name: 'Ada Lovelace', email: 'ada@example.com' } as const
+    const member = { kind: 'member', userId: 'member-id' } as const
+
+    expect(uploadMetadata(entry, contact)).toMatchObject({ contactName: 'Ada Lovelace', contactEmail: 'ada@example.com' })
+    expect(uploadMetadata(entry, member)).toMatchObject({ requesterUserId: 'member-id' })
+    expect(uploadMetadata(entry)).not.toHaveProperty('contactEmail')
+    expect(uploadFingerprint('workspace', entry, entry.file, contact)).not.toBe(uploadFingerprint('workspace', entry))
+    expect(uploadFingerprint('workspace', entry, entry.file, member)).not.toBe(uploadFingerprint('workspace', entry, entry.file, contact))
+  })
+
   it('includes file and request identity in the resume fingerprint', () => {
     expect(uploadFingerprint('workspace', entry)).toBe(
       'stlquest-workspace-model.stl-model/stl-5-123- Model -2.6- note - https://example.com/model -resin',

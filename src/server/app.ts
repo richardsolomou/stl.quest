@@ -662,6 +662,12 @@ async function createApp() {
       return runtime(found)
     }
 
+    /** The request a tracking link opens and its workspace's runtime, or undefined for a wrong or rotated token. */
+    const trackingWorkspace = async (token: string) => {
+      const found = await repository!.requestForTrackingToken(token)
+      return found && { ...(await runtime(found.workspace)), workspace: found.workspace, requestId: found.requestId }
+    }
+
     const spoolmanWorkspace = async (tokenHash: string) => {
       const found = await repository!.workspaceForSpoolmanToken(tokenHash)
       if (!found) throw new Response(serverMessages().server.spoolman.notConnected, { status: 401 })
@@ -742,6 +748,7 @@ async function createApp() {
       signSlicerLink: (claims: SlicerLinkClaims) => signSlicerLink(authSecret, claims),
       slicerLinkWorkspace,
       publicWorkspace,
+      trackingWorkspace,
       spoolmanWorkspace,
       defaultWorkspaceRuntime,
       listWorkspaces: async (userId: string) => await repository!.listWorkspacesForUser(userId),

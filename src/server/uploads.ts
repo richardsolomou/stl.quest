@@ -23,6 +23,9 @@ import { logger } from './logger'
 import { serverMessages } from './locale'
 import { storagePlans } from '../core/plans'
 import { appPath } from '../basePath'
+import { MAX_USER_NAME_LENGTH } from '../core/identity'
+import { requesterSchema } from './schemas'
+import { MAX_CONTACT_EMAIL_LENGTH } from '../core/tracking'
 
 const WORKSPACE_METADATA_KEY = 'stlQuestWorkspaceId'
 const uploadRequests = new UploadRequestLimiter()
@@ -50,6 +53,10 @@ const metadataSchema = z.object({
   requestedPrintType: z.enum(PRINT_TYPES),
   // Present when the upload completes a link-only request instead of creating a new one.
   attachToRequestId: z.preprocess((value) => (value === null ? undefined : value), z.string().uuid().optional()),
+  // Both present when an admin makes the request for someone without an account.
+  contactName: optionalMetadataString(MAX_USER_NAME_LENGTH),
+  contactEmail: optionalMetadataString(MAX_CONTACT_EMAIL_LENGTH),
+  requesterUserId: optionalMetadataString(100),
 })
 
 function tusError(error: unknown): Error & { status_code: number; body: string } {
@@ -105,6 +112,7 @@ async function finalizeUpload(
     notes: parsed.notes || undefined,
     sourceUrl: parsed.sourceUrl || undefined,
     requestedPrintType: parsed.requestedPrintType,
+    requester: uploadRequester(parsed),
   }
   const instance = await app()
   const part = instance.staging.uploadPart(uploadId)
@@ -264,4 +272,11 @@ export async function cleanExpiredTusUploads(store: DataStore) {
     removedCompleted++
   }
   return removedIncomplete + removedCompleted
+}
+
+/** The requester an upload names in its metadata, when it is for someone other than the uploader. */
+function uploadRequester(metadata: { contactName?: string; contactEmail?: string; requesterUserId?: string }) {
+  if (metadata.requesterUserId) return requesterSchema.parse({ kind: 'member', userId: metadata.requesterUserId })
+  if (!metadata.contactName && !metadata.contactEmail) return undefined
+  return requesterSchema.parse({ kind: 'contact', name: metadata.contactName, email: metadata.contactEmail })
 }

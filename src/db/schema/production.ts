@@ -16,9 +16,12 @@ export const requests = sqliteTable(
     fileName: text('file_name'),
     filePath: text('file_path'),
     quantity: integer().notNull(),
-    ownerUserId: text('owner_user_id')
-      .notNull()
-      .references(() => user.id, { onDelete: 'restrict' }),
+    /** The member who asked for the print; null when a contact without an account did (see `contactEmail`). */
+    ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'restrict' }),
+    contactName: text('contact_name'),
+    contactEmail: text('contact_email'),
+    /** The secret in the request's public tracking link (`trackingPath`); a new one invalidates the old link. */
+    trackingToken: text('tracking_token'),
     notes: text(),
     sourceUrl: text('source_url'),
     sourceImageUrl: text('source_image_url'),
@@ -44,6 +47,10 @@ export const requests = sqliteTable(
     chargedCurrency: text('charged_currency'),
   },
   (table) => [
+    check(
+      'requests_requester_check',
+      sql`${table.ownerUserId} IS NOT NULL OR (${table.contactName} IS NOT NULL AND ${table.contactEmail} IS NOT NULL)`,
+    ),
     check('requests_print_type_check', sql`${table.printType} IN ('resin', 'filament') OR ${table.printType} IS NULL`),
     check(
       'requests_model_source_check',
@@ -56,6 +63,7 @@ export const requests = sqliteTable(
     index('requests_print_type').on(table.printType),
     index('requests_printer_id').on(table.printerId),
     index('requests_owner_user_id').on(table.ownerUserId),
+    uniqueIndex('requests_tracking_token_unique').on(table.trackingToken),
     foreignKey({
       columns: [table.workspaceId, table.printerId],
       foreignColumns: [printers.workspaceId, printers.id],
