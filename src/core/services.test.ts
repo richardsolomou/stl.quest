@@ -4575,6 +4575,21 @@ describe('STLQuestService crash recovery', () => {
           expect(grams(inAbs) / grams(inPla)).toBeCloseTo(1.06 / 1.24)
         })
 
+        it('reports the measured rate beside a pinned one, and times prints at the pin', async () => {
+          for (let index = 0; index < 5; index++) await recordAt120GramsPerHour(await squarePrint())
+          const quoted = await squarePrint()
+
+          await service.updateInventoryItem('printers', { ...fdm, pinnedGramsPerHour: 60 }, admin)
+          const report = await service.calibrationReport()
+          const listed = (await service.listRequests(admin)).requests.find((candidate) => candidate.id === quoted)!
+
+          expect(report.printers).toEqual([expect.objectContaining({ id: fdm.id, source: 'pinned', gramsPerHour: 60, prints: 5 })])
+          expect(report.printers[0].measured.gramsPerHour).toBeCloseTo(120)
+          expect(report.error.calibrated.prints).toBe(5)
+          expect(listed.automaticEstimateTimeSource).toBe('pinned')
+          expect(listed.automaticEstimatedPrintMinutes).toBeCloseTo((listed.automaticEstimatedMaterial! / 60) * 60)
+        })
+
         it('captures the printer count once a recording calibrates a printer, and no figures', async () => {
           for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
           const fifth = await squarePrint()

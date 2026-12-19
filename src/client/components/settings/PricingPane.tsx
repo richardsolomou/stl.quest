@@ -34,6 +34,7 @@ import {
   formatEurosPerKwh,
   formatNumber,
 } from '../priceCalculator/format'
+import { CalibrationSection } from './CalibrationSection'
 import { PageHeader, SettingsPage, SettingsSection } from './SettingsLayout'
 
 export function PricingPane() {
@@ -62,7 +63,10 @@ export function PricingPane() {
         }
       />
       {query.data && !electricity.isPending ? (
-        <PricingForm workspaceSlug={workspaceSlug} stored={query.data.settings} />
+        <>
+          <PricingForm workspaceSlug={workspaceSlug} stored={query.data.settings} />
+          <CalibrationSection workspaceSlug={workspaceSlug} />
+        </>
       ) : (
         <QueryState
           loading={query.isPending || electricity.isPending}

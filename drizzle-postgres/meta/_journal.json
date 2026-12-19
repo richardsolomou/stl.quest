@@ -288,6 +288,13 @@
       "when": 1797672256870,
       "tag": "0040_request_material",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797690513004,
+      "tag": "0041_printer_pinned_rate",
+      "breakpoints": true
     }
   ]
 }

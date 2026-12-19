@@ -1,6 +1,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import {
   getBoardSettings,
+  getEstimateCalibration,
   getPriceCalculatorSettings,
   getConsumables,
   getEquipment,
@@ -195,6 +196,11 @@ export const priceCalculatorSettingsQuery = (workspaceSlug: string) =>
     queryKey: ['price-calculator-settings', workspaceSlug],
     queryFn: () => getPriceCalculatorSettings({ data: { workspaceSlug } }),
   })
+export const estimateCalibrationQuery = (workspaceSlug: string) =>
+  queryOptions({
+    queryKey: ['estimate-calibration', workspaceSlug],
+    queryFn: () => getEstimateCalibration({ data: { workspaceSlug } }),
+  })
 export const diagnosticsQuery = (workspaceSlug: string) =>
   queryOptions({
     queryKey: ['diagnostics', workspaceSlug],
@@ -264,7 +270,7 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
         ...(usageTracking ? [prefetch(stockQuery(workspaceSlug)), prefetch(pendingOrdersQuery(workspaceSlug))] : []),
       ]
     case 'pricing':
-      return [prefetch(priceCalculatorSettingsQuery(workspaceSlug))]
+      return [prefetch(priceCalculatorSettingsQuery(workspaceSlug)), prefetch(estimateCalibrationQuery(workspaceSlug))]
     case 'users':
       return [prefetch(usersQuery(workspaceSlug)), prefetch(invitesQuery(workspaceSlug))]
     case 'email':

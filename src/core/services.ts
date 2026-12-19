@@ -114,6 +114,7 @@ import {
   automaticEstimateFields,
   calibratedPrinters,
   calibrateEstimates,
+  calibrationReport,
   recordedPrints,
   type EstimateCalibration,
 } from './estimateCalibration'
@@ -3025,11 +3026,23 @@ export class STLQuestService {
 
   /** Fits the estimate to what the workspace's recorded plates measured (see core/estimateCalibration). */
   private async calibration(settings: MaterialEstimateSettings, consumables: Consumable[]): Promise<EstimateCalibration> {
+    return calibrateEstimates(await this.recordedPrints(consumables), await this.repository.listInventory('printers'), settings)
+  }
+
+  /** Each filament printer's rate and where it came from, the fitted allowances, and how close estimates land. */
+  async calibrationReport() {
+    const settings = await this.rates()
+    const consumables = await this.consumables()
+    return calibrationReport(await this.recordedPrints(consumables), await this.repository.listInventory('printers'), settings)
+  }
+
+  /** The prints recorded plates measured for themselves, each in the density of the filament it names. */
+  private async recordedPrints(consumables: Consumable[]) {
     const items = (await this.repository.recordedPlateItems()).map((item) => ({
       ...item,
       densityGramsPerCm3: filamentDensity(requestMaterial(consumables, 'filament', item.materialId)),
     }))
-    return calibrateEstimates(recordedPrints(items), await this.repository.listInventory('printers'), settings)
+    return recordedPrints(items)
   }
 
   /** The business rates usage is priced at now. */

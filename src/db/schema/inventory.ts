@@ -26,6 +26,7 @@ export const printers = sqliteTable(
     lifespanHours: real('lifespan_hours'),
     purchasedOn: text('purchased_on'),
     powerWatts: real('power_watts'),
+    pinnedGramsPerHour: real('pinned_grams_per_hour'),
     addOnPresetIdsJson: text('add_on_preset_ids_json').notNull().default('[]'),
     slicer: text('slicer'),
     archivedAt: integer('archived_at'),
