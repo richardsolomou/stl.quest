@@ -4,30 +4,48 @@ import { contentSecurityPolicy } from './contentSecurityPolicy'
 import { acceptedOrigins } from './origins'
 import { withServerFunction } from './serverFunction'
 
+const policy = (sources: Record<string, string[]>) =>
+  Object.entries(sources)
+    .map(([directive, values]) => [directive, ...values].join(' '))
+    .join('; ')
+
 const securityHeaders: Record<string, string> = {
-  'content-security-policy': Object.entries(contentSecurityPolicy)
-    .map(([directive, sources]) => [directive, ...sources].join(' '))
-    .join('; '),
+  'content-security-policy': policy(contentSecurityPolicy),
   'referrer-policy': 'strict-origin-when-cross-origin',
   'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
 }
 
-function addSecurityHeaders(headers: Headers) {
-  for (const [name, value] of Object.entries(securityHeaders)) if (!headers.has(name)) headers.set(name, value)
+/**
+ * The headers for a page the listed origins may frame: the same policy with only `frame-ancestors` opened to them, and no
+ * `X-Frame-Options`, which cannot name origins and which browsers ignore once `frame-ancestors` is set.
+ */
+export function framedSecurityHeaders(frameAncestors: string[]): Record<string, string> {
+  const { 'x-frame-options': _refused, ...headers } = securityHeaders
+  return { ...headers, 'content-security-policy': policy({ ...contentSecurityPolicy, 'frame-ancestors': frameAncestors }) }
+}
+
+function addSecurityHeaders(headers: Headers, values: Record<string, string>) {
+  for (const [name, value] of Object.entries(values)) if (!headers.has(name)) headers.set(name, value)
 }
 
 /** Adds `securityHeaders` to every response Start renders, keeping any a route set itself. */
-export const securityHeadersMiddleware = createMiddleware({ type: 'request' }).server(async ({ next }) => {
+export const securityHeadersMiddleware = createMiddleware({ type: 'request' }).server(async ({ request, pathname, handlerType, next }) => {
   const result = await next()
+  // Only a public request form's page may be framed, by the sites its workspace lists.
+  const ancestors =
+    handlerType === 'router' && request.method === 'GET'
+      ? await import('./embedFraming').then(({ formFrameAncestors }) => formFrameAncestors(pathname))
+      : undefined
+  const values = ancestors ? framedSecurityHeaders(ancestors) : securityHeaders
   try {
-    addSecurityHeaders(result.response.headers)
+    addSecurityHeaders(result.response.headers, values)
     return result
   } catch {
     // `Response.redirect()` and `fetch()` responses have immutable headers, so those are copied first.
     const response = new Response(result.response.body, result.response)
-    addSecurityHeaders(response.headers)
+    addSecurityHeaders(response.headers, values)
     return response
   }
 })
