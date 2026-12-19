@@ -3605,6 +3605,8 @@ export class DrizzleRepository implements Repository {
   async registerPushDevice(device: { token: string; userId: string; sessionId: string }, now: number) {
     const { userId, sessionId } = device
     await this.database.transaction(async (transaction) => {
+      // Serializes one account's registrations so two at once cannot both stay under the cap.
+      await this.lockUserRow(transaction, userId)
       await transaction
         .insert(pushDevice)
         .values({ ...device, lastSeenAt: now })
@@ -3617,7 +3619,12 @@ export class DrizzleRepository implements Repository {
         .orderBy(desc(pushDevice.lastSeenAt), desc(pushDevice.token))
         .all()
       const forgotten = devices.slice(PUSH_DEVICES_PER_USER).map(({ token }) => token)
-      if (forgotten.length > 0) await transaction.delete(pushDevice).where(inArray(pushDevice.token, forgotten)).run()
+      if (forgotten.length > 0) {
+        await transaction
+          .delete(pushDevice)
+          .where(and(eq(pushDevice.userId, userId), inArray(pushDevice.token, forgotten)))
+          .run()
+      }
     })
   }
 

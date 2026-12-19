@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
+import { MAX_PUSH_TOKEN_LENGTH, PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { session } from '../db/schema'
 
 type App = Awaited<ReturnType<typeof import('./app').app>>
@@ -154,5 +154,19 @@ describe('push devices', () => {
 
     await expect(register(asMaker, 'ExponentPushToken[admin-phone]')).rejects.toThrow('forbidden')
     expect(await instance.repository.pushTokens(makerId)).toEqual([])
+  })
+})
+
+describe('push device tokens', () => {
+  it('accepts only Expo push tokens of a sane length', async () => {
+    const { pushDeviceSchema } = await import('./schemas')
+    const accepts = (token: string) => pushDeviceSchema.safeParse({ token }).success
+
+    expect(accepts('ExponentPushToken[abc-123_XYZ]')).toBe(true)
+    expect(accepts('ExpoPushToken[abc-123_XYZ]')).toBe(true)
+    expect(accepts('ExponentPushToken[]')).toBe(false)
+    expect(accepts('ExponentPushToken[a b]')).toBe(false)
+    expect(accepts('apns:abc')).toBe(false)
+    expect(accepts(`ExponentPushToken[${'a'.repeat(MAX_PUSH_TOKEN_LENGTH)}]`)).toBe(false)
   })
 })
