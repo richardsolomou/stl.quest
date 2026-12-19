@@ -109,10 +109,7 @@ export function calibratedPrintEstimate(
 ): (PrintEstimate & { timeSource: EstimateTimeSource }) | undefined {
   if (!input.printType) return undefined
   const throughput = input.printType === 'filament' && input.printerId ? calibration.printers[input.printerId] : undefined
-  const estimate = automaticPrintEstimate(
-    { ...input, gramsPerHour: throughput?.source === 'default' ? undefined : throughput?.gramsPerHour },
-    calibratedSettings(settings, calibration),
-  )
+  const estimate = automaticPrintEstimate({ ...input, gramsPerHour: throughput?.gramsPerHour }, calibratedSettings(settings, calibration))
   return estimate && { ...estimate, timeSource: throughput?.source ?? 'default' }
 }
 
@@ -127,7 +124,7 @@ export function automaticEstimateFields(
   },
   printType: PrintType | undefined,
   settings: MaterialEstimateSettings,
-  calibration: EstimateCalibration = UNCALIBRATED,
+  calibration: EstimateCalibration,
 ) {
   const estimate = calibratedPrintEstimate(
     {
@@ -149,7 +146,7 @@ export function automaticEstimateFields(
 }
 
 /** The configured estimate settings with each fitted allowance in place of the configured one. */
-export function calibratedSettings(settings: MaterialEstimateSettings, calibration: EstimateCalibration): MaterialEstimateSettings {
+function calibratedSettings(settings: MaterialEstimateSettings, calibration: EstimateCalibration): MaterialEstimateSettings {
   const fitted = calibration.supportsAndWastePercent
   return {
     ...settings,

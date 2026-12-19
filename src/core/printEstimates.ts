@@ -101,19 +101,19 @@ export function perPartMaterial(printType: PrintType, settings: Pick<MaterialEst
   return printType === 'resin' ? settings.resinPerPartMl : 0
 }
 
+/** A measured rate already covers the printer's warm-up, so only the curve adds it. */
 function filamentMinutes(material?: number, heightMm?: number, measuredGramsPerHour?: number) {
-  const layerMinutes = positive(heightMm) ? (heightMm / FILAMENT_LAYER_HEIGHT_MM) * (FILAMENT_MINIMUM_LAYER_SECONDS / 60) : undefined
-  if (positive(measuredGramsPerHour)) {
-    const minutes = Math.max(positive(material) ? (material / measuredGramsPerHour) * 60 : 0, layerMinutes ?? 0)
-    return minutes || undefined
-  }
-  const gramsPerHour = positive(material)
-    ? FILAMENT_MIN_GRAMS_PER_HOUR +
-      (FILAMENT_MAX_GRAMS_PER_HOUR - FILAMENT_MIN_GRAMS_PER_HOUR) * (1 - Math.exp(-material / FILAMENT_THROUGHPUT_TRANSITION_G))
-    : undefined
+  const measured = positive(measuredGramsPerHour)
+  const gramsPerHour = measured
+    ? measuredGramsPerHour
+    : positive(material)
+      ? FILAMENT_MIN_GRAMS_PER_HOUR +
+        (FILAMENT_MAX_GRAMS_PER_HOUR - FILAMENT_MIN_GRAMS_PER_HOUR) * (1 - Math.exp(-material / FILAMENT_THROUGHPUT_TRANSITION_G))
+      : undefined
   const extrusionMinutes = positive(material) && gramsPerHour ? (material / gramsPerHour) * 60 : undefined
+  const layerMinutes = positive(heightMm) ? (heightMm / FILAMENT_LAYER_HEIGHT_MM) * (FILAMENT_MINIMUM_LAYER_SECONDS / 60) : undefined
   const printingMinutes = Math.max(extrusionMinutes ?? 0, layerMinutes ?? 0)
-  return printingMinutes ? FILAMENT_STARTUP_MINUTES + printingMinutes : undefined
+  return printingMinutes ? (measured ? 0 : FILAMENT_STARTUP_MINUTES) + printingMinutes : undefined
 }
 
 /** A print's estimate per copy: the admin's adjustments where set, otherwise the automatic estimate. */

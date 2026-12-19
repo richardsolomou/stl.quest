@@ -1,9 +1,10 @@
 import type { Consumable } from './consumables'
 import { requestMaterial } from './requestMaterial'
 import type { PriceCalculatorSettings } from './priceCalculator'
-import { automaticEstimateFields } from './estimateCalibration'
+import { automaticEstimateFields, type EstimateCalibration } from './estimateCalibration'
+import { filamentDensity } from './filamentDensity'
 import { requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
-import type { PrinterProfile, PrintRequest, PrintType } from './types'
+import type { PrinterProfile, PrintRequest } from './types'
 import { stepUsageDrafts, type UsageDraft } from './usage'
 import { isReadyStatus } from './workflow'
 
@@ -45,8 +46,7 @@ export function usageBackfill(
   requests: BackfillRequest[],
   resolved: {
     rates: Pick<PriceCalculatorSettings, 'electricityPricePerKwh'> & MaterialEstimateSettings
-    /** The automatic estimate of a print, calibrated as the workspace estimates now; uncalibrated when absent. */
-    estimateFields?: (request: BackfillRequest, printType: PrintType) => ReturnType<typeof automaticEstimateFields>
+    calibration: EstimateCalibration
     printers: PrinterProfile[]
     consumables: Consumable[]
     /** Prints with live usage, which keep what was recorded. */
@@ -59,11 +59,17 @@ export function usageBackfill(
     const assigned = resolved.printers.find(({ id }) => id === request.printerId)
     const printType = assigned?.printType ?? request.requestedPrintType
     if (!printType) return []
+    const material = requestMaterial(resolved.consumables, printType, request.materialId)
     const estimate = requestPrintEstimate({
       printType,
       estimatedMaterialOverride: request.estimatedMaterialOverride,
       estimatedPrintMinutesOverride: request.estimatedPrintMinutesOverride,
-      ...(resolved.estimateFields?.(request, printType) ?? automaticEstimateFields(request, printType, resolved.rates)),
+      ...automaticEstimateFields(
+        { ...request, densityGramsPerCm3: filamentDensity(material) },
+        printType,
+        resolved.rates,
+        resolved.calibration,
+      ),
     })
     if (!((estimate?.material ?? 0) > 0 && (estimate?.minutes ?? 0) > 0)) return []
     const printer = assigned?.archived ? undefined : assigned
@@ -73,7 +79,7 @@ export function usageBackfill(
         rates: resolved.rates,
         printer,
         estimate,
-        material: requestMaterial(resolved.consumables, printType, request.materialId),
+        material,
         equipment: [],
         consumables: resolved.consumables,
       },

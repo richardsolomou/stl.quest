@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { messagesFor } from './i18n'
-import { automaticEstimateFields } from './estimateCalibration'
+import { automaticEstimateFields, UNCALIBRATED } from './estimateCalibration'
 import {
   automaticPrintEstimate,
   DEFAULT_MATERIAL_ESTIMATE_SETTINGS,
@@ -110,7 +110,7 @@ describe('print estimates', () => {
   })
 
   it('names the automatic estimate as a listed print carries it', () => {
-    expect(automaticEstimateFields({ modelVolumeMm3: 10_000 }, 'resin', defaults).estimatedMaterialUnit).toBe('ml')
+    expect(automaticEstimateFields({ modelVolumeMm3: 10_000 }, 'resin', defaults, UNCALIBRATED).estimatedMaterialUnit).toBe('ml')
   })
 })
 
@@ -157,12 +157,12 @@ describe('supports and waste allowance', () => {
   })
 
   it('reaches an automatic estimate a print carries', () => {
-    const fields = automaticEstimateFields({ modelVolumeMm3: 10_000 }, 'resin', defaults)
+    const fields = automaticEstimateFields({ modelVolumeMm3: 10_000 }, 'resin', defaults, UNCALIBRATED)
     expect(requestPrintEstimate({ printType: 'resin', ...fields })?.material).toBeCloseTo(17)
   })
 
   it('keeps an adjusted material as the admin entered it', () => {
-    const fields = automaticEstimateFields({ modelVolumeMm3: 10_000 }, 'resin', defaults)
+    const fields = automaticEstimateFields({ modelVolumeMm3: 10_000 }, 'resin', defaults, UNCALIBRATED)
     expect(requestPrintEstimate({ printType: 'resin', ...fields, estimatedMaterialOverride: 12 })?.material).toBe(12)
   })
 })
