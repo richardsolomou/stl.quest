@@ -128,6 +128,49 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     measure.mockRestore()
   })
 
+  it('gives the signed-out form, with a token for its uploads, only while it is open', async () => {
+    const { instance, context } = await openForm()
+    const { publicRequestFormFor } = await import('./fns')
+
+    const form = await publicRequestFormFor(instance, context.workspace.slug)
+    expect(form).toMatchObject({ workspaceName: context.workspace.name, printTypes: expect.any(Array) })
+    expect((await instance.publicFormWorkspace(form!.formToken))?.workspace.id).toBe(context.workspace.id)
+    expect(await publicRequestFormFor(instance, 'no-such-workspace')).toBeNull()
+
+    await context.repository.setSetting(REQUEST_FORM_SETTING, { ...DEFAULT_REQUEST_FORM_SETTINGS, enabled: false, showPrices: true })
+    expect(await publicRequestFormFor(instance, context.workspace.slug)).toBeNull()
+  })
+
+  it('quotes until a visitor uses its share for the minute, then says when to ask again, and leaves other visitors alone', async () => {
+    const { instance, context, create, send } = await openForm()
+    const { quotePublicFormRequest } = await import('./fns')
+    const { publicFormLimiter, PUBLIC_QUOTES_PER_CLIENT_PER_MINUTE } = await import('./publicRequestForm')
+    const bytes = boxStl('bracket', 40, 30, 20)
+    const location = (await create(bytes)).headers.get('location')!
+    await send(location, bytes)
+    const take = publicFormLimiter()
+    const choices = {
+      workspaceSlug: context.workspace.slug,
+      uploadId: location.split('/').at(-1)!,
+      printType: 'resin' as const,
+      quantity: 1,
+    }
+    const from = (visitor: string) => new Request('http://print.test/', { headers: { 'x-forwarded-for': visitor } })
+
+    for (let ask = 0; ask < PUBLIC_QUOTES_PER_CLIENT_PER_MINUTE; ask++)
+      expect(await quotePublicFormRequest(instance, from('198.51.100.9'), choices, take)).toMatchObject({ status: 'quoted' })
+    expect(await quotePublicFormRequest(instance, from('198.51.100.9'), choices, take)).toEqual({
+      status: 'rate-limited',
+      retryAfterSeconds: expect.any(Number),
+    })
+    expect(await quotePublicFormRequest(instance, from('198.51.100.10'), choices, take)).toMatchObject({ status: 'quoted' })
+    await expect(
+      quotePublicFormRequest(instance, from('198.51.100.10'), { ...choices, workspaceSlug: 'no-such-workspace' }, take),
+    ).rejects.toMatchObject({
+      status: 404,
+    })
+  })
+
   it('refuses an upload without the form page’s token, or with one from another deployment', async () => {
     const { headers, handlePublicUpload } = await openForm()
     const bytes = boxStl('bracket', 10, 10, 10)

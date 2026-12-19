@@ -1303,19 +1303,18 @@ export const saveRequestFormSettings = createServerFn({ method: 'POST' })
 // keeps its form closed. Its token authorises the visitor's model uploads to this workspace's form.
 export const getPublicRequestForm = createServerFn({ method: 'GET' })
   .validator(workspaceInputSchema)
-  .handler(async ({ data }) =>
-    rpc(async () => {
-      const instance = await app()
-      const workspace = await instance.repository.workspaceBySlug(data.workspaceSlug)
-      if (!workspace) return null
-      const context = await instance.publicWorkspace(workspace.slug)
-      const form = await context.service.publicRequestForm().catch((error: unknown) => {
-        if (error instanceof Response && error.status === 404) return null
-        throw error
-      })
-      return form && { workspaceName: workspace.name, ...form, formToken: instance.signPublicFormToken(workspace.id) }
-    }),
-  )
+  .handler(async ({ data }) => rpc(async () => await publicRequestFormFor(await app(), data.workspaceSlug)))
+
+export async function publicRequestFormFor(instance: Awaited<ReturnType<typeof app>>, workspaceSlug: string) {
+  const workspace = await instance.repository.workspaceBySlug(workspaceSlug)
+  if (!workspace) return null
+  const context = await instance.publicWorkspace(workspace.slug)
+  const form = await context.service.publicRequestForm().catch((error: unknown) => {
+    if (error instanceof Response && error.status === 404) return null
+    throw error
+  })
+  return form && { workspaceName: workspace.name, ...form, formToken: instance.signPublicFormToken(workspace.id) }
+}
 
 const takePublicQuote = publicFormLimiter()
 
@@ -1332,18 +1331,22 @@ export const getPublicModel = createServerFn({ method: 'GET' })
 // Public and read-only: it prices the visitor's measured upload with their choices, and stores nothing.
 export const quotePublicRequest = createServerFn({ method: 'GET' })
   .validator(inWorkspace(publicQuoteSchema))
-  .handler(async ({ data }) =>
-    rpc(async () => {
-      const instance = await app()
-      const workspace = await instance.repository.workspaceBySlug(data.workspaceSlug)
-      if (!workspace) throw new Response(errors().workspace.notFound, { status: 404 })
-      const limit = takePublicQuote(workspace.id, clientAddress(getRequest()))
-      if (!limit.allowed) return { status: 'rate-limited' as const, retryAfterSeconds: limit.retryAfterSeconds }
-      const context = await instance.publicWorkspace(workspace.slug)
-      const { workspaceSlug: _, ...input } = data
-      return await context.service.quotePublicRequest(input)
-    }),
-  )
+  .handler(async ({ data }) => rpc(async () => await quotePublicFormRequest(await app(), getRequest(), data)))
+
+/** Prices a visitor's upload unless the visitor or the workspace has used its share of quotes this minute. */
+export async function quotePublicFormRequest(
+  instance: Awaited<ReturnType<typeof app>>,
+  request: Request,
+  { workspaceSlug, ...input }: z.infer<typeof publicQuoteSchema> & { workspaceSlug: string },
+  take = takePublicQuote,
+) {
+  const workspace = await instance.repository.workspaceBySlug(workspaceSlug)
+  if (!workspace) throw new Response(errors().workspace.notFound, { status: 404 })
+  const limit = take(workspace.id, clientAddress(request))
+  if (!limit.allowed) return { status: 'rate-limited' as const, retryAfterSeconds: limit.retryAfterSeconds }
+  const context = await instance.publicWorkspace(workspace.slug)
+  return await context.service.quotePublicRequest(input)
+}
 
 export const getEmailBranding = createServerFn({ method: 'GET' })
   .validator(workspaceInputSchema)
