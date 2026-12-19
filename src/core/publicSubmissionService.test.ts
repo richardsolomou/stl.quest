@@ -13,6 +13,7 @@ import { PRINT_TYPE_SETTING } from './printTypes'
 import { DEFAULT_REQUEST_FORM_SETTINGS, REQUEST_FORM_SETTING, type PublicSubmission } from './requestForm'
 import { server as serverText } from './i18n/en/server'
 import { STLQuestService } from './services'
+import type { Identity } from './types'
 
 const rates = { ...DEFAULT_PRICE_CALCULATOR_SETTINGS, currency: 'USD' as const, markupPercent: 80 }
 const pla: Consumable = { id: 'pla', kind: 'filament', name: 'PLA · Red', colour: { name: 'Red', hex: '#ff0000' }, pricePerKg: 22 }
@@ -166,6 +167,15 @@ describe('requests sent through the public form', () => {
       print_type: 'filament',
       quote_shown: false,
     })
+  })
+
+  it('shows whether the contact confirmed their address to admins only', async () => {
+    await service.submitPublicRequest(linked(), 'hash', stage, 2)
+    const admin: Identity = { id: 'admin', email: 'op@example.com', name: 'Admin', role: 'admin' }
+    const requester: Identity = { id: 'requester', email: 'someone@example.com', name: 'Someone', role: 'requester' }
+
+    expect((await service.listRequests(admin)).requests[0]).toMatchObject({ contactConfirmed: false })
+    expect((await service.listRequests(requester)).requests[0]).not.toHaveProperty('contactConfirmed')
   })
 
   it('moves a measured upload into a new request with the estimate the form showed', async () => {

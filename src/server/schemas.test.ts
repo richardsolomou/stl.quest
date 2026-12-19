@@ -10,6 +10,7 @@ import {
   createWebhookEndpointSchema,
   updateWebhookEndpointSchema,
   publicQuoteSchema,
+  publicSubmissionSchema,
   publicUploadSchema,
   requestFormSettingsSchema,
   deleteRequestsSchema,
@@ -760,6 +761,23 @@ describe('public request form schemas', () => {
     expect(['accentColor' in parsed, 'embedOrigins' in parsed]).toEqual([false, false])
     expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, embedOrigins: ['https://*'] }).success).toBe(false)
     expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, accentColor: 'red' }).success).toBe(false)
+  })
+
+  it('caps the daily submissions an admin can allow', () => {
+    const { max } = REQUEST_FORM_LIMITS.dailySubmissionLimit
+    expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, dailySubmissionLimit: max }).success).toBe(true)
+    expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, dailySubmissionLimit: max + 1 }).success).toBe(false)
+  })
+
+  it('keeps the honeypot field of a submission, so the server sees what a bot typed into it', () => {
+    const submission = {
+      model: { sourceUrl: 'https://models.example/hook' },
+      printType: 'filament',
+      quantity: 1,
+      contact: { name: 'Ada', email: 'ada@example.com' },
+      website: 'https://spam.example',
+    }
+    expect(publicSubmissionSchema.parse(submission).website).toBe('https://spam.example')
   })
 
   it('takes a quote for an upload id, a print type, and a whole quantity within the request limits', () => {

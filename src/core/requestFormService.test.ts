@@ -64,6 +64,7 @@ describe('public request form', () => {
       status: 404,
     })
     await expect(service.quotePublicRequest(cube)).rejects.toMatchObject({ status: 404 })
+    await expect(service.publicModel(uploadId)).rejects.toMatchObject({ status: 404 })
   })
 
   it('opens without prices when the form shows none, and gives no price anywhere', async () => {
@@ -230,6 +231,15 @@ describe('public request form', () => {
       accentColor: '#1f5fd1',
       embedOrigins: ['https://shop.example'],
     })
+  })
+
+  it('saves a daily submission limit, and keeps it when a save leaves it out', async () => {
+    await service.saveRequestFormSettings(admin, { ...open, dailySubmissionLimit: 5 })
+    expect(await repository.getSetting(REQUEST_FORM_SETTING)).toMatchObject({ dailySubmissionLimit: 5 })
+
+    const { dailySubmissionLimit: _, ...earlier } = open
+    await service.saveRequestFormSettings(admin, earlier)
+    expect(await repository.getSetting(REQUEST_FORM_SETTING)).toMatchObject({ dailySubmissionLimit: 5 })
   })
 
   it('refuses settings a browser could not apply, such as a site that is not an origin', async () => {
