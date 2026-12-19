@@ -353,6 +353,36 @@ describe('asset generation queue', () => {
     expect((await repository.getRequest(second))!.meshPath).toBeTruthy()
   })
 
+  it('reserves again for a model replaced by a STEP file while its job waited', async () => {
+    const staging = new UploadStaging(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-assets-staging-')))
+    await staging.initialize()
+    const service = new STLQuestService(repository, assets, staging, events, telemetry, { remove: async () => undefined })
+    const admin = { id: 'owner', email: 'owner@example.com', name: 'Owner', role: 'admin' as const }
+    const step = stepFixture('cube-with-hole.step')
+    // The STL fits this budget; the STEP file is one byte over the share a STEP model may take of it.
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: step.byteLength * 64 - 1 })
+    const id = await requestWithFile()
+
+    // The STL job waits for the budget, and the owner replaces the model with a STEP file meanwhile.
+    const budget = (queue as unknown as { sourceBytes: { acquire(bytes: number): Promise<() => void> } }).sourceBytes
+    const acquire = vi.spyOn(budget, 'acquire')
+    const hold = await budget.acquire(Number.POSITIVE_INFINITY)
+    await queue.enqueue(id)
+    await vi.waitFor(() => expect(acquire).toHaveBeenCalledTimes(2))
+    const uploadId = crypto.randomUUID()
+    const part = staging.uploadPart(uploadId)
+    await fs.promises.writeFile(part, step)
+    await repository.createUploadSession(uploadId, 'owner', Date.now() + 60_000, 3)
+    await service.attachModel(uploadId, part, id, 'swapped.step', admin)
+    hold()
+    await queue.idle()
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(
+      expect.objectContaining({ stage: 'geometry', status: 'failed', failureKind: 'too_large' }),
+    )
+    expect((await repository.getRequest(id))!.meshPath).toBeUndefined()
+  })
+
   it('replaces the mesh of a STEP model when the model is replaced', async () => {
     const staging = new UploadStaging(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-assets-staging-')))
     await staging.initialize()

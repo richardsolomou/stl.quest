@@ -4,7 +4,15 @@ import { type ResourceLimits, Worker } from 'node:worker_threads'
 import { fileURLToPath } from 'node:url'
 import PQueue from 'p-queue'
 import { errorMessage } from '../../core/error'
-import type { AssetGenerationFailureKind, AssetGenerationStage, AssetStore, EventBus, Repository, Telemetry } from '../../core/types'
+import type {
+  AssetGenerationFailureKind,
+  AssetGenerationStage,
+  AssetStore,
+  EventBus,
+  PrintRequest,
+  Repository,
+  Telemetry,
+} from '../../core/types'
 import { InvalidMeshError } from '../../core/mesh/stl'
 import { readSlicedFile, SlicedFileError, type SlicedPlate } from '../../core/slicedPlate'
 import { isTessellatedFormat, meshKey, modelFormat, thumbnailKey } from '../../core/assetKeys'
@@ -22,6 +30,7 @@ import { isRetryableStorageError } from '../../adapters/retryableError'
 import { isAssetMissing } from '../../adapters/missingFile'
 
 type WorkerConfig = { path: string; execArgv?: string[]; timeoutMs?: number }
+type SourceMemory = { filePath: string; bytes: number; multiplier: number; reservation: number }
 type AssetQueueOptions = {
   concurrency?: number
   workerConfig?: WorkerConfig
@@ -268,19 +277,8 @@ export class AssetGenerationQueue {
     if (!(await this.currentStorage())) return false
     const request = await this.repository.getRequest(requestId)
     if (!request?.filePath) return false
-    const size = await this.assets.stat(request.filePath).catch((error) => {
-      logger.warn(
-        { err: error, event: 'asset_source_size_lookup_failed', request_id: requestId },
-        'asset source size lookup failed; reserving the full generation budget',
-      )
-      return undefined
-    })
-    const priority = size ? -size.size : Number.MIN_SAFE_INTEGER
-    const memory = size && {
-      bytes: size.size,
-      multiplier: assetGenerationMemoryMultiplier(request.filePath),
-      reservation: assetGenerationReservation(request.filePath, size.size),
-    }
+    const memory = await this.sourceMemory(requestId, request.filePath)
+    const priority = memory ? -memory.bytes : Number.MIN_SAFE_INTEGER
     if (!this.workLocker) {
       void this.queue
         .add(() => this.processWithinBudget(requestId, memory), { priority })
@@ -294,34 +292,58 @@ export class AssetGenerationQueue {
     return true
   }
 
-  /** Generating a print's assets reserves its model's share of the memory budget (see `assetGenerationReservation`). */
-  private async processWithinBudget(
-    requestId: string,
-    memory: { bytes: number; multiplier: number; reservation: number } | undefined,
-    signal?: AbortSignal,
-  ) {
-    signal?.throwIfAborted()
-    const request = await this.repository.getRequest(requestId)
-    if (!request) return
-    const limit = memory && Math.max(1, Math.floor(this.sourceByteBudget / memory.multiplier))
-    if (memory && limit && memory.bytes > limit) {
-      await this.failOversizedGeneration(requestId, memory.bytes, limit)
-      return
-    }
-    const release = await this.sourceBytes.acquire(memory ? memory.reservation : Number.POSITIVE_INFINITY)
-    try {
-      await this.process(requestId, signal)
-    } finally {
-      release()
+  private async sourceMemory(requestId: string, filePath: string): Promise<SourceMemory | undefined> {
+    const size = await this.assets.stat(filePath).catch((error) => {
+      logger.warn(
+        { err: error, event: 'asset_source_size_lookup_failed', request_id: requestId },
+        'asset source size lookup failed; reserving the full generation budget',
+      )
+      return undefined
+    })
+    return (
+      size && {
+        filePath,
+        bytes: size.size,
+        multiplier: assetGenerationMemoryMultiplier(filePath),
+        reservation: assetGenerationReservation(filePath, size.size),
+      }
+    )
+  }
+
+  /**
+   * Generating a print's assets reserves its model's share of the memory budget (see `assetGenerationReservation`).
+   * An owner can replace the model while the job waits, so the job converts only the file it reserved for, and
+   * reserves again for a replacement.
+   */
+  private async processWithinBudget(requestId: string, memory: SourceMemory | undefined, signal?: AbortSignal) {
+    let reserved = memory
+    for (;;) {
+      signal?.throwIfAborted()
+      if (!(await this.repository.getRequest(requestId))) return
+      const limit = reserved && Math.max(1, Math.floor(this.sourceByteBudget / reserved.multiplier))
+      if (reserved && limit && reserved.bytes > limit) {
+        await this.failOversizedGeneration(requestId, reserved.bytes, limit)
+        return
+      }
+      const release = await this.sourceBytes.acquire(reserved ? reserved.reservation : Number.POSITIVE_INFINITY)
+      try {
+        const request = await this.repository.getRequest(requestId)
+        if (!request?.filePath) return
+        if (!reserved || request.filePath === reserved.filePath) {
+          await this.process(request, request.filePath, signal)
+          return
+        }
+        reserved = await this.sourceMemory(requestId, request.filePath)
+      } finally {
+        release()
+      }
     }
   }
 
-  private async process(requestId: string, signal?: AbortSignal) {
+  private async process(request: PrintRequest, filePath: string, signal?: AbortSignal) {
+    const requestId = request.id
     const startedAt = performance.now()
     const log = logger.child({ request_id: requestId })
-    const request = await this.repository.getRequest(requestId)
-    if (!request?.filePath) return
-    const filePath = request.filePath
     const printType = request.printerId
       ? (await this.repository.listInventory('printers')).find((printer) => printer.id === request.printerId)?.printType
       : request.requestedPrintType
@@ -349,7 +371,7 @@ export class AssetGenerationQueue {
 
     let file: Uint8Array
     try {
-      file = await readAll(await this.assets.read(request.filePath), this.maxSourceBytes)
+      file = await readAll(await this.assets.read(filePath), this.maxSourceBytes)
     } catch (error) {
       log.warn({ err: error, event: 'asset_source_read_failed' }, 'asset source read failed')
       if (!(await this.retry(requestId, stages, error))) {
