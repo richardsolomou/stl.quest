@@ -174,6 +174,9 @@ export default defineConfig({
             command: appServer(e2eContainer('self-hosted'), selfHostedPort, selfHostedRoot, {
               DATABASE_URL: '',
               NODE_ENV: 'production',
+              // Google from the environment, so sign-in pages offer a provider for e2e/fixtures/nativeShell.ts.
+              AUTH_GOOGLE_CLIENT_ID: 'e2e-google-client',
+              AUTH_GOOGLE_CLIENT_SECRET: 'e2e-google-secret',
             }),
             url: `${selfHostedServerURL}/api/health`,
             reuseExistingServer: false,

@@ -28,6 +28,12 @@ export const auth: typeof en = {
     telemetry: 'La télémétrie d’utilisation anonyme est activée par défaut et peut être désactivée dans les paramètres.',
     setUp: 'Configurer STL Quest',
   },
+  native: {
+    completing: 'Connexion en cours',
+    completingDescription: 'Vous allez revenir dans l’application STL Quest dans un instant.',
+    failed: 'La connexion n’a pas abouti',
+    failedDescription: 'Fermez cette fenêtre, revenez dans l’application STL Quest et réessayez.',
+  },
   sourceOffer: { before: 'Open source sous licence AGPLv3.', link: 'Obtenir le code source', after: '.' },
   screen: {
     welcome: 'Bienvenue',

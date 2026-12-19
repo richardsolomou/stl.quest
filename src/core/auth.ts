@@ -2,9 +2,9 @@ import { classifySignInFailure } from './authFailures'
 import { errorMessage } from './error'
 import type { Messages } from './i18n'
 import type { StorageConfig } from './types'
+import type { SocialAuthProvider } from './socialAuthProviders'
 
-export const SOCIAL_AUTH_PROVIDERS = ['google', 'discord', 'oidc'] as const
-export type SocialAuthProvider = (typeof SOCIAL_AUTH_PROVIDERS)[number]
+export { SOCIAL_AUTH_PROVIDERS, type SocialAuthProvider } from './socialAuthProviders'
 export const SOCIAL_AUTH_PROVIDER_NAMES = { google: 'Google', discord: 'Discord', oidc: 'SSO' } as const satisfies Record<
   SocialAuthProvider,
   string

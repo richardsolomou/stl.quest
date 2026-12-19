@@ -26,6 +26,12 @@ export const auth = {
     telemetry: 'Anonymous usage telemetry is enabled by default and can be disabled in Settings.',
     setUp: 'Set up STL Quest',
   },
+  native: {
+    completing: 'Completing sign-in',
+    completingDescription: 'You will return to the STL Quest app in a moment.',
+    failed: 'Sign-in did not finish',
+    failedDescription: 'Close this window, return to the STL Quest app, and try again.',
+  },
   sourceOffer: { before: 'Open source under AGPLv3.', link: 'Get source code', after: '.' },
   screen: {
     welcome: 'Welcome',
