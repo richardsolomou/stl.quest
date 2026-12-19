@@ -230,6 +230,14 @@ test('a signed-out visitor sends a priced request and the operator finds it in Q
   expect(amount((await estimate.textContent())!.split(' for ')[0])).toBeCloseTo(quoted, 2)
   await screenshot(page, 'request-form-in-queue')
   await page.keyboard.press('Escape')
+  // The specs after this one share the workspace and read the whole To do column, so the request goes again.
+  await card.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
+  await page
+    .getByRole('alertdialog', { name: `Delete 2 copies of “${model}”?` })
+    .getByRole('button', { name: 'Delete copies' })
+    .click()
+  await expect(card).toHaveCount(0)
 
   // With prices off, the form measures the model but shows no price at all.
   await page.goto('/settings/request-form')
