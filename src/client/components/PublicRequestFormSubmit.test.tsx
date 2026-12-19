@@ -100,8 +100,8 @@ describe('sending the public request form', () => {
     expect(container.querySelector('form')).toBeNull()
   })
 
-  it('tells a visitor whose address confirmed before that the workspace has the request, and starts a fresh form on request', async () => {
-    submitPublicRequest.mockResolvedValue({ status: 'submitted', confirmation: 'notNeeded' })
+  it('tells a visitor no email could reach that the workspace has the request, and starts a fresh form on request', async () => {
+    submitPublicRequest.mockResolvedValue({ status: 'submitted', confirmation: 'unavailable' })
     await open()
     await fillIn()
     await send()

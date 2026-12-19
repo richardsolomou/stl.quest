@@ -463,7 +463,6 @@ export const requestFiltersSchema = z
     hasSource: z.boolean().optional(),
     hasThumbnail: z.boolean().optional(),
     hasPreview: z.boolean().optional(),
-    fromForm: z.boolean().optional(),
     printType: z.enum(PRINT_TYPES).optional(),
     printerId: id.nullable().optional(),
     sort: requestSortSchema.optional(),

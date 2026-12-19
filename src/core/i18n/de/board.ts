@@ -285,7 +285,6 @@ export const board: typeof en = {
       hasSource: 'Quelllink',
       hasThumbnail: 'Vorschaubild',
       hasPreview: '3D-Vorschau',
-      fromForm: 'Anfrageformular',
     },
     active: {
       minQuantity: (value) => `Menge ≥ ${value}`,
@@ -301,14 +300,12 @@ export const board: typeof en = {
         hasSource: 'Mit Quelllink',
         hasThumbnail: 'Mit Vorschaubild',
         hasPreview: 'Mit 3D-Vorschau',
-        fromForm: 'Aus dem Anfrageformular',
       },
       missing: {
         hasNotes: 'Ohne Notizen',
         hasSource: 'Ohne Quelllink',
         hasThumbnail: 'Ohne Vorschaubild',
         hasPreview: 'Ohne 3D-Vorschau',
-        fromForm: 'Nicht aus dem Anfrageformular',
       },
     },
   },

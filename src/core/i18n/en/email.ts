@@ -16,7 +16,7 @@ export const email = {
   },
   requestConfirmation: {
     subject: (workspaceName: string) => `Confirm your print request to ${workspaceName}`,
-    intro: (workspaceName: string) => `Confirm your email so ${workspaceName} can take this print request:`,
+    intro: (workspaceName: string) => `Confirm your email so ${workspaceName} can take your print request.`,
     action: 'Confirm your request',
     note: 'If you did not ask for this print, you can ignore this email.',
   },

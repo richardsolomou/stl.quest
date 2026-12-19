@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "531f2560-ed41-44d7-8f83-1d88539072bd",
+  "id": "5e2265ae-f55a-4680-84a5-548065fea2e7",
   "prevId": "20ec848e-a0c0-4eee-affa-68c56cf8da4e",
   "tables": {
     "asset_generation_jobs": {
@@ -4327,15 +4327,6 @@
             "confirmation_token_hash"
           ],
           "isUnique": true
-        },
-        "requests_workspace_intake_created": {
-          "name": "requests_workspace_intake_created",
-          "columns": [
-            "workspace_id",
-            "intake",
-            "created_at"
-          ],
-          "isUnique": false
         },
         "requests_workspace_contact_email": {
           "name": "requests_workspace_contact_email",

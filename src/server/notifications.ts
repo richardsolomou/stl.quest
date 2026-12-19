@@ -67,7 +67,7 @@ export async function sendInviteEmail(
 export async function sendRequestConfirmationEmail(
   mailer: WorkspaceMailer,
   branding: EmailBranding,
-  confirmation: { to: string; workspaceName: string; requestName: string; url: string },
+  confirmation: { to: string; workspaceName: string; url: string },
 ) {
   const { logoSrc, ...parts } = brandedEmailParts(branding, mailer.relayed)
   await mailer.delivery.send({
@@ -77,7 +77,6 @@ export async function sendRequestConfirmationEmail(
         t: serverMessages().email,
         workspaceName: confirmation.workspaceName,
         logoSrc,
-        requestName: confirmation.requestName,
         url: confirmation.url,
       }),
       parts,

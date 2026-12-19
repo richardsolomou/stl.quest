@@ -305,8 +305,6 @@ export type RequestFilters = {
   hasSource?: boolean
   hasThumbnail?: boolean
   hasPreview?: boolean
-  /** Only requests sent through the public form, or only those that were not. */
-  fromForm?: boolean
   printType?: PrintType
   printerId?: string | null
   sort?: RequestSort
@@ -365,10 +363,10 @@ export type NewPrintRequest = Pick<
 > & { contact?: RequestContact | null; publicIntake?: PublicIntake }
 
 /**
- * What a request taken through the public form stores beyond any other: its quote, and either a hash of the token in the
- * confirmation link its contact is emailed, or when the contact's address was confirmed.
+ * What a request taken through the public form stores beyond any other: its quote, and a hash of the token in the
+ * confirmation link its contact is emailed, kept until the link is used.
  */
-export type PublicIntake = { quote?: StoredQuote; confirmationTokenHash?: string; contactConfirmedAt?: number }
+export type PublicIntake = { quote?: StoredQuote; confirmationTokenHash?: string }
 
 /** A store connection as stored: `credentialsJson` is encrypted and only the server reads it. */
 export type StoreConnectionRecord = {
@@ -534,15 +532,12 @@ interface RepositoryShape {
    * decide it; read without the workspace lock, so only a hint that spares work a submission would be refused for.
    */
   publicAdmission(email: string, now: number, dailyLimit: number): PublicAdmission
-  /**
-   * Stores a public request with a link for its model, under the workspace lock, unless `publicAdmission` refuses it.
-   * Admitted from a confirmed address, it starts confirmed and keeps no confirmation hash.
-   */
+  /** Stores a public request with a link for its model, under the workspace lock, unless `publicAdmission` refuses it. */
   createPublicRequest(
     request: NewPrintRequest & { publicIntake: PublicIntake; contact: RequestContact },
     now: number,
     dailyLimit: number,
-  ): { status: 'created'; id: string; confirmed: boolean } | Exclude<PublicAdmission, { status: 'admitted' }>
+  ): { status: 'created'; id: string } | Exclude<PublicAdmission, { status: 'admitted' }>
   /**
    * Claims a measured, unexpired guest upload for a public request and journals the operation that stores it, under the
    * workspace lock, unless `publicAdmission` refuses it; `expired` once the upload is gone or was never measured.
@@ -552,10 +547,13 @@ interface RepositoryShape {
     payload: GuestUploadOperation,
     now: number,
     dailyLimit: number,
-  ): { status: 'begun'; confirmed: boolean } | { status: 'expired' } | Exclude<PublicAdmission, { status: 'admitted' }>
-  completeGuestUploadOperation(id: string): string
+  ): { status: 'begun' } | { status: 'expired' } | Exclude<PublicAdmission, { status: 'admitted' }>
+  /** Stores the journaled public request; `forgetConfirmation` stores it without its token hash, since no email went out. */
+  completeGuestUploadOperation(id: string, options?: { forgetConfirmation?: boolean }): string
   /** Marks a public request's contact confirmed and forgets its token; false when no unconfirmed request holds that hash. */
   confirmPublicRequest(tokenHash: string, now: number): boolean
+  /** Forgets a public request's token hash once its confirmation email could not go out, so it holds its address no longer. */
+  forgetPublicConfirmation(requestId: string): void
   activeUploadIds(now: number): Set<string>
   hasActiveUploads(now: number): boolean
   incompleteUploadStats(now: number): { count: number; bytes: number }

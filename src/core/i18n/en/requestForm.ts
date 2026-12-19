@@ -126,7 +126,7 @@ export const requestForm = {
   },
   confirm: {
     title: 'Confirm your request',
-    description: (workspace: string, request: string) => `Confirm your email address so ${workspace} takes “${request}”.`,
+    description: (workspace: string) => `Confirm your email address so ${workspace} takes your print request.`,
     action: 'Confirm request',
     confirming: 'Confirming…',
     done: 'Request confirmed',

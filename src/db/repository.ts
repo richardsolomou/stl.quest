@@ -950,11 +950,8 @@ export class DrizzleRepository implements Repository {
       const admission = await this.publicAdmissionIn(tx, workspaceId, request.contact.email, now, dailyLimit)
       if (admission.status !== 'admitted') return admission
       const id = crypto.randomUUID()
-      await this.insertRequest(tx, id, {
-        ...(await this.withStoredInventory(tx, request)),
-        publicIntake: admittedIntake(request.publicIntake, admission.confirmed, now),
-      })
-      return { status: 'created' as const, id, confirmed: admission.confirmed }
+      await this.insertRequest(tx, id, await this.withStoredInventory(tx, request))
+      return { status: 'created' as const, id }
     })
   }
 
@@ -971,10 +968,6 @@ export class DrizzleRepository implements Repository {
       if (admission.status !== 'admitted') return admission
       // The upload leaves the guest uploads here, so the expiry sweep no longer removes its file; the journal owns it now.
       await tx.delete(guestUploads).where(claimed).run()
-      const stored: GuestUploadOperation = {
-        ...payload,
-        request: { ...payload.request, publicIntake: admittedIntake(payload.request.publicIntake, admission.confirmed, now) },
-      }
       await tx
         .insert(operations)
         .values({
@@ -983,23 +976,28 @@ export class DrizzleRepository implements Repository {
           kind: 'guestUpload',
           requestId: payload.requestId,
           uploadId: payload.uploadId,
-          payloadJson: JSON.stringify(stored),
+          payloadJson: JSON.stringify(payload),
           state: 'prepared',
           createdAt: now,
           updatedAt: now,
         })
         .run()
-      return { status: 'begun' as const, confirmed: admission.confirmed }
+      return { status: 'begun' as const }
     })
   }
 
-  async completeGuestUploadOperation(id: string) {
+  async completeGuestUploadOperation(id: string, { forgetConfirmation = false } = {}) {
     return await this.database.transaction(async (tx) => {
       const operation = await this.operationForCompletion(tx, id, 'guestUpload')
       if (!operation) throw new Error('guest upload operation is missing')
       const { requestId, request, destinationPath } = operation.payload
       if (operation.state === 'committed') return requestId
-      await this.insertRequest(tx, requestId, { ...(await this.withStoredInventory(tx, request)), filePath: destinationPath })
+      const publicIntake = forgetConfirmation ? { quote: request.publicIntake.quote } : request.publicIntake
+      await this.insertRequest(tx, requestId, {
+        ...(await this.withStoredInventory(tx, request)),
+        publicIntake,
+        filePath: destinationPath,
+      })
       await tx
         .update(operations)
         .set({ state: 'committed', updatedAt: Date.now() })
@@ -1019,9 +1017,18 @@ export class DrizzleRepository implements Repository {
     return confirmed.length > 0
   }
 
+  async forgetPublicConfirmation(requestId: string) {
+    await this.database
+      .update(requests)
+      .set({ confirmationTokenHash: null })
+      .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, requestId)))
+      .run()
+  }
+
   /**
    * Counts the workspace's public requests of the last day and its public submissions still in the journal against the
-   * daily limit, then refuses an address that has an open request it never confirmed, unless it confirmed another before.
+   * daily limit, then refuses an address with an open request still waiting on its confirmation link, unless the address
+   * confirmed another before. A request whose email never went out keeps no token hash, so it holds nothing.
    */
   private async publicAdmissionIn(
     db: DatabaseExecutor,
@@ -1055,14 +1062,17 @@ export class DrizzleRepository implements Repository {
         .where(and(sameAddress, isNotNull(requests.contactConfirmedAt)))
         .get()
     )
-      return { status: 'admitted', confirmed: true }
-    const unconfirmed = await db
+      return { status: 'admitted' }
+    const waiting = await db
       .select({ id: requests.id })
       .from(requests)
-      .where(and(sameAddress, eq(requests.intake, 'public_form'), isNull(requests.contactConfirmedAt), isNull(requests.archivedAt)))
+      .where(and(sameAddress, eq(requests.intake, 'public_form'), isNotNull(requests.confirmationTokenHash), isNull(requests.archivedAt)))
       .get()
-    if (unconfirmed || pending.some(({ request }) => request.contact?.email === email)) return { status: 'unconfirmed' }
-    return { status: 'admitted', confirmed: false }
+    const waitingInJournal = pending.some(
+      ({ request }) => request.contact?.email === email && request.publicIntake.confirmationTokenHash !== undefined,
+    )
+    if (waiting || waitingInJournal) return { status: 'unconfirmed' }
+    return { status: 'admitted' }
   }
 
   async activeUploadIds(now: number) {
@@ -5812,7 +5822,6 @@ export class DrizzleRepository implements Repository {
           intake: 'public_form' as const,
           quoteJson: request.publicIntake.quote ? JSON.stringify(request.publicIntake.quote) : null,
           confirmationTokenHash: request.publicIntake.confirmationTokenHash,
-          contactConfirmedAt: request.publicIntake.contactConfirmedAt,
         }),
         createdAt: now,
         updatedAt: now,
@@ -6125,11 +6134,4 @@ function printJobRow(job: PrintJobChanges) {
     startedAt: job.startedAt ?? null,
     endedAt: job.endedAt ?? null,
   }
-}
-
-/** A public request's intake as stored: confirmed from an address confirmed before, else holding the link's token hash. */
-function admittedIntake(intake: PublicIntake, confirmed: boolean, now: number): PublicIntake {
-  return confirmed
-    ? { quote: intake.quote, contactConfirmedAt: now }
-    : { quote: intake.quote, confirmationTokenHash: intake.confirmationTokenHash }
 }

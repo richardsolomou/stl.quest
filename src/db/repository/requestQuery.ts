@@ -72,7 +72,6 @@ export function requestConditions(
   if (filters.hasThumbnail !== undefined)
     conditions.push(filters.hasThumbnail ? isNotNull(requests.thumbnailPath) : isNull(requests.thumbnailPath))
   if (filters.hasPreview !== undefined) conditions.push(filters.hasPreview ? isNotNull(requests.previewPath) : isNull(requests.previewPath))
-  if (filters.fromForm !== undefined) conditions.push(filters.fromForm ? eq(requests.intake, 'public_form') : isNull(requests.intake))
   if (filters.printType !== undefined) {
     const printerIds = printerProfiles.filter((profile) => printerPrintType(profile) === filters.printType).map((profile) => profile.id)
     conditions.push(

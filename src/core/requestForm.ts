@@ -288,20 +288,6 @@ function roundUpToStep(price: number, step: number, currency: PriceCalculatorCur
 /** The estimate a public request was submitted with, kept on it so the operator sees what the requester was shown. */
 export type StoredQuote = PublicQuote & { quantity: number }
 
-/** Whether a stored value is a quote this release can show; anything else shows no quote. */
-export function storedQuote(value: unknown): StoredQuote | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const quote = value as Record<string, unknown>
-  const amount = (key: string) => typeof quote[key] === 'number' && Number.isFinite(quote[key])
-  return typeof quote.currency === 'string' &&
-    amount('perCopy') &&
-    amount('total') &&
-    amount('quantity') &&
-    typeof quote.minimumApplied === 'boolean'
-    ? (quote as StoredQuote)
-    : undefined
-}
-
 /** A public request's model: a visitor's measured upload to the form, or a link to one somewhere else. */
 export type PublicRequestModel = { uploadId: string } | { sourceUrl: string }
 
@@ -320,9 +306,15 @@ export const PUBLIC_SUBMISSION_WINDOW_MS = 24 * 60 * 60_000
 
 /**
  * Whether a public submission may be stored: refused once the workspace took its day's requests, or while the contact's
- * email has an open request it never confirmed; admitted otherwise, already confirmed when the address confirmed before.
+ * email has an open request waiting on its confirmation link, unless the address confirmed a request before.
  */
-export type PublicAdmission = { status: 'admitted'; confirmed: boolean } | { status: 'dailyLimit' } | { status: 'unconfirmed' }
+export type PublicAdmission = { status: 'admitted' } | { status: 'dailyLimit' } | { status: 'unconfirmed' }
+
+/**
+ * A guest upload's file where staging finishes uploads from. `copy` says the part is staging's own copy, which a refused
+ * submission removes; distributed staging stages the visitor's upload itself, which stays for them to send again.
+ */
+export type StagedGuestUpload = { partPath: string; copy: boolean }
 
 /**
  * The name a public request takes: the model's file name without its extension, or a link's last path segment, else its

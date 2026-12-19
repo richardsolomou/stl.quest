@@ -339,7 +339,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     it('stores a public request with its contact, its quote, and its confirmation pending', async () => {
       const created = await repository.createPublicRequest(linked('ada@example.com', { total: 12 }), now, 5)
 
-      expect(created).toEqual({ status: 'created', id: expect.any(String), confirmed: false })
+      expect(created).toEqual({ status: 'created', id: expect.any(String) })
       expect(await repository.getRequest((created as { id: string }).id)).toMatchObject({
         intake: 'public_form',
         contact: { name: 'Visitor', email: 'ada@example.com' },
@@ -348,7 +348,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       })
     })
 
-    it('refuses a second open request from an address until it confirms, then takes its requests confirmed', async () => {
+    it('refuses a second open request from an address until it confirms, then takes each request with a link of its own', async () => {
       const first = linked('ada@example.com')
       await repository.createPublicRequest(first, now, 5)
 
@@ -360,17 +360,27 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect(await repository.requestForConfirmationToken(first.publicIntake.confirmationTokenHash)).toBeUndefined()
       const next = linked('ada@example.com')
       const again = await repository.createPublicRequest(next, now, 5)
-      expect(again).toEqual({ status: 'created', id: expect.any(String), confirmed: true })
-      // A confirmed address gets no new link to confirm, so the request stores none.
-      expect(await repository.requestForConfirmationToken(next.publicIntake.confirmationTokenHash)).toBeUndefined()
-      expect(await repository.getRequest((again as { id: string }).id)).toMatchObject({ contactConfirmed: true })
+      // Confirming once lifts the hold, never the next request's own confirmation: anyone can type a confirmed address.
+      expect(await repository.getRequest((again as { id: string }).id)).toMatchObject({ contactConfirmed: false })
+      expect(await repository.requestForConfirmationToken(next.publicIntake.confirmationTokenHash)).toMatchObject({
+        requestId: (again as { id: string }).id,
+      })
+      expect(await repository.createPublicRequest(linked('ada@example.com'), now, 5)).toMatchObject({ status: 'created' })
+    })
+
+    it('lets an address send again once its request can no longer be confirmed', async () => {
+      const created = await repository.createPublicRequest(linked('ada@example.com'), now, 5)
+      await repository.forgetPublicConfirmation((created as { id: string }).id)
+
+      expect(await repository.createPublicRequest(linked('ada@example.com'), now, 5)).toMatchObject({ status: 'created' })
+      expect(await repository.getRequest((created as { id: string }).id)).toMatchObject({ contactConfirmed: false })
     })
 
     it('lets an address send again once its unconfirmed request is archived', async () => {
       const created = await repository.createPublicRequest(linked('ada@example.com'), now, 5)
       await repository.setRequestsArchived([(created as { id: string }).id], now)
 
-      expect(await repository.createPublicRequest(linked('ada@example.com'), now, 5)).toMatchObject({ status: 'created', confirmed: false })
+      expect(await repository.createPublicRequest(linked('ada@example.com'), now, 5)).toMatchObject({ status: 'created' })
     })
 
     it('holds the workspace to its daily limit of public requests over the last 24 hours', async () => {
@@ -403,7 +413,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     it('journals a measured guest upload as a request in one step, counting it before the request exists', async () => {
       const payload = await guestOperation('upload-a', 'ada@example.com')
 
-      expect(await repository.beginGuestUploadOperation('op-a', payload, 10, 5)).toEqual({ status: 'begun', confirmed: false })
+      expect(await repository.beginGuestUploadOperation('op-a', payload, 10, 5)).toEqual({ status: 'begun' })
       // The upload left the guest uploads, so the expiry sweep no longer deletes its file.
       expect(await repository.guestUpload('upload-a', 10)).toBeUndefined()
       expect(await repository.publicAdmission('ada@example.com', 10, 5)).toEqual({ status: 'unconfirmed' })
@@ -419,6 +429,15 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         contactConfirmed: false,
       })
       expect(await repository.requestForConfirmationToken('hash-upload-a')).toMatchObject({ requestId: 'request-upload-a' })
+    })
+
+    it('stores a replayed guest upload without its token, so it holds its address no longer', async () => {
+      await repository.beginGuestUploadOperation('op-a', await guestOperation('upload-a', 'ada@example.com'), 10, 5)
+
+      expect(await repository.completeGuestUploadOperation('op-a', { forgetConfirmation: true })).toBe('request-upload-a')
+      await repository.finishOperation('op-a')
+      expect(await repository.requestForConfirmationToken('hash-upload-a')).toBeUndefined()
+      expect(await repository.publicAdmission('ada@example.com', 10, 5)).toEqual({ status: 'admitted' })
     })
 
     it('refuses to journal an upload that is unmeasured, expired, or already taken, and one over the limits', async () => {
@@ -438,7 +457,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
           10,
           5,
         ),
-      ).toEqual({ status: 'begun', confirmed: false })
+      ).toEqual({ status: 'begun' })
       expect(
         await repository.beginGuestUploadOperation(
           'op-6',
@@ -448,14 +467,6 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         ),
       ).toEqual({ status: 'expired' })
       expect((await repository.listOperations()).map(({ id }) => id)).toEqual(['op-5'])
-    })
-
-    it('filters the queue to requests from the form, or to the others', async () => {
-      await repository.createRequest({ name: 'Member', fileName: 'm.stl', filePath: 'm.stl', quantity: 1, ownerUserId: 'maker' })
-      await repository.createPublicRequest(linked('ada@example.com'), now, 5)
-
-      expect((await repository.queryRequests({ filters: { fromForm: true } })).requests.map(({ name }) => name)).toEqual(['Bracket'])
-      expect((await repository.queryRequests({ filters: { fromForm: false } })).requests.map(({ name }) => name)).toEqual(['Member'])
     })
 
     it('keeps each workspace to its own public requests, limits, and confirmations', async () => {

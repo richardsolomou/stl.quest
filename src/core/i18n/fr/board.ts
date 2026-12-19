@@ -284,7 +284,6 @@ export const board: typeof en = {
       hasSource: 'Lien source',
       hasThumbnail: 'Miniature',
       hasPreview: 'Aperçu 3D',
-      fromForm: 'Formulaire de demande',
     },
     active: {
       minQuantity: (value) => `Qté ≥ ${value}`,
@@ -300,14 +299,12 @@ export const board: typeof en = {
         hasSource: 'Avec lien source',
         hasThumbnail: 'Avec miniature',
         hasPreview: 'Avec aperçu 3D',
-        fromForm: 'Depuis le formulaire de demande',
       },
       missing: {
         hasNotes: 'Sans notes',
         hasSource: 'Sans lien source',
         hasThumbnail: 'Sans miniature',
         hasPreview: 'Sans aperçu 3D',
-        fromForm: 'Hors formulaire de demande',
       },
     },
   },

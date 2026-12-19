@@ -75,7 +75,6 @@ export const requests = sqliteTable(
     index('requests_owner_user_id').on(table.ownerUserId),
     uniqueIndex('requests_tracking_token_unique').on(table.trackingToken),
     uniqueIndex('requests_confirmation_token_hash_unique').on(table.confirmationTokenHash),
-    index('requests_workspace_intake_created').on(table.workspaceId, table.intake, table.createdAt),
     index('requests_workspace_contact_email').on(table.workspaceId, table.contactEmail),
     foreignKey({
       columns: [table.workspaceId, table.printerId],

@@ -70,11 +70,11 @@ describe('requests sent through the public form', () => {
     await service.measureGuestUpload(id, measured, 1)
   }
 
-  /** Puts the upload's file where staging finishes uploads from, as the tus upload would. */
+  /** Copies the upload's file to where staging finishes uploads from, as local staging does. */
   const stage = vi.fn(async (id: string) => {
-    const part = staging.uploadPart(id)
-    await fs.promises.writeFile(part, model)
-    return part
+    const partPath = staging.uploadPart(id)
+    await fs.promises.writeFile(partPath, model)
+    return { partPath, copy: true }
   })
 
   const uploaded = (overrides: Partial<PublicSubmission> = {}): PublicSubmission => ({
@@ -146,7 +146,7 @@ describe('requests sent through the public form', () => {
   it('stores a linked model as a request with its contact and choices, and no estimate', async () => {
     const result = await service.submitPublicRequest(linked({ notes: '  Hook for a towel.  ' }), 'hash', stage, 2)
 
-    expect(result).toEqual({ status: 'submitted', requestId: expect.any(String), confirmed: false })
+    expect(result).toEqual({ status: 'submitted', requestId: expect.any(String) })
     expect(await repository.getRequest((result as { requestId: string }).requestId)).toMatchObject({
       name: 'wall hook',
       sourceUrl: 'https://models.example/things/wall%20hook',
@@ -174,7 +174,7 @@ describe('requests sent through the public form', () => {
 
     const result = await service.submitPublicRequest(uploaded(), 'hash', stage, 3)
 
-    expect(result).toEqual({ status: 'submitted', requestId: expect.any(String), confirmed: false })
+    expect(result).toEqual({ status: 'submitted', requestId: expect.any(String) })
     const request = await repository.getRequest((result as { requestId: string }).requestId)
     expect(request).toMatchObject({
       name: 'Bracket v2',
@@ -228,16 +228,32 @@ describe('requests sent through the public form', () => {
     expect(await repository.listRequests()).toHaveLength(1)
   })
 
-  it('leaves no part behind when the limits refuse a submission after its model was staged', async () => {
-    await measuredUpload()
-    // Another submission takes the day's last place between the first look and the locked check.
-    vi.spyOn(repository, 'publicAdmission').mockResolvedValueOnce({ status: 'admitted', confirmed: false })
-    await repository.setSetting(REQUEST_FORM_SETTING, { ...open, dailySubmissionLimit: 1 })
+  /** Stages like `stage`, after another submission took the day's last place between the first look and the locked check. */
+  const stageAfterAnother = (staged: (id: string) => Promise<{ partPath: string; copy: boolean }>) => async (id: string) => {
     await service.submitPublicRequest(linked({ contact: { name: 'Grace', email: 'grace@example.com' } }), 'other', stage, 2)
+    return await staged(id)
+  }
 
-    expect(await service.submitPublicRequest(uploaded(), 'hash', stage, 3)).toEqual({ status: 'dailyLimit' })
+  it('leaves no copied part behind when the limits refuse a submission after its model was staged', async () => {
+    await repository.setSetting(REQUEST_FORM_SETTING, { ...open, dailySubmissionLimit: 1 })
+    await measuredUpload()
+
+    expect(await service.submitPublicRequest(uploaded(), 'hash', stageAfterAnother(stage), 3)).toEqual({ status: 'dailyLimit' })
     expect(await stagedParts()).toEqual([])
     expect(await repository.listOperations()).toEqual([])
+  })
+
+  it("keeps a staged part that is the visitor's upload itself when the limits refuse the submission", async () => {
+    await repository.setSetting(REQUEST_FORM_SETTING, { ...open, dailySubmissionLimit: 1 })
+    await measuredUpload()
+    const upload = path.join(root, 'staging', 'visitor-upload.part')
+    await fs.promises.writeFile(upload, model)
+    const stageUploadItself = async () => ({ partPath: upload, copy: false })
+
+    expect(await service.submitPublicRequest(uploaded(), 'hash', stageAfterAnother(stageUploadItself), 3)).toEqual({
+      status: 'dailyLimit',
+    })
+    expect(await fs.promises.readFile(upload)).toEqual(model)
   })
 
   it('refuses a contact, quantity, or link the form would not take', async () => {
@@ -285,6 +301,9 @@ describe('requests sent through the public form', () => {
       expect(await stored(request.filePath!)).toEqual(model)
       expect(await repository.listOperations()).toEqual([])
       expect(removeUpload).toHaveBeenCalledWith(uploadId)
+      // The visitor saw an error and got no email, so the request waits on no link and the address can send again.
+      expect(await repository.requestForConfirmationToken('hash')).toBeUndefined()
+      expect(await service.submitPublicRequest(linked(), 'next', stage, 4)).toMatchObject({ status: 'submitted' })
     })
 
     it('finishes a submission that stopped after its model was copied', async () => {
@@ -302,7 +321,8 @@ describe('requests sent through the public form', () => {
     it('drops a submission whose model is gone, storing no request', async () => {
       await measuredUpload()
 
-      await expect(service.submitPublicRequest(uploaded(), 'hash', async (id) => staging.uploadPart(id), 3)).rejects.toMatchObject({
+      const missingPart = async (id: string) => ({ partPath: staging.uploadPart(id), copy: true })
+      await expect(service.submitPublicRequest(uploaded(), 'hash', missingPart, 3)).rejects.toMatchObject({
         status: 410,
       })
       await nothingStored()
@@ -316,6 +336,16 @@ describe('requests sent through the public form', () => {
 
       expect(refused).toMatchObject({ status: 413 })
       expect(await (refused as Response).text()).toBe(serverText.requestForm.storageFull)
+      await nothingStored()
+    })
+
+    it('drops a stopped submission the storage has no room for and carries on recovering the rest', async () => {
+      await measuredUpload()
+      vi.spyOn(staging, 'publishUpload').mockRejectedValueOnce(new Error('process stopped'))
+      await expect(service.submitPublicRequest(uploaded(), 'hash', stage, 3)).rejects.toThrow('process stopped')
+      vi.spyOn(assets, 'writeStream').mockRejectedValueOnce(Object.assign(new Error('quota'), { status: 413 }))
+
+      await expect(service.recoverOperations()).resolves.toBeUndefined()
       await nothingStored()
     })
   })

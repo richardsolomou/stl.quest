@@ -130,7 +130,7 @@ export const requestForm: typeof en = {
   },
   confirm: {
     title: 'Anfrage bestätigen',
-    description: (workspace: string, request: string) => `Bestätigen Sie Ihre E-Mail-Adresse, damit ${workspace} „${request}“ annimmt.`,
+    description: (workspace: string) => `Bestätigen Sie Ihre E-Mail-Adresse, damit ${workspace} Ihre Druckanfrage annimmt.`,
     action: 'Anfrage bestätigen',
     confirming: 'Wird bestätigt…',
     done: 'Anfrage bestätigt',

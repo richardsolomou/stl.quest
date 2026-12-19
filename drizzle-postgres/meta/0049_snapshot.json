@@ -1,5 +1,5 @@
 {
-  "id": "5a4b4924-2f56-4210-91fe-4f8b90366196",
+  "id": "25d17251-c690-450b-ac7c-0e918f7d4fba",
   "prevId": "580f7ded-eda5-4dd8-a4bf-650e59fbc085",
   "version": "7",
   "dialect": "postgresql",
@@ -4528,33 +4528,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "requests_workspace_intake_created": {
-          "name": "requests_workspace_intake_created",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "intake",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

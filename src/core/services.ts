@@ -182,6 +182,7 @@ import {
   type PublicModel,
   type PublicQuoteRequest,
   type PublicSubmission,
+  type StagedGuestUpload,
   type RequestFormSettings,
   type StoredQuote,
 } from './requestForm'
@@ -1367,7 +1368,8 @@ export class STLQuestService {
     for (const operation of await this.repository.listOperations()) await this.resumeOperation(operation)
   }
 
-  private async resumeOperation(operation: PendingOperation) {
+  /** `live` while a visitor waits on the operation, rather than replaying it after a restart. */
+  private async resumeOperation(operation: PendingOperation, { live = false } = {}) {
     if (operation.payload.kind === 'move') {
       const request = await this.repository.getRequest(operation.payload.requestId)
       if (!request) {
@@ -1478,12 +1480,14 @@ export class STLQuestService {
           await this.assets.remove(destinationPath).catch(() => undefined)
           await this.staging.remove(partPath).catch(() => undefined)
           await this.repository.abandonOperation(operation.id)
-          if (missing) return
+          // A replay drops the submission quietly, so the rest of recovery still runs; only a waiting visitor hears why.
+          if (missing || !live) return
           throw new Response(this.text.requestForm.storageFull, { status: 413 })
         }
         await this.repository.markOperationAssetsMoved(operation.id)
       }
-      const id = await this.repository.completeGuestUploadOperation(operation.id)
+      // A replayed submission's visitor never got a confirmation email, so its request holds no token for one.
+      const id = await this.repository.completeGuestUploadOperation(operation.id, { forgetConfirmation: !live })
       await this.repository.finishOperation(operation.id)
       // The tus upload's own record goes too; distributed staging already removed it with the part.
       await this.uploads.remove(operation.payload.uploadId).catch(() => undefined)
@@ -3341,12 +3345,12 @@ export class STLQuestService {
    * be open and offer the print type and material; the request stores the estimate the form showed, if any, and a contact
    * requester. `stageGuestUpload` puts the upload's file where staging finishes uploads from, once everything else checks
    * out. Refused, without storing anything, once the workspace took its day's requests or while the contact's address has
-   * an open request it never confirmed; `confirmed` says whether the contact still needs the confirmation email.
+   * an open request waiting on its confirmation link.
    */
   async submitPublicRequest(
     submission: PublicSubmission,
     confirmationTokenHash: string,
-    stageGuestUpload: (uploadId: string) => Promise<string | undefined>,
+    stageGuestUpload: (uploadId: string) => Promise<StagedGuestUpload | undefined>,
     now = Date.now(),
   ) {
     const form = await this.openRequestForm()
@@ -3364,7 +3368,7 @@ export class STLQuestService {
         form.dailySubmissionLimit,
       )
       if (created.status !== 'created') return created
-      return this.submittedPublicRequest(created.id, created.confirmed, submission, false)
+      return this.submittedPublicRequest(created.id, submission, false)
     }
     const { uploadId } = submission.model
     const upload = await this.measuredGuestUpload(uploadId, now)
@@ -3373,14 +3377,14 @@ export class STLQuestService {
     const admission = await this.repository.publicAdmission(fields.contact.email, now, form.dailySubmissionLimit)
     if (admission.status !== 'admitted') return admission
     const priced = form.quotes ? await this.quoteGuestUpload(form, upload.measurement, submission) : undefined
-    const partPath = await stageGuestUpload(uploadId)
-    if (!partPath) return { status: 'expired' as const }
+    const staged = await stageGuestUpload(uploadId)
+    if (!staged) return { status: 'expired' as const }
     const requestId = crypto.randomUUID()
     const operation: GuestUploadOperation = {
       kind: 'guestUpload',
       uploadId,
       requestId,
-      partPath,
+      partPath: staged.partPath,
       destinationPath: this.assets.createPath(requestId, upload.fileName),
       request: {
         ...fields,
@@ -3392,14 +3396,14 @@ export class STLQuestService {
     const operationId = crypto.randomUUID()
     const begun = await this.repository.beginGuestUploadOperation(operationId, operation, now, form.dailySubmissionLimit)
     if (begun.status !== 'begun') {
-      await this.staging.remove(partPath).catch(() => undefined)
+      if (staged.copy) await this.staging.remove(staged.partPath).catch(() => undefined)
       return begun
     }
     const pending = (await this.repository.listOperations()).find(({ id }) => id === operationId)
     if (!pending) throw new Error('guest upload operation was not created')
-    const id = await this.resumeOperation(pending)
+    const id = await this.resumeOperation(pending, { live: true })
     if (!id) throw new Response(this.text.publicUpload.expired, { status: 410 })
-    return this.submittedPublicRequest(id, begun.confirmed, submission, Boolean(priced))
+    return this.submittedPublicRequest(id, submission, Boolean(priced))
   }
 
   /** Marks the public request a confirmation link's token hash names confirmed; false once it is confirmed or gone. */
@@ -3412,14 +3416,19 @@ export class STLQuestService {
     return confirmed
   }
 
-  private submittedPublicRequest(requestId: string, confirmed: boolean, submission: PublicSubmission, quoteShown: boolean) {
+  /** Lets a public request's address send another once its confirmation email could not go out. */
+  async forgetPublicConfirmation(requestId: string) {
+    await this.repository.forgetPublicConfirmation(requestId)
+  }
+
+  private submittedPublicRequest(requestId: string, submission: PublicSubmission, quoteShown: boolean) {
     this.changed('request.created')
     this.capture('server', 'public_request_submitted', {
       has_upload: 'uploadId' in submission.model,
       print_type: submission.printType,
       quote_shown: quoteShown,
     })
-    return { status: 'submitted' as const, requestId, confirmed }
+    return { status: 'submitted' as const, requestId }
   }
 
   /**

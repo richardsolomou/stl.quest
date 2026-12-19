@@ -48,11 +48,7 @@ function ConfirmationPage() {
       <div className="w-full max-w-[480px] min-w-0">
         <AuthTicket
           title={state === 'done' ? copy.done : copy.title}
-          description={
-            state === 'done'
-              ? copy.doneDescription(confirmation.workspaceName)
-              : copy.description(confirmation.workspaceName, confirmation.requestName)
-          }
+          description={state === 'done' ? copy.doneDescription(confirmation.workspaceName) : copy.description(confirmation.workspaceName)}
         >
           <CardContent className="flex flex-col items-start gap-4">
             {state === 'done' ? (

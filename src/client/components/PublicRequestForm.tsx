@@ -55,7 +55,7 @@ type Measurement =
   | { status: 'measured'; uploadId: string; model: PublicModel }
   | { status: 'failed'; message: string }
 
-type Sent = { email: string; confirmation: 'sent' | 'notNeeded' | 'unavailable' }
+type Sent = { email: string; confirmation: 'sent' | 'unavailable' }
 
 /**
  * The signed-out request form: a model the server measures or a link to one, the choices the workspace offers, its price

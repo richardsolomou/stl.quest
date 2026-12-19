@@ -32,10 +32,6 @@ function loadTurnstile() {
     element.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error('Turnstile did not load')))
     element.onerror = () => reject(new Error('Turnstile did not load'))
     document.head.append(element)
-  }).catch((error: unknown) => {
-    // The next form to ask tries again, as after a dropped connection.
-    script = undefined
-    throw error
   })
   return script
 }

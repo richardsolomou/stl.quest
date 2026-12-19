@@ -26,5 +26,4 @@ ALTER TABLE `requests` ADD `quote_json` text;--> statement-breakpoint
 ALTER TABLE `requests` ADD `confirmation_token_hash` text;--> statement-breakpoint
 ALTER TABLE `requests` ADD `contact_confirmed_at` integer;--> statement-breakpoint
 CREATE UNIQUE INDEX `requests_confirmation_token_hash_unique` ON `requests` (`confirmation_token_hash`);--> statement-breakpoint
-CREATE INDEX `requests_workspace_intake_created` ON `requests` (`workspace_id`,`intake`,`created_at`);--> statement-breakpoint
 CREATE INDEX `requests_workspace_contact_email` ON `requests` (`workspace_id`,`contact_email`);

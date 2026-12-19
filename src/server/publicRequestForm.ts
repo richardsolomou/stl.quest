@@ -21,25 +21,24 @@ const SUBMISSION_WINDOW_MS = 10 * 60_000
  * Limits the public form per visitor address and per workspace. It counts in memory, so each replica holds its own
  * share; a visitor over its limit does not use up the workspace's.
  */
-export function publicFormLimiter(
-  now: () => number = Date.now,
-  limits = { perClient: PUBLIC_QUOTES_PER_CLIENT_PER_MINUTE, perWorkspace: PUBLIC_QUOTES_PER_WORKSPACE_PER_MINUTE, windowMs: 60_000 },
-) {
-  const perClient = fixedWindowLimiter(limits.perClient, limits.windowMs, now)
-  const perWorkspace = fixedWindowLimiter(limits.perWorkspace, limits.windowMs, now)
+export function publicFormLimiter(now: () => number = Date.now) {
+  const perClient = fixedWindowLimiter(PUBLIC_QUOTES_PER_CLIENT_PER_MINUTE, 60_000, now)
+  const perWorkspace = fixedWindowLimiter(PUBLIC_QUOTES_PER_WORKSPACE_PER_MINUTE, 60_000, now)
   return (workspaceId: string, client: string): PublicLimit => {
     const byClient = perClient(client)
     return byClient.allowed ? perWorkspace(workspaceId) : byClient
   }
 }
 
-/** Limits submissions to public forms, per visitor address and per workspace. */
+/**
+ * Limits submissions to public forms per visitor address, and per workspace separately, so a submission spends the
+ * workspace's share only once it passed the honeypot and the captcha.
+ */
 export function publicSubmissionLimiter(now: () => number = Date.now) {
-  return publicFormLimiter(now, {
-    perClient: PUBLIC_SUBMISSIONS_PER_CLIENT,
-    perWorkspace: PUBLIC_SUBMISSIONS_PER_WORKSPACE,
-    windowMs: SUBMISSION_WINDOW_MS,
-  })
+  return {
+    client: fixedWindowLimiter(PUBLIC_SUBMISSIONS_PER_CLIENT, SUBMISSION_WINDOW_MS, now),
+    workspace: fixedWindowLimiter(PUBLIC_SUBMISSIONS_PER_WORKSPACE, SUBMISSION_WINDOW_MS, now),
+  }
 }
 
 /** Where a Turnstile widget's token is checked, from the server, with the workspace's secret key. */

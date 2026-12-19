@@ -33,13 +33,14 @@ describe('submitting the public form', { timeout: 30_000 }, () => {
   })
 
   afterEach(async () => {
+    vi.unstubAllEnvs()
     delete process.env.DATA_DIR
     await (await import('./app')).resetApp()
     vi.resetModules()
     await fs.promises.rm(temporary, { recursive: true, force: true })
   })
 
-  /** A workspace with its form open, a fresh visitor address, an inbox, and the limiter and verifier the test chooses. */
+  /** A workspace with its form open at a configured address, a fresh visitor address, an inbox, and a verifier the test chooses. */
   async function openForm() {
     const { app } = await import('./app')
     const instance = await app()
@@ -48,23 +49,25 @@ describe('submitting the public form', { timeout: 30_000 }, () => {
       returnHeaders: true,
     })
     const context = await instance.workspace(new Headers({ cookie: cookies(signup.headers) }))
+    vi.stubEnv('BETTER_AUTH_URL', 'http://print.test')
     await context.repository.setSetting(REQUEST_FORM_SETTING, { ...DEFAULT_REQUEST_FORM_SETTINGS, enabled: true, showPrices: true })
     await context.repository.setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS)
     const inbox: EmailMessage[] = []
     instance.emailDelivery = { send: async (message) => void inbox.push(message), verify: async () => undefined }
     const { submitPublicFormRequest } = await import('./publicSubmissions')
-    const { publicSubmissionLimiter } = await import('./publicRequestForm')
     address++
     const visitor = `203.0.113.${address}`
-    const request = (from = visitor) =>
-      new Request('http://print.test/_serverFn/submit', { method: 'POST', headers: { ...sameOrigin, 'x-forwarded-for': from } })
-    const take = publicSubmissionLimiter()
+    const request = (from = visitor, headers: Record<string, string> = {}) =>
+      new Request('http://print.test/_serverFn/submit', {
+        method: 'POST',
+        headers: { ...sameOrigin, 'x-forwarded-for': from, ...headers },
+      })
     const submit = (
       input: Partial<Parameters<typeof submitPublicFormRequest>[2]> = {},
       options: Parameters<typeof submitPublicFormRequest>[3] = {},
       from?: string,
-    ) =>
-      submitPublicFormRequest(instance, request(from), { workspaceSlug: context.workspace.slug, ...linked, ...input }, { take, ...options })
+      headers?: Record<string, string>,
+    ) => submitPublicFormRequest(instance, request(from, headers), { workspaceSlug: context.workspace.slug, ...linked, ...input }, options)
     return { instance, context, inbox, submit }
   }
 
@@ -110,29 +113,57 @@ describe('submitting the public form', { timeout: 30_000 }, () => {
     expect(link).not.toBeNull()
 
     const { confirmPublicFormRequest, publicRequestConfirmation } = await import('./publicSubmissions')
-    expect(await publicRequestConfirmation(instance, link![1])).toEqual({ workspaceName: context.workspace.name, requestName: 'bracket' })
+    expect(await publicRequestConfirmation(instance, link![1])).toEqual({ workspaceName: context.workspace.name })
+    expect(inbox[0].text).not.toContain('bracket')
     expect(await confirmPublicFormRequest(instance, link![1])).toBe(true)
     expect(await confirmPublicFormRequest(instance, link![1])).toBe(false)
     expect(await publicRequestConfirmation(instance, link![1])).toBeNull()
     expect(await context.repository.getRequest(request.id)).toMatchObject({ contactConfirmed: true })
   })
 
-  it('sends no second email once an address confirmed, and says when the workspace cannot send one', async () => {
+  it('emails each request its own link, even from an address that confirmed before', async () => {
     const { instance, context, inbox, submit } = await openForm()
+    const { confirmPublicFormRequest } = await import('./publicSubmissions')
+    const token = (index: number) => /\/confirm\/([\w-]{43})/.exec(inbox[index].text)![1]
 
     await submit()
-    const token = /\/confirm\/([\w-]{43})/.exec(inbox[0].text)![1]
-    const { confirmPublicFormRequest } = await import('./publicSubmissions')
-    await confirmPublicFormRequest(instance, token)
-    expect(await submit()).toEqual({ status: 'submitted', confirmation: 'notNeeded' })
-    expect(inbox).toHaveLength(1)
+    await confirmPublicFormRequest(instance, token(0))
+    expect(await submit()).toEqual({ status: 'submitted', confirmation: 'sent' })
+
+    expect(inbox).toHaveLength(2)
+    expect(token(1)).not.toBe(token(0))
+    const requests = await context.repository.listRequests()
+    expect(requests.filter(({ contactConfirmed }) => contactConfirmed)).toHaveLength(1)
+    expect(requests).toHaveLength(2)
+  })
+
+  it('says when no email can go out, and holds no address for a request nobody was asked to confirm', async () => {
+    const { instance, context, inbox, submit } = await openForm()
 
     instance.emailDelivery = undefined
-    expect(await submit({ contact: { name: 'Grace', email: 'grace@example.com' } })).toEqual({
+    expect(await submit()).toEqual({ status: 'submitted', confirmation: 'unavailable' })
+    instance.emailDelivery = { send: async () => Promise.reject(new Error('mail server down')), verify: async () => undefined }
+    expect(await submit()).toEqual({ status: 'submitted', confirmation: 'unavailable' })
+    expect(await submit()).toMatchObject({ status: 'submitted' })
+
+    expect(inbox).toEqual([])
+    expect(await context.repository.listRequests()).toHaveLength(3)
+  })
+
+  it('links only to the configured address, whatever host the visitor sends, and emails nothing without one', async () => {
+    const { inbox, submit } = await openForm()
+    const forged = { host: 'attacker.example', 'x-forwarded-host': 'attacker.example', 'x-forwarded-proto': 'https' }
+
+    expect(await submit({}, {}, undefined, forged)).toEqual({ status: 'submitted', confirmation: 'sent' })
+    expect(inbox[0].text).toMatch(/http:\/\/print\.test\/confirm\/[\w-]{43}/)
+    expect(inbox[0].text + inbox[0].html).not.toContain('attacker.example')
+
+    vi.stubEnv('BETTER_AUTH_URL', undefined)
+    expect(await submit({ contact: { name: 'Grace', email: 'grace@example.com' } }, {}, undefined, forged)).toEqual({
       status: 'submitted',
       confirmation: 'unavailable',
     })
-    expect(await context.repository.listRequests()).toHaveLength(3)
+    expect(inbox).toHaveLength(1)
   })
 
   it('refuses a second open request from an address that never confirmed the first', async () => {
@@ -144,7 +175,7 @@ describe('submitting the public form', { timeout: 30_000 }, () => {
     expect(inbox).toHaveLength(1)
   })
 
-  it("holds a visitor to a few submissions, and the workspace to its share, whatever the visitor's address", async () => {
+  it('holds a visitor to a few submissions, whatever address they type', async () => {
     const { context, submit } = await openForm()
     const { PUBLIC_SUBMISSIONS_PER_CLIENT } = await import('./publicRequestForm')
     const someone = (index: number) => ({ contact: { name: 'Visitor', email: `visitor${index}@example.com` } })
@@ -154,6 +185,22 @@ describe('submitting the public form', { timeout: 30_000 }, () => {
     expect(await submit(someone(99))).toEqual({ status: 'rate-limited', retryAfterSeconds: expect.any(Number) })
     expect(await submit(someone(99), {}, '198.51.100.7')).toMatchObject({ status: 'submitted' })
     expect(await context.repository.listRequests()).toHaveLength(PUBLIC_SUBMISSIONS_PER_CLIENT + 1)
+  })
+
+  it('holds the workspace to its share from every address, and spends it only on submissions past the bot checks', async () => {
+    const { context, submit } = await openForm()
+    const { PUBLIC_SUBMISSIONS_PER_WORKSPACE } = await import('./publicRequestForm')
+    const someone = (index: number) => ({ contact: { name: 'Visitor', email: `visitor${index}@example.com` } })
+    const from = (index: number) => `198.51.${Math.floor(index / 250)}.${(index % 250) + 1}`
+
+    // Bots that fill the honeypot from many addresses leave the workspace's share for real visitors.
+    for (let index = 0; index < PUBLIC_SUBMISSIONS_PER_WORKSPACE; index++)
+      await submit({ ...someone(index), website: 'https://spam.example' }, {}, from(index))
+    for (let index = 0; index < PUBLIC_SUBMISSIONS_PER_WORKSPACE; index++)
+      expect(await submit(someone(index), {}, from(1_000 + index))).toMatchObject({ status: 'submitted' })
+
+    expect(await submit(someone(99), {}, from(2_000))).toEqual({ status: 'rate-limited', retryAfterSeconds: expect.any(Number) })
+    expect(await context.repository.listRequests()).toHaveLength(PUBLIC_SUBMISSIONS_PER_WORKSPACE)
   })
 
   it('answers a filled honeypot like a new address and stores nothing, sending nothing', async () => {

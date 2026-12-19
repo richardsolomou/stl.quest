@@ -117,19 +117,12 @@ describe('invite email', () => {
 })
 
 describe('request confirmation email', () => {
-  const email = (requestName: string) =>
-    requestConfirmationEmail({ t, workspaceName: 'Lab', requestName, url: 'https://print.example/confirm/token' })
-
-  it('names the workspace and the request, with the link to confirm it', () => {
-    const message = email('Wall hook')
-    expect(message.subject).toContain('Lab')
-    expect(message.text).toContain('Wall hook')
+  it('names the workspace, with the link to confirm the request', () => {
+    const message = requestConfirmationEmail({ t, workspaceName: 'Lab', url: 'https://print.example/confirm/token' })
+    expect(message.subject).toBe('Confirm your print request to Lab')
+    expect(message.text).toContain('Confirm your email so Lab can take your print request.')
     expect(message.text).toContain('https://print.example/confirm/token')
     expect(message.html).toContain('href="https://print.example/confirm/token"')
-  })
-
-  it('escapes a request name the visitor chose', () => {
-    expect(email('<img src=x onerror=alert(1)>').html).not.toContain('<img src=x')
   })
 })
 

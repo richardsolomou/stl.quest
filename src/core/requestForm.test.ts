@@ -18,7 +18,6 @@ import {
   confirmationPath,
   openRequestForm,
   publicRequestName,
-  storedQuote,
   validCaptchaKey,
   validRequestFormSettings,
   type QuoteInput,
@@ -318,16 +317,6 @@ describe('a public request', () => {
     expect(publicRequestName({ sourceUrl: 'https://models.example/%E0%A4%A' })).toBe('%E0%A4%A')
     expect(publicRequestName({ sourceUrl: 'https://models.example' })).toBe('models.example')
     expect(publicRequestName({ fileName: `${'x'.repeat(500)}.stl` }).length).toBeLessThan(500)
-  })
-
-  it('reads back only a whole stored quote', () => {
-    const quote = { currency: 'GBP', perCopy: 4, total: 8, minimumApplied: false, quantity: 2 }
-    expect(storedQuote(quote)).toEqual(quote)
-    expect(storedQuote({ ...quote, total: Number.NaN })).toBeUndefined()
-    expect(storedQuote({ ...quote, quantity: undefined })).toBeUndefined()
-    expect(storedQuote({ ...quote, minimumApplied: 'no' })).toBeUndefined()
-    expect(storedQuote(null)).toBeUndefined()
-    expect(storedQuote('quote')).toBeUndefined()
   })
 
   it('is confirmed on a page under its token', () => {
