@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.25.1
+
+### Patch Changes
+
+- 1a1c4de: Hide plan prices and upgrade links inside the STL Quest phone app, so that the app meets the app stores' rules for selling outside their own billing.
+
 ## 2.25.0
 
 ### Minor Changes
