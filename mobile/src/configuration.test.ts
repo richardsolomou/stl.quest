@@ -43,6 +43,11 @@ describe('mobile application configuration', () => {
     expect(appConfig.expo.android).not.toHaveProperty('package')
   })
 
+  it('builds in the notifications plugin it depends on, which adds the push entitlement and Android channel support', () => {
+    expect(appConfig.expo.plugins).toContain('expo-notifications')
+    expect(packageMetadata.dependencies).toHaveProperty('expo-notifications')
+  })
+
   it('claims links to the hosted service on iOS', () => {
     expect(resolved.ios?.associatedDomains).toEqual(['applinks:stl.quest'])
   })

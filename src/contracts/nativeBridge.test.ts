@@ -54,6 +54,10 @@ describe('the native user agent token', () => {
 })
 
 describe('the token analytics sees', () => {
+  it('ships push, so the bot check below covers a real capability', () => {
+    expect(NATIVE_CAPABILITIES).toContain('push')
+  })
+
   it.each(NATIVE_PLATFORMS)('passes posthog-js bot filtering with every shipped capability on %s', (platform) => {
     expect(isBlockedUA(nativeUserAgent({ version: '1.0.0', platform, capabilities: NATIVE_CAPABILITIES }))).toBe(false)
   })

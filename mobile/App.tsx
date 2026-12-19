@@ -48,9 +48,8 @@ import {
   nativeDownloadUrl,
   requestDecision,
 } from './src/navigation'
-import { parseNativeMessage } from '../src/contracts/nativeBridge.ts'
-import { messageFromApp, notificationUrl, pushAnswerScript, tapOnce } from './src/notifications'
-import { onNoticeOpened, pushAnswer, showNoticesInTheForeground } from './src/pushDevice'
+import { tapOnce } from './src/notifications'
+import { answerPushMessage, openTappedNotices, showNoticesInTheForeground } from './src/pushDevice'
 import { shareDownload } from './src/downloads'
 import { oneAtATime } from './src/oneAtATime'
 import { shellUserAgent } from './src/shell'
@@ -228,20 +227,9 @@ function AppShell() {
   // A tapped notice opens its page inside the app, once, whether its tap started the app or reached it while open.
   const [openOnce] = useState(tapOnce)
   useEffect(
-    () =>
-      onNoticeOpened(({ identifier, data }) => {
-        const url = notificationUrl(data)
-        if (url && openOnce(identifier)) commitAndDrain(navigationRequested(shellRef.current, url))
-      }),
+    () => openTappedNotices(openOnce, (url) => commitAndDrain(navigationRequested(shellRef.current, url))),
     [commitAndDrain, openOnce],
   )
-
-  const answerPage = (url: string, data: string) => {
-    if (!messageFromApp(url)) return
-    const message = parseNativeMessage(data)
-    if (message?.type === 'push-token')
-      void pushAnswer(message.prompt).then((answer) => webView.current?.injectJavaScript(pushAnswerScript(answer)))
-  }
 
   const openWindow = (url: string) => {
     const decision = classifyNavigation(url)
@@ -316,7 +304,9 @@ function AppShell() {
           return decision.kind === 'internal' || decision.kind === 'frame'
         }}
         onOpenWindow={({ nativeEvent }) => openWindow(nativeEvent.targetUrl)}
-        onMessage={({ nativeEvent }) => answerPage(nativeEvent.url, nativeEvent.data)}
+        onMessage={({ nativeEvent }) =>
+          answerPushMessage(nativeEvent.url, nativeEvent.data, (script) => webView.current?.injectJavaScript(script))
+        }
         onFileDownload={({ nativeEvent }) => {
           // Only a download that cut a load start short has one to undo; a finish or remount clears it.
           const before = beforeLoadStart.current

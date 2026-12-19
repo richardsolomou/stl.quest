@@ -1,8 +1,8 @@
 import * as Notifications from 'expo-notifications'
 import { Platform } from 'react-native'
 import appConfig from '../app.json'
-import type { NativePushAnswer } from '../../src/contracts/nativeBridge.ts'
-import { shouldAskPermission } from './notifications'
+import { parseNativeMessage, type NativePushAnswer } from '../../src/contracts/nativeBridge.ts'
+import { messageFromApp, notificationUrl, pushAnswerScript, shouldAskPermission } from './notifications'
 
 /** The channel the server's notices name; Android 13 shows the permission prompt only once the app has a channel to post in. */
 const ANDROID_CHANNEL = 'default'
@@ -63,4 +63,25 @@ export function onNoticeOpened(open: (notice: OpenedNotice) => void) {
   const subscription = Notifications.addNotificationResponseReceivedListener(handle)
   handle(Notifications.getLastNotificationResponse())
   return () => subscription.remove()
+}
+
+/**
+ * Navigates to the page of each tapped notice, once per notice: `openOnce` outlives a remount of the listener, so the tap a
+ * cold start reads back and the same tap the listener reports open the page once. Returns the unsubscribe.
+ */
+export function openTappedNotices(openOnce: (identifier: string) => boolean, navigate: (url: string) => void) {
+  return onNoticeOpened(({ identifier, data }) => {
+    const url = notificationUrl(data)
+    if (url && openOnce(identifier)) navigate(url)
+  })
+}
+
+/**
+ * Answers a page's push-token question with this device's push answer, through `inject`. Only a page of this app may ask, and
+ * any other message is ignored.
+ */
+export function answerPushMessage(url: string, data: string, inject: (script: string) => void) {
+  if (!messageFromApp(url)) return
+  const message = parseNativeMessage(data)
+  if (message?.type === 'push-token') void pushAnswer(message.prompt).then((answer) => inject(pushAnswerScript(answer)))
 }
