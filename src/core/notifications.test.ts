@@ -194,6 +194,10 @@ describe('print ready push', () => {
 
   it('speaks the recipient’s language', () => {
     expect(printReadyPush(messagesFor('fr').server.push, [{ count: 1 }]).title).toBe('Votre impression est prête')
+    expect(printReadyPush(messagesFor('de').server.push, [{ count: 2 }])).toEqual({
+      title: 'Ihre Drucke sind fertig',
+      body: '2 Kopien Ihrer Anfragen liegen zur Abholung bereit.',
+    })
   })
 })
 
