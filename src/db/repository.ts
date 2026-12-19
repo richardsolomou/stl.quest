@@ -1031,8 +1031,8 @@ export class DrizzleRepository implements Repository {
 
   /**
    * Counts the workspace's public requests of the last day and its public submissions still in the journal against the
-   * daily limit, then refuses an address with an open request still waiting on its confirmation link, unless the address
-   * confirmed another before. A request whose email never went out keeps no token hash, so it holds nothing.
+   * daily limit, then refuses an address with an open request still waiting on its confirmation link, whether or not the
+   * address confirmed another before. A request whose email never went out keeps no token hash, so it holds nothing.
    */
   private async publicAdmissionIn(
     db: DatabaseExecutor,

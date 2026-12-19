@@ -1,7 +1,7 @@
 import type { BeforeSendFn, CaptureResult } from 'posthog-js'
 import { isExpectedStorageProblem } from '../core/storageProblems'
 import { stripBasePath } from '../core/basePath'
-import { isSecretLinkPage } from '../core/tracking'
+import { isTrackingPage } from '../core/tracking'
 import type { PublicPrintRequest } from '../core/types'
 import { basePath } from '../basePath'
 import { appPlatform } from './nativeBridge'
@@ -89,5 +89,5 @@ export function dropTrackingPages(event: CaptureResult | null) {
     return event
   }
   const appPathname = stripBasePath(basePath(), pathname)
-  return appPathname !== undefined && isSecretLinkPage(appPathname) ? null : event
+  return appPathname !== undefined && isTrackingPage(appPathname) ? null : event
 }

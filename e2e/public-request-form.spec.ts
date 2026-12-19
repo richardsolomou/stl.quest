@@ -173,8 +173,19 @@ test('a signed-out visitor sends a priced request and the operator finds it in Q
     const toggle = page.getByRole('switch', { name })
     if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click()
   }
-  await expect(page.getByRole('group', { name: 'Spam protection' })).toBeVisible()
+  const protection = page.getByRole('group', { name: 'Spam protection' })
+  await expect(protection).toBeVisible()
   await screenshot(page, 'request-form-protection-settings')
+  // The Turnstile keys save together, a malformed key is refused, and the check comes off again before visitors arrive.
+  await protection.getByLabel('Site key').fill('not a key!')
+  await protection.getByLabel('Secret key').fill('e2e-secret-key')
+  await protection.getByRole('button', { name: 'Save keys' }).click()
+  await expect(protection.getByText('Paste the key exactly as Turnstile shows it.')).toBeVisible()
+  await protection.getByLabel('Site key').fill('e2e-site-key')
+  await protection.getByRole('button', { name: 'Save keys' }).click()
+  await expect(protection.getByText('e2e-site-key', { exact: true })).toBeVisible()
+  await protection.getByRole('button', { name: 'Remove check' }).click()
+  await expect(protection.getByLabel('Site key')).toHaveValue('')
   const link = (await page.getByText(/\/r\//).first().textContent())!.trim()
   // The switches may already be on from the specs before, so nothing saves; wait for the page itself to show prices.
   await expect.poll(async () => (await page.request.get(link)).text()).toContain('to see what printing it would cost')
@@ -244,6 +255,8 @@ test('a signed-out visitor sends a priced request and the operator finds it in Q
   await page.getByRole('switch', { name: 'Show prices' }).click()
   // The header may still read Saved from the last change, so wait for the page to drop its priced wording.
   await expect.poll(async () => (await visitor.request.get(link)).text()).not.toContain('to see what printing it would cost')
+  // The page stays open without prices, so settings still offer its link.
+  await expect(page.getByText(link, { exact: true })).toBeVisible()
   await form.goto(link)
   await form.locator('#public-request-model').setInputFiles({
     name: 'unpriced.stl',

@@ -24,9 +24,9 @@ export function trackingPath(token: string) {
 
 /**
  * Whether an app path (without the base path) is a page whose URL is a link's secret: a request's tracking page, or the
- * page a public request's confirmation email opens.
+ * page a public request's confirmation email opens, which telemetry treats the same way.
  */
-export function isSecretLinkPage(pathname: string) {
+export function isTrackingPage(pathname: string) {
   return pathname.startsWith('/track/') || pathname.startsWith('/confirm/')
 }
 

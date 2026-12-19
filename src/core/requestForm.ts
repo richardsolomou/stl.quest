@@ -306,7 +306,7 @@ export const PUBLIC_SUBMISSION_WINDOW_MS = 24 * 60 * 60_000
 
 /**
  * Whether a public submission may be stored: refused once the workspace took its day's requests, or while the contact's
- * email has an open request waiting on its confirmation link, unless the address confirmed a request before.
+ * email has an open request waiting on its confirmation link, even when the address confirmed a request before.
  */
 export type PublicAdmission = { status: 'admitted' } | { status: 'dailyLimit' } | { status: 'unconfirmed' }
 

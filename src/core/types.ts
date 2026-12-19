@@ -157,7 +157,7 @@ export type PrintRequest = {
   intake?: RequestIntake
   /** The estimate the public form showed its requester, when it showed one. */
   quote?: StoredQuote
-  /** For a public request: whether its contact confirmed their email, or sent it from an address they confirmed before. */
+  /** For a public request: whether its contact confirmed their email with this request's own link. */
   contactConfirmed?: boolean
   createdAt: number
   updatedAt: number
