@@ -3,8 +3,9 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { apiScopeAllows, type ApiTokenScope } from '../core/apiTokens'
-import { apiProblem, apiRoute, type ApiContext } from './api'
+import { apiJson, apiProblem, apiRoute, type ApiContext } from './api'
 import * as operations from './apiOperations'
+import { serverMessages } from './locale'
 import {
   apiCopyMoveInputSchema,
   apiLinkRequestInputSchema,
@@ -132,11 +133,16 @@ function mcpServer(context: ApiContext) {
 
 /** POST /api/mcp: one stateless streamable HTTP exchange, authenticated and rate limited as every API call is. */
 export const mcpEndpoint = apiRoute('POST /api/mcp', 'read', async (context, { request }) => {
+  // Read as every JSON body is, so it stops at 64 KB. One message per POST keeps the rate limit counting each tool call:
+  // a JSON-RPC batch would run up to 100 of them for one request.
+  const message = await apiJson(request, z.unknown())
+  if (Array.isArray(message))
+    throw new Response(serverMessages().server.api.invalidBody('send one JSON-RPC message per request'), { status: 400 })
   const server = mcpServer(context)
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   try {
     await server.connect(transport)
-    return await transport.handleRequest(request)
+    return await transport.handleRequest(request, { parsedBody: message })
   } finally {
     await server.close()
   }

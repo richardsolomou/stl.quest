@@ -782,5 +782,34 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
       expect((await call(readToken, 'GET', '/api/mcp')).status).toBe(405)
       expect((await call(readToken, 'DELETE', '/api/mcp')).status).toBe(405)
     })
+
+    it('takes one message per call, so the rate limit counts every tool call, and a body of up to 64 KB', async () => {
+      const { handlers } = await route('/api/mcp')
+      const post = async (body: string) => {
+        const response = await handlers.POST!({
+          request: new Request('http://localhost/api/mcp', {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${writeToken}`,
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+            },
+            body,
+          }),
+          params: {},
+        })
+        return { status: response.status, body: await response.json() }
+      }
+      const create = (id: number) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'create_request', arguments: link() } })
+
+      const batch = await post(JSON.stringify([create(1), create(2)]))
+      const large = await post(JSON.stringify({ ...create(3), padding: 'x'.repeat(64 * 1024) }))
+      const single = await post(JSON.stringify(create(4)))
+
+      expect(batch).toMatchObject({ status: 400, body: { error: { code: 'invalid_request' } } })
+      expect(large).toMatchObject({ status: 413, body: { error: { code: 'payload_too_large' } } })
+      expect(single).toMatchObject({ status: 200, body: { id: 4, result: { structuredContent: { name: 'Bracket' } } } })
+      expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(1)
+    })
   })
 })
