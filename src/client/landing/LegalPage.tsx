@@ -176,7 +176,7 @@ const policies: Record<Policy, { title: string; effective: string; introduction:
         paragraphs: ['Deleting your account permanently removes:'],
         items: [
           'Your profile, email address, sign-in methods, sessions, and two-factor authentication settings.',
-          'The print requests you own in workspaces other people still use, with their files, wherever that workspace stores them.',
+          'Every print request you own, in every workspace, with its files wherever that workspace stores them, including storage you connected such as Dropbox or Google Drive.',
           'Every workspace where you are the only member, with its records and its files in included hosted storage.',
           'Your paid plan, if you have one: it is cancelled at once and not charged again.',
         ],
@@ -184,7 +184,7 @@ const policies: Record<Policy, { title: string; effective: string; introduction:
       {
         heading: 'What is kept',
         paragraphs: [
-          'Workspaces that still have other members keep the requests other people own. A workspace you used alone that kept its files in storage you connected, such as Dropbox or Google Drive, leaves those files with that provider until you remove them. Subscription and payment records that Stripe and STL Quest must keep for tax and accounting stay for as long as the law requires. Logs and anonymous product analytics, which use a random internal ID, expire on their normal schedule.',
+          'Workspaces that still have other members keep the requests other people own. In storage you connected, such as Dropbox or Google Drive, files that were not part of your requests stay with that provider until you remove them. Subscription and payment records that Stripe and STL Quest must keep for tax and accounting stay for as long as the law requires. Logs and anonymous product analytics, which use a random internal ID, expire on their normal schedule.',
         ],
       },
       {
