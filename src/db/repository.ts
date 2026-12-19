@@ -102,6 +102,7 @@ import {
   printJobs,
   printers,
   consumables,
+  copyStageChanges,
   equipment,
   managedStorageAccounts,
   managedStorageUsage,
@@ -129,6 +130,7 @@ import {
 } from './repository/mappers'
 import type { MaintenanceTotals } from '../core/maintenance'
 import { MAX_USAGE_LIST, type UsageEvent, type UsageFilters } from '../core/usage'
+import type { CopyStageChange } from '../core/report'
 import type { PriceCalculatorCurrency } from '../core/priceCalculator'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from '../core/plates'
 import { MAX_PRINT_JOBS, type PrintJob, type PrintJobChanges, type PrintSkips } from '../core/printJobs'
@@ -1520,6 +1522,9 @@ export class DrizzleRepository implements Repository {
         const started = workflow.statuses.slice(1).reduce((sum, status) => sum + (request.counts[status.id] ?? 0), 0)
         if (fields.quantity < Math.max(started, 1)) throw new Response('cannot reduce below started copies', { status: 409 })
         const initialQuantity = fields.quantity - started
+        const cut = (request.counts[initialStatus().id] ?? 0) - initialQuantity
+        if (cut > 0) await this.logCopyStageChange(tx, { requestId: id, from: initialStatus().id, copies: cut, at: Date.now() })
+        if (cut < 0) await this.logCopyStageChange(tx, { requestId: id, to: initialStatus().id, copies: -cut, at: Date.now() })
         const assignments = and(
           eq(printGroupItems.workspaceId, await this.workspace()),
           eq(printGroupItems.requestId, id),
@@ -1574,6 +1579,15 @@ export class DrizzleRepository implements Repository {
 
   async deleteRequest(id: string, database: DatabaseExecutor = this.database) {
     const workspaceId = await this.workspace()
+    // The stage log outlives the print, so the copies it finished stay in the report's past periods.
+    const stages = await database
+      .select({ status: requestStatuses.statusId, quantity: requestStatuses.quantity })
+      .from(requestStatuses)
+      .where(and(eq(requestStatuses.workspaceId, workspaceId), eq(requestStatuses.requestId, id), gt(requestStatuses.quantity, 0)))
+      .all()
+    const deletedAt = Date.now()
+    for (const { status, quantity } of stages)
+      await this.logCopyStageChange(database, { requestId: id, from: status, copies: quantity, at: deletedAt })
     await database
       .delete(requests)
       .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
@@ -1702,6 +1716,7 @@ export class DrizzleRepository implements Repository {
             )
             .run()
           if (statusUpdate.changes !== 1) throw new Response('invalid group delete', { status: 409 })
+          await this.logCopyStageChange(tx, { requestId: id, from: status, copies: copyCount(stageInputs), at: Date.now() })
         }
         const total = copyCount(requestInputs)
         if (deleteRequest) {
@@ -2625,6 +2640,46 @@ export class DrizzleRepository implements Repository {
       .limit(Math.min(filters.limit ?? MAX_USAGE_LIST, MAX_USAGE_LIST))
       .all()
     return rows.map(mapUsageEvent)
+  }
+
+  async copyStageHistory(since: number) {
+    const workspaceId = await this.workspace()
+    const changedSince = this.database
+      .select({ requestId: copyStageChanges.requestId })
+      .from(copyStageChanges)
+      .where(and(eq(copyStageChanges.workspaceId, workspaceId), gte(copyStageChanges.changedAt, since)))
+    const createdSince = this.database
+      .select({ id: requests.id })
+      .from(requests)
+      .where(and(eq(requests.workspaceId, workspaceId), gte(requests.createdAt, since)))
+    const rows = await this.database
+      .select()
+      .from(copyStageChanges)
+      .where(
+        and(
+          eq(copyStageChanges.workspaceId, workspaceId),
+          or(inArray(copyStageChanges.requestId, changedSince), inArray(copyStageChanges.requestId, createdSince)),
+        ),
+      )
+      .orderBy(copyStageChanges.changedAt, copyStageChanges.id)
+      .all()
+    return rows.map((row): CopyStageChange => ({
+      requestId: row.requestId,
+      ...(row.fromStatus !== null && { from: row.fromStatus }),
+      ...(row.toStatus !== null && { to: row.toStatus }),
+      copies: row.copies,
+      at: row.changedAt,
+    }))
+  }
+
+  async copyStageLogStart() {
+    const workspaceId = await this.workspace()
+    const row = await this.database
+      .select({ first: sql<number | null>`min(${copyStageChanges.changedAt})`.mapWith(Number) })
+      .from(copyStageChanges)
+      .where(eq(copyStageChanges.workspaceId, workspaceId))
+      .get()
+    return row?.first ?? undefined
   }
 
   async stockTotals() {
@@ -4824,6 +4879,31 @@ export class DrizzleRepository implements Repository {
   }
 
   /**
+   * Logs a change no earlier than the print's latest logged one, so a move whose time was read before a concurrent move
+   * committed still lands just after it and the print's log replays in order.
+   */
+  private async logCopyStageChange(db: DatabaseExecutor, change: CopyStageChange) {
+    const workspaceId = await this.workspace()
+    const latest = await db
+      .select({ at: sql<number | null>`max(${copyStageChanges.changedAt})`.mapWith(Number) })
+      .from(copyStageChanges)
+      .where(and(eq(copyStageChanges.workspaceId, workspaceId), eq(copyStageChanges.requestId, change.requestId)))
+      .get()
+    await db
+      .insert(copyStageChanges)
+      .values({
+        id: crypto.randomUUID(),
+        workspaceId,
+        requestId: change.requestId,
+        fromStatus: change.from ?? null,
+        toStatus: change.to ?? null,
+        copies: change.copies,
+        changedAt: latest?.at !== undefined && change.at < latest.at ? latest.at + 1 : change.at,
+      })
+      .run()
+  }
+
+  /**
    * Moves a print's copy counts between stages, leaving tag assignments to the caller, and fails with 409 when the
    * source stage no longer holds `fromQuantity` copies, the count the caller's checks read.
    */
@@ -4850,6 +4930,7 @@ export class DrizzleRepository implements Repository {
       )
       .get()
     if (!target) throw new Error('invalid target status')
+    const movedAt = input.movedAt ?? Date.now()
     const source = await db
       .update(requestStatuses)
       .set({
@@ -4874,12 +4955,13 @@ export class DrizzleRepository implements Repository {
       .set({
         quantity: sql`${requestStatuses.quantity} + ${input.count}`,
         sortOrder: sql`CASE WHEN ${requestStatuses.quantity} = 0 THEN ${from.sortOrder} ELSE ${requestStatuses.sortOrder} END`,
-        completedAt: input.to === 'done' ? (input.movedAt ?? Date.now()) : requestStatuses.completedAt,
+        completedAt: input.to === 'done' ? movedAt : requestStatuses.completedAt,
       })
       .where(
         and(eq(requestStatuses.workspaceId, workspaceId), eq(requestStatuses.requestId, input.id), eq(requestStatuses.statusId, input.to)),
       )
       .run()
+    await this.logCopyStageChange(db, { requestId: input.id, from: input.from, to: input.to, copies: input.count, at: movedAt })
     await db
       .update(requests)
       .set({ ...(input.filePath ? { filePath: input.filePath } : {}), updatedAt: Date.now() })
