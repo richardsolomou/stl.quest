@@ -25,6 +25,8 @@ export const server: typeof en = {
     includedStorageFull: (workspaces, limit) =>
       `les autres propriétaires de ${workspaces.join(', ')} utilisent déjà le stockage inclus pour ${limit} espaces de travail. Déplacez d’abord ${workspaces.length <= 1 ? 'cet espace de travail' : 'ces espaces de travail'} vers un autre stockage`,
     activeSubscription: 'cet utilisateur a un abonnement actif. Résiliez-le d’abord dans Stripe',
+    impersonatedDeletion: 'arrêtez l’usurpation d’identité avant de supprimer un compte',
+    subscriptionNotCancelled: 'votre abonnement n’a pas pu être résilié, donc rien n’a été supprimé. Réessayez dans quelques minutes',
     passwordAuthDisabled: 'l’authentification par mot de passe est désactivée',
     alreadyHasPassword: 'ce compte a déjà un mot de passe',
     passwordBeforeEmailChange: 'créez un mot de passe avant de modifier votre adresse e-mail',

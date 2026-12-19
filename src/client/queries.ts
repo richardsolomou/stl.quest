@@ -6,6 +6,7 @@ import {
   getEquipment,
   getInventoryReferences,
   getAuthCapabilities,
+  getAccountDeletionPreview,
   getAccountMethods,
   getAdminAccount,
   getAdminWorkspace,
@@ -83,6 +84,9 @@ export async function preloadSessionQueries(queryClient: QueryClient) {
 }
 
 export const accountMethodsQuery = () => queryOptions({ queryKey: ['account-methods'], queryFn: () => getAccountMethods() })
+
+export const accountDeletionPreviewQuery = () =>
+  queryOptions({ queryKey: ['account-deletion-preview'], queryFn: () => getAccountDeletionPreview() })
 
 export const authCapabilitiesQuery = () => queryOptions({ queryKey: ['auth-capabilities'], queryFn: () => getAuthCapabilities() })
 

@@ -173,4 +173,24 @@ export const account: typeof en = {
       },
     },
   },
+  deletion: {
+    title: 'Konto löschen',
+    description: 'Löschen Sie Ihr Konto, seine Anmeldemethoden und Ihre Druckanfragen in allen Arbeitsbereichen dauerhaft.',
+    heading: 'Ihr Konto löschen',
+    irreversible: 'Dies kann nicht rückgängig gemacht werden.',
+    blocked: (workspaces: string) =>
+      `Sie sind der einzige Eigentümer von ${workspaces}, das andere Personen nutzen. Machen Sie jemand anderen zum Eigentümer oder entfernen Sie die anderen Mitglieder, bevor Sie Ihr Konto löschen.`,
+    checking: 'Es wird geprüft, was das Löschen Ihres Kontos ändert…',
+    checkFailed: 'Es konnte nicht geprüft werden, was das Löschen Ihres Kontos ändert',
+    impersonating: 'Beenden Sie die Identitätsübernahme, um dieses Konto zu löschen.',
+    action: 'Konto löschen',
+    deleting: 'Wird gelöscht…',
+    dialogTitle: 'Ihr Konto löschen?',
+    dialogDescription:
+      'Dadurch werden Ihr Konto und Ihre Druckanfragen dauerhaft gelöscht. Geben Sie zur Bestätigung Ihre E-Mail-Adresse ein.',
+    deletesWorkspaces: (workspaces: string) => `Arbeitsbereiche, die nur Sie nutzen, werden mit gelöscht: ${workspaces}.`,
+    cancelsSubscription: 'Ihr kostenpflichtiger Tarif endet sofort, ohne das Ende des Abrechnungszeitraums abzuwarten.',
+    emailLabel: 'E-Mail-Adresse',
+    emailHint: (email: string) => `Geben Sie genau ${email} ein.`,
+  },
 }

@@ -61,6 +61,15 @@ export function stripeBillingPlugin() {
   })
 }
 
+/** Ends Stripe subscriptions now rather than at the end of the billing period, as deleting an account needs. */
+export async function cancelStripeSubscriptionsNow(subscriptionIds: string[]) {
+  if (subscriptionIds.length === 0) return
+  const config = resolveBillingConfig()
+  if (!config) throw new Error('Stripe billing is not configured')
+  const client = new Stripe(config.secretKey)
+  for (const id of subscriptionIds) await client.subscriptions.cancel(id)
+}
+
 function resolveBillingConfig() {
   if (!hostedDeployment()) return undefined
   const values = billingKeys.map((key) => process.env[key]?.trim())

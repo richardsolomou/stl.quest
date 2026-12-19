@@ -74,6 +74,7 @@ import { prunePendingOrders } from './pendingOrderPrune'
 import { WorkspaceRuntimeRegistry } from './workspaceRuntimeRegistry'
 import { buildManagedAssetStore, clearManagedStoragePrefix, QuotaAssetStore, QuotaUploadStaging } from './managedStorage'
 import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
+import { cancelStripeSubscriptionsNow } from './billing'
 import { basePath } from '../basePath'
 import { signSlicerLink, verifySlicerLink, type SlicerLinkClaims } from './slicerLinks'
 import { normalizeBasePath } from '../core/basePath'
@@ -632,7 +633,8 @@ async function createApp() {
     }
 
     // Better Auth deletes sessions before onUserDeleting runs, so every check that can refuse the deletion lives here and runs first.
-    const accountDeletionPlan = async (userId: string) => {
+    // A user deleting their own account cancels their subscription as part of it; a super admin must cancel it in Stripe first.
+    const accountDeletionPlan = async (userId: string, { cancelsSubscription = false } = {}) => {
       const { blocking, removed } = accountDeletionWorkspaces(await repository!.listOwnedWorkspaces(userId))
       if (blocking.length > 0) throw new Response(serverMessages().server.soleWorkspaceOwner(blocking), { status: 409 })
       const stranded = await repository!.managedStorageHandoverBlockers(
@@ -643,7 +645,7 @@ async function createApp() {
       if (stranded.length > 0) {
         throw new Response(serverMessages().server.account.includedStorageFull(stranded, HOSTED_OWNED_WORKSPACE_LIMIT), { status: 409 })
       }
-      if (await repository!.hasBillableSubscription(userId)) {
+      if (!cancelsSubscription && (await repository!.hasBillableSubscription(userId))) {
         throw new Response(serverMessages().server.account.activeSubscription, { status: 409 })
       }
       for (const record of await repository!.listWorkspaces()) await (await runtime(record)).assertAssetsMutable()
@@ -653,6 +655,42 @@ async function createApp() {
     const deleteAccount = async (headers: Headers, userId: string) => {
       const removed = await accountDeletionPlan(userId)
       await auth.api.removeUser({ body: { userId }, headers: normalizeAuthHeaders(headers) })
+      return { deletedWorkspaceCount: removed.length }
+    }
+
+    const accountDeletionPreview = async (headers: Headers) => {
+      const self = await requireIdentity(headers)
+      const { blocking, removed } = accountDeletionWorkspaces(await repository!.listOwnedWorkspaces(self.id))
+      return {
+        deletedWorkspaces: removed.map(({ name }) => name),
+        blockingWorkspaces: blocking,
+        cancelsSubscription: await repository!.hasBillableSubscription(self.id),
+      }
+    }
+
+    const cancelSubscriptionsNow = async (userId: string) => {
+      const subscriptions = await repository!.listBillableSubscriptions(userId)
+      try {
+        await cancelStripeSubscriptionsNow(subscriptions.flatMap(({ stripeSubscriptionId }) => stripeSubscriptionId ?? []))
+      } catch (error) {
+        logger.error({ err: error, event: 'subscription_cancel_failed' }, 'could not cancel a subscription for account deletion')
+        throw new Response(serverMessages().server.account.subscriptionNotCancelled, { status: 502 })
+      }
+      await repository!.markSubscriptionsCanceled(
+        subscriptions.map(({ id }) => id),
+        new Date(),
+      )
+    }
+
+    // Every account deletion, this one and a super admin's, ends in onUserDeleting, which runs the cleanup.
+    const deleteOwnAccount = async (headers: Headers) => {
+      const self = await requireIdentity(headers)
+      if (self.impersonatedBy) throw new Response(serverMessages().server.account.impersonatedDeletion, { status: 403 })
+      const removed = await accountDeletionPlan(self.id, { cancelsSubscription: true })
+      await cancelSubscriptionsNow(self.id)
+      const { internalAdapter } = await auth.$context
+      await internalAdapter.deleteUser(self.id)
+      await internalAdapter.deleteUserSessions(self.id)
       return { deletedWorkspaceCount: removed.length }
     }
 
@@ -737,6 +775,8 @@ async function createApp() {
       addWorkspaceMemberAsSuperAdmin,
       removeWorkspaceMemberAsSuperAdmin,
       deleteAccount,
+      accountDeletionPreview,
+      deleteOwnAccount,
       setActiveWorkspace,
       workspace,
       signSlicerLink: (claims: SlicerLinkClaims) => signSlicerLink(authSecret, claims),

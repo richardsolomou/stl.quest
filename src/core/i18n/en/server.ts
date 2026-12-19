@@ -23,6 +23,8 @@ export const server = {
     includedStorageFull: (workspaces: string[], limit: number) =>
       `the other owners of ${workspaces.join(', ')} already use included storage for ${limit} workspaces. Move ${workspaces.length === 1 ? 'that workspace' : 'those workspaces'} to other storage first`,
     activeSubscription: 'this user has an active subscription. Cancel it in Stripe first',
+    impersonatedDeletion: 'stop impersonating before deleting an account',
+    subscriptionNotCancelled: 'your subscription could not be cancelled, so nothing was deleted. Try again in a few minutes',
     passwordAuthDisabled: 'password authentication is disabled',
     alreadyHasPassword: 'this account already has a password',
     passwordBeforeEmailChange: 'create a password before changing your email address',

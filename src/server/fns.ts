@@ -925,10 +925,30 @@ export const deleteAccount = createServerFn({ method: 'POST' })
       const identity = await superAdmin(instance)
       if (identity.id === data.id) throw new Response(errors().account.cannotDeleteSelf, { status: 409 })
       const result = await instance.deleteAccount(getRequestHeaders(), data.id)
-      instance.telemetry.capture(identity.id, 'account_deleted', { deleted_workspace_count: result.deletedWorkspaceCount })
+      instance.telemetry.capture(identity.id, 'account_deleted', {
+        deleted_by: 'super_admin',
+        deleted_workspace_count: result.deletedWorkspaceCount,
+      })
       return result
     }),
   )
+
+export const getAccountDeletionPreview = createServerFn({ method: 'GET' }).handler(async () =>
+  rpc(async () => await (await app()).accountDeletionPreview(getRequestHeaders())),
+)
+
+export const deleteOwnAccount = createServerFn({ method: 'POST' }).handler(async () =>
+  mutationRpc(async () => {
+    const instance = await app()
+    const identity = await me(instance)
+    const result = await instance.deleteOwnAccount(getRequestHeaders())
+    instance.telemetry.capture(identity.id, 'account_deleted', {
+      deleted_by: 'self',
+      deleted_workspace_count: result.deletedWorkspaceCount,
+    })
+    return result
+  }),
+)
 
 export const updateWorkspaceMemberRole = createServerFn({ method: 'POST' })
   .validator(z.object({ workspaceSlug: workspaceSlugSchema, userId: z.string().min(1), role: z.enum(['admin', 'member']) }))

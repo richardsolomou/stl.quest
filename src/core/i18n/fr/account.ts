@@ -170,4 +170,26 @@ export const account: typeof en = {
       },
     },
   },
+  deletion: {
+    title: 'Supprimer le compte',
+    description:
+      'Supprimez définitivement votre compte, ses méthodes de connexion et les demandes d’impression qui vous appartiennent dans chaque espace de travail.',
+    heading: 'Supprimer votre compte',
+    irreversible: 'Cette action est irréversible.',
+    blocked: (workspaces: string) =>
+      `Vous êtes le seul propriétaire de ${workspaces}, que d’autres personnes utilisent. Nommez un autre propriétaire ou retirez les autres membres avant de supprimer votre compte.`,
+    checking: 'Vérification de ce que la suppression de votre compte change…',
+    checkFailed: 'Impossible de vérifier ce que la suppression de votre compte change',
+    impersonating: 'Arrêtez l’usurpation d’identité pour supprimer ce compte.',
+    action: 'Supprimer le compte',
+    deleting: 'Suppression…',
+    dialogTitle: 'Supprimer votre compte ?',
+    dialogDescription:
+      'Cela supprime définitivement votre compte et les demandes d’impression qui vous appartiennent. Saisissez votre adresse e-mail pour confirmer.',
+    deletesWorkspaces: (workspaces: string) =>
+      `Les espaces de travail que vous êtes seul à utiliser sont supprimés avec lui : ${workspaces}.`,
+    cancelsSubscription: 'Votre offre payante prend fin immédiatement, sans attendre la fin de la période de facturation.',
+    emailLabel: 'Adresse e-mail',
+    emailHint: (email: string) => `Saisissez exactement ${email}.`,
+  },
 }

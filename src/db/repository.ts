@@ -3643,6 +3643,23 @@ export class DrizzleRepository implements Repository {
     return row !== undefined
   }
 
+  async listBillableSubscriptions(userId: string) {
+    return await this.database
+      .select({ id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId })
+      .from(subscription)
+      .where(and(eq(subscription.referenceId, userId), inArray(subscription.status, BILLABLE_SUBSCRIPTION_STATUSES)))
+      .all()
+  }
+
+  async markSubscriptionsCanceled(ids: string[], at: Date) {
+    if (ids.length === 0) return
+    await this.database
+      .update(subscription)
+      .set({ status: 'canceled', canceledAt: at, endedAt: at, updatedAt: at })
+      .where(inArray(subscription.id, ids))
+      .run()
+  }
+
   async deleteWorkspaceRecord(workspaceId: string) {
     await this.database.delete(organization).where(eq(organization.id, workspaceId)).run()
   }

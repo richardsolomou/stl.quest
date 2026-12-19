@@ -2,17 +2,18 @@ import { ISSUES_URL } from '@/client/sourceCode'
 import { cn } from '@/lib/utils'
 import { SiteBar, SiteFooter, column } from './SiteChrome'
 
-const effectiveDate = '29 July 2026'
-
 type Section = {
   heading: string
   paragraphs: string[]
   items?: string[]
 }
 
-const policies: Record<'privacy' | 'terms', { title: string; introduction: string; sections: Section[] }> = {
+export type Policy = 'privacy' | 'terms' | 'deletion'
+
+const policies: Record<Policy, { title: string; effective: string; introduction: string; sections: Section[] }> = {
   privacy: {
     title: 'Privacy Policy',
+    effective: '19 December 2026',
     introduction:
       'This policy explains what information STL Quest collects when you use the hosted service or visit the website at stl.quest, why it is collected, and the choices available to you. Self-hosted installations are operated by their respective administrators and are not covered by this policy.',
     sections: [
@@ -51,7 +52,7 @@ const policies: Record<'privacy' | 'terms', { title: string; introduction: strin
       {
         heading: 'Your choices and rights',
         paragraphs: [
-          'You can update your profile, change or unlink sign-in methods, disconnect storage providers, delete eligible workspaces, cancel a paid plan, and stop using the service. Application telemetry can be disabled for an entire installation by its super admin. Depending on where you live, you may have rights to access, correct, delete, restrict, or export personal information, or object to certain processing. To make a request, use the contact details below.',
+          'You can update your profile, change or unlink sign-in methods, disconnect storage providers, delete eligible workspaces, cancel a paid plan, delete your account from Account settings (stl.quest/delete-account explains how), and stop using the service. Application telemetry can be disabled for an entire installation by its super admin. Depending on where you live, you may have rights to access, correct, delete, restrict, or export personal information, or object to certain processing. To make a request, use the contact details below.',
         ],
       },
       {
@@ -76,6 +77,7 @@ const policies: Record<'privacy' | 'terms', { title: string; introduction: strin
   },
   terms: {
     title: 'Terms of Service',
+    effective: '29 July 2026',
     introduction:
       'These terms govern your use of the hosted STL Quest service and the website at stl.quest. By using them, you agree to these terms. If you do not agree, do not use the service. The open-source software is separately licensed under AGPL-3.0.',
     sections: [
@@ -151,9 +153,51 @@ const policies: Record<'privacy' | 'terms', { title: string; introduction: strin
       },
     ],
   },
+  deletion: {
+    title: 'Delete your account',
+    effective: '19 December 2026',
+    introduction:
+      'You can delete your account on the hosted STL Quest service at any time, from the website or the app, without contacting us. Self-hosted installations are operated by their respective administrators; ask yours to delete an account there.',
+    sections: [
+      {
+        heading: 'Delete it yourself',
+        paragraphs: [
+          'Sign in at stl.quest, open Account settings from the account menu, and choose Delete account at the bottom of the page. Type your email address to confirm. STL Quest signs you out and the account is gone straight away.',
+        ],
+      },
+      {
+        heading: 'Workspaces other people use',
+        paragraphs: [
+          'If you are the only owner of a workspace that has other members, make someone else an owner or remove the other members first. Account settings names each workspace that needs this before you can delete your account.',
+        ],
+      },
+      {
+        heading: 'What is deleted',
+        paragraphs: ['Deleting your account permanently removes:'],
+        items: [
+          'Your profile, email address, sign-in methods, sessions, and two-factor authentication settings.',
+          'The print requests you own in every workspace, with their files in included hosted storage.',
+          'Every workspace where you are the only member, with its records and its files in included hosted storage.',
+          'Your paid plan, if you have one: it is cancelled at once and not charged again.',
+        ],
+      },
+      {
+        heading: 'What is kept',
+        paragraphs: [
+          'Workspaces that still have other members keep the requests other people own. Files in storage you connected, such as Dropbox or Google Drive, stay with that provider until you remove them. Subscription and payment records that Stripe and STL Quest must keep for tax and accounting stay for as long as the law requires. Logs and anonymous product analytics, which use a random internal ID, expire on their normal schedule.',
+        ],
+      },
+      {
+        heading: 'If you cannot sign in',
+        paragraphs: [
+          'Reset your password from the sign-in page. If you still cannot sign in, ask for account deletion through the contact details below; we will confirm you own the account before deleting it.',
+        ],
+      },
+    ],
+  },
 }
 
-export function LegalPage({ policy }: { policy: 'privacy' | 'terms' }) {
+export function LegalPage({ policy }: { policy: Policy }) {
   const content = policies[policy]
 
   return (
@@ -162,7 +206,7 @@ export function LegalPage({ policy }: { policy: 'privacy' | 'terms' }) {
       <main id="main" className={cn(column, 'grid gap-x-12 py-12 sm:py-16 lg:grid-cols-[15rem_minmax(0,55ch)]')}>
         <header className="lg:sticky lg:top-8 lg:self-start">
           <h1 className="font-heading text-[2.6rem] leading-[0.95] font-bold text-balance uppercase">{content.title}</h1>
-          <p className="mt-3 font-mono text-[11px] text-muted-foreground uppercase">Effective {effectiveDate}</p>
+          <p className="mt-3 font-mono text-[11px] text-muted-foreground uppercase">Effective {content.effective}</p>
         </header>
         <div className="mt-8 max-w-[55ch] lg:mt-0">
           <p className="text-lg leading-relaxed">{content.introduction}</p>
