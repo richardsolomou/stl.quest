@@ -1079,6 +1079,26 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ])
     })
 
+    it('counts an order once and lists its product once when the order names the product on two lines', async () => {
+      await repository.createStoreConnection(shop, 1)
+      await repository.recordStoreOrder(
+        shop.id,
+        {
+          id: 'order-3',
+          number: '#1003',
+          lines: [
+            { id: 'line-5', productId: 'dragon', title: 'Dragon (red)', quantity: 1 },
+            { id: 'line-6', productId: 'dragon', title: 'Dragon (blue)', quantity: 1 },
+          ],
+        },
+        2,
+      )
+
+      expect(await repository.listStoreProducts()).toEqual([
+        { connectionId: shop.id, productId: 'dragon', title: 'Dragon (red)', orders: 1 },
+      ])
+    })
+
     it('keeps one link per product, and unlinks a deleted model and material', async () => {
       await repository.createStoreConnection(shop, 1)
       await repository.recordStoreOrder(shop.id, order, 2)
