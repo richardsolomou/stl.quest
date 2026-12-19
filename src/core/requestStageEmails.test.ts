@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { sql as drizzleSql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { EmailMessage } from '../adapters/email'
 import { LocalAssetStore } from '../adapters/filesystem'
@@ -268,9 +269,10 @@ describe('request stage emails', () => {
   })
 
   it('keeps the change when the email cannot be claimed', async () => {
-    vi.spyOn(repository, 'claimStageEmail').mockRejectedValue(new Error('database busy'))
+    await repository.database.run(drizzleSql`DROP TABLE request_stage_emails`)
     const id = await forContact()
     expect(await service.getRequest(id)).toBeDefined()
+    expect(sent).not.toHaveBeenCalled()
   })
 
   describe('contact details', () => {
