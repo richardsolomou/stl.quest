@@ -15,11 +15,9 @@ on:
         type: boolean
         default: false
 
-# Every release dispatches here, so runs wait in line rather than replace each other.
 concurrency:
   group: mobile-delivery
   cancel-in-progress: false
-  queue: max
 
 permissions:
   contents: read

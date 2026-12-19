@@ -159,35 +159,22 @@ export function stepOutput(values: Record<string, string | boolean>) {
 
 const readJson = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as unknown
 
-/**
- * The deliveries the checked-in app and the workflow's `HAS_*` flags allow. Only whether each secret exists reaches the
- * caller, never its value.
- */
-export function deliveryReadiness(main: boolean, env: NodeJS.ProcessEnv = process.env) {
-  const secrets = Object.fromEntries(
-    Object.values(REQUIRED_SECRETS)
-      .flat()
-      .map((name) => [name, env[`HAS_${name}`] === 'true']),
-  )
-  const projectId = z
-    .object({ expo: z.object({ extra: z.object({ eas: z.object({ projectId: z.string().min(1).optional() }).optional() }).optional() }) })
-    .parse(readJson('mobile/app.json')).expo.extra?.eas?.projectId
-  return deliveryMatrix({ main, secrets, projectId })
-}
-
-/** Names each platform that is not set up and what the owner must add, in the log and the run summary. */
-export function reportSkippedPlatforms(missing: Record<NativePlatform, string[]>) {
-  const skipped = NATIVE_PLATFORMS.filter((platform) => missing[platform].length).map(
-    (platform) => `- ${platform} skips until the owner adds: ${missing[platform].join(', ')}`,
-  )
-  if (skipped.length && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${skipped.join('\n')}\n`)
-  for (const line of skipped) console.error(line)
-}
-
 async function run(command: string | undefined) {
   if (command === 'matrix') {
-    const { include, missing } = deliveryReadiness(process.env.GITHUB_REF === 'refs/heads/main')
-    reportSkippedPlatforms(missing)
+    const secrets = Object.fromEntries(
+      Object.values(REQUIRED_SECRETS)
+        .flat()
+        .map((name) => [name, process.env[`HAS_${name}`] === 'true']),
+    )
+    const projectId = z
+      .object({ expo: z.object({ extra: z.object({ eas: z.object({ projectId: z.string().min(1).optional() }).optional() }).optional() }) })
+      .parse(readJson('mobile/app.json')).expo.extra?.eas?.projectId
+    const { include, missing } = deliveryMatrix({ main: process.env.GITHUB_REF === 'refs/heads/main', secrets, projectId })
+    const skipped = NATIVE_PLATFORMS.filter((platform) => missing[platform].length).map(
+      (platform) => `- ${platform} skips until the owner adds: ${missing[platform].join(', ')}`,
+    )
+    if (skipped.length && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${skipped.join('\n')}\n`)
+    for (const line of skipped) console.error(line)
     stepOutput({ matrix: JSON.stringify({ include }), any: String(include.length > 0) })
   } else if (command === 'check-ios-version') {
     // Expo takes the store version from the package, which a @stl.quest/mobile changeset bumps.
