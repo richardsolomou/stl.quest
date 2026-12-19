@@ -156,7 +156,9 @@ describe('API v1', () => {
     })
   })
 
-  it('limits each token to 120 calls a minute', async () => {
+  it('limits each token to 120 calls a minute, and logs each refusal without the token', async () => {
+    const { logger } = await import('./logger')
+    const warn = vi.spyOn(logger, 'warn')
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-19T12:00:00Z') })
     for (let sent = 0; sent < 120; sent++) expect((await printers(readToken)).status).toBe(200)
 
@@ -169,6 +171,9 @@ describe('API v1', () => {
       code: (await limited.json()).error.code,
       other: otherTokenStillServed.status,
     }).toEqual({ status: 429, retryAfter: '60', code: 'rate_limited', other: 200 })
+    expect(warn.mock.calls.filter(([fields]) => (fields as { event?: string }).event === 'api_rate_limited')).toEqual([
+      [{ event: 'api_rate_limited' }, 'API token rate limited'],
+    ])
   })
 
   it('counts each call by its documented route and status alone', async () => {

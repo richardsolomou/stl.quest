@@ -130,6 +130,13 @@ describe('API tokens', () => {
     expect(await repository.listApiTokens()).toEqual([])
   })
 
+  it('refuses a token to a super admin impersonating an admin, since it would outlive the session', async () => {
+    await expect(
+      service.createApiToken({ name: 'Website', scope: 'read' }, 'hash', { ...admin, impersonatedBy: 'super' }),
+    ).rejects.toMatchObject({ status: 403 })
+    expect(await repository.listApiTokens()).toEqual([])
+  })
+
   it('forgets the tokens of an admin made a member, so making them admin again brings none back', async () => {
     await service.createApiToken({ name: 'Website', scope: 'read' }, 'hash', admin)
 

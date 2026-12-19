@@ -1659,6 +1659,8 @@ export class STLQuestService {
   /** Stores the hash of a new API token that acts as the admin who creates it; the secret itself is never stored. */
   async createApiToken(input: { name: string; scope: ApiTokenScope }, tokenHash: string, identity: Identity) {
     this.requireAdmin(identity)
+    // A token outlives the session that made it, so impersonating an admin must not leave one behind in their name.
+    if (identity.impersonatedBy) throw new Response(this.text.api.impersonating, { status: 403 })
     const name = apiTokenName(input.name)
     if (!name) throw new Response(this.text.api.invalidTokenName, { status: 400 })
     const id = crypto.randomUUID()

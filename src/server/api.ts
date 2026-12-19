@@ -27,7 +27,11 @@ export async function apiWorkspace(request: Request) {
   if (!token?.startsWith(API_TOKEN_PREFIX) || token.length > 128) return unauthorized
   const tokenHash = hashToken(token)
   const limit = takeRequest(tokenHash)
-  if (!limit.allowed) return apiError('rate_limited', text.rateLimited, { 'Retry-After': String(limit.retryAfterSeconds) })
+  if (!limit.allowed) {
+    // Refused before the token is looked up, so telemetry never sees it; the log is where rate limiting shows.
+    logger.warn({ event: 'api_rate_limited' }, 'API token rate limited')
+    return apiError('rate_limited', text.rateLimited, { 'Retry-After': String(limit.retryAfterSeconds) })
+  }
   return (await (await app()).apiWorkspace(tokenHash)) ?? unauthorized
 }
 

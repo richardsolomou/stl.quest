@@ -128,6 +128,7 @@ export const server: typeof en = {
     invalidTokenName: 'nommez le jeton en 80 caractères maximum',
     tooManyTokens: (max: number) => `un espace de travail peut avoir au plus ${max} jetons d’API ; révoquez-en un d’abord`,
     tokenNotFound: 'ce jeton d’API n’existe pas',
+    impersonating: 'arrêtez l’emprunt d’identité pour créer un jeton d’API ; un jeton créé maintenant survivrait à cette session',
     unauthorized: 'envoyez un jeton d’API STL Quest valide comme jeton Bearer',
     readOnly: 'ce jeton peut seulement lire ; créez un jeton de lecture et d’écriture pour modifier',
     rateLimited: 'trop de requêtes avec ce jeton ; attendez une minute et réessayez',
