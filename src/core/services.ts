@@ -356,9 +356,11 @@ export class STLQuestService {
   }
 
   /** What a request's public tracking page shows, or undefined once the workspace no longer has the request. */
-  async trackedRequest(id: string, workspaceName: string): Promise<TrackedRequest | undefined> {
+  async trackedRequest(id: string, workspaceName: string, { view = false } = {}): Promise<TrackedRequest | undefined> {
     const request = await this.repository.getRequest(id)
     if (!request) return undefined
+    // Opening the page counts once; its background refreshes don't. The request is all the event names.
+    if (view) this.capture(id, 'request_tracking_viewed', {})
     return {
       name: request.name,
       quantity: request.quantity,
@@ -373,11 +375,6 @@ export class STLQuestService {
   /** The logo a tracking page shows: the one the workspace's emails carry. */
   async trackingLogo() {
     return await this.repository.getSetting<EmailLogo>(EMAIL_LOGO_SETTING)
-  }
-
-  /** Counts someone opening a request's tracking page; the request is all it names. */
-  recordTrackingView(requestId: string) {
-    this.capture(requestId, 'request_tracking_viewed', {})
   }
 
   /** Gives a request a new tracking link; the old one stops working at once. */

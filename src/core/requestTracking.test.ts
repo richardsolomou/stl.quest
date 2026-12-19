@@ -48,9 +48,9 @@ describe('request tracking', () => {
     await Promise.all([fs.promises.rm(root, { recursive: true }), fs.promises.rm(data, { recursive: true })])
   })
 
-  const track = async (token: string) => {
+  const track = async (token: string, view = false) => {
     const found = await repository.requestForTrackingToken(token)
-    return found && (await service.trackedRequest(found.requestId, found.workspace.name))
+    return found && (await service.trackedRequest(found.requestId, found.workspace.name, { view }))
   }
 
   it('lets an admin enter a request for a contact without an account', async () => {
@@ -168,10 +168,16 @@ describe('request tracking', () => {
     await expect(service.rotateTrackingToken(id, member)).rejects.toMatchObject({ status: 403 })
   })
 
-  it('counts a view of the tracking page by the request alone', () => {
-    service.recordTrackingView('request-id')
+  it('counts opening the tracking page once, by the request alone, and not its refreshes', async () => {
+    const id = await service.createLinkedRequest(link, member)
+    const token = (await service.getRequest(id))!.trackingToken
+    telemetry.capture.mockClear()
 
-    expect(telemetry.capture).toHaveBeenCalledWith('request-id', 'request_tracking_viewed', {})
+    await track(token, true)
+    await track(token)
+    await track(token)
+
+    expect(telemetry.capture.mock.calls).toEqual([[id, 'request_tracking_viewed', {}]])
   })
 
   it('repeats a contact’s print for the same contact', async () => {

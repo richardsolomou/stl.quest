@@ -2101,11 +2101,9 @@ export const trackedRequest = createServerFn({ method: 'GET' })
   .handler(async ({ data }) =>
     rpc(async () => {
       const context = await (await app()).trackingWorkspace(data.token)
-      const tracked = context && (await context.service.trackedRequest(context.requestId, context.workspace.name))
+      const tracked = context && (await context.service.trackedRequest(context.requestId, context.workspace.name, { view: data.view }))
       // Null rather than an error: a link replaced while its page is open is an expected state, not a failure.
-      if (!tracked) return null
-      if (data.view) context.service.recordTrackingView(context.requestId)
-      return tracked
+      return tracked ?? null
     }),
   )
 
