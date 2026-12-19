@@ -58,6 +58,7 @@ When changesets reach `main`, CI updates `package.json`, `deploy/truenas/stlques
 - [Adding a setting](docs/development/settings.md)
 - [Changing deployment configuration](docs/development/deployment-configuration.md)
 - [Pull request previews](docs/development/pr-previews.md)
+- [Mobile release](docs/development/mobile-release.md)
 
 ## Layout
 
