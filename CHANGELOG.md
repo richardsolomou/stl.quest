@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.35.0
+
+### Minor Changes
+
+- ae92bb1: Connect a WooCommerce store under Settings → Online stores, so that its paid orders name their products alongside a Shopify store's.
+
 ## 2.34.0
 
 ### Minor Changes
