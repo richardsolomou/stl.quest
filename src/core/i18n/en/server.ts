@@ -158,7 +158,7 @@ export const server = {
   /** Shown on a lock screen, so it names no request, person, or workspace. */
   push: {
     printReady: {
-      title: (copies: number) => (copies === 1 ? 'Your print is ready' : 'Your prints are ready'),
+      title: (copies: number): string => (copies === 1 ? 'Your print is ready' : 'Your prints are ready'),
       body: (copies: number) =>
         copies === 1 ? 'A copy of your requests is ready to collect.' : `${copies} copies of your requests are ready to collect.`,
     },
