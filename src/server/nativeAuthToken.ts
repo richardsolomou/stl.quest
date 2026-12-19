@@ -345,7 +345,7 @@ async function exchangeRecord(context: GenericEndpointContext, identifier: strin
  * origin, which is filled in here so Better Auth's own check passes; a browser still says when a form came from somewhere
  * else, and such a form would sign its visitor in to whichever account the sender holds an answer for.
  */
-export function nativeAuthProofRequest(request: Request, baseURL: string) {
+function nativeAuthProofRequest(request: Request, baseURL: string) {
   if (request.method !== 'POST') return request
   const pathname = new URL(request.url).pathname.replace(/\/+$/, '')
   const authPath = appPath('/api/auth')

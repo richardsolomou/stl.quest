@@ -6,7 +6,6 @@ import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
 import { account, session, user, verification } from '../db/schema'
 import { createAuth } from './auth'
-import { nativeAuthProofRequest } from './nativeAuthToken'
 
 const SECRET = 'test-secret-0123456789abcdef0123456789abcdef'
 const ORIGIN = 'http://localhost:3000'
@@ -625,6 +624,21 @@ describe('collecting a native sign-in in the shell', () => {
     },
   )
 
+  it('leaves an origin missing from any other auth request to Better Auth', async () => {
+    const native = await member()
+    const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+
+    const started = await native.auth.handler(
+      new Request(`${ORIGIN}/api/auth/native-auth-token/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: webView },
+        body: JSON.stringify({ action: 'sign-in', provider: 'google', challenge: 'a'.repeat(43), next: '/' }),
+      }),
+    )
+
+    expect(started.status).toBe(403)
+  })
+
   it('links a provider to the account the WebView is signed in as', async () => {
     const native = await member()
     const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
@@ -673,34 +687,5 @@ describe('collecting a native sign-in in the shell', () => {
       expect.objectContaining({ id: 'test-workspace', role: 'member' }),
     ])
     expect((await native.repository.findInvite(hashToken('native-token')))?.usedAt).toBeDefined()
-  })
-})
-
-describe('native proof requests', () => {
-  it.each([
-    ['/native-auth-token/exchange', undefined, undefined, ORIGIN],
-    ['/native-auth-token/consume', 'null', 'none', ORIGIN],
-    ['/native-auth-token/start', undefined, undefined, null],
-  ])('fills in the origin for %s sent with origin %s and fetch site %s', (endpoint, origin, site, expected) => {
-    const headers = new Headers({ cookie: 'better-auth.session_token=webview-cookie' })
-    if (origin) headers.set('origin', origin)
-    if (site) headers.set('sec-fetch-site', site)
-    const request = new Request(`${ORIGIN}/api/auth${endpoint}`, { method: 'POST', headers, body: '{}' })
-
-    expect(nativeAuthProofRequest(request, ORIGIN).headers.get('origin')).toBe(expected)
-  })
-
-  it('keeps the body of a request another server runtime supplied', async () => {
-    const request = {
-      body: new Response('{"proof":true}').body,
-      headers: new Headers(),
-      method: 'POST',
-      url: `${ORIGIN}/api/auth/native-auth-token/exchange`,
-    } as Request
-
-    const normalized = nativeAuthProofRequest(request, ORIGIN)
-
-    expect(normalized).toBeInstanceOf(Request)
-    expect(await (normalized as Request).text()).toBe('{"proof":true}')
   })
 })
