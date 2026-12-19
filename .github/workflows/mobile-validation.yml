@@ -16,6 +16,7 @@ on:
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      - scripts/mobileArchive.test.ts
       - scripts/mobileArchive.ts
       - scripts/mobileDelivery.ts
       - scripts/mobileDeliveryPlan.ts
