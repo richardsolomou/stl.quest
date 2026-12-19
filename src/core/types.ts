@@ -650,11 +650,12 @@ interface RepositoryShape {
   printingUsage(requestIds: string[]): UsageEvent[]
   listPlates(): Plate[]
   /**
-   * Each print on a plate whose recording may hold the print's own figures (measured per object, or nothing else on the
-   * plate), with its model's geometry and material, which calibrating estimates reads. One query, so it stays cheap on
-   * every request list however many plates the workspace has run.
+   * The prints on the `limit` latest recorded plates whose recording may hold the print's own figures (measured per
+   * object, or nothing else on the plate), with the plate's run time and the model's geometry and material, which
+   * calibrating estimates reads. Bounded, so it stays cheap on every request list however many plates the workspace
+   * has run.
    */
-  recordedPlateItems(): RecordedPlateItem[]
+  recordedPlateItems(limit: number): RecordedPlateItem[]
   /** The live material each of these plate transactions used, summed per print and material. */
   plateMaterialUse(transactionIds: string[]): PlateMaterialUse[]
   /**

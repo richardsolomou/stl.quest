@@ -3076,15 +3076,23 @@ export class DrizzleRepository implements Repository {
     return await this.platesWith(this.database, await this.workspace())
   }
 
-  async recordedPlateItems() {
+  async recordedPlateItems(limit: number) {
     const workspaceId = await this.workspace()
+    const ownFigures = and(isNotNull(plates.unit), or(eq(plates.method, 'measured'), eq(plates.otherAmount, 0)))
+    // Picking the latest plates first by number keeps the read on the plate index however long the history grows.
+    const recentPlates = this.database
+      .select({ id: plates.id })
+      .from(plates)
+      .where(and(eq(plates.workspaceId, workspaceId), ownFigures))
+      .orderBy(desc(plates.number))
+      .limit(limit)
     const rows = await this.database
       .select({
-        plateId: plates.id,
         printerId: plates.printerId,
         method: plates.method,
         unit: plates.unit,
         otherAmount: plates.otherAmount,
+        plateMinutes: plates.minutes,
         requestId: plateItems.requestId,
         copies: plateItems.copies,
         amount: plateItems.amount,
@@ -3097,12 +3105,23 @@ export class DrizzleRepository implements Repository {
       .from(plateItems)
       .innerJoin(plates, and(eq(plates.workspaceId, plateItems.workspaceId), eq(plates.id, plateItems.plateId)))
       .innerJoin(requests, and(eq(requests.workspaceId, plateItems.workspaceId), eq(requests.id, plateItems.requestId)))
-      .where(
-        and(eq(plateItems.workspaceId, workspaceId), isNotNull(plates.unit), or(eq(plates.method, 'measured'), eq(plates.otherAmount, 0))),
-      )
+      .where(and(eq(plateItems.workspaceId, workspaceId), inArray(plateItems.plateId, recentPlates)))
       .all()
     return rows.flatMap(
-      ({ method, unit, otherAmount, printerId, amount, minutes, modelVolumeMm3, modelSurfaceAreaMm2, modelHeightMm, materialId, ...row }) =>
+      ({
+        method,
+        unit,
+        otherAmount,
+        plateMinutes,
+        printerId,
+        amount,
+        minutes,
+        modelVolumeMm3,
+        modelSurfaceAreaMm2,
+        modelHeightMm,
+        materialId,
+        ...row
+      }) =>
         method && unit
           ? [
               {
@@ -3110,6 +3129,7 @@ export class DrizzleRepository implements Repository {
                 method,
                 unit,
                 otherAmount: otherAmount ?? 0,
+                ...(plateMinutes !== null && { plateMinutes }),
                 ...(printerId !== null && { printerId }),
                 ...(amount !== null && { amount }),
                 ...(minutes !== null && { minutes }),

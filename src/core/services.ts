@@ -112,6 +112,7 @@ import { imageContentType, MAX_COVER_BYTES } from './coverImage'
 import { requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
 import {
   automaticEstimateFields,
+  CALIBRATION_HISTORY_LIMIT,
   calibratedPrinters,
   calibrateEstimates,
   recordedPrints,
@@ -3213,7 +3214,7 @@ export class STLQuestService {
 
   /** Fits the estimate to what the workspace's recorded plates measured (see core/estimateCalibration). */
   private async calibration(settings: MaterialEstimateSettings, consumables: Consumable[]): Promise<EstimateCalibration> {
-    const items = (await this.repository.recordedPlateItems()).map((item) => ({
+    const items = (await this.repository.recordedPlateItems(CALIBRATION_HISTORY_LIMIT)).map((item) => ({
       ...item,
       densityGramsPerCm3: filamentDensity(requestMaterial(consumables, 'filament', item.materialId)),
     }))

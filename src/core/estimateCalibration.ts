@@ -26,6 +26,11 @@ export const CALIBRATED_WASTE_MIN_PRINTS = 10
  * layer cooling, not extrusion, set its time, and counting it would slow the rate every larger print is timed at.
  */
 const EXTRUSION_BOUND_FLOOR_MULTIPLE = 1.5
+/**
+ * How many of the latest recorded plates the fit reads, so its cost on every request list stays bounded however many
+ * plates a workspace runs, and a printer's rate follows how it prints now.
+ */
+export const CALIBRATION_HISTORY_LIMIT = 2_000
 
 /** What a print's estimate reads from its model, and the density of the filament it is made in when known. */
 export type PrintGeometry = EstimateGeometry & { densityGramsPerCm3?: number }
@@ -49,11 +54,12 @@ export type CalibrationPrinter = { id: string; printType: PrintType; pinnedGrams
 
 /** A print on a recorded plate, beside its plate's recording and its model's geometry, as the repository reads it. */
 export type RecordedPlateItem = PrintGeometry & {
-  plateId: string
   printerId?: string
   method: PlateRecording['method']
   unit: PlateRecording['unit']
   otherAmount: number
+  /** The plate's whole run time, which a print had to itself when it was alone on the plate. */
+  plateMinutes?: number
   requestId: string
   copies: number
   amount?: number
@@ -66,15 +72,15 @@ export type RecordedPlateItem = PrintGeometry & {
 export const UNCALIBRATED: EstimateCalibration = { printers: {}, supportsAndWastePercent: {} }
 
 /**
- * The prints recorded plates measured for themselves: those a slicer file measured object by object, and the only print
- * on a plate nothing else shared. A share of a plate split by model volume, estimate, or copies is the split's figure,
- * not the print's, so it is left out. Figures are per copy.
+ * The prints recorded plates measured for themselves: those a slicer file measured object by object, and a print that
+ * had a plate to itself, which took the plate's whole run. A share of a plate split by model volume, estimate, or copies
+ * is the split's figure, not the print's, so it is left out, even after the other prints on it were deleted. Figures are
+ * per copy.
  */
 export function recordedPrints(items: RecordedPlateItem[]): RecordedPrint[] {
-  const itemsOnPlate = new Map<string, number>()
-  for (const { plateId } of items) itemsOnPlate.set(plateId, (itemsOnPlate.get(plateId) ?? 0) + 1)
-  return items.flatMap(({ plateId, method, unit, otherAmount, copies, amount, minutes, ...print }) => {
-    const ownFigures = method === 'measured' || (itemsOnPlate.get(plateId) === 1 && otherAmount === 0)
+  return items.flatMap(({ method, unit, otherAmount, plateMinutes, copies, amount, minutes, ...print }) => {
+    const wholeRun = otherAmount === 0 && positive(plateMinutes) && positive(minutes) && minutes >= plateMinutes * (1 - 1e-9)
+    const ownFigures = method === 'measured' || wholeRun
     if (!ownFigures || !positive(amount) || !positive(minutes) || copies < 1) return []
     const printType: PrintType = unit === 'ml' ? 'resin' : 'filament'
     return [{ ...print, printType, amount: amount / copies, minutes: minutes / copies }]

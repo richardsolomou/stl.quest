@@ -1194,13 +1194,13 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       await recordedPlate(repository, 'planned', [spare])
 
       const model = { modelVolumeMm3: 9000, modelSurfaceAreaMm2: 4200, modelHeightMm: 12 }
-      const figures = { copies: 2, amount: 24, minutes: 45, unit: 'g', otherAmount: 0 }
-      expect(sortBy(await repository.recordedPlateItems(), ({ requestId }) => requestId)).toEqual(
+      const figures = { copies: 2, amount: 24, minutes: 45, unit: 'g', otherAmount: 0, plateMinutes: 90 }
+      expect(sortBy(await repository.recordedPlateItems(10), ({ requestId }) => requestId)).toEqual(
         sortBy(
           [
-            { plateId: 'measured', requestId: bracket, method: 'measured', ...figures, ...model },
-            { plateId: 'measured', requestId: hook, method: 'measured', ...figures, ...model },
-            { plateId: 'alone', requestId: clip, method: 'volume', ...figures, ...model },
+            { requestId: bracket, method: 'measured', ...figures, ...model },
+            { requestId: hook, method: 'measured', ...figures, ...model },
+            { requestId: clip, method: 'volume', ...figures, ...model },
           ],
           ({ requestId }) => requestId,
         ),
@@ -1211,7 +1211,17 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
       await recordedPlate(other, 'their-plate', [await print(other, 'theirs')], { method: 'measured', otherAmount: 0 })
 
-      expect(await repository.recordedPlateItems()).toEqual([])
+      expect(await repository.recordedPlateItems(10)).toEqual([])
+    })
+
+    it('reads the prints of only the latest recorded plates, up to the limit', async () => {
+      const older = await print(repository, 'older')
+      const newer = await print(repository, 'newer')
+      await recordedPlate(repository, 'older', [older], { method: 'measured', otherAmount: 0 })
+      await recordedPlate(repository, 'newer', [newer], { method: 'measured', otherAmount: 0 })
+      await recordedPlate(repository, 'planned', [await print(repository, 'planned')])
+
+      expect((await repository.recordedPlateItems(1)).map(({ requestId }) => requestId)).toEqual([newer])
     })
   })
 

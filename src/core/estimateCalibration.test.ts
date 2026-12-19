@@ -27,16 +27,15 @@ const models: Record<string, PrintGeometry> = Object.fromEntries(
     ]
   }),
 )
-let plateNumber = 0
-/** A recorded plate's prints as the repository reads them, each beside its model's geometry. */
+/** A recorded plate's prints as the repository reads them, each beside the plate's run time and its model's geometry. */
 function plate(
   items: PlateItem[],
   recording: Partial<Pick<PlateRecording, 'method' | 'unit' | 'otherAmount'>> = {},
   printerId?: string,
 ): RecordedPlateItem[] {
-  plateNumber += 1
+  const plateMinutes = items.reduce((total, { minutes = 0 }) => total + minutes, 0)
   return items.map((item) => ({
-    plateId: `plate-${plateNumber}`,
+    plateMinutes,
     printerId,
     method: 'measured',
     unit: 'g',
@@ -87,6 +86,18 @@ describe('recorded prints', () => {
     const withOthers = plate([{ requestId: 'model-1', copies: 1, amount: 30, minutes: 50 }], { method: 'estimate', otherAmount: 10 })
 
     expect(recordedPrints([...shared('estimate'), ...shared('volume'), ...shared('even'), ...withOthers])).toEqual([])
+  })
+
+  it('ignores the last print left on a split plate after the others were deleted, which kept only its share', () => {
+    const [survivor] = plate(
+      [
+        { requestId: 'model-1', copies: 1, amount: 30, minutes: 50 },
+        { requestId: 'model-2', copies: 1, amount: 40, minutes: 60 },
+      ],
+      { method: 'volume' },
+    )
+
+    expect(recordedPrints([survivor])).toEqual([])
   })
 
   it('ignores prints with no amount or time', () => {
