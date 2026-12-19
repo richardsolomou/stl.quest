@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect } from './test'
+import { expect, test } from './test'
 
 export const password = 'correct-horse-battery-staple'
 
@@ -13,7 +13,16 @@ export async function enterAdminWorkspace(page: Page) {
     await expect(page.locator('form[data-hydrated="true"]')).toBeVisible()
     await page.getByLabel('Email').fill('owner@example.com')
     await page.getByLabel('Password').fill(password)
+    // Sign-in allows ten attempts a minute per address, which the isolated specs share; past it, wait as told and retry once.
+    const signedIn = page.waitForResponse((response) => response.url().endsWith('/api/auth/sign-in/email'))
     await signInButton.click()
+    const response = await signedIn
+    if (response.status() === 429) {
+      const wait = (Number(response.headers()['x-retry-after']) || 60) * 1000 + 1000
+      test.info().setTimeout(test.info().timeout + wait)
+      await page.waitForTimeout(wait)
+      await signInButton.click()
+    }
     await expect(page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' })).toBeVisible()
     return
   }
