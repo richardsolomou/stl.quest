@@ -20,7 +20,15 @@
     "react/refs": "off",
     "react/set-state-in-effect": "off"
   },
-  "ignorePatterns": ["src/routeTree.gen.ts", ".output/**", "node_modules/**", "deploy/**"],
+  "ignorePatterns": [
+    "src/routeTree.gen.ts",
+    ".output/**",
+    "node_modules/**",
+    "deploy/**",
+    "mobile/ios/**",
+    "mobile/android/**",
+    "mobile/.expo/**"
+  ],
   "env": {
     "builtin": true
   },
