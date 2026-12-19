@@ -197,7 +197,13 @@ function AppShell() {
             webView.current?.stopLoading()
             return remount()
           }
-          const start = { platform: Platform.OS, loading: nativeEvent.loading, url: nativeEvent.url, previousUrl: mainFrameUrl.current }
+          const start = {
+            platform: Platform.OS,
+            loading: nativeEvent.loading,
+            url: nativeEvent.url,
+            previousUrl: mainFrameUrl.current,
+            navigationType: nativeEvent.navigationType,
+          }
           mainFrameUrl.current = nativeEvent.url
           // A history change has no load finish to wait for, so it must not cancel the one a loading page has scheduled.
           if (isHistoryOnlyStart(start)) return commit(webNavigationChanged(shellRef.current, start.url))

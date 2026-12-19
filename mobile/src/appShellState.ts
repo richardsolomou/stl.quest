@@ -50,15 +50,16 @@ export function webNavigationChanged(state: AppShellState, url: string): AppShel
   return decision.kind === 'internal' ? { ...state, lastInternalUrl: decision.url } : state
 }
 
-/** A load start the web view reports, with the address of the document it last reported. */
-export type WebLoadStart = { platform: string; loading: boolean; url: string; previousUrl: string | null }
+/** A load start the web view reports, with the address of the document it last reported. iOS also names its kind. */
+export type WebLoadStart = { platform: string; loading: boolean; url: string; previousUrl: string | null; navigationType?: string }
 
 /**
  * Whether a load start stays in the current document, so no load finish follows it. Android reports history changes as
  * load starts with `loading` false, and iOS reports a fragment link as one.
  */
-export function isHistoryOnlyStart({ platform, loading, url, previousUrl }: WebLoadStart) {
+export function isHistoryOnlyStart({ platform, loading, url, previousUrl, navigationType }: WebLoadStart) {
   if (platform === 'android' && !loading) return true
+  if (navigationType === 'reload') return false
   const next = URL.parse(url)
   const previous = previousUrl === null ? null : URL.parse(previousUrl)
   if (!next?.hash || !previous) return false

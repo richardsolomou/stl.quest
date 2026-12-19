@@ -12,6 +12,7 @@ import {
   webNavigationStarted,
   webViewRemounted,
   type AppShellState,
+  type WebLoadStart,
 } from './appShellState'
 
 function load(state: AppShellState, url = state.sourceUrl) {
@@ -93,7 +94,17 @@ describe('the application shell', () => {
       'a reload of the same page',
       { platform: 'ios', loading: false, url: 'https://stl.quest/w/farm', previousUrl: 'https://stl.quest/w/farm' },
     ],
-  ])('treats %s as a new document', (_, start) => {
+    [
+      'an iOS reload of an address with a fragment',
+      {
+        platform: 'ios',
+        loading: false,
+        url: 'https://stl.quest/#docker',
+        previousUrl: 'https://stl.quest/#docker',
+        navigationType: 'reload',
+      },
+    ],
+  ])('treats %s as a new document', (_, start: WebLoadStart) => {
     expect(isHistoryOnlyStart(start)).toBe(false)
   })
 
