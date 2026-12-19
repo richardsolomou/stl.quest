@@ -427,6 +427,11 @@ interface RepositoryShape {
   queryRequests(query?: RequestQuery): RequestQueryResult
   getRequest(id: string): PrintRequest | undefined
   rotateTrackingToken(id: string): string | undefined
+  /**
+   * Each contact email's first request ID, which stands for that contact wherever requests are grouped by requester: it
+   * stays put while that request exists and says nothing about the email.
+   */
+  contactRequesterKeys(): Map<string, string>
   listGroups(): PrintGroup[]
   getGroup(id: string): PrintGroup | undefined
   createGroup(

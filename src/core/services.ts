@@ -28,9 +28,9 @@ import type {
 } from './types'
 import { recordOnboardingTask, type OnboardingTaskId } from './onboarding'
 import { initialStatus, isReadyStatus, requestStarted, statusById } from './workflow'
-import { EMAIL_LOGO_SETTING, emailLogoDataUrl, type EmailLogo } from './email'
+import { EMAIL_LOGO_SETTING, type EmailLogo } from './email'
 import { trackingStages, type TrackedRequest } from './tracking'
-import { requesterColumns, storedRequester, type Requester } from './requester'
+import { requesterColumns, requesterNeedsAdmin, storedRequester, type Requester } from './requester'
 import { readyPrintsByRequester, type NotificationKind, type NotificationPreferences } from './notifications'
 import {
   automaticallyAssignedPrinter,
@@ -254,6 +254,10 @@ export class STLQuestService {
       (await this.repository.listAssetGenerationJobs('geometry')).map((job) => [job.requestId, job.status] as const),
     )
     const estimateSettings = await this.rates()
+    // One contact's requests share a requester, so queue fairness and shelves count the person once.
+    const contactKeys = result.requests.some(({ contact }) => contact)
+      ? await this.repository.contactRequesterKeys()
+      : new Map<string, string>()
     const mappedRequests = result.requests.map(
       ({
         fileName: _fileName,
@@ -300,7 +304,7 @@ export class STLQuestService {
           ...(admin && charged && { charged }),
           ...(admin && contact && { contact }),
           ...((admin || mine) && { trackingToken }),
-          requesterId: ownerUserId ?? `contact:${request.id}`,
+          requesterId: ownerUserId ?? `contact:${(contact && contactKeys.get(contact.email)) ?? request.id}`,
           requesterName: ownerName,
           mine,
           printType,
@@ -355,7 +359,6 @@ export class STLQuestService {
   async trackedRequest(id: string, workspaceName: string): Promise<TrackedRequest | undefined> {
     const request = await this.repository.getRequest(id)
     if (!request) return undefined
-    const logo = await this.repository.getSetting<EmailLogo>(EMAIL_LOGO_SETTING)
     return {
       name: request.name,
       quantity: request.quantity,
@@ -363,8 +366,13 @@ export class STLQuestService {
       hasCover: Boolean(request.thumbnailPath || request.sourceImagePath),
       stages: trackingStages(request.counts),
       archived: request.archivedAt !== undefined,
-      workspace: { name: workspaceName, ...(logo && { logoSrc: emailLogoDataUrl(logo) }) },
+      workspace: { name: workspaceName, hasLogo: Boolean(await this.trackingLogo()) },
     }
+  }
+
+  /** The logo a tracking page shows: the one the workspace's emails carry. */
+  async trackingLogo() {
+    return await this.repository.getSetting<EmailLogo>(EMAIL_LOGO_SETTING)
   }
 
   /** Counts someone opening a request's tracking page; the request is all it names. */
@@ -3014,7 +3022,7 @@ export class STLQuestService {
    */
   private async requester(requested: Requester | undefined, actor: Identity) {
     const requester = requested ?? { kind: 'member', userId: actor.id }
-    if (requester.kind === 'member' && requester.userId === actor.id) return requesterColumns(requester)
+    if (!requesterNeedsAdmin(requester, actor.id)) return requesterColumns(requester)
     this.requireAdmin(actor)
     if (requester.kind === 'member' && !(await this.repository.listPeople()).some(({ id }) => id === requester.userId)) {
       throw new Response(this.text.account.notFound, { status: 404 })

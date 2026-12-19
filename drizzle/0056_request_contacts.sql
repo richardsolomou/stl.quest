@@ -10,7 +10,7 @@ CREATE TABLE `__new_requests` (
 	`owner_user_id` text,
 	`contact_name` text,
 	`contact_email` text,
-	`tracking_token` text,
+	`tracking_token` text NOT NULL,
 	`notes` text,
 	`source_url` text,
 	`source_image_url` text,

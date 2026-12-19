@@ -28,6 +28,7 @@ import { WorkspaceProvider } from '../client/workspace'
 import { faviconHref } from '../favicon'
 import { appPath, assetPath, basePath, basePathMetaName } from '../basePath'
 import { DEFAULT_LOCALE, messagesFor } from '../core/i18n'
+import { isTrackingPage } from '../core/tracking'
 import { showsEnglishLandingPage } from '../client/landing/site'
 import { I18nProvider } from '../client/i18n'
 import appCss from '../styles.css?url'
@@ -101,7 +102,8 @@ function RootComponent() {
   )
   const observedContent = (
     <PostHogIntegration
-      enabled={telemetryEnabled}
+      // A tracking page's URL is its link's secret, so PostHog never starts there.
+      enabled={telemetryEnabled && !isTrackingPage(pathname)}
       fallback={
         <main className="mx-auto mt-[15vh] p-6 text-center">
           <h1>{t.common.somethingWentWrong}</h1>

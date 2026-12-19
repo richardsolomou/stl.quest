@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "08c7dcb4-aa85-4893-b6f2-479c52b1c3d1",
+  "id": "c2d1b806-629e-4f46-801e-10052ce06933",
   "prevId": "8bad17cf-78e8-43d4-ad2c-90c3967452a9",
   "tables": {
     "asset_generation_jobs": {
@@ -3755,7 +3755,7 @@
           "name": "tracking_token",
           "type": "text",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "autoincrement": false
         },
         "notes": {

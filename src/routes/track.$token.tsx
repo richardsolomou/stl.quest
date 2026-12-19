@@ -43,8 +43,12 @@ function Tracked({ token, tracked }: { token: string; tracked: TrackedRequest })
   return (
     <div className="flex w-full max-w-[480px] flex-col gap-6">
       <header className="flex justify-center">
-        {tracked.workspace.logoSrc ? (
-          <img src={tracked.workspace.logoSrc} alt={tracked.workspace.name} className="h-auto max-h-12 w-auto max-w-full" />
+        {tracked.workspace.hasLogo ? (
+          <img
+            src={appPath(`/api/track/${encodeURIComponent(token)}/logo`)}
+            alt={tracked.workspace.name}
+            className="h-auto max-h-12 w-auto max-w-full"
+          />
         ) : (
           <p className="font-heading text-2xl font-bold uppercase">{tracked.workspace.name}</p>
         )}

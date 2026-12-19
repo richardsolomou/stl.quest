@@ -3185,6 +3185,16 @@ export class DrizzleRepository implements Repository {
     return updated.length ? trackingToken : undefined
   }
 
+  async contactRequesterKeys() {
+    const rows = await this.database
+      .select({ email: requests.contactEmail, id: sql<string>`min(${requests.id})` })
+      .from(requests)
+      .where(and(eq(requests.workspaceId, await this.workspace()), isNotNull(requests.contactEmail)))
+      .groupBy(requests.contactEmail)
+      .all()
+    return new Map(rows.flatMap(({ email, id }) => (email ? [[email, id] as const] : [])))
+  }
+
   async setRequestCharge(id: string, charged: PrintCharge | null) {
     await this.database
       .update(requests)

@@ -67,6 +67,23 @@ describe('request tracking', () => {
     expect(asMember).not.toHaveProperty('trackingToken')
   })
 
+  it('groups every request for one contact under one requester', async () => {
+    const first = await service.createLinkedRequest({ ...link, requester: { kind: 'contact', ...customer } }, admin)
+    const second = await service.createLinkedRequest(
+      { ...link, name: 'Hinge', requester: { kind: 'contact', name: customer.name, email: 'Casey@Example.com' } },
+      admin,
+    )
+    const other = await service.createLinkedRequest(
+      { ...link, name: 'Clip', requester: { kind: 'contact', name: 'Robin', email: 'robin@example.com' } },
+      admin,
+    )
+
+    const ids = new Map((await service.listRequests(admin)).requests.map((request) => [request.id, request.requesterId]))
+
+    expect(ids.get(second)).toBe(ids.get(first))
+    expect(ids.get(other)).not.toBe(ids.get(first))
+  })
+
   it('refuses a contact from anyone but an admin', async () => {
     await expect(service.createLinkedRequest({ ...link, requester: { kind: 'contact', ...customer } }, member)).rejects.toMatchObject({
       status: 403,
@@ -136,7 +153,7 @@ describe('request tracking', () => {
         { id: 'post_processing', count: 0 },
         { id: 'done', count: 0 },
       ],
-      workspace: { name: expect.any(String) },
+      workspace: { name: expect.any(String), hasLogo: false },
     })
   })
 

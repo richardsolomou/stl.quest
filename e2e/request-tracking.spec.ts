@@ -47,6 +47,8 @@ test('someone without an account follows their request through its tracking link
   await expect(tracking.getByText('tracked-box', { exact: true })).toBeVisible()
   await expect(tracking.locator('[data-stage-row="todo"]')).toContainText('1')
   await expect(tracking.getByText('Ada Visitor')).toHaveCount(0)
+  // A workspace without an email logo shows its name, and the logo route has nothing to serve.
+  expect((await visitor.request.get(`${trackingUrl.replace('/track/', '/api/track/')}/logo`)).status()).toBe(404)
   await screenshot(tracking, 'tracking-queued-phone')
 
   await dragCardToColumn(page, 'tracked-box', 'in_progress')
@@ -65,6 +67,7 @@ test('someone without an account follows their request through its tracking link
 
   const replaced = await tracking.goto(trackingUrl)
   expect(replaced?.status()).toBe(404)
+  expect((await visitor.request.get(`${trackingUrl.replace('/track/', '/api/track/')}/cover`)).status()).toBe(404)
   await expect(tracking.getByRole('heading', { name: 'Tracking link not found' })).toBeVisible()
   const malformed = await tracking.goto('/track/not-a-token')
   expect(malformed?.status()).toBe(404)

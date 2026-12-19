@@ -23,6 +23,11 @@ export function trackingPath(token: string) {
   return `/track/${encodeURIComponent(token)}`
 }
 
+/** Whether an app path (without the base path) is a tracking page, whose URL is the link's secret. */
+export function isTrackingPage(pathname: string) {
+  return pathname.startsWith('/track/')
+}
+
 const TRACKING_TOKEN_BYTES = 32
 
 /** An unguessable token for a request's tracking link: 32 random bytes as base64url, 43 characters. */
@@ -49,7 +54,7 @@ export type TrackedRequest = {
   hasCover: boolean
   stages: { id: StatusId; count: number }[]
   archived: boolean
-  workspace: { name: string; logoSrc?: string }
+  workspace: { name: string; hasLogo: boolean }
 }
 
 /** How many of a request's copies sit in each stage, in workflow order, with every stage listed. */

@@ -1,5 +1,5 @@
 {
-  "id": "fb421a66-6985-4cb2-b3b3-983ccd55cef7",
+  "id": "aa25e87d-3171-4164-80e9-44baa639a279",
   "prevId": "c27779e7-c729-4356-b225-2358b3ee17ad",
   "version": "7",
   "dialect": "postgresql",
@@ -3883,7 +3883,7 @@
           "name": "tracking_token",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "notes": {
           "name": "notes",

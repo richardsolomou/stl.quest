@@ -25,6 +25,7 @@ import { storagePlans } from '../core/plans'
 import { appPath } from '../basePath'
 import { MAX_USER_NAME_LENGTH } from '../core/identity'
 import { requesterSchema } from './schemas'
+import { requesterNeedsAdmin } from '../core/requester'
 import { MAX_CONTACT_EMAIL_LENGTH } from '../core/tracking'
 
 const WORKSPACE_METADATA_KEY = 'stlQuestWorkspaceId'
@@ -186,7 +187,11 @@ function serverFor(instance: AppInstance, workspaceId: string) {
     onUploadCreate: async (request, upload) => {
       try {
         const { context } = contextFor(request)
-        metadataSchema.parse(upload.metadata ?? {})
+        // Refused before any bytes arrive; finishing the upload checks the requester again in the service.
+        const requester = uploadRequester(metadataSchema.parse(upload.metadata ?? {}))
+        if (requesterNeedsAdmin(requester, context.identity.id) && context.identity.role !== 'admin') {
+          throw new Response('forbidden', { status: 403, statusText: 'forbidden' })
+        }
         if (!upload.size) throw new Response('upload length required', { status: 400, statusText: 'upload length required' })
         await instance.staging.assertCapacity(upload.size)
         const now = Date.now()

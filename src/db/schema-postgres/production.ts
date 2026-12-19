@@ -34,7 +34,7 @@ export const requests = pgTable(
     contactName: text('contact_name'),
     contactEmail: text('contact_email'),
     /** The secret in the request's public tracking link (`trackingPath`); a new one invalidates the old link. */
-    trackingToken: text('tracking_token'),
+    trackingToken: text('tracking_token').notNull(),
     notes: text(),
     sourceUrl: text('source_url'),
     sourceImageUrl: text('source_image_url'),

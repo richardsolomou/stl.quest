@@ -1,6 +1,9 @@
 import type { BeforeSendFn, CaptureResult } from 'posthog-js'
 import { isExpectedStorageProblem } from '../core/storageProblems'
+import { stripBasePath } from '../core/basePath'
+import { isTrackingPage } from '../core/tracking'
 import type { PublicPrintRequest } from '../core/types'
+import { basePath } from '../basePath'
 
 function exceptionList(event: CaptureResult | null) {
   if (event?.event !== '$exception') return undefined
@@ -65,4 +68,21 @@ export function requestViewedProperties(request: Pick<PublicPrintRequest, 'print
     active_statuses: activeStatuses,
     has_started: activeStatuses.some((status) => status !== 'todo'),
   }
+}
+
+/**
+ * A tracking page's URL is the link that opens it, so nothing captured there may leave the browser. The page never starts
+ * PostHog when opened directly; this catches an app tab that navigates to one.
+ */
+export function dropTrackingPages(event: CaptureResult | null) {
+  const url: unknown = event?.properties?.['$current_url']
+  if (typeof url !== 'string') return event
+  let pathname: string
+  try {
+    pathname = new URL(url).pathname
+  } catch {
+    return event
+  }
+  const appPathname = stripBasePath(basePath(), pathname)
+  return appPathname !== undefined && isTrackingPage(appPathname) ? null : event
 }
