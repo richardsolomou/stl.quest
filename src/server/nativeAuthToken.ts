@@ -15,6 +15,7 @@ import {
   PKCE_VALUE,
 } from '../contracts/nativeAuth'
 import { authInviteToken, withAuthInvite } from './authInvite'
+import { copyRequest } from './copyRequest'
 import { isSameOriginRequest } from './origins'
 
 /** How long the shell has to collect a sign-in the provider's callback left for it. */
@@ -352,18 +353,14 @@ export function nativeAuthProofRequest(request: Request, baseURL: string) {
   const origin = request.headers.get('origin')
   const site = request.headers.get('sec-fetch-site')
   const named = Boolean(origin && origin !== 'null')
-  if (named ? !isSameOriginRequest(request) : site && site !== 'same-origin')
-    return new Response('cross-site request rejected', { status: 403 })
+  // The shell's own HTTP client names no origin. A page the WebView loads itself may say `null`, but a sandboxed frame
+  // on another site says the same, so `null` passes only with the browser's word that no other site started it.
+  const foreign = named ? !isSameOriginRequest(request) : site ? site !== 'same-origin' && site !== 'none' : origin === 'null'
+  if (foreign) return new Response('cross-site request rejected', { status: 403 })
   if (named) return request
   const headers = new Headers(request.headers)
   headers.set('origin', new URL(baseURL).origin)
-  return new Request(request.url, {
-    method: request.method,
-    headers,
-    body: request.body,
-    duplex: 'half',
-    signal: request.signal,
-  } as RequestInit)
+  return copyRequest(request, request.url, headers)
 }
 
 /**

@@ -599,6 +599,9 @@ describe('collecting a native sign-in in the shell', () => {
     { origin: 'https://evil.example' },
     { 'sec-fetch-site': 'cross-site' },
     { 'sec-fetch-site': 'same-site' },
+    // A sandboxed frame on another site says `null`, and a plain-HTTP page or an older Safari sends no Fetch Metadata.
+    { origin: 'null' },
+    { origin: 'null', 'sec-fetch-site': 'cross-site' },
   ])('refuses a proof another site posts: %o', async (headers) => {
     const native = await member()
     const answer = await signedInAnswer(native)
@@ -608,6 +611,19 @@ describe('collecting a native sign-in in the shell', () => {
     expect(exchanged.status).toBe(403)
     expect((await native.proof('exchange', answer)).status).toBe(200)
   })
+
+  it.each<Record<string, string>>([{ 'sec-fetch-site': 'none' }, { origin: 'null', 'sec-fetch-site': 'none' }])(
+    'lands a form the WebView posts itself: %o',
+    async (headers) => {
+      const native = await member()
+      const answer = await signedInAnswer(native, '/plan')
+
+      const exchanged = await native.proof('exchange', answer, { navigation: true, headers })
+
+      expect(exchanged.headers.get('location')).toBe(`${ORIGIN}/plan?__native_auth=${answer.id}`)
+      expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('member@example.com')
+    },
+  )
 
   it('links a provider to the account the WebView is signed in as', async () => {
     const native = await member()
@@ -662,12 +678,13 @@ describe('collecting a native sign-in in the shell', () => {
 
 describe('native proof requests', () => {
   it.each([
-    ['/native-auth-token/exchange', undefined, ORIGIN],
-    ['/native-auth-token/consume', 'null', ORIGIN],
-    ['/native-auth-token/start', undefined, null],
-  ])('fills in the origin for %s sent with %s', (endpoint, origin, expected) => {
+    ['/native-auth-token/exchange', undefined, undefined, ORIGIN],
+    ['/native-auth-token/consume', 'null', 'none', ORIGIN],
+    ['/native-auth-token/start', undefined, undefined, null],
+  ])('fills in the origin for %s sent with origin %s and fetch site %s', (endpoint, origin, site, expected) => {
     const headers = new Headers({ cookie: 'better-auth.session_token=webview-cookie' })
     if (origin) headers.set('origin', origin)
+    if (site) headers.set('sec-fetch-site', site)
     const request = new Request(`${ORIGIN}/api/auth${endpoint}`, { method: 'POST', headers, body: '{}' })
 
     expect(nativeAuthProofRequest(request, ORIGIN).headers.get('origin')).toBe(expected)
