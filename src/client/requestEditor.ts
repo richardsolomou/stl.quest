@@ -8,6 +8,8 @@ export type RequestEditorValues = {
   sourceUrl: string
   printType: PrintType | ''
   printerId: string
+  /** Empty for the first active material of the print type. */
+  materialId: string
   estimatedMaterial: string
   estimatedMinutes: string
 }
@@ -20,6 +22,7 @@ export function requestEditorValues(request: PublicPrintRequest): RequestEditorV
     sourceUrl: request.sourceUrl ?? '',
     printType: request.printType ?? '',
     printerId: request.printer?.id ?? '',
+    materialId: request.material?.id ?? '',
     estimatedMaterial: request.estimatedMaterialOverride?.toString() ?? '',
     estimatedMinutes: request.estimatedPrintMinutesOverride?.toString() ?? '',
   }
@@ -54,6 +57,7 @@ export function requestEditorDirty(request: PublicPrintRequest, values: RequestE
       values.sourceUrl !== original.sourceUrl ||
       values.printType !== original.printType ||
       values.printerId !== original.printerId ||
+      values.materialId !== original.materialId ||
       values.estimatedMaterial !== original.estimatedMaterial ||
       values.estimatedMinutes !== original.estimatedMinutes)
   )
@@ -68,6 +72,7 @@ export function requestChangedFields(request: PublicPrintRequest, values: Reques
     values.sourceUrl.trim() !== original.sourceUrl ? 'source_url' : undefined,
     values.printType !== original.printType ? 'print_type' : undefined,
     values.printerId !== original.printerId ? 'printer' : undefined,
+    values.materialId !== original.materialId ? 'material' : undefined,
     values.estimatedMaterial !== original.estimatedMaterial ? 'estimated_material' : undefined,
     values.estimatedMinutes !== original.estimatedMinutes ? 'estimated_time' : undefined,
   ].filter((field): field is string => field !== undefined)
@@ -92,6 +97,7 @@ export function requestUpdateData(workspaceSlug: string, request: PublicPrintReq
         ? values.printType
         : undefined,
     printerId: isAdmin ? values.printerId || null : undefined,
+    ...(isAdmin && values.materialId !== original.materialId ? { materialId: values.materialId || null } : {}),
     ...(values.estimatedMaterial === original.estimatedMaterial
       ? {}
       : { estimatedMaterialOverride: positiveNumber(values.estimatedMaterial) }),

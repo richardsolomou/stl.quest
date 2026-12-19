@@ -1,4 +1,5 @@
-import { consumablesOfKind, type Consumable } from './consumables'
+import type { Consumable } from './consumables'
+import { requestMaterial } from './requestMaterial'
 import type { PriceCalculatorSettings } from './priceCalculator'
 import { automaticEstimateFields, requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
 import type { PrinterProfile, PrintRequest } from './types'
@@ -26,6 +27,7 @@ export type BackfillRequest = Pick<
   | 'modelSurfaceAreaMm2'
   | 'estimatedMaterialOverride'
   | 'estimatedPrintMinutesOverride'
+  | 'materialId'
 >
 
 export type BackfilledPrint = { requestId: string; copies: number; usedAt: number; drafts: UsageDraft[] }
@@ -67,7 +69,7 @@ export function usageBackfill(
         rates: resolved.rates,
         printer,
         estimate,
-        material: consumablesOfKind(resolved.consumables, printType)[0],
+        material: requestMaterial(resolved.consumables, printType, request.materialId),
         equipment: [],
         consumables: resolved.consumables,
       },

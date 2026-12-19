@@ -129,6 +129,8 @@ export type PrintRequest = {
   requestedPrintType?: PrintType
   printerId?: string
   automaticPrinterAssignment?: boolean
+  /** The resin or filament it is made in (see `requestMaterial`); without one, the first active material of its print type. */
+  materialId?: string
   modelDimensions?: ModelDimensions
   modelVolumeMm3?: number
   modelSurfaceAreaMm2?: number
@@ -196,6 +198,7 @@ export type PublicPrintRequest = Omit<
   | 'modelDimensions'
   | 'modelVolumeMm3'
   | 'modelSurfaceAreaMm2'
+  | 'materialId'
 > & {
   requesterId: string
   requesterImage?: string
@@ -211,6 +214,8 @@ export type PublicPrintRequest = Omit<
   printType?: PrintType
   requestedPrintType?: PrintType
   printer?: PrinterSummary
+  /** The material the request names; null means the first active material of its print type. */
+  material: { id: string } | null
   fitState?: 'pending' | 'selected_printer' | 'another_compatible_printer' | 'none'
   automaticEstimatedMaterial?: number
   automaticEstimatedPrintMinutes?: number
@@ -326,6 +331,7 @@ export type NewPrintRequest = Pick<
   | 'printerId'
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'
+  | 'materialId'
 >
 
 export type MoveOperation = {
@@ -481,6 +487,7 @@ interface RepositoryShape {
       requestedPrintType?: PrintType | null
       printerId?: string | null
       automaticPrinterAssignment?: boolean
+      materialId?: string | null
       estimatedMaterialOverride?: number | null
       estimatedPrintMinutesOverride?: number | null
     },

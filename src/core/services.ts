@@ -111,6 +111,7 @@ import { modelFormat, sourceImageKey } from './assetKeys'
 import { imageContentType, MAX_COVER_BYTES } from './coverImage'
 import { automaticEstimateFields, requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
 import { consumablesOfKind, withConsumablePrice, type Consumable } from './consumables'
+import { validateRequestMaterial } from './requestMaterial'
 import type { ParsedOrder } from './orders/orderEmail'
 import type { OrderRestockInput } from './orders/orderRestock'
 import { pendingOrderCutoff } from './orders/pendingOrders'
@@ -166,7 +167,15 @@ export type NewUploadedRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'fil
 }
 export type NewLinkedRequestInput = Pick<
   NewPrintRequest,
-  'name' | 'quantity' | 'notes' | 'sourceUrl' | 'sourceImageUrl' | 'printerId' | 'requestedPrintType' | 'automaticPrinterAssignment'
+  | 'name'
+  | 'quantity'
+  | 'notes'
+  | 'sourceUrl'
+  | 'sourceImageUrl'
+  | 'printerId'
+  | 'requestedPrintType'
+  | 'automaticPrinterAssignment'
+  | 'materialId'
 > & { sourceUrl: string; cover?: Uint8Array }
 type CopyMoveInput = Pick<CopyMove, 'id' | 'from' | 'to' | 'count' | 'tagIds' | 'order'>
 /** What a finished print's run printed: its plate's prints with any copies sent back, those skipped, and those sent back. */
@@ -259,6 +268,7 @@ export class STLQuestService {
         previewPath,
         requestedPrintType,
         automaticPrinterAssignment: _automaticPrinterAssignment,
+        materialId,
         modelDimensions,
         modelVolumeMm3,
         modelSurfaceAreaMm2,
@@ -294,6 +304,7 @@ export class STLQuestService {
           printType,
           requestedPrintType,
           printer,
+          material: materialId ? { id: materialId } : null,
           fitState,
           ...automaticEstimateFields({ modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }, printType, estimateSettings),
           estimateGeometryStatus: geometryStatus,
@@ -342,12 +353,13 @@ export class STLQuestService {
   async createRequest(input: NewRequestInput, identity: Identity) {
     await this.assertAssetsMutable()
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
+    const printType = await this.requestPrintType(target)
     const id = await this.repository.createRequest({
       ...input,
       ownerUserId: identity.id,
       ...target,
+      materialId: await this.checkedMaterial(printType, input.materialId),
     })
-    const printType = await this.requestPrintType(target)
     this.changed('request.created')
     this.capture(identity.id, 'request_created', {
       print_type: printType,
@@ -372,6 +384,7 @@ export class STLQuestService {
     }
     if (input.cover) await this.assertCover(input.cover)
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
+    const printType = await this.requestPrintType(target)
     const id = await this.repository.createRequest({
       name,
       quantity: input.quantity,
@@ -380,12 +393,12 @@ export class STLQuestService {
       sourceUrl,
       sourceImageUrl: input.sourceImageUrl,
       ...target,
+      materialId: await this.checkedMaterial(printType, input.materialId),
     })
     if (input.cover) {
       await this.repository.recordSourceImagePath(id, await this.writeCover(id, input.cover))
       this.capture(identity.id, 'request_cover_added', { replaced: false })
     }
-    const printType = await this.requestPrintType(target)
     this.changed('request.created')
     this.capture(identity.id, 'request_created', {
       print_type: printType,
@@ -429,12 +442,13 @@ export class STLQuestService {
     const completed = await this.repository.getCompletedUpload(uploadId, identity.id)
     if (completed) return completed
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
+    const printType = await this.requestPrintType(target)
     const request: Omit<NewPrintRequest, 'filePath' | 'previewPath' | 'thumbnailPath'> & { fileName: string } = {
       ...input,
       ownerUserId: identity.id,
       ...target,
+      materialId: await this.checkedMaterial(printType, input.materialId),
     }
-    const printType = await this.requestPrintType(request)
     const requestId = crypto.randomUUID()
     const filePath = this.assets.createPath(requestId, request.fileName)
     const operation: UploadOperation = {
@@ -520,6 +534,7 @@ export class STLQuestService {
     if (!validRequestUpdate({ quantity })) throw new Response(this.text.request.invalidQuantity, { status: 400 })
     const source = await this.requiredRequest(id)
     if (identity.role !== 'admin' && source.ownerUserId !== identity.id) throw new Response(this.text.access.forbidden, { status: 403 })
+    const materialId = await this.keptMaterial(source)
     if (!source.fileName || !source.filePath) {
       const repeatedId = await this.repository.createRequest({
         name: source.name,
@@ -531,6 +546,7 @@ export class STLQuestService {
         printerId: source.printerId,
         requestedPrintType: source.requestedPrintType,
         automaticPrinterAssignment: source.automaticPrinterAssignment,
+        materialId,
       })
       // Each print keeps its own cover, so a supplied one would otherwise stay behind with the original.
       const cover = await this.cachedSourceImage(source)
@@ -563,6 +579,7 @@ export class STLQuestService {
         printerId: source.printerId,
         requestedPrintType: source.requestedPrintType,
         automaticPrinterAssignment: source.automaticPrinterAssignment,
+        materialId,
       },
     }
     const operationId = crypto.randomUUID()
@@ -846,7 +863,7 @@ export class STLQuestService {
     if (!request.filePath && fields.sourceUrl !== undefined && !fields.sourceUrl.trim()) {
       throw new Response(this.text.request.sourceUrlRequired, { status: 400 })
     }
-    if (identity.role !== 'admin' && fields.printerId !== undefined) {
+    if (identity.role !== 'admin' && (fields.printerId !== undefined || fields.materialId !== undefined)) {
       throw new Response(this.text.access.forbidden, { status: 403 })
     }
     const previousPrintType = await this.requestPrintType(request)
@@ -886,8 +903,15 @@ export class STLQuestService {
         estimatedPrintMinutesOverride: fields.estimatedPrintMinutesOverride,
       }
     }
+    const materialId =
+      fields.materialId !== undefined
+        ? ((await this.checkedMaterial(printType, fields.materialId)) ?? null)
+        : printTypeChanged && request.materialId
+          ? null
+          : undefined
     await this.repository.updateRequest(id, {
       ...fields,
+      materialId,
       name: fields.name?.trim(),
       notes: fields.notes?.trim(),
       sourceUrl: fields.sourceUrl?.trim(),
@@ -2969,6 +2993,26 @@ export class STLQuestService {
 
   private async printer(id: string) {
     return (await this.repository.listInventory('printers')).find((printer) => printer.id === id)
+  }
+
+  /** The material a request may be made or changed to name, refused unless `validateRequestMaterial` accepts it. */
+  private async checkedMaterial(printType: PrintType | undefined, materialId: string | null | undefined) {
+    const check = validateRequestMaterial({ consumables: await this.consumables() }, printType, materialId)
+    if (check.ok) return check.material?.id
+    const message = {
+      unknown: this.text.request.materialUnknown,
+      printType: this.text.request.materialPrintType,
+      archived: this.text.request.materialArchived,
+    }
+    throw new Response(message[check.reason], { status: 400 })
+  }
+
+  /** A repeat keeps the material of the print it repeats while that material may still be chosen. */
+  private async keptMaterial(source: PrintRequest) {
+    const printType = await this.requestPrintType(source)
+    return validateRequestMaterial({ consumables: await this.consumables() }, printType, source.materialId).ok
+      ? source.materialId
+      : undefined
   }
 
   private async resolveTarget(

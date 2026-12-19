@@ -71,6 +71,11 @@ export const requests = {
     discardDescription: 'Your unsaved edits will be lost.',
     discard: 'Discard',
   },
+  material: {
+    defaultChoice: (name: string) => `${name} (default)`,
+    archived: 'Archived · priced as the default',
+    madeIn: (name: string) => `Made in ${name}`,
+  },
   details: {
     anyCompatiblePrinter: 'Any compatible printer',
     decideLater: 'Decide later',

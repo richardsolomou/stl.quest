@@ -103,6 +103,9 @@ export const server = {
     printTypeNotOffered: 'this workspace does not print that type',
     unknownPrinter: 'unknown printer',
     printerArchived: 'printer is archived',
+    materialUnknown: 'unknown material',
+    materialPrintType: 'choose a material of the print’s print type',
+    materialArchived: 'material is archived',
   },
   inventory: {
     notFound: 'this item no longer exists; refresh the page',

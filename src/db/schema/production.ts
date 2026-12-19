@@ -42,6 +42,8 @@ export const requests = sqliteTable(
     unarchivedAt: integer('unarchived_at'),
     chargedAmount: real('charged_amount'),
     chargedCurrency: text('charged_currency'),
+    /** The resin or filament the print is made in; null means the first active material of its print type. */
+    materialId: text('material_id'),
   },
   (table) => [
     check('requests_print_type_check', sql`${table.printType} IN ('resin', 'filament') OR ${table.printType} IS NULL`),
@@ -60,6 +62,12 @@ export const requests = sqliteTable(
       columns: [table.workspaceId, table.printerId],
       foreignColumns: [printers.workspaceId, printers.id],
       name: 'requests_workspace_printer_fk',
+    }),
+    index('requests_material').on(table.workspaceId, table.materialId),
+    foreignKey({
+      columns: [table.workspaceId, table.materialId],
+      foreignColumns: [consumables.workspaceId, consumables.id],
+      name: 'requests_workspace_material_fk',
     }),
   ],
 )

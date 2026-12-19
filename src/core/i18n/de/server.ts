@@ -107,6 +107,9 @@ export const server: typeof en = {
     printTypeNotOffered: 'dieser Arbeitsbereich druckt diese Druckart nicht',
     unknownPrinter: 'unbekannter Drucker',
     printerArchived: 'der Drucker ist archiviert',
+    materialUnknown: 'unbekanntes Material',
+    materialPrintType: 'wähle ein Material der Druckart dieses Drucks',
+    materialArchived: 'das Material ist archiviert',
   },
   inventory: {
     notFound: 'dieser Eintrag existiert nicht mehr; laden Sie die Seite neu',

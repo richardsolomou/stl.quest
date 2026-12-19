@@ -17,6 +17,7 @@ const request = {
   sourceUrl: 'https://example.com/model',
   printType: 'resin',
   printer: { id: 'printer-id', name: 'Printer', printType: 'resin' },
+  material: null,
   canEdit: true,
 } as PublicPrintRequest
 
@@ -29,6 +30,7 @@ describe('request editor', () => {
       sourceUrl: 'https://example.com/model',
       printType: 'resin',
       printerId: 'printer-id',
+      materialId: '',
       estimatedMaterial: '',
       estimatedMinutes: '',
     })
@@ -76,6 +78,24 @@ describe('request editor', () => {
       requestedPrintType: 'filament',
       printerId: undefined,
     })
+  })
+
+  it('sends an administrator’s material change, and none to go back to the default', () => {
+    const chosen = { ...requestEditorValues(request), materialId: 'clear' }
+    const reset = requestEditorValues({ ...request, material: { id: 'clear' } })
+
+    expect(requestUpdateData('workspace', request, chosen, true)).toMatchObject({ materialId: 'clear' })
+    expect(requestUpdateData('workspace', { ...request, material: { id: 'clear' } }, { ...reset, materialId: '' }, true)).toMatchObject({
+      materialId: null,
+    })
+    expect(requestChangedFields(request, chosen)).toEqual(['material'])
+  })
+
+  it('leaves the material alone when it did not change, or for a requester', () => {
+    const values = { ...requestEditorValues(request), materialId: 'clear' }
+
+    expect(requestUpdateData('workspace', request, requestEditorValues(request), true)).not.toHaveProperty('materialId')
+    expect(requestUpdateData('workspace', request, values, false)).not.toHaveProperty('materialId')
   })
 
   it('rejects an update without a print type', () => {

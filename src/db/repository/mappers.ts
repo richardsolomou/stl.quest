@@ -185,6 +185,7 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
     requestedPrintType: row.printType ?? undefined,
     printerId: row.printerId ?? undefined,
     automaticPrinterAssignment: row.automaticPrinterAssignment,
+    materialId: row.materialId ?? undefined,
     modelDimensions:
       row.modelWidthMm !== null && row.modelDepthMm !== null && row.modelHeightMm !== null
         ? { widthMm: row.modelWidthMm, depthMm: row.modelDepthMm, heightMm: row.modelHeightMm }

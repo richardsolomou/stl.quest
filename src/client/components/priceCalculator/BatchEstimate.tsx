@@ -23,7 +23,7 @@ import { RatesLink } from './PricingSections'
 
 type Line = { request: PublicPrintRequest; printType: PrintType; printer?: PrinterProfile; cost: number; price: number }
 
-/** Prices each print on the printer it is assigned to, in the workspace's first material of its type, rounded as listed so the totals add up. */
+/** Prices each print on the printer it is assigned to, in its own material, rounded as listed so the totals add up. */
 function priceLines(
   requests: PublicPrintRequest[],
   rates: PriceCalculatorSettings,
@@ -41,7 +41,7 @@ function priceLines(
       request.printType && estimate
         ? priceRequest(
             { rates, consumables, printer, equipment, printerRuns },
-            { ...estimate, printType: request.printType, quantity: request.quantity },
+            { ...estimate, printType: request.printType, quantity: request.quantity, materialId: request.material?.id },
           )
         : undefined
     if (quote && request.printType) {

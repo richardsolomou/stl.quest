@@ -29,6 +29,7 @@ const request = {
   hasFile: true,
   hasSourceImage: false,
   hasPreview: false,
+  material: null,
   groups: [],
 } satisfies PublicPrintRequest
 

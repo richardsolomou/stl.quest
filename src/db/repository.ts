@@ -1502,6 +1502,7 @@ export class DrizzleRepository implements Repository {
       requestedPrintType?: PrintType | null
       printerId?: string | null
       automaticPrinterAssignment?: boolean
+      materialId?: string | null
       estimatedMaterialOverride?: number | null
       estimatedPrintMinutesOverride?: number | null
     },
@@ -1559,6 +1560,7 @@ export class DrizzleRepository implements Repository {
           printType: fields.requestedPrintType === undefined ? (request.requestedPrintType ?? null) : fields.requestedPrintType,
           printerId: fields.printerId === undefined ? (request.printerId ?? null) : fields.printerId,
           automaticPrinterAssignment: fields.automaticPrinterAssignment ?? request.automaticPrinterAssignment ?? false,
+          materialId: fields.materialId === undefined ? (request.materialId ?? null) : fields.materialId,
           estimatedMaterialOverride:
             fields.estimatedMaterialOverride === undefined ? (request.estimatedMaterialOverride ?? null) : fields.estimatedMaterialOverride,
           estimatedPrintMinutesOverride:
@@ -3255,7 +3257,8 @@ export class DrizzleRepository implements Repository {
   /**
    * Deletes one item once `check` accepts it (it may throw a `Response`), with everything naming it unlinked in the same
    * transaction under the workspace lock: usage keeps the item's name and kind where it was what the event used
-   * (`keepsDeletedName`), prints and plates lose their printer but keep its print type, and equipment stops using a
+   * (`keepsDeletedName`), prints and plates lose their printer but keep its print type, prints made in a deleted material
+   * name none and so use the first active one of their print type, and equipment stops using a
    * deleted supply, and what a deleted store sold becomes `leaveStore` of itself with no store. Wear parts bound to a
    * deleted printer keep their `printer_id`, which has no foreign key.
    */
@@ -3299,6 +3302,11 @@ export class DrizzleRepository implements Repository {
           .run()
       }
       if (kind === 'consumables') {
+        await tx
+          .update(requests)
+          .set({ materialId: null })
+          .where(and(eq(requests.workspaceId, workspaceId), eq(requests.materialId, id)))
+          .run()
         const now = Date.now()
         for (const equipmentItem of await this.inventoryWith(tx, 'equipment')) {
           if (!equipmentItem.supplies.some(({ consumableId }) => consumableId === id)) continue
@@ -3396,7 +3404,12 @@ export class DrizzleRepository implements Repository {
       const supplied = (await this.inventoryWith(database, 'equipment')).filter((item) =>
         item.supplies.some(({ consumableId }) => consumableId === id),
       )
-      return { ...references, supplies: supplied.length }
+      const madeIn = await database
+        .select({ count: count() })
+        .from(requests)
+        .where(and(eq(requests.workspaceId, workspaceId), eq(requests.materialId, id)))
+        .get()
+      return { ...references, supplies: supplied.length, materials: madeIn?.count ?? 0 }
     }
     if (kind !== 'printers') return references
     const [assigned, plated, parts] = await Promise.all([
@@ -4686,6 +4699,7 @@ export class DrizzleRepository implements Repository {
         printType: request.printerId ? null : request.requestedPrintType,
         printerId: request.printerId,
         automaticPrinterAssignment: request.automaticPrinterAssignment ?? false,
+        materialId: request.materialId,
         createdAt: now,
         updatedAt: now,
       })

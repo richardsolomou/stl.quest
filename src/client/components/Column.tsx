@@ -28,6 +28,11 @@ import { Button } from '@/components/ui/button'
 import { RequestThumb } from './RequestThumb'
 import { railStretch } from './EmptyZone'
 import { StationPlates } from './plates/StationPlates'
+import { useQuery } from '@tanstack/react-query'
+import type { Consumable } from '../../core/consumables'
+import { consumablesQuery } from '../queries'
+import { useWorkspaceSlug } from '../workspace'
+import { materialHex } from './RequestMaterial'
 import type { PlateMode } from './plates/PlateDialog'
 import type { PlateView } from '../queries'
 import type { CardPlate } from '../boardPlates'
@@ -189,6 +194,7 @@ export function Column({
 }) {
   const { t } = useI18n()
   const pass = t.board.pass
+  const library = useQuery({ ...consumablesQuery(useWorkspaceSlug()), enabled: isAdmin }).data?.consumables
   const laneRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const [isOver, setIsOver] = useState(false)
@@ -304,6 +310,7 @@ export function Column({
         selectedRequestIds={selected ? selectedRequestIds : undefined}
         showPrintType={showPrintType}
         showPrinter={isAdmin}
+        material={cardMaterial(library, request)}
         showRequester={showRequesters}
         tagPaths={tagPaths}
         tagCopyCounts={tagCopyCounts}
@@ -642,4 +649,10 @@ function ShelfRequester({ entries }: { entries: BoardRequestEntry[] }) {
       <AgeStamp since={since} label={t.board.pass.readyFor} className="text-muted-foreground" />
     </div>
   )
+}
+
+/** The material a card names, with the colour its swatch shows; none while it uses the default. */
+function cardMaterial(library: Consumable[] | undefined, request: PublicPrintRequest) {
+  const material = request.material && library?.find(({ id }) => id === request.material?.id)
+  return material ? { name: material.name, hex: materialHex(material) } : undefined
 }

@@ -132,6 +132,7 @@ function DeleteInventoryDialog({
 
 const REFERENCE_ORDER = [
   'requests',
+  'materials',
   'plates',
   'usage',
   'stock',

@@ -73,6 +73,11 @@ export const requests: typeof en = {
     discardDescription: 'Vos modifications non enregistrées seront perdues.',
     discard: 'Abandonner',
   },
+  material: {
+    defaultChoice: (name: string) => `${name} (par défaut)`,
+    archived: 'Archivé · chiffré comme le matériau par défaut',
+    madeIn: (name: string) => `En ${name}`,
+  },
   details: {
     anyCompatiblePrinter: 'Toute imprimante compatible',
     decideLater: 'À décider plus tard',
