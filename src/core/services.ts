@@ -110,9 +110,18 @@ import {
 } from './request'
 import { modelFormat, sourceImageKey } from './assetKeys'
 import { imageContentType, MAX_COVER_BYTES } from './coverImage'
-import { automaticEstimateFields, requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
+import { requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
+import {
+  automaticEstimateFields,
+  CALIBRATION_HISTORY_LIMIT,
+  calibratedPrinters,
+  calibrateEstimates,
+  recordedPrints,
+  type EstimateCalibration,
+} from './estimateCalibration'
+import { filamentDensity } from './filamentDensity'
 import { consumablesOfKind, withConsumablePrice, type Consumable } from './consumables'
-import { validateRequestMaterial } from './requestMaterial'
+import { requestMaterial, validateRequestMaterial } from './requestMaterial'
 import type { ParsedOrder } from './orders/orderEmail'
 import type { OrderRestockInput } from './orders/orderRestock'
 import { pendingOrderCutoff } from './orders/pendingOrders'
@@ -214,6 +223,9 @@ export function oneAtATime(): Serial {
   }
 }
 
+/** What every estimate reads beyond the print itself (see `STLQuestService.estimateBasis`). */
+type EstimateBasis = { settings: PriceCalculatorSettings; consumables: Consumable[]; calibration: EstimateCalibration }
+
 export class STLQuestService {
   constructor(
     private repository: Repository,
@@ -269,7 +281,7 @@ export class STLQuestService {
     const geometryJobs = new Map(
       (await this.repository.listAssetGenerationJobs('geometry')).map((job) => [job.requestId, job.status] as const),
     )
-    const estimateSettings = await this.rates()
+    const estimates = await this.estimateBasis()
     const mappedRequests = result.requests.map(
       ({
         fileName: _fileName,
@@ -321,7 +333,11 @@ export class STLQuestService {
           printer,
           material: materialId ? { id: materialId } : null,
           fitState,
-          ...automaticEstimateFields({ modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }, printType, estimateSettings),
+          ...this.estimateFields(
+            estimates,
+            { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2, printerId: request.printerId, materialId },
+            printType,
+          ),
           estimateGeometryStatus: geometryStatus,
           groups: allGroups.flatMap((group) => {
             return group.items
@@ -1482,11 +1498,13 @@ export class STLQuestService {
     const items = await this.repository.listInventory('equipment')
     const equipment = unique(input.equipmentIds ?? []).map((id) => items.find((item) => item.id === id))
     if (equipment.some((item) => !item)) throw new Response(this.text.usage.unknownEquipment, { status: 400 })
-    const rates = await this.rates()
+    const estimates = await this.estimateBasis()
+    // The step is estimated on the printer and in the material it ran with, where it names them.
+    const ran = { ...request, printerId: printer?.id ?? request.printerId, materialId: material?.id ?? request.materialId }
     const drafts = stepUsageDrafts(input, {
-      rates,
+      rates: estimates.settings,
       printer,
-      estimate: requestPrintEstimate({ ...request, printType, ...automaticEstimateFields(request, printType, rates) }),
+      estimate: requestPrintEstimate({ ...request, printType, ...this.estimateFields(estimates, ran, printType) }),
       material,
       equipment: equipment.filter((item): item is EquipmentItem => item !== undefined),
       consumables,
@@ -1916,7 +1934,7 @@ export class STLQuestService {
     await this.requireUsageTracking(identity)
     const requests = new Map((await this.repository.listRequests()).map((request) => [request.id, request]))
     const printers = await this.repository.listInventory('printers')
-    const estimateSettings = await this.rates()
+    const estimates = await this.estimateBasis()
     const jobs = await this.repository.listPrintJobs()
     const plates = await this.repository.listPlates()
     const uses = await this.repository.plateMaterialUse(plates.flatMap(({ recording }) => (recording ? [recording.transactionId] : [])))
@@ -1948,7 +1966,7 @@ export class STLQuestService {
         }),
         items: plate.items.map((item) => {
           const request = requests.get(item.requestId)
-          const estimate = request && this.platePrintEstimate(request, printType, printers, estimateSettings)
+          const estimate = request && this.platePrintEstimate(request, printType, printers, estimates)
           return {
             ...item,
             name: request?.name ?? '',
@@ -2206,14 +2224,15 @@ export class STLQuestService {
     const printers = await this.repository.listInventory('printers')
     const printer = printers.find(({ id }) => id === plate.printerId)
     const requests = await Promise.all(items.map(({ requestId }) => this.repository.getRequest(requestId)))
-    const rates = await this.rates()
+    const estimates = await this.estimateBasis()
+    const rates = estimates.settings
     const measured = byRecording && plate.recording?.method === 'measured'
     const split = splitPlate(
       input,
       minutes,
       items.map((item, index) => {
         const request = requests[index]
-        const estimate = request && this.platePrintEstimate(request, printType, printers, rates)
+        const estimate = request && this.platePrintEstimate(request, printType, printers, estimates)
         return {
           requestId: item.requestId,
           copies: item.copies,
@@ -2225,6 +2244,7 @@ export class STLQuestService {
       Math.max(1, materials.length),
     )
     return {
+      calibration: estimates.calibration,
       split: splitWithSkips(split, skipped),
       drafts: plateUsageDrafts(splitWithSkips(split, skipped), {
         plateId: plate.id,
@@ -2249,7 +2269,7 @@ export class STLQuestService {
     run?: PrintRun,
     printJobId?: string,
   ) {
-    const { split, drafts } = await this.plateRunUsage(plate, printType, input, minutes, materials, run)
+    const { calibration, split, drafts } = await this.plateRunUsage(plate, printType, input, minutes, materials, run)
     const { transactionId, events } = await this.stampUsage(drafts, identity)
     const at = Date.now()
     const recorded = await this.repository.recordPlate(
@@ -2284,6 +2304,11 @@ export class STLQuestService {
       when,
       printJobId,
     )
+    if (recorded) {
+      const before = calibratedPrinters(calibration)
+      const after = calibratedPrinters((await this.estimateBasis()).calibration)
+      if (after > before) this.capture(identity?.id ?? 'server', 'estimate_calibration_applied', { printer_count: after })
+    }
     return { split, recorded }
   }
 
@@ -2815,11 +2840,11 @@ export class STLQuestService {
     request: PrintRequest,
     printType: PrintType | undefined,
     printers: PrinterProfile[],
-    settings: MaterialEstimateSettings,
+    estimates: EstimateBasis,
   ) {
     const type = printType ?? printers.find(({ id }) => id === request.printerId)?.printType ?? request.requestedPrintType
     return type
-      ? requestPrintEstimate({ ...request, printType: type, ...automaticEstimateFields(request, type, settings) })?.material
+      ? requestPrintEstimate({ ...request, printType: type, ...this.estimateFields(estimates, request, type) })?.material
       : undefined
   }
 
@@ -3240,12 +3265,40 @@ export class STLQuestService {
   }
 
   private async pastPrintUsage() {
+    const { settings, calibration } = await this.estimateBasis()
     return usageBackfill(await this.repository.listRequests(), {
-      rates: await this.rates(),
+      rates: settings,
+      calibration,
       printers: await this.repository.listInventory('printers'),
       consumables: await this.pricedConsumables(),
       recorded: new Set(await this.repository.usageRequestIds()),
     })
+  }
+
+  /** What every estimate reads now: the workspace's estimate settings, its library, and its calibration. */
+  private async estimateBasis(): Promise<EstimateBasis> {
+    const settings = await this.rates()
+    const consumables = await this.consumables()
+    return { settings, consumables, calibration: await this.calibration(settings, consumables) }
+  }
+
+  /** A print's automatic estimate on its printer and in the density of the material it is made in. */
+  private estimateFields(
+    { settings, consumables, calibration }: EstimateBasis,
+    request: Pick<PrintRequest, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2' | 'printerId' | 'materialId'>,
+    printType: PrintType | undefined,
+  ) {
+    const material = printType && requestMaterial(consumables, printType, request.materialId)
+    return automaticEstimateFields({ ...request, densityGramsPerCm3: filamentDensity(material) }, printType, settings, calibration)
+  }
+
+  /** Fits the estimate to what the workspace's recorded plates measured (see core/estimateCalibration). */
+  private async calibration(settings: MaterialEstimateSettings, consumables: Consumable[]): Promise<EstimateCalibration> {
+    const items = (await this.repository.recordedPlateItems(CALIBRATION_HISTORY_LIMIT)).map((item) => ({
+      ...item,
+      densityGramsPerCm3: filamentDensity(requestMaterial(consumables, 'filament', item.materialId)),
+    }))
+    return calibrateEstimates(recordedPrints(items), await this.repository.listInventory('printers'), settings)
   }
 
   /** The business rates usage is priced at now. */
