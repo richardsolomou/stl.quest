@@ -7039,6 +7039,32 @@ describe('STLQuestService crash recovery', () => {
       expect(await repository.getRequest(failed)).toMatchObject({ fileName: 'model.stl' })
     })
 
+    it('reports a copy that fails once its file is written, keeps it journaled for a restart, and copies the rest', async () => {
+      const exception = vi.spyOn(telemetry, 'exception')
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const copies = [
+        ...(await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })),
+        ...(await service.receiveStoreOrder(id, 'shopify', { ...order, id: 'order-2', buyer })),
+      ]
+      const failure = new Error('database locked')
+      vi.spyOn(repository, 'completeCopyModelOperation').mockRejectedValueOnce(failure)
+
+      expect(await service.copyStoreModels(copies)).toEqual([(copies[1]!.payload as CopyModelOperation).requestId])
+      expect(exception).toHaveBeenCalledWith(failure, { source: 'store_model_copy' })
+      exception.mockRestore()
+      expect((await repository.listOperations()).map(({ id: operation }) => operation)).toEqual([copies[0]!.id])
+    })
+
+    it('asks for as many copies as a request holds and notes how many the order asked for', async () => {
+      const id = await connected()
+
+      await service.receiveStoreOrder(id, 'shopify', { ...order, lines: [{ ...order.lines[0]!, quantity: 120 }] })
+
+      expect(await storeRequests()).toMatchObject([{ quantity: 50, notes: 'Shopify order #1001\n120 copies ordered' }])
+    })
+
     it('saves a product’s link again while its copies still run, leaving each request the copy it has', async () => {
       const id = await connected()
       const model = await request()

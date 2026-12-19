@@ -164,8 +164,10 @@ describe('Shopify webhooks', () => {
   })
 
   it('names the buyer from the billing or shipping address, and leaves out a buyer it cannot reach', () => {
-    const { customer: _customer, ...guest } = paidOrder
-    const unnamed = { ...guest, billing_address: null, shipping_address: { first_name: 'Sam', last_name: 'Roe' } }
+    const { customer: _customer, ...rest } = paidOrder
+    // A gift ships to someone else; the order is billed to the buyer.
+    const guest = { ...rest, shipping_address: { first_name: 'Sam', last_name: 'Roe' } }
+    const unnamed = { ...guest, billing_address: null }
 
     expect(shopifyOrder(guest)?.buyer).toEqual({ name: 'Jon Doe', email: 'jon@example.com' })
     expect(shopifyOrder(unnamed)?.buyer).toEqual({ name: 'Sam Roe', email: 'jon@example.com' })
