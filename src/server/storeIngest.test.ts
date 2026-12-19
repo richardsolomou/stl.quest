@@ -1,0 +1,220 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import paidOrder from '../adapters/stores/fixtures/shopify-orders-paid.json'
+
+const connectionId = 'shop-connection'
+const clientSecret = 'shpss_test-secret'
+const owner = { id: 'owner', name: 'Owner', email: 'owner@example.com' }
+const accessToken = 'shpat_test-token'
+let temporary: string
+
+const sign = (body: string, secret = clientSecret) => crypto.createHmac('sha256', secret).update(body).digest('base64')
+
+function delivery(
+  order: object | string = paidOrder,
+  { topic = 'orders/paid', secret = clientSecret, provider = 'shopify', connection = connectionId } = {},
+) {
+  const body = typeof order === 'string' ? order : JSON.stringify(order)
+  return {
+    request: new Request(`http://localhost/api/stores/${provider}/${connection}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-shopify-topic': topic, 'x-shopify-hmac-sha256': sign(body, secret) },
+      body,
+    }),
+    provider,
+    connection,
+  }
+}
+
+async function receive({ request, provider, connection }: ReturnType<typeof delivery>) {
+  const { receiveStoreWebhook } = await import('./storeIngest')
+  return await receiveStoreWebhook(request, provider, connection)
+}
+
+async function workspace() {
+  const { app } = await import('./app')
+  const target = await (await app()).storeWebhookTarget(connectionId)
+  return target!.runtime
+}
+
+/** The order lines recorded, as a caller sees them. */
+async function recordedLines() {
+  const { repository } = await workspace()
+  const { storeOrderLines } = await import('../db/schema')
+  const lines = await repository.database.select().from(storeOrderLines).all()
+  return lines
+    .map(({ orderId, lineId, orderNumber, productId, title, quantity }) => ({ orderId, lineId, orderNumber, productId, title, quantity }))
+    .sort((a, b) => a.title.localeCompare(b.title))
+}
+
+describe('Store webhook ingest', () => {
+  beforeEach(async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-stores-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    const { DrizzleRepository } = await import('../db/repository')
+    const { user } = await import('../db/schema')
+    const { encryptSetting } = await import('./integrations')
+    const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    const now = new Date()
+    await seed.database
+      .insert(user)
+      .values({ ...owner, emailVerified: true, createdAt: now, updatedAt: now, role: 'requester' })
+      .run()
+    await seed.addWorkspaceMember(owner.id, 'owner')
+    await seed.createStoreConnection(
+      {
+        id: connectionId,
+        provider: 'shopify',
+        shop: 'my-shop.myshopify.com',
+        credentialsJson: JSON.stringify(encryptSetting({ clientId: 'client-id', clientSecret, accessToken })),
+      },
+      Date.now(),
+    )
+    await seed.close()
+  })
+
+  afterEach(async () => {
+    delete process.env.DATA_DIR
+    await (await import('./app')).resetApp()
+    vi.resetModules()
+    await fs.promises.rm(temporary, { recursive: true, force: true })
+  })
+
+  it('records each line of a paid order signed with the client secret', async () => {
+    const response = await receive(delivery())
+
+    expect({ status: response.status, lines: await recordedLines() }).toEqual({
+      status: 204,
+      lines: [
+        {
+          orderId: '820982911946154508',
+          lineId: '866550311766439020',
+          orderNumber: '#1001',
+          productId: '632910392',
+          title: 'Articulated Dragon',
+          quantity: 3,
+        },
+        {
+          orderId: '820982911946154508',
+          lineId: '141249953214522974',
+          orderNumber: '#1001',
+          productId: '921728736',
+          title: 'Planter',
+          quantity: 1,
+        },
+        {
+          orderId: '820982911946154508',
+          lineId: '518995019',
+          orderNumber: '#1001',
+          productId: '788032119',
+          title: 'Sticker pack',
+          quantity: 2,
+        },
+      ],
+    })
+  })
+
+  it('makes no requests from an order yet', async () => {
+    await receive(delivery())
+    const { repository } = await workspace()
+
+    expect(await repository.listRequests()).toEqual([])
+  })
+
+  it('lists each product the orders named, with how many orders named it and its link', async () => {
+    await receive(delivery())
+    await receive(delivery({ ...paidOrder, id: 1002, admin_graphql_api_id: 'gid://shopify/Order/1002', name: '#1002' }))
+    const { repository } = await workspace()
+    await repository.setStoreProductLink(connectionId, { productId: '788032119', printed: false }, Date.now())
+
+    const products = await repository.listStoreProducts()
+
+    expect(products.sort((a, b) => a.title.localeCompare(b.title))).toEqual([
+      { connectionId, productId: '632910392', title: 'Articulated Dragon', orders: 2 },
+      { connectionId, productId: '921728736', title: 'Planter', orders: 2 },
+      { connectionId, productId: '788032119', title: 'Sticker pack', orders: 2, link: { productId: '788032119', printed: false } },
+    ])
+  })
+
+  it('records nothing new when the same delivery arrives again', async () => {
+    await receive(delivery())
+
+    const response = await receive(delivery())
+
+    expect({ status: response.status, lines: (await recordedLines()).length }).toEqual({ status: 204, lines: 3 })
+  })
+
+  it('refuses a delivery signed with another secret', async () => {
+    const response = await receive(delivery(paidOrder, { secret: 'someone-else' }))
+
+    expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 401, lines: [] })
+  })
+
+  it('refuses a delivery signed with the Admin API token, which does not sign webhooks', async () => {
+    const response = await receive(delivery(paidOrder, { secret: accessToken }))
+
+    expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 401, lines: [] })
+  })
+
+  it('refuses a connection that does not exist the same way', async () => {
+    const response = await receive(delivery(paidOrder, { connection: 'missing' }))
+
+    expect(response.status).toBe(401)
+  })
+
+  it('refuses a connection that does not exist without reading what it sent', async () => {
+    let read = false
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          read = true
+          controller.enqueue(new TextEncoder().encode(JSON.stringify(paidOrder)))
+          controller.close()
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const request = new Request('http://localhost/api/stores/shopify/missing', { method: 'POST', body, duplex: 'half' } as RequestInit)
+
+    const response = await receive({ request, provider: 'shopify', connection: 'missing' })
+
+    expect({ status: response.status, read }).toEqual({ status: 401, read: false })
+  })
+
+  it('refuses a delivery for the connection under another provider', async () => {
+    const response = await receive(delivery(paidOrder, { provider: 'woocommerce' }))
+
+    expect(response.status).toBe(401)
+  })
+
+  it('refuses a signed body that is not JSON', async () => {
+    const response = await receive(delivery('not json'))
+
+    expect(response.status).toBe(400)
+  })
+
+  it('refuses a body over the limit before reading its signature', async () => {
+    const response = await receive(delivery({ padding: 'x'.repeat(2 * 1024 * 1024) }))
+
+    expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 413, lines: [] })
+  })
+
+  it('acknowledges a signed paid order it cannot read and reports it, so the store does not retry it forever', async () => {
+    const { logger } = await import('./logger')
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+
+    const response = await receive(delivery({ id: 'order', line_items: 'not lines' }))
+
+    expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 204, lines: [] })
+    expect(warn).toHaveBeenCalledWith({ event: 'store_order_unreadable', provider: 'shopify' }, expect.any(String))
+  })
+
+  it('acknowledges and drops a signed delivery of another topic', async () => {
+    const response = await receive(delivery(paidOrder, { topic: 'orders/create' }))
+
+    expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 204, lines: [] })
+  })
+})

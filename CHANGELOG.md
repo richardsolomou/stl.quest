@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.27.0
+
+### Minor Changes
+
+- 0309edd: Choose the resin or filament a print is made in from its request, so its cost estimate prices that material and its board card shows the colour.
+
 ## 2.26.0
 
 ### Minor Changes

@@ -24,6 +24,7 @@ import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import { REQUEST_FORM_LIMITS } from '../core/requestForm'
 import { MAX_SPOOLMAN_SPOOLS, type SpoolmanChange } from '../core/spoolman'
+import { STORE_PROVIDERS, type StoreProductLink } from '../core/storeOrders'
 import {
   MAX_PRINT_SKIPPED_OBJECTS,
   MAX_PRINT_SPOOLS,
@@ -851,6 +852,24 @@ export const bambuddySkipsSchema = z
     runId: run_id,
     objects: objects.map((object): PrintSkippedObject => ({ id: String(object.id), ...(object.name && { name: object.name }) })),
   })) satisfies z.ZodType<PrintSkipsReport>
+const storeConnectionId = z.uuid()
+export const connectStoreSchema = z.object({
+  provider: z.enum(STORE_PROVIDERS),
+  shop: z.string().trim().min(1).max(255),
+  clientId: z.string().trim().min(1).max(255),
+  clientSecret: z.string().trim().min(1).max(255),
+  accessToken: z.string().trim().max(255).optional(),
+})
+export const storeConnectionIdSchema = z.object({ connectionId: storeConnectionId })
+export const linkStoreProductSchema = z.object({
+  connectionId: storeConnectionId,
+  link: z.object({
+    productId: z.string().min(1).max(64),
+    printed: z.boolean(),
+    modelRequestId: id.optional(),
+    consumableId: settingsItemId.optional(),
+  }) satisfies z.ZodType<StoreProductLink>,
+})
 export const linkSpoolmanFilamentSchema = z.object({
   filamentId: spoolmanKey,
   choice: z.union([z.literal('auto'), z.literal('none'), settingsItemId]),

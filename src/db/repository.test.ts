@@ -16,6 +16,7 @@ import type { UsageEvent } from '../core/usage'
 import type { Consumable, ResinConsumable } from '../core/consumables'
 import type { EquipmentItem } from '../core/equipment'
 import type { InventoryItems, InventoryKind } from '../core/inventory'
+import type { StoreOrder } from '../core/storeOrders'
 import {
   account,
   assetGenerationJobs,
@@ -1015,6 +1016,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         supplies: 0,
         parts: 0,
         bought: 0,
+        storeProducts: 0,
         materials: 0,
       })
     })
@@ -1129,6 +1131,127 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         library: (await other.listInventory('consumables')).map(({ id }) => id),
         usage: (await other.listUsage({})).map(({ consumableId }) => consumableId),
       }).toEqual({ library: [ipa.id], usage: [ipa.id] })
+    })
+  })
+
+  describe('online stores', () => {
+    const shop = {
+      id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b01',
+      provider: 'shopify' as const,
+      shop: 'northside-prints.myshopify.com',
+      credentialsJson: '{"sealed":true}',
+      webhookId: 'gid://shopify/WebhookSubscription/1',
+    }
+    const red: Consumable = { id: 'red', kind: 'filament', name: 'PLA Red', pricePerKg: 20, archived: true }
+    const order: StoreOrder = {
+      id: 'order-1',
+      number: '#1001',
+      lines: [
+        { id: 'line-1', productId: 'dragon', title: 'Dragon', quantity: 2 },
+        { id: 'line-2', productId: 'stickers', title: 'Sticker pack', quantity: 1 },
+        { id: 'line-3', title: 'Gift note', quantity: 1 },
+      ],
+    }
+
+    async function model() {
+      return await repository.createRequest({
+        name: 'Dragon',
+        fileName: 'dragon.stl',
+        filePath: 'todo/dragon.stl',
+        quantity: 1,
+        ownerUserId: 'maker',
+      })
+    }
+
+    it('records each order line once and lists the products the orders named, newest title first', async () => {
+      await repository.createStoreConnection(shop, 1)
+
+      expect(await repository.recordStoreOrder(shop.id, order, 2)).toBe(3)
+      expect(await repository.recordStoreOrder(shop.id, order, 3)).toBe(0)
+      await repository.recordStoreOrder(
+        shop.id,
+        { id: 'order-2', number: '#1002', lines: [{ id: 'line-4', productId: 'dragon', title: 'Dragon XL', quantity: 1 }] },
+        4,
+      )
+
+      expect(await repository.listStoreConnections()).toEqual([
+        { id: shop.id, provider: 'shopify', shop: shop.shop, createdAt: 1, receivedAt: 4 },
+      ])
+      expect(await repository.listStoreProducts()).toEqual([
+        { connectionId: shop.id, productId: 'dragon', title: 'Dragon XL', orders: 2 },
+        { connectionId: shop.id, productId: 'stickers', title: 'Sticker pack', orders: 1 },
+      ])
+    })
+
+    it('counts an order once and lists its product once when the order names the product on two lines', async () => {
+      await repository.createStoreConnection(shop, 1)
+      await repository.recordStoreOrder(
+        shop.id,
+        {
+          id: 'order-3',
+          number: '#1003',
+          lines: [
+            { id: 'line-5', productId: 'dragon', title: 'Dragon (red)', quantity: 1 },
+            { id: 'line-6', productId: 'dragon', title: 'Dragon (blue)', quantity: 1 },
+          ],
+        },
+        2,
+      )
+
+      expect(await repository.listStoreProducts()).toEqual([
+        { connectionId: shop.id, productId: 'dragon', title: 'Dragon (red)', orders: 1 },
+      ])
+    })
+
+    it('keeps one link per product, and unlinks a deleted model and material', async () => {
+      await repository.createStoreConnection(shop, 1)
+      await repository.recordStoreOrder(shop.id, order, 2)
+      await stock(repository, 'consumables', [red])
+      const modelRequestId = await model()
+
+      await repository.setStoreProductLink(shop.id, { productId: 'stickers', printed: false }, 3)
+      await repository.setStoreProductLink(shop.id, { productId: 'dragon', printed: false }, 3)
+      await repository.setStoreProductLink(shop.id, { productId: 'dragon', printed: true, modelRequestId, consumableId: red.id }, 4)
+      const dragon = { productId: 'dragon', printed: true, modelRequestId, consumableId: red.id }
+      expect((await repository.listStoreProducts()).map(({ link }) => link)).toEqual([dragon, { productId: 'stickers', printed: false }])
+      expect(await repository.listStoreModels()).toEqual([{ id: modelRequestId, name: 'Dragon', fileName: 'dragon.stl', archived: false }])
+      expect((await repository.inventoryReferences('consumables', red.id)).storeProducts).toBe(1)
+
+      await repository.deleteInventoryItem('consumables', red.id, () => undefined)
+      await repository.deleteRequest(modelRequestId)
+
+      expect((await repository.listStoreProducts())[0]?.link).toEqual({ productId: 'dragon', printed: true })
+    })
+
+    it('finds a connection by its webhook ID from any workspace, and keeps it to its own', async () => {
+      await repository.createStoreConnection(shop, 1)
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'maker' }, 'Second farm')).id)
+
+      expect(await other.storeConnectionForWebhook(shop.id)).toEqual({
+        workspace: { id: 'test-workspace', name: expect.any(String), slug: expect.any(String) },
+        connection: { id: shop.id, provider: 'shopify', shop: shop.shop, credentialsJson: shop.credentialsJson },
+      })
+      expect(await other.storeConnectionForWebhook('6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b02')).toBeUndefined()
+      expect([
+        await other.listStoreConnections(),
+        await other.storeConnection(shop.id),
+        await other.deleteStoreConnection(shop.id),
+      ]).toEqual([[], undefined, false])
+      await expect(other.createStoreConnection(shop, 2)).rejects.toThrow()
+      expect(await repository.storeConnection(shop.id)).toEqual(shop)
+    })
+
+    it('forgets a connection’s order lines and product links with it', async () => {
+      await repository.createStoreConnection({ ...shop, webhookId: undefined }, 1)
+      await repository.recordStoreOrder(shop.id, order, 2)
+      await repository.setStoreProductLink(shop.id, { productId: 'dragon', printed: false }, 3)
+      expect((await repository.storeConnection(shop.id))?.webhookId).toBeUndefined()
+
+      expect(await repository.deleteStoreConnection(shop.id)).toBe(true)
+      expect(await repository.storeConnection(shop.id)).toBeUndefined()
+      await repository.createStoreConnection(shop, 4)
+
+      expect(await repository.listStoreProducts()).toEqual([])
     })
   })
 
@@ -2498,7 +2621,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 63 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 64 })
     await migrated.close()
   })
 

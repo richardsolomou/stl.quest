@@ -111,6 +111,9 @@ import {
   restockFromOrderSchema,
   confirmPendingOrderSchema,
   linkSpoolmanFilamentSchema,
+  connectStoreSchema,
+  linkStoreProductSchema,
+  storeConnectionIdSchema,
   spoolmanRestockIdSchema,
   movePlateSchema,
   attachPrintJobSchema,
@@ -195,6 +198,8 @@ import { LOCALES } from '../core/i18n/locales'
 import { workspaceMutation } from './workspaceRpc'
 import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
+import { shopifyShop } from '../core/storeOrders'
+import { registerStore, unregisterStore } from './stores'
 import { clientAddress, publicFormLimiter } from './publicRequestForm'
 import { requestFormPath } from '../core/requestForm'
 import { API_TOKEN_PREFIX } from '../core/apiTokens'
@@ -2134,6 +2139,41 @@ export const removeSpoolmanRestock = createServerFn({ method: 'POST' })
   .validator(inWorkspace(spoolmanRestockIdSchema))
   .handler(async ({ data }) =>
     workspaceMutation(data.workspaceSlug, (context) => context.service.removeSpoolmanRestock(data.id, context.identity)),
+  )
+
+export const getStoreConnections = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return await context.service.storeConnections(context.identity)
+    }),
+  )
+
+export const connectStore = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(connectStoreSchema))
+  .handler(async ({ data }) => {
+    const { workspaceSlug, provider, shop, ...credentials } = data
+    return workspaceMutation(workspaceSlug, async (context) => {
+      const domain = shopifyShop(shop)
+      if (!domain) throw new Response(errors().stores.invalidShop, { status: 400 })
+      const register = registerStore(getRequest(), provider, domain, credentials, errors().stores.unreachable)
+      return { id: await context.service.connectStore(provider, domain, register, context.identity) }
+    })
+  })
+
+export const disconnectStore = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(storeConnectionIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) =>
+      context.service.disconnectStore(data.connectionId, unregisterStore, context.identity),
+    ),
+  )
+
+export const linkStoreProduct = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(linkStoreProductSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.linkStoreProduct(data.connectionId, data.link, context.identity)),
   )
 
 export const getPrinterLifetimes = createServerFn({ method: 'GET' })

@@ -141,6 +141,18 @@ export const server: typeof en = {
     managedBySpoolman: 'Den Bestand dieses Filaments verwaltet Spoolman',
     pendingOrderNotFound: 'keine solche Bestellung wartet auf Bestätigung',
   },
+  stores: {
+    tooMany: (max: number) => `verbinde höchstens ${max} Shops`,
+    notFound: 'Shop-Verbindung nicht gefunden',
+    alreadyConnected: 'dieser Shop ist bereits verbunden',
+    invalidLink: 'wähle einen Druck mit Modelldatei und ein Material seiner Druckart',
+    invalidSignature: 'diese Zustellung ist nicht vom verbundenen Shop signiert',
+    invalid: 'sende die Shop-Bestellung als JSON',
+    tooLarge: (megabytes: number) => `sende höchstens ${megabytes} MB auf einmal`,
+    rateLimited: 'zu viele Zustellungen; warte eine Minute und sende erneut',
+    invalidShop: 'gib den Shop mit seiner myshopify.com-Adresse an',
+    unreachable: (detail: string) => `der Shop hat die Verbindung abgelehnt: ${detail}`,
+  },
   api: {
     invalidTokenName: 'geben Sie dem Token einen Namen mit höchstens 80 Zeichen',
     tooManyTokens: (max: number) => `ein Arbeitsbereich kann höchstens ${max} API-Tokens haben; widerrufen Sie zuerst eines`,

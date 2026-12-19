@@ -32,6 +32,8 @@ import {
   updateRequestSchema,
   restockFromOrderSchema,
   recordPlateSchema,
+  connectStoreSchema,
+  linkStoreProductSchema,
 } from './schemas'
 
 describe('board settings schema', () => {
@@ -657,6 +659,42 @@ describe('record plate schema', () => {
 
   it('rejects a time that is not finite', () => {
     expect([record(Number.POSITIVE_INFINITY).success, record(Number.NaN).success]).toEqual([false, false])
+  })
+})
+
+describe('online store schemas', () => {
+  const connectionId = '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b01'
+  const credentials = { provider: 'shopify', shop: ' my-shop ', clientId: ' client ', clientSecret: ' secret ' }
+
+  it('trims what someone types to connect a store, the access token optional', () => {
+    expect(connectStoreSchema.parse(credentials)).toEqual({
+      provider: 'shopify',
+      shop: 'my-shop',
+      clientId: 'client',
+      clientSecret: 'secret',
+    })
+  })
+
+  it('refuses a store without its client secret, or of a provider it does not know', () => {
+    expect([
+      connectStoreSchema.safeParse({ ...credentials, clientSecret: '  ' }).success,
+      connectStoreSchema.safeParse({ ...credentials, provider: 'elsewhere' }).success,
+    ]).toEqual([false, false])
+  })
+
+  it('keeps the model and material of a product, printed or not', () => {
+    const printed = { productId: 'dragon', printed: true, modelRequestId: 'model', consumableId: 'red' }
+    expect([
+      linkStoreProductSchema.parse({ connectionId, link: printed }).link,
+      linkStoreProductSchema.parse({ connectionId, link: { ...printed, printed: false } }).link,
+    ]).toEqual([printed, { ...printed, printed: false }])
+  })
+
+  it('refuses a link for a connection that is not a UUID, or without whether it prints', () => {
+    expect([
+      linkStoreProductSchema.safeParse({ connectionId: 'store', link: { productId: 'dragon', printed: false } }).success,
+      linkStoreProductSchema.safeParse({ connectionId, link: { productId: 'dragon' } }).success,
+    ]).toEqual([false, false])
   })
 })
 
