@@ -181,4 +181,13 @@ export const server: typeof en = {
     slicedUnreadable: 'das ist keine geslicte Bambu-Studio- oder OrcaSlicer-Datei mit benannten Objekten',
     slicedPlateUnknown: 'diese Datei enthält mehrere geslicte Druckplatten; sende die gedruckte mit &plate=…',
   },
+  push: {
+    printReady: {
+      title: (copies) => (copies === 1 ? 'Ihr Druck ist fertig' : 'Ihre Drucke sind fertig'),
+      body: (copies) =>
+        copies === 1
+          ? 'Eine Kopie Ihrer Anfragen liegt zur Abholung bereit.'
+          : `${copies} Kopien Ihrer Anfragen liegen zur Abholung bereit.`,
+    },
+  },
 }
