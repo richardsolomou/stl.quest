@@ -14,17 +14,15 @@ export const DELIVERY_TOOLING = [
   'Gemfile.lock',
   'fastlane/',
   'mobile/toolchain.json',
+  'scripts/mobileArchive.test.ts',
   'scripts/mobileArchive.ts',
   'scripts/mobileDelivery.ts',
   'scripts/mobileDeliveryPlan.ts',
 ]
 
-/**
- * Everything that can change what the app ships or how CI delivers it: the shell, the shared source it imports, the
- * manifests and lockfiles, and the delivery tooling. PR validation starts for each one, so `mobile-validation.yml` lists
- * exactly these, and the delivery planner fingerprints them.
- */
+/** What the app ships: the shell, the shared source it imports, and the manifests and lockfiles. The planner digests these alone. */
 export const SHIPPED_INPUTS = ['mobile/', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'src/contracts/']
+/** Everything that can change what the app ships or how CI delivers it. PR validation starts for each, so `mobile-validation.yml` lists exactly these. */
 export const MOBILE_INPUTS = [
   ...SHIPPED_INPUTS,
   ...DELIVERY_TOOLING.filter((file) => !SHIPPED_INPUTS.some((input) => input.endsWith('/') && file.startsWith(input))),
