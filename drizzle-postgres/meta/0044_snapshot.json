@@ -1,6 +1,6 @@
 {
-  "id": "d61f2f05-db20-4761-92e2-932a7922e4f4",
-  "prevId": "8e5b2bcc-241b-4198-a1c3-dce1b92ff468",
+  "id": "3244b56f-4686-48b5-b184-a01ede7e9099",
+  "prevId": "fdb2616b-b464-465e-80fd-f9d0cd563140",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2844,6 +2844,154 @@
       },
       "isRLSEnabled": false
     },
+    "public.guest_uploads": {
+      "name": "guest_uploads",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "file_name": {
+          "name": "file_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client": {
+          "name": "client",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "width_mm": {
+          "name": "width_mm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "depth_mm": {
+          "name": "depth_mm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "height_mm": {
+          "name": "height_mm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "volume_mm3": {
+          "name": "volume_mm3",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "surface_area_mm2": {
+          "name": "surface_area_mm2",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "guest_uploads_workspace_expiry": {
+          "name": "guest_uploads_workspace_expiry",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "guest_uploads_workspace_client": {
+          "name": "guest_uploads_workspace_client",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "client",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "guest_uploads_workspace_id_organization_id_fk": {
+          "name": "guest_uploads_workspace_id_organization_id_fk",
+          "tableFrom": "guest_uploads",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.managed_storage_accounts": {
       "name": "managed_storage_accounts",
       "schema": "",
@@ -4081,26 +4229,7 @@
           "name": "owner_user_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
-        },
-        "contact_name": {
-          "name": "contact_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "contact_email": {
-          "name": "contact_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tracking_token": {
-          "name": "tracking_token",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "rtrim(translate(encode(sha256(convert_to(gen_random_uuid()::text || gen_random_uuid()::text, 'UTF8')), 'base64'), '+/', '-_'), '=')"
+          "notNull": true
         },
         "notes": {
           "name": "notes",
@@ -4240,6 +4369,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "material_id": {
+          "name": "material_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4324,17 +4459,23 @@
           "method": "btree",
           "with": {}
         },
-        "requests_tracking_token_unique": {
-          "name": "requests_tracking_token_unique",
+        "requests_material": {
+          "name": "requests_material",
           "columns": [
             {
-              "expression": "tracking_token",
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "material_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -4381,6 +4522,21 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "requests_workspace_material_fk": {
+          "name": "requests_workspace_material_fk",
+          "tableFrom": "requests",
+          "tableTo": "consumables",
+          "columnsFrom": [
+            "workspace_id",
+            "material_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -4404,10 +4560,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "requests_requester_check": {
-          "name": "requests_requester_check",
-          "value": "\"requests\".\"owner_user_id\" IS NOT NULL OR (\"requests\".\"contact_name\" IS NOT NULL AND \"requests\".\"contact_email\" IS NOT NULL)"
-        },
         "requests_print_type_check": {
           "name": "requests_print_type_check",
           "value": "\"requests\".\"print_type\" IN ('resin', 'filament') OR \"requests\".\"print_type\" IS NULL"

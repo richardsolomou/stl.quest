@@ -1208,9 +1208,14 @@ describe('app initialization', () => {
     await (await instance.workspace(makerHeaders, makerFarm.slug)).assets.write('todo/own.stl', new Uint8Array([1, 2, 3]))
     const makerStorage = path.join(process.env.PRINTS_DIR, makerFarm.id)
 
+    const capture = vi.spyOn(instance.telemetry, 'capture')
+
     await expect(instance.deleteAccount(adminHeaders, admin.identity.id)).rejects.toThrow()
     await expect(instance.deleteAccount(adminHeaders, maker.identity.id)).resolves.toEqual({ deletedWorkspaceCount: 1 })
 
+    expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([
+      [admin.identity.id, 'account_deleted', { deleted_by: 'super_admin', deleted_workspace_count: 1 }],
+    ])
     expect(await instance.repository.workspaceById(makerFarm.id)).toBeUndefined()
     await expect(fs.promises.stat(makerStorage)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await (await instance.repository.scoped(adminFarm.id)).getRequest(sharedRequestId)).toBeUndefined()
@@ -1300,6 +1305,220 @@ describe('app initialization', () => {
       .run()
 
     await expect(instance.deleteAccount(adminHeaders, former.identity.id)).resolves.toEqual({ deletedWorkspaceCount: 1 })
+  })
+
+  it('lets a signed-in user delete their own account and the workspaces only they use', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-own-account-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    const makerHeaders = await signUp(instance, 'maker@example.com', 'Maker')
+    await instance.workspace(adminHeaders)
+    const maker = await instance.workspace(makerHeaders)
+    const makerFarm = await instance.createWorkspace(makerHeaders, 'Maker farm')
+
+    expect(await instance.accountDeletionPreview(makerHeaders)).toEqual({
+      deletedWorkspaces: ['Maker farm'],
+      blockingWorkspaces: [],
+      lastSuperAdmin: false,
+      cancelsSubscription: false,
+    })
+    const capture = vi.spyOn(instance.telemetry, 'capture')
+
+    await expect(instance.deleteOwnAccount(makerHeaders)).resolves.toEqual({ deletedWorkspaceCount: 1 })
+
+    expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([
+      [maker.identity.id, 'account_deleted', { deleted_by: 'self', deleted_workspace_count: 1 }],
+    ])
+    expect(await instance.repository.workspaceById(makerFarm.id)).toBeUndefined()
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.identity.id }))
+    expect(await instance.auth.api.getSession({ headers: makerHeaders })).toBeNull()
+  })
+
+  it('keeps the only super admin from deleting their account while other accounts remain', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-own-last-super-admin-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    await signUp(instance, 'maker@example.com', 'Maker')
+    const admin = await instance.workspace(adminHeaders)
+    expect(admin.identity.superAdmin).toBe(true)
+
+    expect(await instance.accountDeletionPreview(adminHeaders)).toMatchObject({ lastSuperAdmin: true })
+    await expect(instance.deleteOwnAccount(adminHeaders)).rejects.toMatchObject({ status: 409 })
+
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: admin.identity.id, role: 'super_admin' }))
+    expect(await instance.auth.api.getSession({ headers: adminHeaders })).toMatchObject({ user: { id: admin.identity.id } })
+  })
+
+  it('shows the owner of a shared workspace what blocks deleting their account, and deletes nothing', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-own-shared-owner-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    const ownerHeaders = await signUp(instance, 'owner@example.com', 'Owner')
+    const requesterHeaders = await signUp(instance, 'requester@example.com', 'Requester')
+    await instance.workspace(adminHeaders)
+    const owner = await instance.workspace(ownerHeaders)
+    const ownerFarm = await instance.createWorkspace(ownerHeaders, 'Owner farm')
+    await instance.createWorkspace(ownerHeaders, 'Solo farm')
+    const requester = await instance.workspace(requesterHeaders)
+    await instance.repository.database
+      .insert(member)
+      .values({
+        id: 'requester-in-owner-farm',
+        organizationId: ownerFarm.id,
+        userId: requester.identity.id,
+        role: 'member',
+        createdAt: new Date(),
+      })
+      .run()
+
+    expect(await instance.accountDeletionPreview(ownerHeaders)).toEqual({
+      deletedWorkspaces: ['Solo farm'],
+      blockingWorkspaces: ['Owner farm'],
+      lastSuperAdmin: false,
+      cancelsSubscription: false,
+    })
+    await expect(instance.deleteOwnAccount(ownerHeaders)).rejects.toMatchObject({ status: 409 })
+
+    expect(await instance.repository.workspaceById(ownerFarm.id)).toBeDefined()
+    expect(await instance.auth.api.getSession({ headers: ownerHeaders })).toMatchObject({ user: { id: owner.identity.id } })
+  })
+
+  it('refuses to delete the account of a user a super admin is impersonating', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-own-impersonated-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const superAdminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    const makerHeaders = await signUp(instance, 'maker@example.com', 'Maker')
+    await instance.workspace(superAdminHeaders)
+    const maker = await instance.workspace(makerHeaders)
+    const impersonated = await instance.auth.api.impersonateUser({
+      body: { userId: maker.identity.id },
+      headers: superAdminHeaders,
+      returnHeaders: true,
+    })
+
+    await expect(instance.deleteOwnAccount(new Headers({ cookie: sessionCookies(impersonated.headers) }))).rejects.toMatchObject({
+      status: 403,
+    })
+
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.identity.id }))
+  })
+
+  describe('with Stripe billing', () => {
+    const cancelledInStripe: string[] = []
+    let stripeFails = false
+    let stripeFailsFor: string | undefined
+
+    beforeEach(() => {
+      cancelledInStripe.length = 0
+      stripeFails = false
+      stripeFailsFor = undefined
+      vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_secret')
+      vi.stubEnv('STRIPE_WEBHOOK_SECRET', 'whsec_secret')
+      vi.stubEnv('STRIPE_SUPPORTER_PRICE_ID', 'price_supporter')
+      vi.stubEnv('STRIPE_PRO_PRICE_ID', 'price_pro')
+      // Stripe is the one dependency a test cannot run; this stands in for its subscriptions API.
+      vi.doMock('stripe', () => ({
+        Stripe: class {
+          subscriptions = {
+            cancel: async (id: string) => {
+              if (stripeFails || id === stripeFailsFor) throw new Error('Stripe is unreachable')
+              cancelledInStripe.push(id)
+              return { id, status: 'canceled' }
+            },
+          }
+        },
+      }))
+    })
+
+    afterEach(() => vi.doUnmock('stripe'))
+
+    async function subscriber(slug: string) {
+      temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), `stlquest-app-${slug}-`))
+      vi.stubEnv('DATA_DIR', path.join(temporary, 'data'))
+      vi.stubEnv('PRINTS_DIR', path.join(temporary, 'prints'))
+      await stubManagedStorage()
+      const { app } = await import('./app')
+      const instance = await app()
+      const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+      const subscriberHeaders = await signUp(instance, 'subscriber@example.com', 'Subscriber')
+      await instance.workspace(adminHeaders)
+      const { identity } = await instance.workspace(subscriberHeaders)
+      const now = new Date()
+      await instance.repository.database
+        .insert(subscription)
+        .values({
+          id: 'subscriber-plan',
+          plan: 'supporter',
+          referenceId: identity.id,
+          stripeSubscriptionId: 'sub_supporter',
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      return { instance, headers: subscriberHeaders, identity }
+    }
+
+    it('cancels an active subscription at once when a paying user deletes their own account', async () => {
+      const { instance, headers, identity } = await subscriber('delete-own-subscriber')
+
+      expect(await instance.accountDeletionPreview(headers)).toMatchObject({ cancelsSubscription: true })
+      await expect(instance.deleteOwnAccount(headers)).resolves.toMatchObject({ deletedWorkspaceCount: expect.any(Number) })
+
+      expect(cancelledInStripe).toEqual(['sub_supporter'])
+      expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: identity.id }))
+      expect(await instance.repository.hasBillableSubscription(identity.id)).toBe(false)
+    })
+
+    it('keeps a plan Stripe already cancelled from looking billable when a later cancellation fails', async () => {
+      const { instance, headers, identity } = await subscriber('delete-own-subscriber-partial-cancel')
+      const now = new Date()
+      await instance.repository.database
+        .insert(subscription)
+        .values({
+          id: 'subscriber-pro',
+          plan: 'pro',
+          referenceId: identity.id,
+          stripeSubscriptionId: 'sub_pro',
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      stripeFailsFor = 'sub_pro'
+
+      await expect(instance.deleteOwnAccount(headers)).rejects.toMatchObject({ status: 502 })
+
+      expect(await instance.repository.listBillableSubscriptions(identity.id)).toEqual([
+        { id: 'subscriber-pro', stripeSubscriptionId: 'sub_pro' },
+      ])
+    })
+
+    it('deletes nothing and keeps the user signed in when Stripe cannot cancel the subscription', async () => {
+      const { instance, headers, identity } = await subscriber('delete-own-subscriber-stripe-down')
+      stripeFails = true
+
+      const capture = vi.spyOn(instance.telemetry, 'capture')
+
+      await expect(instance.deleteOwnAccount(headers)).rejects.toMatchObject({ status: 502 })
+
+      expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([])
+
+      expect(await instance.auth.api.getSession({ headers })).toMatchObject({ user: { id: identity.id } })
+      expect(await instance.repository.hasBillableSubscription(identity.id)).toBe(true)
+    })
   })
 
   it('keeps included storage working in a surviving co-owned workspace after deleting the account that claimed it', async () => {

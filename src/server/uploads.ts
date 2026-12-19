@@ -80,7 +80,7 @@ function tusError(error: unknown): Error & { status_code: number; body: string }
 }
 
 // tus answers a failure itself, so a 5xx would otherwise never reach the logs, and its raw message could name storage paths.
-function uploadFailure(_request: Request, error: Error | { status_code: number; body: string }) {
+export function uploadFailure(_request: Request, error: Error | { status_code: number; body: string }) {
   const status = 'status_code' in error && typeof error.status_code === 'number' ? error.status_code : 500
   if (status === 501) return { status_code: status, body: 'unsupported upload extension' }
   if (status < 500) return undefined

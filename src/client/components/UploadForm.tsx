@@ -15,7 +15,7 @@ import { DialogProblem } from './DialogProblem'
 import { Spinner } from '@/components/ui/spinner'
 import { renderRowThumbnail } from '../rowThumb'
 import { isIOS, isPhone } from '../device'
-import { modelFormat } from '../../core/assetKeys'
+import { MODEL_FILE_TYPES, modelFormat } from '../../core/assetKeys'
 import { MAX_UPLOAD_BYTES } from '../../core/uploadLimits'
 import { DialogShell } from './DialogShell'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -197,14 +197,7 @@ export function UploadForm({
     multiple: true,
     maxSize: MAX_UPLOAD_BYTES,
     noClick: false,
-    accept: isIOS()
-      ? undefined
-      : {
-          'model/stl': ['.stl'],
-          'application/sla': ['.stl'],
-          'application/vnd.ms-package.3dmanufacturing-3dmodel+xml': ['.3mf'],
-          'model/obj': ['.obj'],
-        },
+    accept: isIOS() ? undefined : MODEL_FILE_TYPES,
     onDrop: (accepted, rejected) => {
       addFiles(accepted)
       if (rejected.length) setSkipped(rejected.map(({ file }) => file.name))

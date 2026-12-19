@@ -5,6 +5,7 @@ import { DetailRow } from './DetailRow'
 import { PrintTypeBadge } from './PrintType'
 import { PrintEstimateDetails } from './PrintEstimate'
 import { RequestCostEstimate } from './RequestCostEstimate'
+import { RequestMaterialDetail } from './RequestMaterial'
 import { RequestActualCost } from './RequestActualCost'
 import { RequestCharge } from './RequestCharge'
 import { RequestPlates } from './plates/RequestPlates'
@@ -64,6 +65,7 @@ export function RequestDetails({
             </span>
           </span>
         </DetailRow>
+        {showCost && <RequestMaterialDetail request={request} />}
         {!hideRequester && (
           <DetailRow label={t.requests.fields.requester}>
             <span className="flex flex-wrap items-center gap-2">

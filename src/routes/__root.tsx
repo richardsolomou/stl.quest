@@ -24,6 +24,7 @@ import { translationGuardScript } from '../client/translationGuard'
 import { PostHogIntegration } from '../client/posthog'
 import { PostHogIdentity } from '../client/postHogIdentity'
 import { themeScript } from '../client/theme'
+import { NativePush } from '../client/components/NativePush'
 import { WorkspaceProvider } from '../client/workspace'
 import { faviconHref } from '../favicon'
 import { appPath, assetPath, basePath, basePathMetaName } from '../basePath'
@@ -94,6 +95,7 @@ function RootComponent() {
   const content = (
     <>
       <PostHogIdentity properties={identity ? { role: identity.role, super_admin: identity.superAdmin ?? false } : undefined} />
+      {identity && <NativePush userId={identity.id} workspaceId={identity.workspaceId} />}
       <TooltipProvider>
         {outlet}
         {identity?.impersonatedBy && <ImpersonationBanner identity={identity} />}

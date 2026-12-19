@@ -14,7 +14,12 @@ export function resolveApplicationUrl(configured = process.env.EXPO_PUBLIC_APP_U
 }
 
 const WEB_PROTOCOLS = new Set(['http:', 'https:'])
-const EXTERNAL_PROTOCOLS = new Set([...WEB_PROTOCOLS, 'mailto:', 'tel:'])
+/**
+ * The schemes of the slicers `src/core/slicers.ts` opens a file in. They are desktop apps, so a phone usually says it has
+ * none. The shell's typecheck leaves out the web's core, so a test keeps this list in step with it.
+ */
+export const SLICER_PROTOCOLS = ['orcaslicer:']
+const EXTERNAL_PROTOCOLS = new Set([...WEB_PROTOCOLS, 'mailto:', 'tel:', ...SLICER_PROTOCOLS])
 
 export const APP_URL = resolveApplicationUrl()
 
@@ -50,6 +55,15 @@ export function requestDecision(
  */
 export function leftTheApp(url: string, appUrl = APP_URL) {
   return WEB_PROTOCOLS.has(URL.parse(url)?.protocol ?? '') && classifyNavigation(url, appUrl).kind !== 'internal'
+}
+
+/**
+ * The address to download natively with the web view's session, or null. iOS hands a download to the shell, and the
+ * session's cookies go only to the app's own server.
+ */
+export function nativeDownloadUrl(url: string, appUrl = APP_URL) {
+  const decision = classifyNavigation(url, appUrl)
+  return decision.kind === 'internal' ? decision.url : null
 }
 
 type ExternalOpenStrategy = 'system' | 'in-app-browser'

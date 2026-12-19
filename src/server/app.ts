@@ -22,7 +22,7 @@ import { errorMessage } from '../core/error'
 import { oneAtATime, STLQuestService, type Serial } from '../core/services'
 import { normalizeBoardConfig, seesOnlyOwnRequests } from '../core/visibility'
 import { workflow } from '../core/workflow'
-import { accountDeletionWorkspaces, MEMBER_ACTIVITY_INTERVAL_MS } from '../core/workspaces'
+import { accountDeletionWorkspaces, leavesNoSuperAdmin, MEMBER_ACTIVITY_INTERVAL_MS } from '../core/workspaces'
 import { AssetGenerationQueue, resolveAssetQueueLimits } from './assets/queue'
 import { PlateFiles, sweepPlateDirectories } from './plateFile'
 import { APIError } from 'better-auth/api'
@@ -77,8 +77,11 @@ import { prunePendingOrders } from './pendingOrderPrune'
 import { WorkspaceRuntimeRegistry } from './workspaceRuntimeRegistry'
 import { buildManagedAssetStore, clearManagedStoragePrefix, QuotaAssetStore, QuotaUploadStaging } from './managedStorage'
 import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
+import { cancelStripeSubscriptionNow } from './billing'
 import { basePath } from '../basePath'
 import { signSlicerLink, verifySlicerLink, type SlicerLinkClaims } from './slicerLinks'
+import { guestClientKey, signPublicFormToken, verifyPublicFormToken } from './publicRequestForm'
+import { quotingRequestForm } from '../core/requestForm'
 import { normalizeBasePath } from '../core/basePath'
 
 const workflowVersion = workflow.statuses.map((status) => status.id).join(':')
@@ -92,6 +95,7 @@ const LEGACY_DISTRIBUTED_RUNTIME_SETTING = 'distributed-runtime-enabled'
 const NOTIFICATION_SHUTDOWN_TIMEOUT_MS = 5_000
 const AUTO_ARCHIVE_INTERVAL_MS = 60 * 60_000
 const PENDING_ORDER_PRUNE_INTERVAL_MS = 60 * 60_000
+const GUEST_UPLOAD_EXPIRY_INTERVAL_MS = 10 * 60_000
 const STORAGE_FAILURE_RECOVERY_INTERVAL_MS = 10 * 60_000
 const STORAGE_FAILURE_RECOVERY_BATCH = 25
 export async function resolveStorageConfig(repository: Repository): Promise<StorageConfig> {
@@ -520,6 +524,13 @@ async function createApp() {
       }
     }
 
+    /** The workspace whose public form page issued `token`, or undefined once the token no longer verifies or the workspace is gone. */
+    const publicFormWorkspace = async (token: string) => {
+      const workspaceId = verifyPublicFormToken(authSecret, token)
+      const found = workspaceId ? await repository!.workspaceById(workspaceId) : undefined
+      return found ? { ...(await runtime(found)), workspace: found } : undefined
+    }
+
     realtimeViewer = async (request) => {
       let context: Awaited<ReturnType<typeof workspace>>
       try {
@@ -639,7 +650,8 @@ async function createApp() {
     }
 
     // Better Auth deletes sessions before onUserDeleting runs, so every check that can refuse the deletion lives here and runs first.
-    const accountDeletionPlan = async (userId: string) => {
+    // A user deleting their own account cancels their subscription as part of it; a super admin must cancel it in Stripe first.
+    const accountDeletionPlan = async (userId: string, { cancelsSubscription = false } = {}) => {
       const { blocking, removed } = accountDeletionWorkspaces(await repository!.listOwnedWorkspaces(userId))
       if (blocking.length > 0) throw new Response(serverMessages().server.soleWorkspaceOwner(blocking), { status: 409 })
       const stranded = await repository!.managedStorageHandoverBlockers(
@@ -650,7 +662,7 @@ async function createApp() {
       if (stranded.length > 0) {
         throw new Response(serverMessages().server.account.includedStorageFull(stranded, HOSTED_OWNED_WORKSPACE_LIMIT), { status: 409 })
       }
-      if (await repository!.hasBillableSubscription(userId)) {
+      if (!cancelsSubscription && (await repository!.hasBillableSubscription(userId))) {
         throw new Response(serverMessages().server.account.activeSubscription, { status: 409 })
       }
       for (const record of await repository!.listWorkspaces()) await (await runtime(record)).assertAssetsMutable()
@@ -658,8 +670,51 @@ async function createApp() {
     }
 
     const deleteAccount = async (headers: Headers, userId: string) => {
+      const actor = await requireIdentity(headers)
       const removed = await accountDeletionPlan(userId)
       await auth.api.removeUser({ body: { userId }, headers: normalizeAuthHeaders(headers) })
+      appTelemetry.capture(actor.id, 'account_deleted', { deleted_by: 'super_admin', deleted_workspace_count: removed.length })
+      return { deletedWorkspaceCount: removed.length }
+    }
+
+    const isLastSuperAdmin = async (self: Identity) =>
+      leavesNoSuperAdmin(Boolean(self.superAdmin), await repository!.otherAccountCounts(self.id))
+
+    const accountDeletionPreview = async (headers: Headers) => {
+      const self = await requireIdentity(headers)
+      const { blocking, removed } = accountDeletionWorkspaces(await repository!.listOwnedWorkspaces(self.id))
+      return {
+        deletedWorkspaces: removed.map(({ name }) => name),
+        blockingWorkspaces: blocking,
+        lastSuperAdmin: await isLastSuperAdmin(self),
+        cancelsSubscription: await repository!.hasBillableSubscription(self.id),
+      }
+    }
+
+    const cancelSubscriptionsNow = async (userId: string) => {
+      // Each row is marked as soon as Stripe cancels it, so a failure partway leaves no cancelled plan looking billable.
+      for (const { id, stripeSubscriptionId } of await repository!.listBillableSubscriptions(userId)) {
+        try {
+          if (stripeSubscriptionId) await cancelStripeSubscriptionNow(stripeSubscriptionId)
+        } catch (error) {
+          logger.error({ err: error, event: 'subscription_cancel_failed' }, 'could not cancel a subscription for account deletion')
+          throw new Response(serverMessages().server.account.subscriptionNotCancelled, { status: 502 })
+        }
+        await repository!.markSubscriptionsCanceled([id], new Date())
+      }
+    }
+
+    // Every account deletion, this one and a super admin's, ends in onUserDeleting, which runs the cleanup.
+    const deleteOwnAccount = async (headers: Headers) => {
+      const self = await requireIdentity(headers)
+      if (self.impersonatedBy) throw new Response(serverMessages().server.account.impersonatedDeletion, { status: 403 })
+      if (await isLastSuperAdmin(self)) throw new Response(serverMessages().server.account.lastSuperAdmin, { status: 409 })
+      const removed = await accountDeletionPlan(self.id, { cancelsSubscription: true })
+      await cancelSubscriptionsNow(self.id)
+      const { internalAdapter } = await auth.$context
+      await internalAdapter.deleteUser(self.id)
+      await internalAdapter.deleteUserSessions(self.id)
+      appTelemetry.capture(self.id, 'account_deleted', { deleted_by: 'self', deleted_workspace_count: removed.length })
       return { deletedWorkspaceCount: removed.length }
     }
 
@@ -673,6 +728,16 @@ async function createApp() {
     const trackingWorkspace = async (token: string) => {
       const found = await repository!.requestForTrackingToken(token)
       return found && { ...(await runtime(found.workspace)), workspace: found.workspace, requestId: found.requestId }
+    }
+
+    /**
+     * The workspace at `slug` while its public form quotes visitors, else undefined. It checks the form before building
+     * the workspace's runtime, so a guessed slug, or a workspace whose form is closed, builds nothing.
+     */
+    const publicFormBySlug = async (slug: string) => {
+      const found = await repository!.workspaceBySlug(slug)
+      if (!found || !(await quotingRequestForm(await repository!.scoped(found.id)))) return undefined
+      return { ...(await runtime(found)), workspace: found }
     }
 
     const spoolmanWorkspace = async (tokenHash: string) => {
@@ -708,12 +773,14 @@ async function createApp() {
     }
     let closed = false
     let pendingOrderPrune: ReturnType<typeof startLeasedSweep> | undefined
+    let guestUploadExpiry: ReturnType<typeof startLeasedSweep> | undefined
     const close = async () => {
       if (closed) return
       closed = true
       logger.info({ event: 'application_stopping', active_workspaces: runtimeRegistry.size }, 'application stopping')
       try {
         await pendingOrderPrune?.stop()
+        await guestUploadExpiry?.stop()
         await runtimeRegistry.close()
       } finally {
         if (!(await notificationDeliveries.drain(NOTIFICATION_SHUTDOWN_TIMEOUT_MS))) {
@@ -745,6 +812,19 @@ async function createApp() {
       workLocker: distributedRuntime?.workLocker,
       onError: (error) => logger.warn({ err: error, event: 'pending_order_prune_failed' }, 'pruning expired orders failed'),
     })
+    // Visitors abandon most public form uploads, so their rows and files go once they expire, in every workspace.
+    guestUploadExpiry = startLeasedSweep({
+      lockId: 'guest-upload-expiry',
+      sweep: async () => {
+        for (const { id } of await repository!.listWorkspaces()) {
+          const expired = await (await repository!.scoped(id)).expireGuestUploads(Date.now())
+          for (const uploadId of expired) await uploadDatastore.remove(uploadId).catch(() => undefined)
+        }
+      },
+      intervalMs: GUEST_UPLOAD_EXPIRY_INTERVAL_MS,
+      workLocker: distributedRuntime?.workLocker,
+      onError: (error) => logger.warn({ err: error, event: 'guest_upload_expiry_failed' }, 'removing expired guest uploads failed'),
+    })
 
     return {
       repository,
@@ -770,12 +850,18 @@ async function createApp() {
       addWorkspaceMemberAsSuperAdmin,
       removeWorkspaceMemberAsSuperAdmin,
       deleteAccount,
+      accountDeletionPreview,
+      deleteOwnAccount,
       setActiveWorkspace,
       workspace,
       signSlicerLink: (claims: SlicerLinkClaims) => signSlicerLink(authSecret, claims),
       slicerLinkWorkspace,
       publicWorkspace,
       trackingWorkspace,
+      signPublicFormToken: (workspaceId: string) => signPublicFormToken(authSecret, workspaceId),
+      guestClientKey: (address: string) => guestClientKey(authSecret, address),
+      publicFormWorkspace,
+      publicFormBySlug,
       spoolmanWorkspace,
       apiWorkspace,
       defaultWorkspaceRuntime,

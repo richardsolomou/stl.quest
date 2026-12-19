@@ -5,7 +5,9 @@ import { sessionQuery } from '../client/queries'
 
 export const Route = createFileRoute('/home')({
   beforeLoad: async ({ context }) => {
-    if (!(await context.queryClient.ensureQueryData(sessionQuery())).hosted) throw redirect({ to: '/' })
+    // The native app sells no plans, and this page lists their prices.
+    const session = await context.queryClient.ensureQueryData(sessionQuery())
+    if (!session.hosted || session.nativeApp) throw redirect({ to: '/' })
   },
   head: () => landingHead(landingPage('/')),
   component: HomePage,
