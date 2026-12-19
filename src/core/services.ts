@@ -30,7 +30,15 @@ import type {
 } from './types'
 import { recordOnboardingTask, type OnboardingTaskId } from './onboarding'
 import { initialStatus, isReadyStatus, requestStarted, statusById } from './workflow'
-import { trackingStages, type TrackedRequest } from './tracking'
+import { requestContact, trackingStages, type RequestContact, type TrackedRequest } from './tracking'
+import {
+  STAGE_EMAIL_WINDOW_MS,
+  STAGE_EMAILS_SETTING,
+  stageEmailRecipient,
+  stageEmailSettings,
+  stageEmailsForMoves,
+  type StageEmail,
+} from './stageEmails'
 import { requesterColumns, requesterNeedsAdmin, storedRequester, type Requester } from './requester'
 import { readyPrintsByRequester, type NotificationKind, type NotificationPreferences } from './notifications'
 import {
@@ -314,6 +322,7 @@ export class STLQuestService {
         modelSurfaceAreaMm2,
         charged,
         contact,
+        contactUnsubscribedAt,
         trackingToken,
         ...request
       }) => {
@@ -341,6 +350,7 @@ export class STLQuestService {
           ...request,
           ...(admin && charged && { charged }),
           ...(admin && contact && { contact }),
+          ...(admin && contactUnsubscribedAt !== undefined && { contactUnsubscribedAt }),
           ...((admin || mine) && { trackingToken }),
           requesterId: ownerUserId ?? `contact:${(contact && contactKeys.get(contact.email)) ?? request.id}`,
           requesterName: ownerName,
@@ -429,6 +439,29 @@ export class STLQuestService {
     return token
   }
 
+  /** Changes a contact request's name and address; a new address starts stage emails again for whoever now has it. */
+  async setRequestContact(id: string, contact: RequestContact, identity: Identity) {
+    this.requireAdmin(identity)
+    const normalized = requestContact(contact.name, contact.email)
+    if (!normalized) throw new Response(this.text.request.invalidContact, { status: 400 })
+    const request = await this.requiredRequest(id)
+    if (!request.contact) throw new Response(this.text.request.notContactRequest, { status: 409 })
+    await this.repository.updateRequest(id, { contact: normalized })
+    this.changed('request.updated')
+  }
+
+  /**
+   * Stops stage emails to a request's contact from an unsubscribe link, when `matches` accepts the address the request
+   * still has. False for a request that is gone or whose contact has changed address since the link was sent.
+   */
+  async unsubscribeContact(requestId: string, matches: (email: string) => boolean) {
+    const request = await this.repository.getRequest(requestId)
+    if (!request?.contact || !matches(request.contact.email)) return false
+    if (!(await this.repository.unsubscribeContact(requestId, request.contact.email, Date.now()))) return false
+    this.changed('request.updated')
+    return true
+  }
+
   async createRequest(input: NewRequestInput, identity: Identity) {
     await this.assertAssetsMutable()
     const { requester, ...request } = input
@@ -442,6 +475,7 @@ export class STLQuestService {
       materialId: await this.checkedMaterial(printType, input.materialId),
     })
     this.changed('request.created')
+    await this.notifyReceived(id, identity)
     this.capture(identity.id, 'request_created', {
       print_type: printType,
       assignment_state: target.printerId ? 'assigned' : 'unassigned',
@@ -482,6 +516,7 @@ export class STLQuestService {
       this.capture(identity.id, 'request_cover_added', { replaced: false })
     }
     this.changed('request.created')
+    await this.notifyReceived(id, identity)
     this.capture(identity.id, 'request_created', {
       print_type: printType,
       assignment_state: target.printerId ? 'assigned' : 'unassigned',
@@ -555,6 +590,7 @@ export class STLQuestService {
     }
     const id = await this.resumeOperation(pending)
     this.changed('request.created')
+    await this.notifyReceived(id!, identity)
     this.capture(identity.id, 'request_created', {
       print_type: printType,
       assignment_state: target.printerId ? 'assigned' : 'unassigned',
@@ -638,6 +674,7 @@ export class STLQuestService {
       const cover = await this.cachedSourceImage(source)
       if (cover) await this.cacheSourceImage(repeatedId, cover)
       this.changed('request.created')
+      await this.notifyReceived(repeatedId, identity)
       this.capture(identity.id, 'request_created', {
         print_type: await this.requestPrintType(source),
         assignment_state: source.printerId ? 'assigned' : 'unassigned',
@@ -672,6 +709,7 @@ export class STLQuestService {
     await this.repository.beginOperation(operationId, operation)
     const repeatedId = await this.resumeOperation({ id: operationId, state: 'prepared', payload: operation })
     this.changed('request.created')
+    await this.notifyReceived(repeatedId!, identity)
     this.capture(identity.id, 'request_created', {
       print_type: await this.requestPrintType(source),
       assignment_state: source.printerId ? 'assigned' : 'unassigned',
@@ -1088,6 +1126,11 @@ export class STLQuestService {
       archive ? Date.now() : null,
     )
     this.changed(archive ? 'request.archived' : 'request.unarchived')
+    if (archive)
+      await this.notifyStages(
+        targets.map((request) => ({ request, stage: 'archived', count: request.quantity })),
+        identity,
+      )
     for (const request of targets) {
       this.capture(identity.id, archive ? 'request_archived' : 'request_unarchived', {
         print_type: await this.requestPrintType(request),
@@ -1105,6 +1148,11 @@ export class STLQuestService {
     const ids = await this.repository.archiveRequestsStillDue(candidates, now, due)
     if (ids.length === 0) return 0
     this.changed('request.archived')
+    const archived = (await Promise.all(ids.map((id) => this.repository.getRequest(id)))).filter((request) => request !== undefined)
+    await this.notifyStages(
+      archived.map((request) => ({ request, stage: 'archived', count: request.quantity })),
+      undefined,
+    )
     this.capture('server', 'requests_auto_archived', { request_count: ids.length, auto_archive_days: days })
     return ids.length
   }
@@ -3485,7 +3533,9 @@ export class STLQuestService {
     return await this.notificationPreferences(identity)
   }
 
+  /** Emails each requester about the stages their copies just reached, then pushes ready copies to their phones. */
   private async notifyReady(moves: { request: PrintRequest; to: string; count: number }[], actor: Identity) {
+    await this.notifyStages(stageEmailsForMoves(moves), actor)
     const ready = moves.filter(({ to }) => isReadyStatus(to))
     if (!this.notifier || ready.length === 0 || !(await this.notifier.canSend())) return
     const requesters = readyPrintsByRequester(
@@ -3498,6 +3548,36 @@ export class STLQuestService {
       if (!(await this.repository.notificationPreferences(ownerUserId))?.['print-ready']) continue
       const { ownerEmail: email, ownerName: name } = ready.find(({ request }) => request.ownerUserId === ownerUserId)!.request
       void this.notifier.printsReady({ id: ownerUserId, email, name }, prints).catch(() => undefined)
+    }
+  }
+
+  private async notifyReceived(id: string, actor: Identity) {
+    const request = await this.repository.getRequest(id)
+    if (request) await this.notifyStages([{ request, stage: 'received', count: request.quantity }], actor)
+  }
+
+  /**
+   * Emails each request's requester about a stage it reached, when the workspace sends that stage's email: the member,
+   * unless they made the change or turned these emails off, else the contact, unless they unsubscribed. A request emails
+   * about each stage at most once a window, however many batches of copies arrive, and a failure never fails the change.
+   */
+  private async notifyStages(emails: { request: PrintRequest; stage: StageEmail; count: number }[], actor: Identity | undefined) {
+    if (!this.notifier || emails.length === 0) return
+    try {
+      const enabled = stageEmailSettings(await this.repository.getSetting(STAGE_EMAILS_SETTING))
+      const due = emails.filter(({ stage }) => enabled[stage])
+      if (due.length === 0 || !(await this.notifier.canEmail())) return
+      const now = Date.now()
+      for (const { request, stage, count } of due) {
+        const recipient = stageEmailRecipient(request, actor?.id)
+        if (!recipient) continue
+        if (recipient.kind === 'member' && !(await this.repository.notificationPreferences(recipient.userId))?.['print-ready']) continue
+        if (!(await this.repository.claimStageEmail(request.id, stage, now, STAGE_EMAIL_WINDOW_MS))) continue
+        const delivery = { id: request.id, name: request.name, trackingToken: request.trackingToken }
+        void this.notifier.stageEmail({ stage, request: delivery, count, recipient, actorId: actor?.id }).catch(() => undefined)
+      }
+    } catch (error) {
+      this.telemetry.exception(error, { event: 'stage_email_failed' })
     }
   }
 

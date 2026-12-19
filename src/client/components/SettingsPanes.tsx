@@ -3,6 +3,7 @@ import type { SettingsSection } from '../settingsSections'
 import { BoardPane } from './settings/BoardPane'
 import { ConsumablesPane } from './settings/ConsumablesPane'
 import { EmailPane } from './settings/EmailPane'
+import { NotificationsPane } from './settings/NotificationsPane'
 import { EquipmentPane } from './settings/EquipmentPane'
 import { PricingPane } from './settings/PricingPane'
 import { PrintersPane } from './settings/PrintersPane'
@@ -40,6 +41,8 @@ export function SettingsPanes({
       return <UsersPane me={me} />
     case 'request-form':
       return <RequestFormPane workspaceName={workspaceName} />
+    case 'notifications':
+      return <NotificationsPane workspaceName={workspaceName} />
     case 'email':
       return <EmailPane workspaceName={workspaceName} />
     case 'storage':

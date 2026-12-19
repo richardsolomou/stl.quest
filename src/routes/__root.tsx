@@ -29,7 +29,7 @@ import { WorkspaceProvider } from '../client/workspace'
 import { faviconHref } from '../favicon'
 import { appPath, assetPath, basePath, basePathMetaName } from '../basePath'
 import { DEFAULT_LOCALE, messagesFor } from '../core/i18n'
-import { isTrackingPage } from '../core/tracking'
+import { isSecretLinkPage } from '../core/tracking'
 import { showsEnglishLandingPage } from '../client/landing/site'
 import { I18nProvider } from '../client/i18n'
 import appCss from '../styles.css?url'
@@ -106,7 +106,7 @@ function RootComponent() {
     <PostHogIntegration
       // A tracking page's URL is its link's secret, and the native sign-in page carries the shell's answer in its
       // address, so PostHog never starts on either.
-      enabled={telemetryEnabled && !isTrackingPage(pathname) && pathname !== '/native-auth'}
+      enabled={telemetryEnabled && !isSecretLinkPage(pathname) && pathname !== '/native-auth'}
       fallback={
         <main className="mx-auto mt-[15vh] p-6 text-center">
           <h1>{t.common.somethingWentWrong}</h1>

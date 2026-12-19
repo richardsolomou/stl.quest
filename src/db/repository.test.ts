@@ -24,6 +24,7 @@ import {
   pendingOrders,
   printGroups,
   requests,
+  requestStageEmails,
   requestStatuses,
   session,
   subscription,
@@ -125,6 +126,64 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const restock = (id: string) => ({ id, filamentId: 10, status: 'queued' as const, createdAt: 1, updatedAt: 1 })
     await repository.queueSpoolmanRestocks([restock('r1')], 2)
     expect(await repository.queueSpoolmanRestocks([restock('r2'), restock('r3')], 2)).toBe('full')
+  })
+
+  describe('stage emails', () => {
+    const contactRequest = async () =>
+      await repository.createRequest({
+        name: 'Bracket',
+        quantity: 2,
+        ownerUserId: null,
+        sourceUrl: 'https://example.com/bracket',
+        contact: { name: 'Casey', email: 'casey@example.com' },
+      })
+
+    it('claims each stage of a request once per window', async () => {
+      const id = await contactRequest()
+      expect(await repository.claimStageEmail(id, 'printing', 1_000, 600)).toBe(true)
+      expect(await repository.claimStageEmail(id, 'printing', 1_599, 600)).toBe(false)
+      expect(await repository.claimStageEmail(id, 'finishing', 1_599, 600)).toBe(true)
+      expect(await repository.claimStageEmail(id, 'printing', 1_600, 600)).toBe(true)
+      expect(await repository.claimStageEmail(id, 'printing', 1_700, 600)).toBe(false)
+    })
+
+    it('gives one of two claims at the same moment the email', async () => {
+      const id = await contactRequest()
+      const claims = await Promise.all([1, 2, 3].map(() => repository.claimStageEmail(id, 'ready', 1_000, 600)))
+      expect(claims.filter(Boolean)).toHaveLength(1)
+    })
+
+    it('keeps another workspace’s claims apart', async () => {
+      const id = await contactRequest()
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
+      await expect(other.claimStageEmail(id, 'ready', 1_000, 600)).rejects.toThrow()
+      expect(await repository.claimStageEmail(id, 'ready', 1_000, 600)).toBe(true)
+    })
+
+    it('drops a request’s claims with the request', async () => {
+      const id = await contactRequest()
+      await repository.claimStageEmail(id, 'ready', 1_000, 600)
+      await repository.deleteRequest(id)
+      expect(await repository.database.select().from(requestStageEmails).all()).toEqual([])
+    })
+
+    it('unsubscribes the contact only at the address the link was sent to', async () => {
+      const id = await contactRequest()
+      expect(await repository.unsubscribeContact(id, 'old@example.com', 5)).toBe(false)
+      expect(await repository.unsubscribeContact(id, 'casey@example.com', 5)).toBe(true)
+      expect(await repository.unsubscribeContact(id, 'casey@example.com', 9)).toBe(true)
+      expect((await repository.getRequest(id))?.contactUnsubscribedAt).toBe(5)
+    })
+
+    it('clears the unsubscribe when the contact’s address changes, and only then', async () => {
+      const id = await contactRequest()
+      await repository.unsubscribeContact(id, 'casey@example.com', 5)
+      await repository.updateRequest(id, { contact: { name: 'Casey C.', email: 'casey@example.com' } })
+      expect((await repository.getRequest(id))?.contactUnsubscribedAt).toBe(5)
+      await repository.updateRequest(id, { contact: { name: 'Casey C.', email: 'new@example.com' } })
+      expect(await repository.getRequest(id)).toMatchObject({ contact: { name: 'Casey C.', email: 'new@example.com' } })
+      expect((await repository.getRequest(id))?.contactUnsubscribedAt).toBeUndefined()
+    })
   })
 
   describe('orders that arrive by email', () => {
@@ -2697,7 +2756,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 65 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 66 })
     await migrated.close()
   })
 

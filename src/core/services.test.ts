@@ -6987,6 +6987,7 @@ describe('STLQuestService crash recovery', () => {
     })
   })
 
+  // Grouped ready notifications go to phones; requestStageEmails.test.ts covers the emails.
   describe('print-ready notifications', () => {
     let printsReady: Mock<Notifier['printsReady']>
     let canSend: boolean
@@ -7002,13 +7003,13 @@ describe('STLQuestService crash recovery', () => {
         telemetry,
         { remove: removeTusUpload },
         async () => undefined,
-        { canSend: async () => canSend, printsReady },
+        { canSend: async () => canSend, printsReady, canEmail: async () => false, stageEmail: async () => undefined },
       )
       await repository.addWorkspaceMember(admin.id, 'owner')
       await repository.addWorkspaceMember(requester.id, 'member')
     })
 
-    it('emails the requester when copies reach Ready', async () => {
+    it('notifies the requester when copies reach Ready', async () => {
       const id = await request()
       await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
       expect(printsReady).toHaveBeenCalledWith({ id: requester.id, email: requester.email, name: requester.name }, [
@@ -7024,34 +7025,34 @@ describe('STLQuestService crash recovery', () => {
       expect(preferences).not.toHaveBeenCalled()
     })
 
-    it('does not email for moves to earlier stages', async () => {
+    it('does not notify for moves to earlier stages', async () => {
       const id = await request()
       await service.moveCopies({ id, from: 'todo', to: 'post_processing', count: 1 }, admin)
       expect(printsReady).not.toHaveBeenCalled()
     })
 
-    it('does not email requesters who moved their own prints', async () => {
+    it('does not notify requesters who moved their own prints', async () => {
       await repository.addWorkspaceMember(requester.id, 'admin')
       const id = await request()
       await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, { ...requester, role: 'admin' })
       expect(printsReady).not.toHaveBeenCalled()
     })
 
-    it('does not email requesters who opted out', async () => {
+    it('does not notify requesters who opted out', async () => {
       await service.setNotificationPreference('print-ready', false, requester)
       const id = await request()
       await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
       expect(printsReady).not.toHaveBeenCalled()
     })
 
-    it('does not email requesters who left the workspace', async () => {
+    it('does not notify requesters who left the workspace', async () => {
       const id = await request()
       await repository.removeWorkspaceMember(requester.id)
       await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
       expect(printsReady).not.toHaveBeenCalled()
     })
 
-    it('sends one email per requester for a batch move', async () => {
+    it('sends one notice per requester for a batch move', async () => {
       const first = await request()
       const second = await repository.createRequest({
         name: 'Hinge',
@@ -7077,7 +7078,7 @@ describe('STLQuestService crash recovery', () => {
       ])
     })
 
-    it('emails the requester when a print group reaches Ready', async () => {
+    it('notifies the requester when a print group reaches Ready', async () => {
       const id = await request()
       const groupId = await service.createGroup({ name: 'Plate', status: 'todo', items: [{ requestId: id, count: 1 }] }, admin)
       await service.moveGroup(groupId, 'todo', 'done', admin)
@@ -7086,7 +7087,7 @@ describe('STLQuestService crash recovery', () => {
       ])
     })
 
-    it('emails the requester when a grouped copy moves to Ready', async () => {
+    it('notifies the requester when a grouped copy moves to Ready', async () => {
       const id = await request()
       const groupId = await service.createGroup({ name: 'Plate', status: 'todo', items: [{ requestId: id, count: 1 }] }, admin)
       await service.moveCopies({ id, from: 'todo', to: 'done', count: 1, tagIds: [groupId] }, admin)

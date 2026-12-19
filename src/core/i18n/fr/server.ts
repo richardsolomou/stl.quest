@@ -99,6 +99,8 @@ export const server: typeof en = {
     invalidSettings: 'réglages du formulaire de demande invalides',
   },
   request: {
+    invalidContact: 'saisissez un nom et une adresse e-mail valide pour le contact',
+    notContactRequest: 'cette impression appartient à un membre, elle n’a donc pas de contact à modifier',
     coverTooLarge: (megabytes: number) => `l’image de couverture dépasse ${megabytes} Mo`,
     coverNotImage: 'la couverture doit être une image PNG, JPEG, GIF, WebP ou AVIF',
     coverHasModel: 'cette impression a un modèle, sa miniature lui sert donc d’image',

@@ -39,6 +39,8 @@ export const requests = pgTable(
     ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'restrict' }),
     contactName: text('contact_name'),
     contactEmail: text('contact_email'),
+    /** When the contact stopped stage emails about this request from an email's unsubscribe link; a new address clears it. */
+    contactUnsubscribedAt: bigint('contact_unsubscribed_at', { mode: 'number' }),
     /**
      * The secret in the request's public tracking link (`trackingPath`); a new one invalidates the old link. The app writes
      * `newTrackingToken()`; the default only serves replicas still on an earlier release during a rolling update.
@@ -120,6 +122,27 @@ export const requestStatuses = pgTable(
       columns: [table.workspaceId, table.requestId],
       foreignColumns: [requests.workspaceId, requests.id],
       name: 'request_statuses_workspace_request_fk',
+    }).onDelete('cascade'),
+  ],
+)
+
+/** When each request last emailed its requester about each stage, so batches of moved copies send one email a window. */
+export const requestStageEmails = pgTable(
+  'request_stage_emails',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    requestId: text('request_id').notNull(),
+    stage: text().notNull(),
+    sentAt: bigint('sent_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.requestId, table.stage] }),
+    foreignKey({
+      columns: [table.workspaceId, table.requestId],
+      foreignColumns: [requests.workspaceId, requests.id],
+      name: 'request_stage_emails_workspace_request_fk',
     }).onDelete('cascade'),
   ],
 )

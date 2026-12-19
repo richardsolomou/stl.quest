@@ -73,6 +73,7 @@ beforeEach(async () => {
     appUrl: () => 'https://print.example',
     deliveries,
     recipientLocale: async () => undefined,
+    unsubscribeToken: () => 'token',
   })
   const push = pushNotifier({
     sender: expoPushSender({
