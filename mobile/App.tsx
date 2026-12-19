@@ -165,6 +165,8 @@ function AppShell() {
 
   const remount = () => {
     cancelScheduledDrain()
+    // A fresh web view has reported nothing yet, so its first load start always counts as a new document.
+    mainFrameUrl.current = null
     commit(webViewRemounted(shellRef.current))
   }
 
