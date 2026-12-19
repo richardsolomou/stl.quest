@@ -425,3 +425,93 @@ export const printJobs = pgTable(
     }),
   ],
 )
+
+/**
+ * An online store whose paid orders arrive by webhook. `id` names it in its webhook URL, so it is unique across
+ * workspaces; `credentials_json` is encrypted like the other integration secrets and holds what signs its webhooks.
+ */
+export const storeConnections = pgTable(
+  'store_connections',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    id: text().notNull(),
+    provider: text({ enum: ['shopify'] }).notNull(),
+    shop: text().notNull(),
+    credentialsJson: text('credentials_json').notNull(),
+    webhookId: text('webhook_id'),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    receivedAt: bigint('received_at', { mode: 'number' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id] }),
+    uniqueIndex('store_connections_id').on(table.id),
+    check('store_connections_provider_check', sql`${table.provider} IN ('shopify')`),
+  ],
+)
+
+/**
+ * What a store product prints as: the request whose model its orders copy, a print type and material, or nothing
+ * printed at all. Deleting the request or material unlinks it (see `Repository.deleteRequest` and `deleteInventoryItem`).
+ */
+export const storeProductLinks = pgTable(
+  'store_product_links',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    connectionId: text('connection_id').notNull(),
+    productId: text('product_id').notNull(),
+    printed: integer().notNull(),
+    modelRequestId: text('model_request_id'),
+    printType: text('print_type', { enum: ['resin', 'filament'] }),
+    consumableId: text('consumable_id'),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.connectionId, table.productId] }),
+    check('store_product_links_print_type_check', sql`${table.printType} IN ('resin', 'filament') OR ${table.printType} IS NULL`),
+    foreignKey({
+      columns: [table.workspaceId, table.connectionId],
+      foreignColumns: [storeConnections.workspaceId, storeConnections.id],
+      name: 'store_product_links_workspace_connection_fk',
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [table.workspaceId, table.modelRequestId],
+      foreignColumns: [requests.workspaceId, requests.id],
+      name: 'store_product_links_workspace_request_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.consumableId],
+      foreignColumns: [consumables.workspaceId, consumables.id],
+      name: 'store_product_links_workspace_consumable_fk',
+    }),
+  ],
+)
+
+/**
+ * Each line of a paid store order, kept so a replayed webhook records nothing twice and so the products orders name can
+ * be linked to what they print as.
+ */
+export const storeOrderLines = pgTable(
+  'store_order_lines',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    connectionId: text('connection_id').notNull(),
+    orderId: text('order_id').notNull(),
+    lineId: text('line_id').notNull(),
+    orderNumber: text('order_number').notNull(),
+    productId: text('product_id'),
+    title: text().notNull(),
+    quantity: integer().notNull(),
+    receivedAt: bigint('received_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.connectionId, table.orderId, table.lineId] }),
+    index('store_order_lines_product').on(table.workspaceId, table.connectionId, table.productId),
+    foreignKey({
+      columns: [table.workspaceId, table.connectionId],
+      foreignColumns: [storeConnections.workspaceId, storeConnections.id],
+      name: 'store_order_lines_workspace_connection_fk',
+    }).onDelete('cascade'),
+  ],
+)

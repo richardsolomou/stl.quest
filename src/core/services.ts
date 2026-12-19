@@ -20,6 +20,7 @@ import type {
   PublicRequestQueryResult,
   Repository,
   RepeatOperation,
+  StoreConnectionRecord,
   RequestFilters,
   Telemetry,
   UploadOperation,
@@ -152,6 +153,7 @@ import {
   type SpoolmanMatch,
 } from './spoolman'
 import { SPOOLMAN_CATALOGUE } from './spoolmanCatalogue'
+import { MAX_STORE_CONNECTIONS, type StoreOrder, type StoreProductLink, type StoreProvider } from './storeOrders'
 import {
   MAX_SPOOLMAN_RESTOCKS,
   restockFilament,
@@ -1161,6 +1163,71 @@ export class STLQuestService {
       if (!pendingDelete) throw error
       await this.resumeOperation(pendingDelete)
     }
+  }
+
+  async storeConnections(identity: Identity) {
+    this.requireAdmin(identity)
+    const [connections, products] = await Promise.all([this.repository.listStoreConnections(), this.repository.listStoreProducts()])
+    return { connections, products, models: products.length ? await this.repository.listStoreModels() : [] }
+  }
+
+  /**
+   * Connects an online store: `register` sets up its webhook to the URL of the connection's new ID and hands back the
+   * encrypted credentials to keep, so nothing is stored for a store that refused.
+   */
+  async connectStore(
+    provider: StoreProvider,
+    shop: string,
+    register: (id: string) => Promise<Pick<StoreConnectionRecord, 'credentialsJson' | 'webhookId'>>,
+    identity: Identity,
+  ) {
+    this.requireAdmin(identity)
+    if ((await this.repository.listStoreConnections()).length >= MAX_STORE_CONNECTIONS) {
+      throw new Response(this.text.stores.tooMany(MAX_STORE_CONNECTIONS), { status: 409 })
+    }
+    const id = crypto.randomUUID()
+    const registered = await register(id)
+    await this.repository.createStoreConnection({ id, provider, shop, ...registered }, Date.now())
+    this.changed('stores.changed')
+    this.capture(identity.id, 'store_connected', { provider })
+    return id
+  }
+
+  /** Forgets a store, its product links, and its order lines, after `unregister` tried to remove its webhook. */
+  async disconnectStore(id: string, unregister: (connection: StoreConnectionRecord) => Promise<void>, identity: Identity) {
+    this.requireAdmin(identity)
+    const connection = await this.repository.storeConnection(id)
+    if (!connection) throw new Response(this.text.stores.notFound, { status: 404 })
+    await unregister(connection).catch((error: unknown) => this.telemetry.exception(error, { source: 'store_disconnect' }))
+    await this.repository.deleteStoreConnection(id)
+    this.changed('stores.changed')
+  }
+
+  /** Decides what a store product prints as: a request whose model it prints, a print type and material, or nothing. */
+  async linkStoreProduct(connectionId: string, link: StoreProductLink, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.storeConnection(connectionId))) throw new Response(this.text.stores.notFound, { status: 404 })
+    const stored: StoreProductLink = link.printed ? link : { productId: link.productId, printed: false }
+    if (stored.printed) await this.assertStoreLink(stored)
+    await this.repository.setStoreProductLink(connectionId, stored, Date.now())
+    this.changed('stores.changed')
+  }
+
+  private async assertStoreLink(link: StoreProductLink) {
+    const invalid = new Response(this.text.stores.invalidLink, { status: 400 })
+    if (link.modelRequestId && !(await this.repository.getRequest(link.modelRequestId))?.filePath) throw invalid
+    if (!link.consumableId) return
+    const material = (await this.repository.listInventory('consumables')).find((consumable) => consumable.id === link.consumableId)
+    if (!material || material.archived || (material.kind !== 'filament' && material.kind !== 'resin')) throw invalid
+    if (link.printType && material.kind !== link.printType) throw invalid
+  }
+
+  /** Records the lines of a paid order a store sent, once each, so their products can be linked. */
+  async receiveStoreOrder(connectionId: string, provider: StoreProvider, order: StoreOrder) {
+    const recorded = await this.repository.recordStoreOrder(connectionId, order, Date.now())
+    if (!recorded) return
+    this.changed('stores.changed')
+    this.capture('server', 'store_order_received', { provider, line_count: recorded })
   }
 
   async recoverOperations() {

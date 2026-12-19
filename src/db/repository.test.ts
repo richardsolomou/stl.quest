@@ -928,6 +928,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         supplies: 0,
         parts: 0,
         bought: 0,
+        storeProducts: 0,
       })
     })
 
@@ -2300,7 +2301,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 55 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 56 })
     await migrated.close()
   })
 

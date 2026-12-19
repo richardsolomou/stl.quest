@@ -14,6 +14,7 @@ import { STLQuestService } from './services'
 import { SLICED_FILE_WAIT_MS } from './printJobs'
 import { consumablePrice, consumablesOfKind, MAX_CONSUMABLES, type Consumable } from './consumables'
 import type { Store } from './stores'
+import type { StoreOrder } from './storeOrders'
 import { MAX_EQUIPMENT, type EquipmentItem } from './equipment'
 import { PRINTERS_SKIPPED_SETTING } from './printers'
 import { summariseSpend } from './spend'
@@ -3095,6 +3096,7 @@ describe('STLQuestService crash recovery', () => {
           supplies: 0,
           parts: 1,
           bought: 0,
+          storeProducts: 0,
         })
       })
 
@@ -3110,6 +3112,7 @@ describe('STLQuestService crash recovery', () => {
           supplies: 1,
           parts: 0,
           bought: 0,
+          storeProducts: 0,
         })
       })
 
@@ -6508,6 +6511,172 @@ describe('STLQuestService crash recovery', () => {
       await expect(otherService.confirmPendingOrder(order.id, restock, admin)).rejects.toMatchObject({ status: 404 })
       await expect(otherService.discardPendingOrder(order.id, admin)).rejects.toMatchObject({ status: 404 })
       expect(await service.pendingOrders(admin)).toEqual([order])
+    })
+  })
+
+  describe('online stores', () => {
+    const red: Consumable = { id: 'red', kind: 'filament', name: 'PLA Red', pricePerKg: 20 }
+    const grey: Consumable = { id: 'grey', kind: 'resin', name: 'Grey resin', pricePerLitre: 30, densityGramsPerMl: 1.1 }
+    const order: StoreOrder = {
+      id: 'order-1',
+      number: '#1001',
+      lines: [{ id: 'line-1', productId: 'dragon', title: 'Dragon', quantity: 2 }],
+    }
+    const registered = { credentialsJson: '{"encrypted":true}', webhookId: 'webhook-1' }
+    let publish: Mock<EventBus['publish']>
+
+    beforeEach(async () => {
+      publish = vi.fn()
+      service = new STLQuestService(repository, assets, staging, { publish }, telemetry, { remove: removeTusUpload })
+      await stock('consumables', [red, grey])
+      capture.mockClear()
+    })
+
+    async function connected() {
+      return await service.connectStore('shopify', 'my-shop.myshopify.com', async () => registered, admin)
+    }
+
+    it('keeps a store whose webhook was set up, and counts it by provider only', async () => {
+      const id = await connected()
+
+      expect(await service.storeConnections(admin)).toEqual({
+        connections: [{ id, provider: 'shopify', shop: 'my-shop.myshopify.com', createdAt: expect.any(Number) }],
+        products: [],
+        models: [],
+      })
+      expect(await repository.storeConnection(id)).toEqual({ id, provider: 'shopify', shop: 'my-shop.myshopify.com', ...registered })
+      expect(capture).toHaveBeenCalledWith(admin.id, 'store_connected', { provider: 'shopify' })
+      expect(publish).toHaveBeenCalledWith('stores.changed')
+    })
+
+    it('keeps nothing when the store refuses its webhook', async () => {
+      const refused = service.connectStore(
+        'shopify',
+        'my-shop.myshopify.com',
+        () => Promise.reject(new Response('refused', { status: 400 })),
+        admin,
+      )
+
+      await expect(refused).rejects.toMatchObject({ status: 400 })
+      expect((await service.storeConnections(admin)).connections).toEqual([])
+    })
+
+    it('leaves stores to admins', async () => {
+      const register = vi.fn(async () => registered)
+      const id = await connected()
+
+      await expect(service.storeConnections(requester)).rejects.toMatchObject({ status: 403 })
+      await expect(service.connectStore('shopify', 'other.myshopify.com', register, requester)).rejects.toMatchObject({ status: 403 })
+      await expect(service.disconnectStore(id, async () => {}, requester)).rejects.toMatchObject({ status: 403 })
+      await expect(service.linkStoreProduct(id, { productId: 'dragon', printed: false }, requester)).rejects.toMatchObject({ status: 403 })
+      expect(register).not.toHaveBeenCalled()
+    })
+
+    it('connects at most ten stores', async () => {
+      for (let count = 0; count < 10; count++) await connected()
+
+      await expect(connected()).rejects.toMatchObject({ status: 409 })
+    })
+
+    it('forgets a store even when its webhook cannot be removed', async () => {
+      const id = await connected()
+      const unregister = vi.fn(() => Promise.reject(new Error('offline')))
+
+      await service.disconnectStore(id, unregister, admin)
+
+      expect(unregister).toHaveBeenCalledWith({ id, provider: 'shopify', shop: 'my-shop.myshopify.com', ...registered })
+      expect((await service.storeConnections(admin)).connections).toEqual([])
+      await expect(service.disconnectStore(id, unregister, admin)).rejects.toMatchObject({ status: 404 })
+    })
+
+    it('records a paid order’s lines once and counts them by provider and line count only', async () => {
+      const id = await connected()
+      capture.mockClear()
+
+      await service.receiveStoreOrder(id, 'shopify', order)
+      await service.receiveStoreOrder(id, 'shopify', order)
+
+      expect(capture.mock.calls).toEqual([['server', 'store_order_received', { provider: 'shopify', line_count: 1 }]])
+      expect((await service.storeConnections(admin)).products).toEqual([
+        { connectionId: id, productId: 'dragon', title: 'Dragon', orders: 1 },
+      ])
+    })
+
+    it('links a product to a model, print type, and material', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.receiveStoreOrder(id, 'shopify', order)
+
+      await service.linkStoreProduct(
+        id,
+        { productId: 'dragon', printed: true, modelRequestId: model, printType: 'filament', consumableId: red.id },
+        admin,
+      )
+
+      expect((await service.storeConnections(admin)).models).toEqual([{ id: model, name: 'Model', fileName: 'model.stl', archived: false }])
+      expect((await service.storeConnections(admin)).products[0]?.link).toEqual({
+        productId: 'dragon',
+        printed: true,
+        modelRequestId: model,
+        printType: 'filament',
+        consumableId: red.id,
+      })
+    })
+
+    it('keeps only that a product is not printed', async () => {
+      const id = await connected()
+
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: false, modelRequestId: 'ignored', consumableId: red.id }, admin)
+
+      expect(await repository.listStoreProductLinks(id)).toEqual([{ productId: 'dragon', printed: false }])
+    })
+
+    it('refuses a model without a file, a material of another print type, and an archived material', async () => {
+      const id = await connected()
+      const unmodelled = await repository.createRequest({
+        name: 'Link only',
+        sourceUrl: 'https://example.com/dragon',
+        quantity: 1,
+        ownerUserId: requester.id,
+      })
+      await service.setInventoryItemArchived('consumables', grey.id, true, admin)
+
+      for (const link of [
+        { productId: 'dragon', printed: true, modelRequestId: unmodelled },
+        { productId: 'dragon', printed: true, printType: 'resin' as const, consumableId: red.id },
+        { productId: 'dragon', printed: true, consumableId: grey.id },
+        { productId: 'dragon', printed: true, consumableId: 'missing' },
+      ]) {
+        await expect(service.linkStoreProduct(id, link, admin)).rejects.toMatchObject({ status: 400 })
+      }
+      await expect(service.linkStoreProduct('missing', { productId: 'dragon', printed: false }, admin)).rejects.toMatchObject({
+        status: 404,
+      })
+      expect(await repository.listStoreProductLinks(id)).toEqual([])
+    })
+
+    it('unlinks a deleted model and a deleted material, counting the material’s products first', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model, consumableId: red.id }, admin)
+      await service.setInventoryItemArchived('consumables', red.id, true, admin)
+
+      expect((await service.inventoryReferences('consumables', red.id, admin)).storeProducts).toBe(1)
+      await service.deleteInventoryItem('consumables', red.id, admin)
+      await repository.deleteRequest(model)
+
+      expect(await repository.listStoreProductLinks(id)).toEqual([{ productId: 'dragon', printed: true }])
+    })
+
+    it('keeps another workspace from seeing, linking, or disconnecting a store', async () => {
+      const id = await connected()
+      const other = await repository.scoped((await repository.createWorkspace({ id: admin.id }, 'Second farm')).id)
+      const otherService = new STLQuestService(other, assets, staging, eventBus(), telemetry, { remove: removeTusUpload })
+
+      expect(await otherService.storeConnections(admin)).toEqual({ connections: [], products: [], models: [] })
+      await expect(otherService.linkStoreProduct(id, { productId: 'dragon', printed: false }, admin)).rejects.toMatchObject({ status: 404 })
+      await expect(otherService.disconnectStore(id, async () => {}, admin)).rejects.toMatchObject({ status: 404 })
+      expect((await service.storeConnections(admin)).connections).toHaveLength(1)
     })
   })
 

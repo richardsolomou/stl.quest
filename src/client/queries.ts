@@ -35,6 +35,7 @@ import {
   getPendingOrders,
   getPrinterLifetimes,
   getStores,
+  getStoreConnections,
   getPrintJobs,
   getUsagePrefills,
   getUsageBackfillPreview,
@@ -177,6 +178,9 @@ export const pendingOrdersQuery = (workspaceSlug: string) =>
 export const spoolmanQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['spoolman', workspaceSlug], queryFn: () => getSpoolman({ data: { workspaceSlug } }) })
 export type SpoolmanView = Awaited<ReturnType<typeof getSpoolman>>
+export const storeConnectionsQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['store-connections', workspaceSlug], queryFn: () => getStoreConnections({ data: { workspaceSlug } }) })
+export type StoreConnectionsView = Awaited<ReturnType<typeof getStoreConnections>>
 export const usagePrefillsQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['usage-prefills', workspaceSlug], queryFn: () => getUsagePrefills({ data: { workspaceSlug } }) })
 export const platesQuery = (workspaceSlug: string) =>
@@ -277,6 +281,8 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
       ]
     case 'spoolman':
       return [prefetch(spoolmanQuery(workspaceSlug)), prefetch(consumablesQuery(workspaceSlug))]
+    case 'online-stores':
+      return [prefetch(storeConnectionsQuery(workspaceSlug)), prefetch(consumablesQuery(workspaceSlug))]
     case 'bambuddy':
       return [
         prefetch(spoolmanQuery(workspaceSlug)),

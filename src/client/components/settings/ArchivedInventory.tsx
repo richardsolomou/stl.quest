@@ -138,6 +138,7 @@ const REFERENCE_ORDER = [
   'supplies',
   'parts',
   'bought',
+  'storeProducts',
 ] as const satisfies (keyof InventoryReferences)[]
 
 function ReferenceSummary({ references, loading, failed }: { references?: InventoryReferences; loading: boolean; failed: boolean }) {

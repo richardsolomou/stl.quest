@@ -120,6 +120,17 @@ export const server = {
     managedBySpoolman: 'Spoolman manages the stock of this filament',
     pendingOrderNotFound: 'no such order is waiting to be confirmed',
   },
+  stores: {
+    tooMany: (max: number) => `connect at most ${max} stores`,
+    notFound: 'store connection not found',
+    invalidLink: 'choose a print with a model file and a material of its print type',
+    invalidSignature: 'this delivery is not signed by the connected store',
+    invalid: 'send the store order as JSON',
+    tooLarge: (megabytes: number) => `send at most ${megabytes} MB at once`,
+    rateLimited: 'too many deliveries; wait a minute and send again',
+    invalidShop: 'enter the shop as its myshopify.com address',
+    unreachable: (detail: string) => `the store refused the connection: ${detail}`,
+  },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',
     tooManySpools: (max: number) => `send at most ${max} spools`,

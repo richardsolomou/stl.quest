@@ -34,6 +34,7 @@ import type {
   RequestFilters,
   RequestQuery,
   RepeatOperation,
+  StoreConnectionRecord,
   Role,
   UploadOperation,
   AttachOperation,
@@ -69,6 +70,7 @@ import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type I
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
+import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView } from '../core/storeOrders'
 import { supportsDatabaseBackup, type DatabaseBackend } from './backend'
 import type { MigrationLog } from './dataMigrations/types'
 import { SQLiteBackend } from './backends/sqlite'
@@ -95,6 +97,9 @@ import {
   spoolmanLinks,
   spoolmanRestocks,
   spoolmanSpools,
+  storeConnections,
+  storeOrderLines,
+  storeProductLinks,
   uploadSessions,
   usageEvents,
   plateItems,
@@ -122,6 +127,7 @@ import {
   mapPlate,
   mapPrintJob,
   mapRequest,
+  mapStoreProductLink,
   mapUsageEvent,
   mapUserIdentity,
   parseOperationPayload,
@@ -1574,6 +1580,12 @@ export class DrizzleRepository implements Repository {
 
   async deleteRequest(id: string, database: DatabaseExecutor = this.database) {
     const workspaceId = await this.workspace()
+    // Store products printing its model lose it.
+    await database
+      .update(storeProductLinks)
+      .set({ modelRequestId: null })
+      .where(and(eq(storeProductLinks.workspaceId, workspaceId), eq(storeProductLinks.modelRequestId, id)))
+      .run()
     await database
       .delete(requests)
       .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
@@ -3300,6 +3312,11 @@ export class DrizzleRepository implements Repository {
       }
       if (kind === 'consumables') {
         const now = Date.now()
+        await tx
+          .update(storeProductLinks)
+          .set({ consumableId: null, updatedAt: now })
+          .where(and(eq(storeProductLinks.workspaceId, workspaceId), eq(storeProductLinks.consumableId, id)))
+          .run()
         for (const equipmentItem of await this.inventoryWith(tx, 'equipment')) {
           if (!equipmentItem.supplies.some(({ consumableId }) => consumableId === id)) continue
           await tx
@@ -3396,7 +3413,12 @@ export class DrizzleRepository implements Repository {
       const supplied = (await this.inventoryWith(database, 'equipment')).filter((item) =>
         item.supplies.some(({ consumableId }) => consumableId === id),
       )
-      return { ...references, supplies: supplied.length }
+      const linked = await database
+        .select({ count: count() })
+        .from(storeProductLinks)
+        .where(and(eq(storeProductLinks.workspaceId, workspaceId), eq(storeProductLinks.consumableId, id)))
+        .get()
+      return { ...references, supplies: supplied.length, storeProducts: linked?.count ?? 0 }
     }
     if (kind !== 'printers') return references
     const [assigned, plated, parts] = await Promise.all([
@@ -4227,6 +4249,175 @@ export class DrizzleRepository implements Repository {
       .where(and(eq(spoolmanRestocks.workspaceId, await this.workspace()), eq(spoolmanRestocks.id, id)))
       .run()
     return deleted.changes > 0
+  }
+
+  async listStoreConnections(): Promise<StoreConnectionView[]> {
+    const rows = await this.database
+      .select({
+        id: storeConnections.id,
+        provider: storeConnections.provider,
+        shop: storeConnections.shop,
+        createdAt: storeConnections.createdAt,
+        receivedAt: storeConnections.receivedAt,
+      })
+      .from(storeConnections)
+      .where(eq(storeConnections.workspaceId, await this.workspace()))
+      .orderBy(asc(storeConnections.createdAt), asc(storeConnections.id))
+      .all()
+    return rows.map(({ receivedAt, ...row }) => ({ ...row, ...(receivedAt !== null && { receivedAt }) }))
+  }
+
+  async createStoreConnection(connection: StoreConnectionRecord, now: number) {
+    await this.database
+      .insert(storeConnections)
+      .values({ ...connection, workspaceId: await this.workspace(), createdAt: now })
+      .run()
+  }
+
+  async storeConnection(id: string): Promise<StoreConnectionRecord | undefined> {
+    const row = await this.database
+      .select({
+        id: storeConnections.id,
+        provider: storeConnections.provider,
+        shop: storeConnections.shop,
+        credentialsJson: storeConnections.credentialsJson,
+        webhookId: storeConnections.webhookId,
+      })
+      .from(storeConnections)
+      .where(and(eq(storeConnections.workspaceId, await this.workspace()), eq(storeConnections.id, id)))
+      .get()
+    return row && { ...row, webhookId: row.webhookId ?? undefined }
+  }
+
+  /** The workspace a store webhook names by its connection, with the connection; global, since the URL is all it carries. */
+  async storeConnectionForWebhook(id: string) {
+    const row = await this.database
+      .select({
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+        provider: storeConnections.provider,
+        shop: storeConnections.shop,
+        credentialsJson: storeConnections.credentialsJson,
+      })
+      .from(storeConnections)
+      .innerJoin(organization, eq(organization.id, storeConnections.workspaceId))
+      .where(eq(storeConnections.id, id))
+      .get()
+    if (!row) return undefined
+    const { provider, shop, credentialsJson, ...workspace } = row
+    return { workspace, connection: { id, provider, shop, credentialsJson } satisfies StoreConnectionRecord }
+  }
+
+  async deleteStoreConnection(id: string) {
+    const deleted = await this.database
+      .delete(storeConnections)
+      .where(and(eq(storeConnections.workspaceId, await this.workspace()), eq(storeConnections.id, id)))
+      .run()
+    return deleted.changes > 0
+  }
+
+  async listStoreProductLinks(connectionId: string): Promise<StoreProductLink[]> {
+    const rows = await this.database
+      .select()
+      .from(storeProductLinks)
+      .where(and(eq(storeProductLinks.workspaceId, await this.workspace()), eq(storeProductLinks.connectionId, connectionId)))
+      .all()
+    return rows.map(mapStoreProductLink)
+  }
+
+  async setStoreProductLink(connectionId: string, link: StoreProductLink, now: number) {
+    const values = {
+      printed: link.printed,
+      modelRequestId: link.modelRequestId ?? null,
+      printType: link.printType ?? null,
+      consumableId: link.consumableId ?? null,
+      updatedAt: now,
+    }
+    await this.database
+      .insert(storeProductLinks)
+      .values({ workspaceId: await this.workspace(), connectionId, productId: link.productId, ...values })
+      .onConflictDoUpdate({
+        target: [storeProductLinks.workspaceId, storeProductLinks.connectionId, storeProductLinks.productId],
+        set: values,
+      })
+      .run()
+  }
+
+  async listStoreProducts(): Promise<StoreProductView[]> {
+    const workspaceId = await this.workspace()
+    const lines = await this.database
+      .select({
+        connectionId: storeOrderLines.connectionId,
+        productId: storeOrderLines.productId,
+        orderId: storeOrderLines.orderId,
+        title: storeOrderLines.title,
+      })
+      .from(storeOrderLines)
+      .where(and(eq(storeOrderLines.workspaceId, workspaceId), isNotNull(storeOrderLines.productId)))
+      .orderBy(desc(storeOrderLines.receivedAt), asc(storeOrderLines.orderId), asc(storeOrderLines.lineId))
+      .all()
+    const links = await this.database.select().from(storeProductLinks).where(eq(storeProductLinks.workspaceId, workspaceId)).all()
+    const products = new Map<string, StoreProductView & { orderIds: Set<string> }>()
+    for (const line of lines) {
+      const key = `${line.connectionId}\u0000${line.productId}`
+      // Lines come newest first, so a product keeps the title of its latest order.
+      const product = products.get(key) ?? {
+        connectionId: line.connectionId,
+        productId: line.productId!,
+        title: line.title,
+        orders: 0,
+        orderIds: new Set<string>(),
+      }
+      product.orderIds.add(line.orderId)
+      products.set(key, product)
+    }
+    for (const link of links) {
+      const product = products.get(`${link.connectionId}\u0000${link.productId}`)
+      if (product) product.link = mapStoreProductLink(link)
+    }
+    return [...products.values()].map(({ orderIds, ...product }) => ({ ...product, orders: orderIds.size }))
+  }
+
+  async listStoreModels(): Promise<StoreModelView[]> {
+    const rows = await this.database
+      .select({ id: requests.id, name: requests.name, fileName: requests.fileName, archivedAt: requests.archivedAt })
+      .from(requests)
+      .where(and(eq(requests.workspaceId, await this.workspace()), isNotNull(requests.filePath), isNotNull(requests.fileName)))
+      .orderBy(desc(requests.updatedAt), asc(requests.id))
+      .all()
+    return rows.map(({ archivedAt, fileName, ...row }) => ({ ...row, fileName: fileName!, archived: archivedAt !== null }))
+  }
+
+  async recordStoreOrder(connectionId: string, order: StoreOrder, now: number) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      let recorded = 0
+      for (const line of order.lines) {
+        const inserted = await tx
+          .insert(storeOrderLines)
+          .values({
+            workspaceId,
+            connectionId,
+            orderId: order.id,
+            lineId: line.id,
+            orderNumber: order.number,
+            productId: line.productId,
+            title: line.title,
+            quantity: line.quantity,
+            receivedAt: now,
+          })
+          .onConflictDoNothing()
+          .run()
+        recorded += inserted.changes
+      }
+      await tx
+        .update(storeConnections)
+        .set({ receivedAt: now })
+        .where(and(eq(storeConnections.workspaceId, workspaceId), eq(storeConnections.id, connectionId)))
+        .run()
+      return recorded
+    })
   }
 
   async listPendingOrders(since: number): Promise<PendingOrder[]> {

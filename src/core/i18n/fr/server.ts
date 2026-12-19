@@ -124,6 +124,17 @@ export const server: typeof en = {
     managedBySpoolman: 'Spoolman gère le stock de ce filament',
     pendingOrderNotFound: 'aucune commande de ce type n’attend de confirmation',
   },
+  stores: {
+    tooMany: (max: number) => `connectez au plus ${max} boutiques`,
+    notFound: 'connexion de boutique introuvable',
+    invalidLink: 'choisissez une impression avec un fichier de modèle et un matériau de son type d’impression',
+    invalidSignature: 'cet envoi n’est pas signé par la boutique connectée',
+    invalid: 'envoyez la commande de la boutique en JSON',
+    tooLarge: (megabytes: number) => `envoyez au plus ${megabytes} Mo à la fois`,
+    rateLimited: 'trop d’envois ; attendez une minute et réessayez',
+    invalidShop: 'saisissez la boutique avec son adresse myshopify.com',
+    unreachable: (detail: string) => `la boutique a refusé la connexion : ${detail}`,
+  },
   spoolman: {
     notConnected: 'ce jeton Spoolman n’est relié à aucun espace de travail',
     tooManySpools: (max: number) => `envoyez au plus ${max} bobines`,

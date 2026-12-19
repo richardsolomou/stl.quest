@@ -5,6 +5,7 @@ import type { AssetGenerationJob, Invite, OperationPayload, PrintRequest } from 
 import type { Plate } from '../../core/plates'
 import type { PrintJob, PrintSkips, PrintSpoolUsage } from '../../core/printJobs'
 import type { UsageEvent } from '../../core/usage'
+import type { StoreProductLink } from '../../core/storeOrders'
 import {
   assetGenerationJobs,
   invites,
@@ -14,6 +15,7 @@ import {
   printJobs,
   requests,
   requestStatuses,
+  storeProductLinks,
   usageEvents,
   user,
 } from '../schema'
@@ -205,5 +207,15 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
     counts: Object.fromEntries(states.map((state) => [state.statusId, state.quantity])),
     orders: Object.fromEntries(states.map((state) => [state.statusId, state.sortOrder ?? undefined])),
     completedAt: states.find((state) => state.statusId === 'done')?.completedAt ?? undefined,
+  }
+}
+
+export function mapStoreProductLink(row: typeof storeProductLinks.$inferSelect): StoreProductLink {
+  return {
+    productId: row.productId,
+    printed: row.printed,
+    ...(row.modelRequestId !== null && { modelRequestId: row.modelRequestId }),
+    ...(row.printType !== null && { printType: row.printType }),
+    ...(row.consumableId !== null && { consumableId: row.consumableId }),
   }
 }

@@ -668,6 +668,12 @@ async function createApp() {
       return runtime(found)
     }
 
+    /** The workspace and connection a store webhook names; undefined for a connection that is gone. */
+    const storeWebhookTarget = async (connectionId: string) => {
+      const found = await repository!.storeConnectionForWebhook(connectionId)
+      return found && { runtime: await runtime(found.workspace), connection: found.connection }
+    }
+
     const defaultWorkspaceRuntime = async () => {
       const defaultWorkspace = (await repository!.listWorkspaces())[0]
       if (!defaultWorkspace) throw new Error('no workspace is available')
@@ -743,6 +749,7 @@ async function createApp() {
       slicerLinkWorkspace,
       publicWorkspace,
       spoolmanWorkspace,
+      storeWebhookTarget,
       defaultWorkspaceRuntime,
       listWorkspaces: async (userId: string) => await repository!.listWorkspacesForUser(userId),
       close,

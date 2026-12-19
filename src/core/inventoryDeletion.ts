@@ -7,7 +7,8 @@ import type { DeletedItemKind, UsageEvent } from './usage'
  * What names an item, counted so deleting it says what loses the link: prints and plates lose their printer, usage
  * and stock movements keep their cost under the item's name (see `keepsDeletedName`), equipment stops using a deleted
  * supply, wear parts bound to a deleted custom printer stay in the library, grouped under a printer that is gone, and
- * consumables bought from a deleted store name no store.
+ * consumables bought from a deleted store name no store, and online store products printing in a deleted material pick
+ * their material from each order again.
  */
 export type InventoryReferences = {
   requests: number
@@ -22,9 +23,20 @@ export type InventoryReferences = {
   parts: number
   /** Consumables bought from the store. */
   bought: number
+  /** Online store products that print in the material. */
+  storeProducts: number
 }
 
-export const NO_REFERENCES: InventoryReferences = { requests: 0, plates: 0, usage: 0, stock: 0, supplies: 0, parts: 0, bought: 0 }
+export const NO_REFERENCES: InventoryReferences = {
+  requests: 0,
+  plates: 0,
+  usage: 0,
+  stock: 0,
+  supplies: 0,
+  parts: 0,
+  bought: 0,
+  storeProducts: 0,
+}
 
 /** Only an archived item can be deleted, so deleting is always a second step after archiving, which can be undone. */
 export function canDeleteInventoryItem(item: { archived?: boolean }) {
