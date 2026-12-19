@@ -123,6 +123,12 @@ test('a site the workspace lists frames the form, sized to fit, and any other si
   await shop.goto(shopSite.origin)
   const framed = shop.frameLocator('iframe')
   await expect(framed.getByRole('heading', { name: /^Get an estimate from / })).toBeVisible()
+  // The shop's own page shows through around the ticket.
+  expect(
+    await framed
+      .locator('body')
+      .evaluate((body) => [body, document.documentElement].map((element) => getComputedStyle(element).backgroundColor)),
+  ).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'])
   // The snippet starts the frame at 640 px; the form's height replaces it.
   await expect.poll(async () => shop.locator('iframe').evaluate((frame) => frame.style.height)).not.toBe('640px')
   await framed
