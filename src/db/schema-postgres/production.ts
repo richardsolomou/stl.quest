@@ -16,6 +16,12 @@ import {
 import { organization, user } from './auth'
 import { consumables, equipment, printers } from './inventory'
 
+/**
+ * A tracking token made by PostgreSQL in the shape of `newTrackingToken()`: 32 bytes as base64url, 43 characters, hashed
+ * from two random UUIDs (244 random bits), since `gen_random_bytes` needs the pgcrypto extension.
+ */
+const databaseTrackingToken = sql`rtrim(translate(encode(sha256(convert_to(gen_random_uuid()::text || gen_random_uuid()::text, 'UTF8')), 'base64'), '+/', '-_'), '=')`
+
 export const requests = pgTable(
   'requests',
   {
@@ -33,8 +39,11 @@ export const requests = pgTable(
     ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'restrict' }),
     contactName: text('contact_name'),
     contactEmail: text('contact_email'),
-    /** The secret in the request's public tracking link (`trackingPath`); a new one invalidates the old link. */
-    trackingToken: text('tracking_token').notNull(),
+    /**
+     * The secret in the request's public tracking link (`trackingPath`); a new one invalidates the old link. The app writes
+     * `newTrackingToken()`; the default only serves replicas still on an earlier release during a rolling update.
+     */
+    trackingToken: text('tracking_token').notNull().default(databaseTrackingToken),
     notes: text(),
     sourceUrl: text('source_url'),
     sourceImageUrl: text('source_image_url'),

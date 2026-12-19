@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { DrizzleRepository } from '../repository'
 import { requests, user } from '../schema'
 import { createAuth } from '../../server/auth'
+import { isTrackingToken } from '../../core/tracking'
 
 describe.skipIf(!process.env.POSTGRES_TEST_URL)('PostgreSQLBackend', () => {
   let opened: DrizzleRepository | undefined
@@ -125,5 +126,31 @@ describe.skipIf(!process.env.POSTGRES_TEST_URL)('PostgreSQLBackend', () => {
 
     const archivedIds = await sweep
     expect({ archivedIds, archivedAt: (await repository.getRequest(id))?.archivedAt }).toEqual({ archivedIds: [], archivedAt: undefined })
+  })
+
+  it('gives each request a previous release inserts during a rolling update its own tracking token', async () => {
+    const repository = await openEmptyRepository()
+    const existing = await repository.createRequest({
+      name: 'Clip',
+      fileName: 'clip.stl',
+      filePath: 'todo/clip.stl',
+      quantity: 1,
+      ownerUserId: 'maker',
+    })
+    const client = postgres(process.env.POSTGRES_TEST_URL!, { max: 1 })
+    try {
+      const [{ workspace_id: workspaceId }] = await client`SELECT workspace_id FROM requests WHERE id = ${existing}`
+      // A replica still on the previous release names no tracking token, since it has never heard of one.
+      for (const id of ['old-release-1', 'old-release-2']) {
+        await client`INSERT INTO requests (id, workspace_id, name, file_name, file_path, quantity, owner_user_id, created_at, updated_at)
+          VALUES (${id}, ${workspaceId}, 'Hook', 'hook.stl', 'todo/hook.stl', 1, 'maker', 1, 1)`
+      }
+      const rows = await client`SELECT tracking_token FROM requests WHERE id LIKE 'old-release-%'`
+      const tokens = rows.map((row) => row.tracking_token as string)
+      expect(tokens.every(isTrackingToken)).toBe(true)
+      expect(new Set(tokens).size).toBe(2)
+    } finally {
+      await client.end()
+    }
   })
 })

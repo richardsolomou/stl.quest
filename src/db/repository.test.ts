@@ -10,6 +10,7 @@ import { DrizzleRepository } from './repository'
 import { databasePath } from './paths'
 import { createDatabase, rawDatabase } from './connection'
 import type { AccountRole, PrinterProfile, WorkspaceRole } from '../core/types'
+import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import type { UsageEvent } from '../core/usage'
 import type { Consumable } from '../core/consumables'
@@ -2394,8 +2395,49 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 59 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 60 })
     await migrated.close()
+  })
+
+  describe('push devices', () => {
+    async function signedIn(userId: string, sessionId: string, expiresAt: Date) {
+      const now = new Date()
+      await repository.database
+        .insert(session)
+        .values({ id: sessionId, token: `${sessionId}-token`, userId, createdAt: now, updatedAt: now, expiresAt })
+        .run()
+    }
+    const live = new Date(Date.now() + 86_400_000)
+
+    it('moves a token to the account that registered it last', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      await signedIn('other', 'other-phone', live)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[shared]', userId: 'owner', sessionId: 'owner-phone' }, 1)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[shared]', userId: 'other', sessionId: 'other-phone' }, 2)
+
+      expect(await repository.pushTokens('owner')).toEqual([])
+      expect(await repository.pushTokens('other')).toEqual(['ExponentPushToken[shared]'])
+    })
+
+    it('keeps an account’s most recently seen devices', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      for (let index = 0; index <= PUSH_DEVICES_PER_USER; index += 1) {
+        await repository.registerPushDevice({ token: `ExponentPushToken[${index}]`, userId: 'owner', sessionId: 'owner-phone' }, index)
+      }
+
+      const tokens = await repository.pushTokens('owner')
+      expect(tokens).toHaveLength(PUSH_DEVICES_PER_USER)
+      expect(tokens).not.toContain('ExponentPushToken[0]')
+    })
+
+    it('stops sending to a device whose session lapsed unused', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      await signedIn('owner', 'owner-old-phone', new Date(Date.now() - 1_000))
+      await repository.registerPushDevice({ token: 'ExponentPushToken[phone]', userId: 'owner', sessionId: 'owner-phone' }, 1)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[old]', userId: 'owner', sessionId: 'owner-old-phone' }, 2)
+
+      expect(await repository.pushTokens('owner')).toEqual(['ExponentPushToken[phone]'])
+    })
   })
 
   it('lists inventory in the order it was added, archived items included', async () => {
@@ -3317,7 +3359,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const file = path.join(directory, 'test.sqlite')
     const expires = Date.now() + 60_000
     const first = await DrizzleRepository.open(file)
-    await insertUser(first, { id: 'owner', name: 'Owner', email: 'owner@example.com' })
+    await insertUser(first, { id: 'owner', name: 'Owner', email: 'push-owner@example.com' })
     await first.createUploadSession('restart-upload-one', 'owner', expires, 3)
     expect(await first.reserveUpload('restart-upload-one', 'owner', 70, expires, { count: 2, bytes: 100 })).toBe(true)
     await first.createUploadSession('restart-upload-two', 'owner', expires, 2)
