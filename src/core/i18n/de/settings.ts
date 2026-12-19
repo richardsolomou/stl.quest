@@ -178,7 +178,8 @@ export const settings: typeof en = {
       emailed: 'Einladung per E-Mail gesendet',
       emailedHint: (email: string) => `An ${email} gesendet. Der Link unten ist derselbe.`,
       label: 'Einladungslink — teilen Sie ihn mit einer Person; er funktioniert einmal und läuft in 7 Tagen ab',
-      shownOnce: 'Der Link wird nur dieses eine Mal angezeigt. Die Person kann mit einem Passwort, Google oder Discord fortfahren.',
+      shownOnce:
+        'Der Link wird nur dieses eine Mal angezeigt. Die Person kann mit jeder Anmeldemethode fortfahren, die dieser Server anbietet.',
     },
     create: {
       title: 'Einladungslink erstellen',
@@ -1202,7 +1203,7 @@ export const settings: typeof en = {
   signIn: {
     title: 'Anmeldemethoden',
     description:
-      'Passwort, Google, Discord und OpenID Connect können gleichzeitig aktiviert werden. Bestehende Konten können einem Arbeitsbereich per Einladung beitreten oder von einem Super-Admin direkt hinzugefügt werden.',
+      'Passwort, Apple, Google, Discord und OpenID Connect können gleichzeitig aktiviert werden. Bestehende Konten können einem Arbeitsbereich per Einladung beitreten oder von einem Super-Admin direkt hinzugefügt werden.',
     status: {
       enabled: 'Aktiviert',
       disabled: 'Deaktiviert',
@@ -1251,6 +1252,13 @@ export const settings: typeof en = {
       clientId: 'Client-ID',
       clientSecret: 'Client-Secret',
       secretKeep: 'Leer lassen, um das aktuelle Secret zu behalten',
+      servicesId: 'Services ID',
+      teamId: 'Team ID',
+      keyId: 'Schlüssel-ID',
+      privateKey: 'Privater Schlüssel',
+      privateKeyKeep: 'Leer lassen, um den aktuellen Schlüssel zu behalten',
+      privateKeyHint:
+        'Fügen Sie den gesamten Inhalt der .p8-Datei ein. STL Quest signiert damit das Client-Secret für Apple und erneuert es selbst.',
       issuer: 'Issuer-URL',
       allowSignup: 'Kontoerstellung bei der Anmeldung erlauben',
       allowSignupHint:
@@ -1271,7 +1279,20 @@ export const settings: typeof en = {
     instructionsLabel: (provider: string) => `Einrichtungsanleitung für ${provider}`,
     openConsole: (console: string) => `${console} öffnen`,
     originLabel: 'STL-Quest-URL',
+    domainLabel: 'Domain',
     callbackLabel: 'Callback-URL',
+    notificationsLabel: 'Benachrichtigungs-URL',
+    apple: {
+      description: 'Mit einem Apple Account anmelden.',
+      consoleName: 'Apple Developer',
+      steps: [
+        'Erstellen Sie unter „Certificates, Identifiers & Profiles“ eine Services ID und aktivieren Sie dafür „Sign in with Apple“.',
+        'Konfigurieren Sie sie mit der Domain unten und fügen Sie die Callback-URL unten genau wie angezeigt als „Return URL“ hinzu.',
+        'Erstellen Sie unter „Keys“ einen Schlüssel mit aktiviertem „Sign in with Apple“ und laden Sie dessen .p8-Datei herunter. Apple erlaubt den Download nur einmal.',
+        'Tragen Sie in den „Sign in with Apple“-Einstellungen Ihrer App ID die Benachrichtigungs-URL unten als „Server-to-Server Notification Endpoint“ ein.',
+        'Kopieren Sie Services ID, Ihre Team ID, die Schlüssel-ID und den Inhalt der .p8-Datei in STL Quest.',
+      ],
+    },
     google: {
       description: 'Mit einem Google-Konto anmelden.',
       consoleName: 'Google Auth Platform',

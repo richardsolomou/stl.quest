@@ -44,9 +44,16 @@ The screenshot command writes journey images to `test-results/manual-inspection/
 
 ## Suite structure
 
-`e2e/00-stlquest.spec.ts` is the main sequential journey through onboarding, storage, printers, workspaces, uploads, settings, and invitations. Add broad workflow coverage at the matching point in this journey.
+`e2e/00-stlquest.spec.ts` is the main sequential journey through onboarding, storage, printers, workspaces, uploads, settings, and invitations. It runs as chapters, one test each, in order against one deployment: a chapter starts from the data and the signed-in browser the one before it left, and skips when that one did not finish. Each chapter has a 180-second timeout, and CI runs on slower machines than a devbox.
 
-Use a separate spec when a scenario needs isolated state or a different server setup. Current examples cover request ordering and multiple browser sessions, account settings, direct self-hosted HTTP sign-in, HTTPS authentication and realtime behind an outer proxy, and seeded preview deployments.
+Put a new check in the first place that fits:
+
+1. **An isolated spec** when the check needs only a signed-in workspace (`enterAdminWorkspace` in `e2e/fixtures/workspace.ts`) and data it creates itself. Failure modes, integrations that can be seeded through their API, and anything that waits on a timer belong here. `e2e/upload-failures.spec.ts` is one. Isolated specs run in the `E2E (ordering)` shard, each with its own timeout.
+2. **The journey chapter whose state it needs**, at the matching point, when it builds on what the journey has already set up.
+
+Keep each chapter under about two minutes in CI. When a chapter gets close, move its self-contained checks into isolated specs, or end it and start a new chapter at a point where little state carries across. A new chapter saves the browser with `journeyBrowser = await page.context().storageState()` at the end of the chapter before it. The new chapter restores it with `setStorageState` and calls `optimizePageForE2E` before anything else.
+
+Use a separate spec, too, when a scenario needs a different server setup. Current examples cover request ordering and multiple browser sessions, account settings, direct self-hosted HTTP sign-in, HTTPS authentication and realtime behind an outer proxy, and seeded preview deployments.
 
 `playwright.config.ts` starts the normal test server and isolated production containers for direct HTTP, an HTTPS outer-proxy chain, hosted mode, and preview seeding. Each deployment-specific spec runs only against its matching server; the remaining specs run in the Chromium project.
 
