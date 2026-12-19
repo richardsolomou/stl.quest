@@ -62,6 +62,10 @@ test('the page keeps telemetry off while its address holds the answer', async ({
 
   await page.goto('/native-auth?complete=true')
   await expect(page.getByText('Sign-in did not finish')).toBeVisible()
+  // The server rendered that text; PostHog could only start once the client hydrates, which ends TanStack's bootstrap,
+  // and it saves its key a moment after it starts, within a second where it runs.
+  await page.waitForFunction(() => !('$_TSR' in window))
+  await page.waitForTimeout(3000)
   expect(await postHogStarted()).toBe(false)
 
   await page.goto('/sign-in')
