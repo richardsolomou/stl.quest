@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.29.0
+
+### Minor Changes
+
+- 7290af9: Embed the public request form on your own website with the snippet from **Settings → Request form**, in your accent colour and under your workspace logo, so that customers get an estimate without leaving your site. Only the websites you list can show it in a frame.
+
+## 2.28.0
+
+### Minor Changes
+
+- ed45f2c: Connect a Shopify store under Settings → Online stores so its paid orders list their products, and choose the model and material each product prints as.
+
 ## 2.27.0
 
 ### Minor Changes

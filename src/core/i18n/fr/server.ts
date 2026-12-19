@@ -95,6 +95,9 @@ export const server: typeof en = {
     expired: 'ce modèle n’est plus disponible ; choisissez-le de nouveau',
     unreadable: 'ce modèle n’a pas pu être lu ni mesuré',
   },
+  requestForm: {
+    invalidSettings: 'réglages du formulaire de demande invalides',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `l’image de couverture dépasse ${megabytes} Mo`,
     coverNotImage: 'la couverture doit être une image PNG, JPEG, GIF, WebP ou AVIF',

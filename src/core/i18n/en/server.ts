@@ -90,6 +90,9 @@ export const server = {
     expired: 'this model is no longer available; choose it again',
     unreadable: 'this model could not be read or measured',
   },
+  requestForm: {
+    invalidSettings: 'invalid request form settings',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `the cover image is larger than ${megabytes} MB`,
     coverNotImage: 'the cover must be a PNG, JPEG, GIF, WebP, or AVIF image',

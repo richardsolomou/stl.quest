@@ -734,6 +734,14 @@ describe('public request form schemas', () => {
     ).toBe(false)
   })
 
+  it('takes request form settings without the embed fields, as a tab opened before they existed saves', () => {
+    const { accentColor: _, embedOrigins: __, ...earlier } = DEFAULT_REQUEST_FORM_SETTINGS
+    const parsed = requestFormSettingsSchema.parse(earlier)
+    expect(['accentColor' in parsed, 'embedOrigins' in parsed]).toEqual([false, false])
+    expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, embedOrigins: ['https://*'] }).success).toBe(false)
+    expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, accentColor: 'red' }).success).toBe(false)
+  })
+
   it('takes a quote for an upload id, a print type, and a whole quantity within the request limits', () => {
     expect(publicQuoteSchema.safeParse({ uploadId, printType: 'resin', quantity: 2 }).success).toBe(true)
     expect(publicQuoteSchema.safeParse({ uploadId: 'bracket.stl', printType: 'resin', quantity: 2 }).success).toBe(false)

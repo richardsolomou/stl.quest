@@ -22,7 +22,7 @@ import { MAX_USER_NAME_LENGTH, normalizeEmail } from '../core/identity'
 import { MAX_PRINT_GROUP_NAME_LENGTH } from '../core/printGroups'
 import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
-import { REQUEST_FORM_LIMITS } from '../core/requestForm'
+import { REQUEST_FORM_LIMITS, validAccentColor, validEmbedOrigins } from '../core/requestForm'
 import { MAX_SPOOLMAN_SPOOLS, type SpoolmanChange } from '../core/spoolman'
 import type { StoreProductLink } from '../core/storeOrders'
 import {
@@ -272,6 +272,9 @@ export const requestFormSettingsSchema = z.object({
   minimumOrderPrice: z.number().min(REQUEST_FORM_LIMITS.minimumOrderPrice.min).max(REQUEST_FORM_LIMITS.minimumOrderPrice.max),
   priceRoundingStep: z.number().min(REQUEST_FORM_LIMITS.priceRoundingStep.min).max(REQUEST_FORM_LIMITS.priceRoundingStep.max),
   priceNote: z.string().trim().max(REQUEST_FORM_LIMITS.priceNoteLength),
+  // Optional: a settings tab opened before these fields existed autosaves without them, and the stored values stay.
+  accentColor: z.string().refine(validAccentColor).optional(),
+  embedOrigins: z.array(z.string()).refine(validEmbedOrigins).optional(),
 })
 
 export const publicQuoteSchema = z.object({
