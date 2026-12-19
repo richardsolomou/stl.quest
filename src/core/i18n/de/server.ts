@@ -153,7 +153,10 @@ export const server: typeof en = {
     invalid: 'sende die Shop-Bestellung als JSON',
     tooLarge: (megabytes: number) => `sende höchstens ${megabytes} MB auf einmal`,
     rateLimited: 'zu viele Zustellungen; warte eine Minute und sende erneut',
-    invalidShop: 'gib den Shop mit seiner myshopify.com-Adresse an',
+    invalidShop: {
+      shopify: 'gib den Shop mit seiner myshopify.com-Adresse an',
+      woocommerce: 'gib die Website mit ihrer https://-Adresse an, etwa https://shop.example.com',
+    },
     unreachable: (detail: string) => `der Shop hat die Verbindung abgelehnt: ${detail}`,
   },
   api: {

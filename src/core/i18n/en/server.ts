@@ -147,7 +147,10 @@ export const server = {
     invalid: 'send the store order as JSON',
     tooLarge: (megabytes: number) => `send at most ${megabytes} MB at once`,
     rateLimited: 'too many deliveries; wait a minute and send again',
-    invalidShop: 'enter the shop as its myshopify.com address',
+    invalidShop: {
+      shopify: 'enter the shop as its myshopify.com address',
+      woocommerce: 'enter the site as its https:// address, such as https://shop.example.com',
+    },
     unreachable: (detail: string) => `the store refused the connection: ${detail}`,
   },
   api: {

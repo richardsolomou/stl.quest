@@ -35,7 +35,7 @@ export async function receiveStoreWebhook(request: Request, provider: string, co
   } catch {
     return ingestProblem(400, text.invalid)
   }
-  if (!adapter.paid(request.headers)) return new Response(null, { status: 204 })
+  if (!adapter.paid(request.headers, json)) return new Response(null, { status: 204 })
   const order = adapter.order(json)
   // Refusing it would only bring the same body back until the store gave up on the webhook, so it is reported instead.
   if (!order)

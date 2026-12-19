@@ -1000,7 +1000,7 @@ export const settings: typeof en = {
   onlineStores: {
     title: 'Onlineshops',
     description:
-      'Verbinde einen Shopify-Shop, um die Produkte seiner bezahlten Bestellungen zu sammeln, und lege fest, was jedes davon druckt.',
+      'Verbinde einen Shopify- oder WooCommerce-Shop, um die Produkte seiner bezahlten Bestellungen zu sammeln, und lege fest, was jedes davon druckt.',
     loading: 'Onlineshops werden geladen…',
     loadError: 'Onlineshops konnten nicht geladen werden',
     connect: 'Shop verbinden',
@@ -1023,7 +1023,9 @@ export const settings: typeof en = {
       errorHint: 'Laden Sie die Seite neu, um zu sehen, ob der Shop noch verbunden ist, und versuchen Sie es dann erneut.',
     },
     dialog: {
-      title: 'Shopify-Shop verbinden',
+      title: 'Shop verbinden',
+      provider: 'Shop-Plattform',
+      providers: { shopify: 'Shopify', woocommerce: 'WooCommerce' },
       intro: 'Erstelle eine App für deinen Shop mit dem Scope read_orders, installiere sie und kopiere ihre Zugangsdaten hierher.',
       shop: 'Shop-Adresse',
       shopHint: 'Seine myshopify.com-Adresse, etwa my-shop.myshopify.com.',
@@ -1036,6 +1038,17 @@ export const settings: typeof en = {
       submit: 'Verbinden',
       notConnected: 'Shop nicht verbunden',
       notConnectedHint: 'Prüfe Adresse und Zugangsdaten und ob die App mit dem Scope read_orders installiert ist.',
+      woocommerce: {
+        intro:
+          'Lege in WooCommerce einen REST-API-Schlüssel mit Lese-/Schreibrechten an und kopiere ihn hierher. STL Quest richtet damit einen Webhook für bezahlte Bestellungen ein.',
+        site: 'Website-Adresse',
+        siteHint: 'Ihre https://-Adresse mit dem Ordner, in dem WordPress läuft, etwa https://shop.example.com.',
+        siteInvalid: 'Gib die https://-Adresse der Website ein; WooCommerce sendet Schlüssel nur über https.',
+        consumerKey: 'Consumer Key',
+        consumerSecret: 'Consumer Secret',
+        consumerSecretHint: 'STL Quest wählt das Secret, mit dem WooCommerce jede Bestellung signiert, die es sendet.',
+        notConnectedHint: 'Prüfe Adresse und Schlüssel und ob der Schlüssel Lese-/Schreibrechte hat.',
+      },
     },
     products: {
       title: 'Produkte',

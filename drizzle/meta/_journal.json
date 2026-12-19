@@ -435,6 +435,13 @@
       "when": 1797702271365,
       "tag": "0061_store_orders",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1797704262576,
+      "tag": "0062_woocommerce_stores",
+      "breakpoints": true
     }
   ]
 }
