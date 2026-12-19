@@ -140,6 +140,8 @@ describe('public request form', () => {
     await service.startGuestUpload({ id: 'stalled', fileName: 'cube.stl', bytes: 1, client: 'visitor' }, 0)
     await service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 1, client: 'visitor' }, 0)
 
+    // A slow connection takes minutes over one chunk, so an upload waits at least ten for the next.
+    expect(idleMs).toBeGreaterThanOrEqual(10 * 60_000)
     expect(await service.keepGuestUploadAlive(uploadId, idleMs - 1)).toBe(true)
     expect(await repository.guestUpload('stalled', idleMs)).toBeUndefined()
     expect(await service.keepGuestUploadAlive('stalled', idleMs)).toBe(false)

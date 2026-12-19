@@ -1309,11 +1309,11 @@ export async function publicRequestFormFor(instance: Awaited<ReturnType<typeof a
   const context = await instance.publicFormBySlug(workspaceSlug)
   if (!context) return null
   const { workspace } = context
-  const form = await context.service.publicRequestForm().catch((error: unknown) => {
-    if (error instanceof Response && error.status === 404) return null
-    throw error
-  })
-  return form && { workspaceName: workspace.name, ...form, formToken: instance.signPublicFormToken(workspace.id) }
+  return {
+    workspaceName: workspace.name,
+    ...(await context.service.publicRequestForm()),
+    formToken: instance.signPublicFormToken(workspace.id),
+  }
 }
 
 /** The workspace at `slug` while its public form quotes visitors; otherwise the 404 of a workspace that does not exist. */
