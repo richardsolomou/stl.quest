@@ -4,7 +4,20 @@ import * as SecureStore from 'expo-secure-store'
 import { StatusBar } from 'expo-status-bar'
 import * as WebBrowser from 'expo-web-browser'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Animated, Easing, Image, Linking, Platform, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native'
+import {
+  Alert,
+  Animated,
+  BackHandler,
+  Easing,
+  Image,
+  Linking,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useColorScheme,
+  View,
+} from 'react-native'
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { WebView, type WebViewProps } from 'react-native-webview'
 import appConfig from './app.json'
@@ -13,11 +26,14 @@ import {
   appShellRenderChanged,
   authReceived,
   authSettled,
+  backPressAction,
   confirmWebLoadSucceeded,
+  documentBeforeLoadStart,
   drainAppShell,
   initialAppShellState,
   isHistoryOnlyStart,
   navigationRequested,
+  webDownloadStarted,
   webLoadFailed,
   webLoadFinished,
   webNavigationChanged,
@@ -25,15 +41,22 @@ import {
   webViewRemounted,
   type AppShellCommand,
   type AppShellState,
+  type DocumentSnapshot,
 } from './src/appShellState'
+import { listenForAppLinks } from './src/appLinkListener'
 import {
   applicationNavigationScript,
   classifyNavigation,
   externalOpenStrategies,
   isServerFailure,
   leftTheApp,
+  nativeDownloadUrl,
   requestDecision,
 } from './src/navigation'
+import { tapOnce } from './src/notifications'
+import { answerPushMessage, openTappedNotices, showNoticesInTheForeground } from './src/pushDevice'
+import { shareDownload } from './src/downloads'
+import { oneAtATime } from './src/oneAtATime'
 import {
   isNativeAuthCallback,
   isNativeAuthExchange,
@@ -67,6 +90,8 @@ const WEB_DECELERATION = Platform.OS === 'ios' ? 'normal' : undefined
 const SPLASH_MARK = 160
 const PROGRESS_WIDTH = 96
 
+showNoticesInTheForeground()
+
 async function openExternal(url: string) {
   for (const strategy of externalOpenStrategies(url)) {
     try {
@@ -89,6 +114,17 @@ function signInDidNotFinish(error: string) {
   // Cancelling at the provider is the person's own choice, so it needs no message.
   if (error !== 'access_denied') Alert.alert('Sign-in did not finish', 'Return to STL Quest and try again.')
 }
+
+/** One download at a time: a second tap while one runs would open a second share sheet, which iOS refuses. */
+const downloadFile = oneAtATime(async (url: string) => {
+  const download = nativeDownloadUrl(url)
+  if (!download) return openExternal(url)
+  try {
+    await shareDownload(download)
+  } catch {
+    Alert.alert('Could not download', 'The file could not be saved. Try again.')
+  }
+})
 
 function LoadingView({ colors }: { colors: Colors }) {
   const insets = useSafeAreaInsets()
@@ -147,6 +183,10 @@ function AppShell() {
   const [rendered, setRendered] = useState(shellRef.current)
   /** The address the web view last reported, to tell a same-document load start from a new document. */
   const mainFrameUrl = useRef<string | null>(null)
+  /** Whether the web view has a page to go back to, so Android Back stays in the app until the first page. */
+  const canGoBack = useRef(false)
+  /** The document on screen before the load starts since the last finish, which a download's load start goes back to. */
+  const beforeLoadStart = useRef<DocumentSnapshot | null>(null)
   const loadGeneration = useRef(0)
   const loadDrainTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const authSessionOpen = useRef(false)
@@ -250,6 +290,28 @@ function AppShell() {
   }, [])
   useEffect(() => cancelScheduledDrain, [cancelScheduledDrain])
 
+  /** Commits a state whose web view starts over, such as after a crash or at a launch link. */
+  const startOver = useCallback(
+    (state: AppShellState) => {
+      cancelScheduledDrain()
+      // A fresh web view has reported nothing yet, so its first load start always counts as a new document.
+      mainFrameUrl.current = null
+      canGoBack.current = false
+      beforeLoadStart.current = null
+      // An answer still collecting never reached a page that settles it, so the fresh web view posts it again.
+      const uncollected = collecting.current
+      collecting.current = null
+      commit(uncollected ? authReceived(state, uncollected) : state)
+    },
+    [cancelScheduledDrain, commit],
+  )
+
+  // A verified link opens the app at its page: the link that launched it, or one tapped while it runs.
+  useEffect(
+    () => listenForAppLinks(Linking, { current: () => shellRef.current, startOver, navigate: commitAndDrain }),
+    [commitAndDrain, startOver],
+  )
+
   // A load finishes before the web view reports an error for the same document, so readiness waits one turn for it.
   const finishWebLoad = (url: string) => {
     cancelScheduledDrain()
@@ -267,16 +329,14 @@ function AppShell() {
     commit(webLoadFailed(shellRef.current))
   }
 
-  const remount = () => {
-    cancelScheduledDrain()
-    // A fresh web view has reported nothing yet, so its first load start always counts as a new document.
-    mainFrameUrl.current = null
-    // An answer still collecting never reached a page that settles it, so the fresh web view posts it again.
-    const uncollected = collecting.current
-    collecting.current = null
-    const remounted = webViewRemounted(shellRef.current)
-    commit(uncollected ? authReceived(remounted, uncollected) : remounted)
-  }
+  const remount = () => startOver(webViewRemounted(shellRef.current))
+
+  // A tapped notice opens its page inside the app, once, whether its tap started the app or reached it while open.
+  const [openOnce] = useState(tapOnce)
+  useEffect(
+    () => openTappedNotices(openOnce, (url) => commitAndDrain(navigationRequested(shellRef.current, url))),
+    [commitAndDrain, openOnce],
+  )
 
   const openWindow = (url: string) => {
     const decision = classifyNavigation(url)
@@ -284,6 +344,16 @@ function AppShell() {
     if (decision.kind === 'internal') commitAndDrain(navigationRequested(shellRef.current, decision.url))
     if (decision.kind === 'external') void openExternal(decision.url)
   }
+
+  // Back leaves the app only from its first page or the error screen.
+  useEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (backPressAction(shellRef.current, canGoBack.current) === 'system') return false
+      webView.current?.goBack()
+      return true
+    })
+    return () => back.remove()
+  }, [])
 
   return (
     <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
@@ -315,10 +385,12 @@ function AppShell() {
           mainFrameUrl.current = nativeEvent.url
           // A history change has no load finish to wait for, so it must not cancel the one a loading page has scheduled.
           if (isHistoryOnlyStart(start)) return commit(webNavigationChanged(shellRef.current, start.url))
+          beforeLoadStart.current = documentBeforeLoadStart(beforeLoadStart.current, shellRef.current, start.previousUrl)
           cancelScheduledDrain()
           commit(webNavigationStarted(shellRef.current))
         }}
         onLoad={({ nativeEvent }) => {
+          beforeLoadStart.current = null
           mainFrameUrl.current = nativeEvent.url
           settleCollecting(nativeEvent.url)
           finishWebLoad(nativeEvent.url)
@@ -327,7 +399,8 @@ function AppShell() {
           // Only the app's own pages may ask, never a page outside it that the web view happens to show.
           if (classifyNavigation(nativeEvent.url).kind !== 'internal') return
           const request = parseAuthSessionMessage(nativeEvent.data)
-          if (request) void openAuthSession(request)
+          if (request) return void openAuthSession(request)
+          answerPushMessage(nativeEvent.url, nativeEvent.data, (script) => webView.current?.injectJavaScript(script))
         }}
         onError={failWebLoad}
         onHttpError={({ nativeEvent }) => {
@@ -335,8 +408,9 @@ function AppShell() {
         }}
         onContentProcessDidTerminate={remount}
         onRenderProcessGone={remount}
-        onNavigationStateChange={({ url }) => {
+        onNavigationStateChange={({ url, canGoBack: back }) => {
           mainFrameUrl.current = url
+          canGoBack.current = back
           commit(webNavigationChanged(shellRef.current, url))
         }}
         onShouldStartLoadWithRequest={(request) => {
@@ -345,6 +419,16 @@ function AppShell() {
           return decision.kind === 'internal' || decision.kind === 'frame'
         }}
         onOpenWindow={({ nativeEvent }) => openWindow(nativeEvent.targetUrl)}
+        onFileDownload={({ nativeEvent }) => {
+          // Only a download that cut a load start short has one to undo; a finish or remount clears it.
+          const before = beforeLoadStart.current
+          beforeLoadStart.current = null
+          if (before) {
+            mainFrameUrl.current = before.url
+            commitAndDrain(webDownloadStarted(shellRef.current, before.state))
+          }
+          void downloadFile(nativeEvent.downloadUrl)
+        }}
       />
       {rendered.loadFailed && <ErrorView colors={colors} retry={remount} />}
     </SafeAreaView>
@@ -392,6 +476,8 @@ const WEB_VIEW_PROPS = {
   sharedCookiesEnabled: true,
   thirdPartyCookiesEnabled: false,
   allowsLinkPreview: false,
+  // A fresh web view's first entry is the app's first page, so the iOS back swipe has no blank page to land on.
+  allowsBackForwardNavigationGestures: true,
   decelerationRate: WEB_DECELERATION,
   setBuiltInZoomControls: false,
   setSupportMultipleWindows: true,

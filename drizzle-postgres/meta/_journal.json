@@ -288,6 +288,27 @@
       "when": 1797674859708,
       "tag": "0040_copy_stage_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797689415340,
+      "tag": "0041_api_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797692772641,
+      "tag": "0042_push_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797693871111,
+      "tag": "0043_guest_uploads",
+      "breakpoints": true
     }
   ]
 }

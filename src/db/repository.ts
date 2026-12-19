@@ -66,9 +66,11 @@ import type { InventoryItems, InventoryKind } from '../core/inventory'
 import type { Consumable } from '../core/consumables'
 import type { Store } from '../core/stores'
 import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type InventoryReferences } from '../core/inventoryDeletion'
+import type { ApiToken, ApiTokenScope } from '../core/apiTokens'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
+import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from '../core/requestForm'
 import { supportsDatabaseBackup, type DatabaseBackend } from './backend'
 import type { MigrationLog } from './dataMigrations/types'
 import { SQLiteBackend } from './backends/sqlite'
@@ -76,9 +78,11 @@ import { configuredDatabaseBackend } from './config'
 import type { STLQuestDatabase } from './connection'
 import {
   account as authAccount,
+  apiTokens,
   assetGenerationJobs,
   assetMigrations,
   deploymentSettings,
+  guestUploads,
   invites,
   member,
   memberNotificationPreferences,
@@ -101,6 +105,7 @@ import {
   plates,
   printJobs,
   printers,
+  pushDevice,
   consumables,
   copyStageChanges,
   equipment,
@@ -113,6 +118,7 @@ import {
   workspaceOnboarding,
 } from './schema'
 import { notificationPreferences, type NotificationKind } from '../core/notifications'
+import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { messagesFor, type Messages } from '../core/i18n'
 import { isLocale, type Locale } from '../core/i18n/locales'
 import { normalizeOnboardingTasks, onboardingTaskScope, type OnboardingProgress } from '../core/onboarding'
@@ -771,6 +777,122 @@ export class DrizzleRepository implements Repository {
       )
       const ids = (await tx.select({ id: uploadSessions.id }).from(uploadSessions).where(expired).all()).map(({ id }) => id)
       await tx.delete(uploadSessions).where(expired).run()
+      return ids
+    })
+  }
+
+  async reserveGuestUpload(
+    upload: Omit<GuestUpload, 'measurement'> & { client: string },
+    limits: { uploads: number; bytes: number; perClient: number },
+  ): Promise<GuestUploadReservation> {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      // Concurrent uploads to one workspace take turns, so each sees the others' rows before it counts against the caps.
+      await this.lockWorkspace(tx, workspaceId)
+      const unexpired = and(eq(guestUploads.workspaceId, workspaceId), gt(guestUploads.expiresAt, upload.createdAt))
+      const held = (await tx
+        .select({ count: count(), bytes: sql<number>`coalesce(sum(${guestUploads.bytes}),0)`.mapWith(Number) })
+        .from(guestUploads)
+        .where(unexpired)
+        .get()) ?? { count: 0, bytes: 0 }
+      if (held.count + 1 > limits.uploads || held.bytes + upload.bytes > limits.bytes) return 'workspaceFull'
+      const byClient = (await tx
+        .select({ count: count() })
+        .from(guestUploads)
+        .where(and(unexpired, eq(guestUploads.client, upload.client)))
+        .get()) ?? { count: 0 }
+      if (byClient.count + 1 > limits.perClient) return 'clientFull'
+      await tx
+        .insert(guestUploads)
+        .values({
+          id: upload.id,
+          workspaceId,
+          fileName: upload.fileName,
+          client: upload.client,
+          bytes: upload.bytes,
+          createdAt: upload.createdAt,
+          expiresAt: upload.expiresAt,
+        })
+        .run()
+      return 'reserved'
+    })
+  }
+
+  async keepGuestUploadAlive(id: string, now: number, expiresAt: number) {
+    const workspaceId = await this.workspace()
+    const current = and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now))
+    return await this.database.transaction(async (tx) => {
+      const row = await tx
+        .select({ widthMm: guestUploads.widthMm, expiresAt: guestUploads.expiresAt })
+        .from(guestUploads)
+        .where(current)
+        .get()
+      if (!row) return false
+      // Never sooner: a finished upload waiting to be measured holds a longer expiry than a retry's idle window.
+      if (row.widthMm === null && expiresAt > row.expiresAt) await tx.update(guestUploads).set({ expiresAt }).where(current).run()
+      return true
+    })
+  }
+
+  async measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now: number, expiresAt: number) {
+    const workspaceId = await this.workspace()
+    const updated = await this.database
+      .update(guestUploads)
+      .set({
+        expiresAt,
+        widthMm: measurement.dimensions.widthMm,
+        depthMm: measurement.dimensions.depthMm,
+        heightMm: measurement.dimensions.heightMm,
+        volumeMm3: measurement.volumeMm3 ?? null,
+        surfaceAreaMm2: measurement.surfaceAreaMm2 ?? null,
+      })
+      .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now)))
+      .returning({ id: guestUploads.id })
+      .all()
+    return updated.length > 0
+  }
+
+  async guestUpload(id: string, now: number): Promise<GuestUpload | undefined> {
+    const workspaceId = await this.workspace()
+    const row = await this.database
+      .select()
+      .from(guestUploads)
+      .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now)))
+      .get()
+    if (!row) return undefined
+    const measured = row.widthMm !== null && row.depthMm !== null && row.heightMm !== null
+    return {
+      id: row.id,
+      fileName: row.fileName,
+      bytes: row.bytes,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      ...(measured
+        ? {
+            measurement: {
+              dimensions: { widthMm: row.widthMm!, depthMm: row.depthMm!, heightMm: row.heightMm! },
+              ...(row.volumeMm3 === null ? {} : { volumeMm3: row.volumeMm3 }),
+              ...(row.surfaceAreaMm2 === null ? {} : { surfaceAreaMm2: row.surfaceAreaMm2 }),
+            },
+          }
+        : {}),
+    }
+  }
+
+  async removeGuestUpload(id: string) {
+    const workspaceId = await this.workspace()
+    await this.database
+      .delete(guestUploads)
+      .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id)))
+      .run()
+  }
+
+  async expireGuestUploads(now: number) {
+    const workspaceId = await this.workspace()
+    const expired = and(eq(guestUploads.workspaceId, workspaceId), lte(guestUploads.expiresAt, now))
+    return await this.database.transaction(async (tx) => {
+      const ids = (await tx.select({ id: guestUploads.id }).from(guestUploads).where(expired).all()).map(({ id }) => id)
+      await tx.delete(guestUploads).where(expired).run()
       return ids
     })
   }
@@ -3655,6 +3777,55 @@ export class DrizzleRepository implements Repository {
       .run()
   }
 
+  async registerPushDevice(device: { token: string; userId: string; sessionId: string }, now: number) {
+    const { userId, sessionId } = device
+    await this.database.transaction(async (transaction) => {
+      // Serializes one account's registrations so two at once cannot both stay under the cap.
+      await this.lockUserRow(transaction, userId)
+      await transaction
+        .insert(pushDevice)
+        .values({ ...device, lastSeenAt: now })
+        .onConflictDoUpdate({ target: pushDevice.token, set: { userId, sessionId, lastSeenAt: now } })
+        .run()
+      const devices = await transaction
+        .select({ token: pushDevice.token })
+        .from(pushDevice)
+        .where(eq(pushDevice.userId, userId))
+        .orderBy(desc(pushDevice.lastSeenAt), desc(pushDevice.token))
+        .all()
+      const forgotten = devices.slice(PUSH_DEVICES_PER_USER).map(({ token }) => token)
+      if (forgotten.length > 0) {
+        await transaction
+          .delete(pushDevice)
+          .where(and(eq(pushDevice.userId, userId), inArray(pushDevice.token, forgotten)))
+          .run()
+      }
+    })
+  }
+
+  async unregisterPushDevice(userId: string, token: string) {
+    await this.database
+      .delete(pushDevice)
+      .where(and(eq(pushDevice.token, token), eq(pushDevice.userId, userId)))
+      .run()
+  }
+
+  async forgetPushTokens(tokens: string[]) {
+    if (tokens.length === 0) return
+    await this.database.delete(pushDevice).where(inArray(pushDevice.token, tokens)).run()
+  }
+
+  /** The account's devices whose session is still live: nothing deletes a session that lapses unused, so its device stays until then. */
+  async pushTokens(userId: string) {
+    const devices = await this.database
+      .select({ token: pushDevice.token })
+      .from(pushDevice)
+      .innerJoin(authSession, eq(authSession.id, pushDevice.sessionId))
+      .where(and(eq(pushDevice.userId, userId), gt(authSession.expiresAt, new Date())))
+      .all()
+    return devices.map(({ token }) => token)
+  }
+
   async countOwnedWorkspaces(userId: string) {
     return await this.countOwnedWorkspacesWith(this.database, userId)
   }
@@ -3690,12 +3861,34 @@ export class DrizzleRepository implements Repository {
   }
 
   async hasBillableSubscription(userId: string) {
+    return (await this.listBillableSubscriptions(userId)).length > 0
+  }
+
+  async otherAccountCounts(userId: string) {
     const row = await this.database
-      .select({ id: subscription.id })
+      .select({ accounts: count(), superAdmins: count(sql`CASE WHEN ${user.role} = 'super_admin' THEN 1 END`) })
+      .from(user)
+      .where(ne(user.id, userId))
+      .get()
+    return { accounts: row?.accounts ?? 0, superAdmins: row?.superAdmins ?? 0 }
+  }
+
+  async listBillableSubscriptions(userId: string) {
+    return await this.database
+      .select({ id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId })
       .from(subscription)
       .where(and(eq(subscription.referenceId, userId), inArray(subscription.status, BILLABLE_SUBSCRIPTION_STATUSES)))
-      .get()
-    return row !== undefined
+      .orderBy(subscription.id)
+      .all()
+  }
+
+  async markSubscriptionsCanceled(ids: string[], at: Date) {
+    if (ids.length === 0) return
+    await this.database
+      .update(subscription)
+      .set({ status: 'canceled', canceledAt: at, endedAt: at, updatedAt: at })
+      .where(inArray(subscription.id, ids))
+      .run()
   }
 
   async deleteWorkspaceRecord(workspaceId: string) {
@@ -3721,6 +3914,36 @@ export class DrizzleRepository implements Repository {
       .innerJoin(organization, eq(organization.id, member.organizationId))
       .where(and(eq(member.userId, userId), eq(organization.slug, slug)))
       .get()
+  }
+
+  /**
+   * The API token with this hash, its workspace, and the member it acts as, with their current role; global, since the
+   * token is all the request carries.
+   */
+  async apiTokenForHash(tokenHash: string) {
+    return await this.database
+      .select({
+        id: apiTokens.id,
+        scope: apiTokens.scope,
+        lastUsedAt: apiTokens.lastUsedAt,
+        workspace: { id: organization.id, name: organization.name, slug: organization.slug },
+        role: member.role,
+        user: { id: user.id, email: user.email, name: user.name },
+      })
+      .from(apiTokens)
+      .innerJoin(organization, eq(organization.id, apiTokens.workspaceId))
+      .innerJoin(member, and(eq(member.organizationId, apiTokens.workspaceId), eq(member.userId, apiTokens.createdBy)))
+      .innerJoin(user, eq(user.id, apiTokens.createdBy))
+      .where(eq(apiTokens.tokenHash, tokenHash))
+      .get()
+  }
+
+  async recordApiTokenUse(workspaceId: string, id: string, now: number) {
+    await this.database
+      .update(apiTokens)
+      .set({ lastUsedAt: now })
+      .where(and(eq(apiTokens.workspaceId, workspaceId), eq(apiTokens.id, id)))
+      .run()
   }
 
   /** The workspace a Spoolman token sends to; global, since the token is all the request carries. */
@@ -3953,11 +4176,20 @@ export class DrizzleRepository implements Repository {
     if (!current) throw new Response('member not found', { status: 404 })
     if (current.role === 'owner') throw new Response('transfer workspace ownership before changing the owner role', { status: 409 })
     if (role === 'owner') throw new Response('ownership transfer is not supported here', { status: 400 })
-    await this.database
-      .update(member)
-      .set({ role })
-      .where(and(eq(member.organizationId, await this.workspace()), eq(member.userId, userId)))
-      .run()
+    const workspaceId = await this.workspace()
+    await this.database.transaction(async (tx) => {
+      await tx
+        .update(member)
+        .set({ role })
+        .where(and(eq(member.organizationId, workspaceId), eq(member.userId, userId)))
+        .run()
+      // A token acts as the admin who created it, so it goes with their admin role rather than waiting for it to return.
+      if (role === 'member')
+        await tx
+          .delete(apiTokens)
+          .where(and(eq(apiTokens.workspaceId, workspaceId), eq(apiTokens.createdBy, userId)))
+          .run()
+    })
   }
 
   async removeWorkspaceMember(userId: string) {
@@ -4048,6 +4280,56 @@ export class DrizzleRepository implements Repository {
       await this.addWorkspaceMemberWith(tx, workspaceId, identity.id, invite.role === 'admin' ? 'admin' : 'member')
       return { ...mapInvite(invite), usedAt: now }
     })
+  }
+
+  async listApiTokens(): Promise<ApiToken[]> {
+    const rows = await this.database
+      .select({
+        id: apiTokens.id,
+        name: apiTokens.name,
+        scope: apiTokens.scope,
+        createdAt: apiTokens.createdAt,
+        lastUsedAt: apiTokens.lastUsedAt,
+        createdById: apiTokens.createdBy,
+        createdByName: user.name,
+      })
+      .from(apiTokens)
+      .innerJoin(user, eq(user.id, apiTokens.createdBy))
+      .where(eq(apiTokens.workspaceId, await this.workspace()))
+      .orderBy(asc(apiTokens.createdAt), asc(apiTokens.id))
+      .all()
+    return rows.map(({ createdById, createdByName, lastUsedAt, ...token }) => ({
+      ...token,
+      createdBy: { id: createdById, name: createdByName },
+      ...(lastUsedAt !== null && { lastUsedAt }),
+    }))
+  }
+
+  async createApiToken(
+    token: { id: string; name: string; scope: ApiTokenScope; tokenHash: string; createdBy: string },
+    now: number,
+    maxTokens: number,
+  ) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const held = (await tx.select({ total: count() }).from(apiTokens).where(eq(apiTokens.workspaceId, workspaceId)).get())?.total ?? 0
+      if (held >= maxTokens) return false
+      await tx
+        .insert(apiTokens)
+        .values({ ...token, workspaceId, createdAt: now })
+        .run()
+      return true
+    })
+  }
+
+  async revokeApiToken(id: string) {
+    const removed = await this.database
+      .delete(apiTokens)
+      .where(and(eq(apiTokens.workspaceId, await this.workspace()), eq(apiTokens.id, id)))
+      .returning({ id: apiTokens.id })
+      .all()
+    return removed.length > 0
   }
 
   async spoolmanConnection() {

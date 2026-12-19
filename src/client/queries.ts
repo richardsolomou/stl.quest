@@ -1,11 +1,17 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
+import type { PublicQuoteRequest } from '../core/requestForm'
 import {
   getBoardSettings,
   getPriceCalculatorSettings,
+  getPublicModel,
+  getPublicRequestForm,
+  quotePublicRequest,
+  getRequestFormSettings,
   getConsumables,
   getEquipment,
   getInventoryReferences,
   getAuthCapabilities,
+  getAccountDeletionPreview,
   getAccountMethods,
   getAdminAccount,
   getAdminWorkspace,
@@ -31,6 +37,7 @@ import {
   sessionInfo,
   listUsage,
   getStockLevels,
+  getApiTokens,
   getSpoolman,
   getPendingOrders,
   getPrinterLifetimes,
@@ -83,6 +90,9 @@ export async function preloadSessionQueries(queryClient: QueryClient) {
 }
 
 export const accountMethodsQuery = () => queryOptions({ queryKey: ['account-methods'], queryFn: () => getAccountMethods() })
+
+export const accountDeletionPreviewQuery = () =>
+  queryOptions({ queryKey: ['account-deletion-preview'], queryFn: () => getAccountDeletionPreview() })
 
 export const authCapabilitiesQuery = () => queryOptions({ queryKey: ['auth-capabilities'], queryFn: () => getAuthCapabilities() })
 
@@ -174,6 +184,9 @@ export const printerLifetimesQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['printer-lifetimes', workspaceSlug], queryFn: () => getPrinterLifetimes({ data: { workspaceSlug } }) })
 export const pendingOrdersQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['pending-orders', workspaceSlug], queryFn: () => getPendingOrders({ data: { workspaceSlug } }) })
+export const apiTokensQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['apiTokens', workspaceSlug], queryFn: () => getApiTokens({ data: { workspaceSlug } }) })
+export type ApiTokensView = Awaited<ReturnType<typeof getApiTokens>>
 export const spoolmanQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['spoolman', workspaceSlug], queryFn: () => getSpoolman({ data: { workspaceSlug } }) })
 export type SpoolmanView = Awaited<ReturnType<typeof getSpoolman>>
@@ -194,6 +207,30 @@ export const priceCalculatorSettingsQuery = (workspaceSlug: string) =>
   queryOptions({
     queryKey: ['price-calculator-settings', workspaceSlug],
     queryFn: () => getPriceCalculatorSettings({ data: { workspaceSlug } }),
+  })
+export const requestFormSettingsQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['request-form-settings', workspaceSlug], queryFn: () => getRequestFormSettings({ data: { workspaceSlug } }) })
+/** The signed-out request form of the workspace whose slug is in its link, which the visitor need not belong to. */
+export const publicRequestFormQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['public-request-form', workspaceSlug], queryFn: () => getPublicRequestForm({ data: { workspaceSlug } }) })
+export type PublicRequestFormView = NonNullable<Awaited<ReturnType<typeof getPublicRequestForm>>>
+/** The visitor's upload to the public form as the server measured it. */
+export const publicModelQuery = (workspaceSlug: string, uploadId: string) =>
+  queryOptions({
+    queryKey: ['public-model', workspaceSlug, uploadId],
+    queryFn: () => getPublicModel({ data: { workspaceSlug, uploadId } }),
+    staleTime: Infinity,
+    retry: false,
+  })
+export const publicQuoteQuery = (workspaceSlug: string, input: PublicQuoteRequest) =>
+  queryOptions({
+    queryKey: ['public-quote', workspaceSlug, input],
+    queryFn: () => quotePublicRequest({ data: { workspaceSlug, ...input } }),
+    // Each ask counts against the visitor's limit, so the same model and choices are priced once a visit; a refusal is
+    // asked again once the limit's window has passed.
+    staleTime: (query) => (query.state.data?.status === 'rate-limited' ? 0 : Infinity),
+    refetchInterval: (query) => (query.state.data?.status === 'rate-limited' ? query.state.data.retryAfterSeconds * 1000 : false),
+    retry: false,
   })
 export const diagnosticsQuery = (workspaceSlug: string) =>
   queryOptions({
@@ -265,6 +302,8 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
       ]
     case 'pricing':
       return [prefetch(priceCalculatorSettingsQuery(workspaceSlug))]
+    case 'request-form':
+      return [prefetch(requestFormSettingsQuery(workspaceSlug))]
     case 'users':
       return [prefetch(usersQuery(workspaceSlug)), prefetch(invitesQuery(workspaceSlug))]
     case 'email':
@@ -277,6 +316,8 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
       ]
     case 'spoolman':
       return [prefetch(spoolmanQuery(workspaceSlug)), prefetch(consumablesQuery(workspaceSlug))]
+    case 'api':
+      return [prefetch(apiTokensQuery(workspaceSlug))]
     case 'bambuddy':
       return [
         prefetch(spoolmanQuery(workspaceSlug)),

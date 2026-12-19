@@ -1,4 +1,5 @@
 import type { ModelFormat } from './assetKeys'
+import type { ApiToken, ApiTokenScope } from './apiTokens'
 import type { StoragePlan } from './plans'
 import type { NotificationKind, NotificationPreferences } from './notifications'
 import type { OnboardingProgress } from './onboarding'
@@ -8,6 +9,7 @@ import type { StockTotal, UsageEvent, UsageFilters } from './usage'
 import type { InventoryItems, InventoryKind } from './inventory'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
+import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from './requestForm'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
@@ -443,6 +445,23 @@ interface RepositoryShape {
     limits: { count: number; bytes: number; managedBytes?: number },
   ): boolean
   expireUploads(now: number): string[]
+  /**
+   * Records a visitor's upload to the public form, unless the workspace already holds `limits` of unexpired ones, or
+   * `client` already holds `limits.perClient` of them.
+   */
+  reserveGuestUpload(
+    upload: Omit<GuestUpload, 'measurement'> & { client: string },
+    limits: { uploads: number; bytes: number; perClient: number },
+  ): GuestUploadReservation
+  /** Moves an unmeasured upload's expiry out to `expiresAt`, never sooner; false when it expired or was removed. A measured one keeps its own. */
+  keepGuestUploadAlive(id: string, now: number, expiresAt: number): boolean
+  /** Stores what the asset worker measured and its new expiry; false when the upload expired or was removed meanwhile. */
+  measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now: number, expiresAt: number): boolean
+  /** The visitor's upload while it has not expired. */
+  guestUpload(id: string, now: number): GuestUpload | undefined
+  removeGuestUpload(id: string): void
+  /** Deletes the workspace's expired guest uploads and returns their ids, so their files can be removed. */
+  expireGuestUploads(now: number): string[]
   activeUploadIds(now: number): Set<string>
   hasActiveUploads(now: number): boolean
   incompleteUploadStats(now: number): { count: number; bytes: number }
@@ -529,6 +548,16 @@ interface RepositoryShape {
   claimInvite(tokenHash: string, now: number): Invite | undefined
   completeInvite(id: string, userId: string): void
   deleteInvite(id: string): void
+  /** The workspace's API tokens, oldest first, each with the member it acts as. */
+  listApiTokens(): ApiToken[]
+  /** Stores a new token by the hash of its secret, unless the workspace already holds `maxTokens` tokens. */
+  createApiToken(
+    token: { id: string; name: string; scope: ApiTokenScope; tokenHash: string; createdBy: string },
+    now: number,
+    maxTokens: number,
+  ): boolean
+  /** Deletes a token, after which its secret no longer authenticates; false when the workspace holds no such token. */
+  revokeApiToken(id: string): boolean
   spoolmanConnection(): { createdAt: number; receivedAt?: number } | undefined
   /** Stores the hash of a new token, which replaces the old one and keeps the spools already received. */
   connectSpoolman(tokenHash: string, now: number): void
@@ -668,6 +697,13 @@ interface RepositoryShape {
   countOwnedWorkspaces(userId: string): number
   getUserOnboarding(userId: string, workspaceId?: string): OnboardingProgress
   saveUserOnboarding(userId: string, progress: OnboardingProgress, workspaceId?: string): void
+  /** Binds a phone to the account and session signed in on it, taking it over from any other account. */
+  registerPushDevice(device: { token: string; userId: string; sessionId: string }, now: number): void
+  /** Only the account a phone is bound to can remove it. */
+  unregisterPushDevice(userId: string, token: string): void
+  pushTokens(userId: string): string[]
+  /** Forgets phones Expo says no longer exist, whichever account they belong to. */
+  forgetPushTokens(tokens: string[]): void
   /** Undefined when the user is not a member of the workspace. */
   notificationPreferences(userId: string): NotificationPreferences | undefined
   setNotificationPreference(userId: string, kind: NotificationKind, enabled: boolean): void

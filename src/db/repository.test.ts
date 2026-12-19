@@ -10,6 +10,7 @@ import { DrizzleRepository } from './repository'
 import { databasePath } from './paths'
 import { createDatabase, rawDatabase } from './connection'
 import type { AccountRole, PrinterProfile, WorkspaceRole } from '../core/types'
+import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import type { UsageEvent } from '../core/usage'
 import type { Consumable } from '../core/consumables'
@@ -196,6 +197,92 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect(await other.resolvePendingOrder('o1', 0, 2)).toBe(true)
       expect(await other.prunePendingOrders(10)).toBe(1)
       expect((await repository.listPendingOrders(0)).map(({ id }) => id)).toEqual(['o1'])
+    })
+  })
+
+  describe('models visitors upload to a public form', () => {
+    const upload = (id: string, bytes = 100, createdAt = 0, client = `visitor-${id}`) => ({
+      id,
+      fileName: `${id}.stl`,
+      client,
+      bytes,
+      createdAt,
+      expiresAt: createdAt + 100,
+    })
+    const stored = ({ id, fileName, bytes, createdAt, expiresAt }: ReturnType<typeof upload>) => ({
+      id,
+      fileName,
+      bytes,
+      createdAt,
+      expiresAt,
+    })
+    const roomy = { uploads: 5, bytes: 1_000, perClient: 5 }
+    const measurement = { dimensions: { widthMm: 10, depthMm: 20, heightMm: 30 }, volumeMm3: 6_000 }
+
+    it('holds a workspace to its count and size of unexpired uploads', async () => {
+      const limits = { uploads: 2, bytes: 250, perClient: 5 }
+      expect(await repository.reserveGuestUpload(upload('a'), limits)).toBe('reserved')
+      expect(await repository.reserveGuestUpload(upload('b', 200), limits)).toBe('workspaceFull')
+      expect(await repository.reserveGuestUpload(upload('b'), limits)).toBe('reserved')
+      expect(await repository.reserveGuestUpload(upload('c'), limits)).toBe('workspaceFull')
+      // Expired uploads stop counting before the sweep removes them.
+      expect(await repository.reserveGuestUpload(upload('c', 100, 100), limits)).toBe('reserved')
+    })
+
+    it('holds one visitor to its share of the workspace uploads', async () => {
+      const limits = { uploads: 5, bytes: 1_000, perClient: 2 }
+      expect(await repository.reserveGuestUpload(upload('a', 100, 0, 'x'), limits)).toBe('reserved')
+      expect(await repository.reserveGuestUpload(upload('b', 100, 0, 'x'), limits)).toBe('reserved')
+      expect(await repository.reserveGuestUpload(upload('c', 100, 0, 'x'), limits)).toBe('clientFull')
+      expect(await repository.reserveGuestUpload(upload('c', 100, 0, 'y'), limits)).toBe('reserved')
+      expect(await repository.reserveGuestUpload(upload('d', 100, 100, 'x'), limits)).toBe('reserved')
+    })
+
+    it('holds the cap when uploads start at the same moment', async () => {
+      const results = await Promise.all(
+        ['a', 'b', 'c', 'd', 'e'].map((id) => repository.reserveGuestUpload(upload(id), { uploads: 3, bytes: 1_000, perClient: 5 })),
+      )
+      expect(results.filter((result) => result === 'reserved')).toHaveLength(3)
+    })
+
+    it('measures an upload until it expires, then removes it with the sweep', async () => {
+      await repository.reserveGuestUpload(upload('a'), roomy)
+      await repository.reserveGuestUpload(upload('late', 100, 50), roomy)
+
+      expect(await repository.guestUpload('a', 10)).toEqual(stored(upload('a')))
+      expect(await repository.measureGuestUpload('a', measurement, 10, 200)).toBe(true)
+      expect(await repository.guestUpload('a', 150)).toEqual({ ...stored(upload('a')), expiresAt: 200, measurement })
+      expect(await repository.guestUpload('a', 200)).toBeUndefined()
+      expect(await repository.measureGuestUpload('a', measurement, 200, 400)).toBe(false)
+
+      expect((await repository.expireGuestUploads(200)).toSorted()).toEqual(['a', 'late'])
+    })
+
+    it('gives an upload still arriving more time, never less, and leaves a measured one its own expiry', async () => {
+      await repository.reserveGuestUpload(upload('arriving'), roomy)
+      await repository.reserveGuestUpload(upload('measured'), roomy)
+      await repository.measureGuestUpload('measured', measurement, 10, 150)
+
+      expect(await repository.keepGuestUploadAlive('arriving', 50, 300)).toBe(true)
+      expect(await repository.keepGuestUploadAlive('arriving', 60, 250)).toBe(true)
+      expect(await repository.keepGuestUploadAlive('measured', 50, 300)).toBe(true)
+      expect(await repository.guestUpload('arriving', 200)).toEqual({ ...stored(upload('arriving')), expiresAt: 300 })
+      expect(await repository.guestUpload('measured', 200)).toBeUndefined()
+      expect(await repository.keepGuestUploadAlive('measured', 200, 500)).toBe(false)
+      expect(await repository.keepGuestUploadAlive('missing', 0, 500)).toBe(false)
+    })
+
+    it('keeps each workspace to its own uploads', async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
+      await repository.reserveGuestUpload(upload('a'), { uploads: 1, bytes: 1_000, perClient: 1 })
+
+      expect(await other.reserveGuestUpload(upload('b', 100, 0, 'visitor-a'), { uploads: 1, bytes: 1_000, perClient: 1 })).toBe('reserved')
+      expect(await other.guestUpload('a', 0)).toBeUndefined()
+      expect(await other.measureGuestUpload('a', measurement, 0, 500)).toBe(false)
+      expect(await other.keepGuestUploadAlive('a', 0, 500)).toBe(false)
+      await other.removeGuestUpload('a')
+      expect(await other.expireGuestUploads(1_000)).toEqual(['b'])
+      expect(await repository.guestUpload('a', 0)).toEqual(stored(upload('a')))
     })
   })
 
@@ -2394,8 +2481,49 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 56 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 59 })
     await migrated.close()
+  })
+
+  describe('push devices', () => {
+    async function signedIn(userId: string, sessionId: string, expiresAt: Date) {
+      const now = new Date()
+      await repository.database
+        .insert(session)
+        .values({ id: sessionId, token: `${sessionId}-token`, userId, createdAt: now, updatedAt: now, expiresAt })
+        .run()
+    }
+    const live = new Date(Date.now() + 86_400_000)
+
+    it('moves a token to the account that registered it last', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      await signedIn('other', 'other-phone', live)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[shared]', userId: 'owner', sessionId: 'owner-phone' }, 1)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[shared]', userId: 'other', sessionId: 'other-phone' }, 2)
+
+      expect(await repository.pushTokens('owner')).toEqual([])
+      expect(await repository.pushTokens('other')).toEqual(['ExponentPushToken[shared]'])
+    })
+
+    it('keeps an account’s most recently seen devices', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      for (let index = 0; index <= PUSH_DEVICES_PER_USER; index += 1) {
+        await repository.registerPushDevice({ token: `ExponentPushToken[${index}]`, userId: 'owner', sessionId: 'owner-phone' }, index)
+      }
+
+      const tokens = await repository.pushTokens('owner')
+      expect(tokens).toHaveLength(PUSH_DEVICES_PER_USER)
+      expect(tokens).not.toContain('ExponentPushToken[0]')
+    })
+
+    it('stops sending to a device whose session lapsed unused', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      await signedIn('owner', 'owner-old-phone', new Date(Date.now() - 1_000))
+      await repository.registerPushDevice({ token: 'ExponentPushToken[phone]', userId: 'owner', sessionId: 'owner-phone' }, 1)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[old]', userId: 'owner', sessionId: 'owner-old-phone' }, 2)
+
+      expect(await repository.pushTokens('owner')).toEqual(['ExponentPushToken[phone]'])
+    })
   })
 
   it('lists inventory in the order it was added, archived items included', async () => {
@@ -3317,7 +3445,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const file = path.join(directory, 'test.sqlite')
     const expires = Date.now() + 60_000
     const first = await DrizzleRepository.open(file)
-    await insertUser(first, { id: 'owner', name: 'Owner', email: 'owner@example.com' })
+    await insertUser(first, { id: 'owner', name: 'Owner', email: 'push-owner@example.com' })
     await first.createUploadSession('restart-upload-one', 'owner', expires, 3)
     expect(await first.reserveUpload('restart-upload-one', 'owner', 70, expires, { count: 2, bytes: 100 })).toBe(true)
     await first.createUploadSession('restart-upload-two', 'owner', expires, 2)

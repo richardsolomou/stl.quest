@@ -3,6 +3,7 @@ import { act, createElement, forwardRef, useImperativeHandle, type ReactNode } f
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nativeAuthCallback } from '../../src/contracts/nativeAuth.ts'
+import { NATIVE_EVENTS } from '../../src/contracts/nativeBridge.ts'
 import { APP_URL } from './navigation'
 import { PENDING_AUTH_KEY, type PendingNativeAuth } from './nativeAuth'
 
@@ -34,6 +35,18 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async (key: string, value: string) => void native.store.set(key, value),
   deleteItemAsync: async (key: string) => void native.store.delete(key),
 }))
+// Only a download reads expo-file-system, and no test here downloads.
+vi.mock('expo-file-system', () => ({}))
+vi.mock('expo-notifications', () => ({
+  PermissionStatus: { GRANTED: 'granted', DENIED: 'denied', UNDETERMINED: 'undetermined' },
+  AndroidImportance: { DEFAULT: 3 },
+  DEFAULT_ACTION_IDENTIFIER: 'expo.modules.notifications.actions.DEFAULT',
+  setNotificationHandler: () => undefined,
+  addNotificationResponseReceivedListener: () => ({ remove() {} }),
+  getLastNotificationResponse: () => null,
+  clearLastNotificationResponse: () => undefined,
+  getPermissionsAsync: async () => ({ status: 'undetermined', canAskAgain: true }),
+}))
 vi.mock('expo-status-bar', () => ({ StatusBar: () => null }))
 vi.mock('expo-web-browser', () => ({ openAuthSessionAsync: native.openAuthSessionAsync, openBrowserAsync: vi.fn() }))
 vi.mock('react-native', () => {
@@ -44,6 +57,7 @@ vi.mock('react-native', () => {
   }
   return {
     Alert: { alert: native.alert },
+    BackHandler: { addEventListener: () => ({ remove() {} }) },
     Animated: { Value, View: passThrough, loop: () => ({ start() {}, stop() {} }), timing: () => ({}) },
     Easing: { bezier: () => () => 0 },
     Image: () => null,
@@ -190,6 +204,16 @@ describe('the shell signing in with a provider', () => {
     await openShell()
     await askForProvider()
     expect([stored(), native.alert.mock.calls[0]?.[0]]).toEqual([undefined, 'Could not open sign-in'])
+  })
+
+  it('still answers the page asking for push', async () => {
+    await openShell()
+    act(() =>
+      native.webView.props.onMessage?.({ nativeEvent: { url: APP_URL, data: JSON.stringify({ type: 'push-token', prompt: false }) } }),
+    )
+    await settle()
+    expect(injected()).toEqual([expect.stringContaining(NATIVE_EVENTS.push)])
+    expect(native.openAuthSessionAsync).not.toHaveBeenCalled()
   })
 
   it('ignores a page outside the app asking for a provider', async () => {

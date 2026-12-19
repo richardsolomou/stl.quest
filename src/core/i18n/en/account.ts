@@ -156,9 +156,40 @@ export const account = {
     loadFailed: 'Could not load notification settings',
     saveFailedTitle: 'That preference was not saved',
     saveFailedHint: 'Your notifications are still set the way they were before. Try again in a moment.',
+    // Shown only inside the STL Quest app on a phone; it uses each workspace's Prints ready choice above.
+    push: {
+      name: 'Notify this phone',
+      description: 'Also show a notification on this phone when copies of my requests reach Ready.',
+      denied: 'Notifications are turned off for STL Quest in this phone’s settings. Turn them on there, then try again.',
+      unavailable: 'This version of the app cannot show notifications yet.',
+      tokenFailed: 'The phone could not turn notifications on just now. Try again in a moment.',
+      failedTitle: 'Notifications on this phone did not change',
+      failedHint: 'Try again in a moment.',
+    },
     // Keyed by notification kind id from src/core/notifications.ts.
     kinds: {
       'print-ready': { name: 'Prints ready', description: 'Email me when copies of my requests reach Ready.' },
     },
+  },
+  deletion: {
+    title: 'Delete account',
+    description: 'Permanently delete your account, its sign-in methods, and the print requests you own in every workspace.',
+    heading: 'Delete your account',
+    irreversible: 'This cannot be undone.',
+    blocked: (workspaces: string) =>
+      `You are the only owner of ${workspaces}, which other people use. Make someone else an owner or remove the other members before deleting your account.`,
+    checking: 'Checking what deleting your account changes…',
+    checkFailed: 'Could not check what deleting your account changes',
+    lastSuperAdmin:
+      'You are the only super admin of this installation, so nobody else could run it. Delete the other users under Super admin → Users first.',
+    impersonating: 'Stop impersonating to delete this account.',
+    action: 'Delete account',
+    deleting: 'Deleting…',
+    dialogTitle: 'Delete your account?',
+    dialogDescription: 'This permanently deletes your account and the print requests you own. Type your email address to confirm.',
+    deletesWorkspaces: (workspaces: string) => `Workspaces only you use are deleted with it: ${workspaces}.`,
+    cancelsSubscription: 'Your paid plan ends now, without waiting for the end of the billing period.',
+    emailLabel: 'Email address',
+    emailHint: (email: string) => `Enter ${email} exactly.`,
   },
 }

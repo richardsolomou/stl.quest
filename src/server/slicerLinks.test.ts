@@ -16,6 +16,11 @@ describe('slicer links', () => {
     expect(signSlicerLink(secret, claims, now)).toMatch(/^\/api\/slicer\/[\w-]+\/[\w-]+$/)
   })
 
+  it('signs links the way earlier releases did, so a link issued before an upgrade still opens', () => {
+    const { payload, signature } = link()
+    expect(signature).toBe(crypto.createHmac('sha256', secret).update(`stlquest-slicer-link:${payload}`).digest('base64url'))
+  })
+
   it('returns the signed claims', () => {
     const { payload, signature } = link()
     expect(verifySlicerLink(secret, payload, signature, now)).toEqual({ ...claims, expiresAt: now + SLICER_LINK_TTL_MS })

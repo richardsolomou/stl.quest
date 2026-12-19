@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   accountDeletionWorkspaces,
+  leavesNoSuperAdmin,
   MAX_WORKSPACE_NAME_LENGTH,
   personalWorkspaceName,
   truncateWorkspaceName,
@@ -57,5 +58,23 @@ describe('account deletion workspaces', () => {
       removed: [solo],
     })
     expect(accountDeletionWorkspaces([solo, coOwned]).blocking).toEqual([])
+  })
+})
+
+describe('super admin succession', () => {
+  it('refuses to remove the only super admin while other accounts remain', () => {
+    expect(leavesNoSuperAdmin(true, { accounts: 2, superAdmins: 0 })).toBe(true)
+  })
+
+  it('lets a super admin go when another super admin remains', () => {
+    expect(leavesNoSuperAdmin(true, { accounts: 2, superAdmins: 1 })).toBe(false)
+  })
+
+  it('lets the last account go, so the installation returns to first-run setup', () => {
+    expect(leavesNoSuperAdmin(true, { accounts: 0, superAdmins: 0 })).toBe(false)
+  })
+
+  it('never blocks an account that is not a super admin', () => {
+    expect(leavesNoSuperAdmin(false, { accounts: 2, superAdmins: 0 })).toBe(false)
   })
 })

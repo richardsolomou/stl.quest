@@ -25,6 +25,11 @@ export const server: typeof en = {
     includedStorageFull: (workspaces, limit) =>
       `die anderen Eigentümer von ${workspaces.join(', ')} nutzen den inklusiven Speicher bereits für ${limit} Arbeitsbereiche. Verschieben Sie ${workspaces.length === 1 ? 'diesen Arbeitsbereich' : 'diese Arbeitsbereiche'} zuerst in einen anderen Speicher`,
     activeSubscription: 'diese Person hat ein aktives Abonnement. Kündigen Sie es zuerst in Stripe',
+    lastSuperAdmin:
+      'Sie sind der einzige Super-Administrator, daher könnte niemand sonst diese Installation verwalten. Löschen Sie zuerst die anderen Benutzer',
+    impersonatedDeletion: 'beenden Sie die Identitätsübernahme, bevor Sie ein Konto löschen',
+    subscriptionNotCancelled:
+      'Ihr Abonnement konnte nicht gekündigt werden, daher wurde nichts gelöscht. Versuchen Sie es in ein paar Minuten erneut',
     passwordAuthDisabled: 'die Anmeldung mit Passwort ist deaktiviert',
     alreadyHasPassword: 'dieses Konto hat bereits ein Passwort',
     passwordBeforeEmailChange: 'legen Sie ein Passwort fest, bevor Sie Ihre E-Mail-Adresse ändern',
@@ -82,6 +87,15 @@ export const server: typeof en = {
     remoteStorageRequired: 'ein Administrator muss Cloud- oder S3-kompatiblen Speicher konfigurieren, bevor Uploads möglich sind',
     storageNotReady: 'der Speicher ist nicht bereit – ein Administrator muss zuerst Einstellungen → Speicher korrigieren',
   },
+  publicUpload: {
+    formTokenRequired: 'öffnen Sie das Anfrageformular erneut, um ein Modell hochzuladen',
+    tooLarge: (megabytes: number) => `über das Anfrageformular gesendete Modelle dürfen bis zu ${megabytes} MB groß sein`,
+    unsupported: 'nur .stl-, .3mf- und .obj-Dateien werden akzeptiert',
+    workspaceBusy: 'dieses Anfrageformular hat zu viele Modelle in Bearbeitung; versuchen Sie es später erneut',
+    tooMany: 'zu viele Uploads von dieser Adresse; versuchen Sie es später erneut',
+    expired: 'dieses Modell ist nicht mehr verfügbar; wählen Sie es erneut',
+    unreadable: 'dieses Modell konnte nicht gelesen oder vermessen werden',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `das Titelbild ist größer als ${megabytes} MB`,
     coverNotImage: 'das Titelbild muss ein PNG-, JPEG-, GIF-, WebP- oder AVIF-Bild sein',
@@ -124,6 +138,18 @@ export const server: typeof en = {
     managedBySpoolman: 'Den Bestand dieses Filaments verwaltet Spoolman',
     pendingOrderNotFound: 'keine solche Bestellung wartet auf Bestätigung',
   },
+  api: {
+    invalidTokenName: 'geben Sie dem Token einen Namen mit höchstens 80 Zeichen',
+    tooManyTokens: (max: number) => `ein Arbeitsbereich kann höchstens ${max} API-Tokens haben; widerrufen Sie zuerst eines`,
+    tokenNotFound: 'dieses API-Token gibt es nicht',
+    impersonating:
+      'beenden Sie den Identitätswechsel, um ein API-Token zu erstellen; ein jetzt erstelltes Token würde diese Sitzung überdauern',
+    unauthorized: 'senden Sie ein gültiges STL-Quest-API-Token als Bearer-Token',
+    readOnly: 'dieses Token kann nur lesen; erstellen Sie ein Token zum Lesen und Schreiben, um etwas zu ändern',
+    rateLimited: 'zu viele Anfragen mit diesem Token; warten Sie eine Minute und versuchen Sie es erneut',
+    notFound: 'diesen Endpunkt gibt es nicht',
+    methodNotAllowed: 'dieser Endpunkt nimmt diese Methode nicht an',
+  },
   spoolman: {
     notConnected: 'dieses Spoolman-Token ist mit keinem Arbeitsbereich verbunden',
     tooManySpools: (max: number) => `sende höchstens ${max} Spulen`,
@@ -159,5 +185,14 @@ export const server: typeof en = {
     invalidSlicedFile: 'sende die Bytes der geslicten Datei mit ?run_id=… und bei mehreren Druckplatten &plate=…',
     slicedUnreadable: 'das ist keine geslicte Bambu-Studio- oder OrcaSlicer-Datei mit benannten Objekten',
     slicedPlateUnknown: 'diese Datei enthält mehrere geslicte Druckplatten; sende die gedruckte mit &plate=…',
+  },
+  push: {
+    printReady: {
+      title: (copies) => (copies === 1 ? 'Ihr Druck ist fertig' : 'Ihre Drucke sind fertig'),
+      body: (copies) =>
+        copies === 1
+          ? 'Eine Kopie Ihrer Anfragen liegt zur Abholung bereit.'
+          : `${copies} Kopien Ihrer Anfragen liegen zur Abholung bereit.`,
+    },
   },
 }
