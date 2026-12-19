@@ -55,7 +55,7 @@ import type { CardPlate } from '../boardPlates'
  * How a card presents in its zone of the board: `row` in the queue's backlog list, `ticket` hanging on the up-next rail
  * (`lead` for the one that fires next), `job` on a printer station, and `slip` on the finishing and ready shelf.
  */
-export type RequestCardVariant = 'row' | 'ticket' | 'lead' | 'job' | 'slip'
+export type RequestCardVariant = 'row' | 'next' | 'ticket' | 'lead' | 'job' | 'slip'
 
 /** One destination the advance action offers, with a short mono state beside its name. */
 export type AdvanceChoice = { id: string; label: string; detail: string; onChoose: () => void }
@@ -275,6 +275,8 @@ export function RequestCard({
   }
 
   const ticket = variant === 'ticket' || variant === 'lead'
+  /** The print that fires next names its advance action on a button, whether it hangs as the lead ticket or leads a list. */
+  const labelled = variant === 'lead' || variant === 'next'
   const requester = requesterLabel(request, t.requests.requesterFallback)
   const meta = [
     showPrintType && request.printType ? printTypeLabel(t, request.printType) : undefined,
@@ -334,10 +336,13 @@ export function RequestCard({
         ticket && 'rounded-[3px] px-3 pt-4 pb-3',
         variant === 'job' && 'p-2.5',
         variant === 'slip' && 'rounded-[3px] px-2.5 py-2',
+        variant === 'next' && 'rounded-[3px] px-2.5 pt-4 pb-2.5',
         tagSummaries.length > 0 && 'pb-5',
         // The lead's button sits above its tag dots, so the lead keeps room for both.
         advance && variant === 'lead' && (tagSummaries.length > 0 ? 'pb-17' : 'pb-14'),
         advance && (variant === 'job' || variant === 'slip') && 'pr-12',
+        // The print that fires next keeps a row under its details for its labelled start button.
+        advance && variant === 'next' && (tagSummaries.length > 0 ? 'pb-16' : 'pb-13'),
         canDrag && 'cursor-grab touch-manipulation',
         dragging && 'dragging scale-[0.985] opacity-40',
         settling && 'animate-[card-settle_320ms_cubic-bezier(0.16,1,0.3,1)]',
@@ -417,66 +422,81 @@ export function RequestCard({
           {variant === 'lead' && <PrintEstimateBadges request={request} />}
         </>
       ) : (
-        <span className={cn('flex items-start', variant === 'slip' || !avatar ? 'gap-2.5' : 'gap-4')}>
-          <span
-            className={cn(
-              'relative shrink-0',
-              variant === 'row' && 'size-14',
-              variant === 'job' && 'size-16 max-[620px]:size-14',
-              variant === 'slip' && 'size-12',
-            )}
-          >
-            <RequestThumb request={request} />
-            {variant !== 'slip' && avatar && (
+        <>
+          {variant === 'next' && (
+            <>
               <span
-                className={cn(
-                  'absolute -right-2 -bottom-2 flex rounded-[5px] ring-2',
-                  variant === 'row' ? 'ring-background' : 'ring-ticket',
-                )}
-              >
-                {avatar}
+                aria-hidden="true"
+                className={cn('absolute inset-x-0 top-0 rounded-t-[3px]', hot ? 'h-2 bg-note' : 'h-1 bg-(--stage)')}
+              />
+              <span className="mb-2 flex items-center gap-2 font-mono text-[11px] leading-none text-ticket-muted uppercase">
+                {position !== undefined && <span>#{String(position).padStart(2, '0')}</span>}
+                <span className="font-bold text-ticket-foreground">{t.board.pass.firesNext}</span>
               </span>
-            )}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-start gap-1.5">
-              <span
-                className={cn(
-                  'line-clamp-2 min-w-0 flex-1 font-serif leading-tight max-[620px]:line-clamp-3',
-                  variant === 'job' ? 'text-base font-bold' : 'text-[0.9rem] font-semibold',
-                )}
-              >
-                {request.name}
-              </span>
-              <FitAlertIcon request={request} />
-              {age}
+            </>
+          )}
+          <span className={cn('flex items-start', variant === 'slip' || !avatar ? 'gap-2.5' : 'gap-4')}>
+            <span
+              className={cn(
+                'relative shrink-0',
+                variant === 'row' && 'size-14',
+                (variant === 'job' || variant === 'next') && 'size-16 max-[620px]:size-14',
+                variant === 'slip' && 'size-12',
+              )}
+            >
+              <RequestThumb request={request} />
+              {variant !== 'slip' && avatar && (
+                <span
+                  className={cn(
+                    'absolute -right-2 -bottom-2 flex rounded-[5px] ring-2',
+                    variant === 'row' ? 'ring-background' : 'ring-ticket',
+                  )}
+                >
+                  {avatar}
+                </span>
+              )}
             </span>
-            {variant !== 'slip' && (
-              <span
-                className={cn(
-                  'mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-xs leading-4',
-                  variant === 'row' ? 'text-muted-foreground' : 'text-ticket-muted',
-                )}
-              >
-                {plateBadge}
-                {meta.length > 0 && (
-                  <span className="min-w-0 flex-1 truncate" title={showPrinter ? request.printer?.name : undefined}>
-                    {meta.join(' · ')}
-                  </span>
-                )}
-                <span className="ml-auto shrink-0 font-mono">{countLabel}</span>
+            <span className="min-w-0 flex-1">
+              <span className="flex min-w-0 items-start gap-1.5">
+                <span
+                  className={cn(
+                    'line-clamp-2 min-w-0 flex-1 font-serif leading-tight max-[620px]:line-clamp-3',
+                    variant === 'job' || variant === 'next' ? 'text-base font-bold' : 'text-[0.9rem] font-semibold',
+                  )}
+                >
+                  {request.name}
+                </span>
+                <FitAlertIcon request={request} />
+                {age}
               </span>
-            )}
-            {variant === 'slip' && (
-              <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] leading-none text-ticket-muted">
-                {plateBadge}
-                {countLabel}
-              </span>
-            )}
-            {variant !== 'slip' && notes}
-            {variant !== 'slip' && cells}
+              {variant !== 'slip' && (
+                <span
+                  className={cn(
+                    'mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-xs leading-4',
+                    variant === 'row' ? 'text-muted-foreground' : 'text-ticket-muted',
+                  )}
+                >
+                  {plateBadge}
+                  {meta.length > 0 && (
+                    <span className="min-w-0 flex-1 truncate" title={showPrinter ? request.printer?.name : undefined}>
+                      {meta.join(' · ')}
+                    </span>
+                  )}
+                  <span className="ml-auto shrink-0 font-mono">{countLabel}</span>
+                </span>
+              )}
+              {variant === 'slip' && (
+                <span className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] leading-none text-ticket-muted">
+                  {plateBadge}
+                  {countLabel}
+                </span>
+              )}
+              {variant !== 'slip' && notes}
+              {variant !== 'slip' && cells}
+              {variant === 'next' && <PrintEstimateBadges request={request} />}
+            </span>
           </span>
-        </span>
+        </>
       )}
       <TagDotCluster tags={tagSummaries} draggable={canDragTags} activeTagId={draggingTagId} />
     </Button>
@@ -590,13 +610,15 @@ export function RequestCard({
       {advance && (
         <AdvanceButton
           advance={advance}
-          size={variant === 'lead' ? 'sm' : 'icon-sm'}
-          variant={variant === 'lead' ? 'default' : 'outline'}
+          size={labelled ? 'sm' : 'icon-sm'}
+          variant={labelled ? 'default' : 'outline'}
           className={cn(
             'absolute z-1',
             // The lead grows its button to fit the printer it names, and truncates only past the ticket's width.
             variant === 'lead' && 'right-3 max-w-[calc(100%-1.5rem)]',
-            variant === 'lead' && (tagSummaries.length > 0 ? 'bottom-6' : 'bottom-3'),
+            variant === 'next' && 'right-2.5 max-w-[calc(100%-1.25rem)]',
+            labelled &&
+              (tagSummaries.length > 0 ? (variant === 'lead' ? 'bottom-6' : 'bottom-5.5') : variant === 'lead' ? 'bottom-3' : 'bottom-2.5'),
             (variant === 'job' || variant === 'slip') &&
               'top-1/2 right-2 -translate-y-1/2 border-ticket-foreground/25 bg-ticket text-ticket-foreground hover:bg-ticket-foreground/10 hover:text-ticket-foreground',
             variant === 'ticket' &&
@@ -604,10 +626,10 @@ export function RequestCard({
             variant === 'row' && 'top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100',
             'data-popup-open:opacity-100',
           )}
-          aria-label={variant === 'lead' ? undefined : `${advance.label}: ${request.name}`}
+          aria-label={labelled ? undefined : `${advance.label}: ${request.name}`}
           title={advance.label}
         >
-          {variant === 'lead' && <span className="truncate">{advance.label}</span>}
+          {labelled && <span className="truncate">{advance.label}</span>}
           {'choices' in advance ? <ChevronDown /> : <ArrowRight />}
         </AdvanceButton>
       )}
