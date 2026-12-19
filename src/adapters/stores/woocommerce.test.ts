@@ -233,6 +233,16 @@ describe('WooCommerce webhooks', () => {
     expect(order).toEqual({ id: '727', number: '#727', lines: [{ id: '315', title: '315', quantity: 2 }] })
   })
 
+  it('trims a product’s name and cuts a long one, so a title stays a title', () => {
+    const order = wooCommerceOrder({
+      ...updatedOrder,
+      number: null,
+      line_items: [{ ...updatedOrder.line_items[0], name: `  ${'D'.repeat(300)}  ` }],
+    })
+
+    expect({ number: order?.number, title: order?.lines[0]?.title }).toEqual({ number: '#727', title: 'D'.repeat(256) })
+  })
+
   it('reads nothing from a body that is not an order', () => {
     expect([
       wooCommerceOrder({ webhook_id: 12 }),

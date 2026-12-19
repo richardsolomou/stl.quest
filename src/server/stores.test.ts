@@ -113,4 +113,15 @@ describe('store registration', () => {
       made: 0,
     })
   })
+
+  it('does not reach a private network to remove a webhook from the hosted service either', async () => {
+    const { registerStore, unregisterStore } = await import('./stores')
+    const registered = await registerStore(request, 'woocommerce', address, keys, refused)('connection')
+    vi.stubEnv('STLQUEST_HOSTED', 'true')
+
+    await expect(unregisterStore({ provider: 'woocommerce', shop: address, ...registered } as StoreConnectionRecord)).rejects.toThrow(
+      /public internet address/,
+    )
+    expect(site.webhooks.size).toBe(1)
+  })
 })

@@ -1245,6 +1245,21 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect(await repository.storeConnection(shop.id)).toEqual(shop)
     })
 
+    it('keeps a WooCommerce site beside a Shopify store, and finds it by its webhook URL with its webhook ID', async () => {
+      const site = {
+        id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b03',
+        provider: 'woocommerce' as const,
+        shop: 'https://example.com/store',
+        credentialsJson: '{"sealed":true}',
+        webhookId: '41',
+      }
+      await repository.createStoreConnection(shop, 1)
+      await repository.createStoreConnection(site, 2)
+
+      expect((await repository.listStoreConnections()).map(({ provider }) => provider).sort()).toEqual(['shopify', 'woocommerce'])
+      expect((await repository.storeConnectionForWebhook(site.id))?.connection).toEqual(site)
+    })
+
     it('forgets a connection’s order lines and product links with it', async () => {
       await repository.createStoreConnection({ ...shop, webhookId: undefined }, 1)
       await repository.recordStoreOrder(shop.id, order, 2)

@@ -365,6 +365,16 @@ describe('Store webhook ingest from WooCommerce', () => {
     })
   })
 
+  it.each([
+    ['under another provider', () => ({ ...wooDelivery(), provider: 'shopify' })],
+    ['over the size limit', () => wooDelivery('x'.repeat(2 * 1024 * 1024 + 1))],
+    ['signed but not JSON', () => wooDelivery('not json')],
+  ])('counts each delivery %s as a refusal toward the limit', async (_kind, refused) => {
+    for (let attempt = 0; attempt < 120; attempt++) await receive(refused())
+
+    expect((await receive(wooDelivery())).status).toBe(429)
+  })
+
   it('refuses a delivery for the connection under another provider', async () => {
     const response = await receive({ ...wooDelivery(), provider: 'shopify' })
 
