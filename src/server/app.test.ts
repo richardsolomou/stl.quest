@@ -699,6 +699,12 @@ describe('app initialization', () => {
     expect(await resolveSelfSignupConfig({ getSetting: async () => ({ enabled: false }) } as never)).toEqual({ enabled: false })
   })
 
+  it('keeps native social sign-in off until a super admin turns it on', async () => {
+    const { resolveNativeSocialSignInConfig } = await import('./app')
+    expect(await resolveNativeSocialSignInConfig({ getSetting: async () => undefined } as never)).toEqual({ enabled: false })
+    expect(await resolveNativeSocialSignInConfig({ getSetting: async () => ({ enabled: true }) } as never)).toEqual({ enabled: true })
+  })
+
   it('resolves the default storage folder to an absolute path', async () => {
     vi.stubEnv('PRINTS_DIR', './local/prints')
     const { resolveStorageConfig } = await import('./app')
