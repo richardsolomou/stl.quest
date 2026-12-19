@@ -38,3 +38,7 @@ The `push` capability lets the page ask the shell for this phone's Expo push tok
 The shell has no token until the owner's Expo project ID is in `app.json` as `expo.extra.eas.projectId`, and the server sends nothing without `EXPO_PUSH_ACCESS_TOKEN` (see [Deployment](../deployment.md)). Without the project ID, the switch says the app cannot show notifications yet.
 
 Telemetry reads the platform into the anonymous `app_platform` property (see [Telemetry](../telemetry.md)).
+
+## Releases
+
+[Mobile release](mobile-release.md) covers store setup and delivery.
