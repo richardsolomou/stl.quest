@@ -196,7 +196,7 @@ function serverFor(instance: AppInstance, workspaceId: string) {
           }
         }
       } catch (error) {
-        throw refused(request, error)
+        throw tusError(error)
       }
     },
     onUploadCreate: async (request, upload) => {

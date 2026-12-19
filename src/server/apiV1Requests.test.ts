@@ -445,6 +445,17 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect([...(await (await context()).repository.activeUploadIds(Date.now()))]).toEqual([])
   })
 
+  it('answers a full disk with its reason rather than the upload server’s', async () => {
+    const instance = await (await import('./app')).app()
+    instance.staging.assertCapacity = async () => {
+      throw new Response('not enough free disk space for this upload', { status: 507 })
+    }
+
+    const created = await call(writeToken, 'POST', '/api/v1/requests', modelForm('request', link()))
+
+    expect(created).toMatchObject({ status: 500, body: { error: { message: 'not enough free disk space for this upload' } } })
+  })
+
   it('makes a request with its model for a workspace member', async () => {
     const created = await call(
       writeToken,
