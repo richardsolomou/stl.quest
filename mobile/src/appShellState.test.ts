@@ -194,6 +194,7 @@ describe('a sign-in answer from the system browser', () => {
 
   it('settles only the answer that landed', () => {
     const queued = authReceived(initialAppShellState(), answer)
-    expect(authSettled(queued, 'o'.repeat(32))).toBe(queued)
+    const delivering = drainAppShell(authReceived(load(initialAppShellState()), answer)).state
+    expect([authSettled(queued, 'o'.repeat(32)), authSettled(delivering, 'o'.repeat(32))]).toEqual([queued, delivering])
   })
 })
