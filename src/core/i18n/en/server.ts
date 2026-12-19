@@ -166,6 +166,12 @@ export const server = {
     rateLimited: 'too many requests with this token; wait a minute and try again',
     notFound: 'no such endpoint',
     methodNotAllowed: 'this endpoint does not take that method',
+    unsupportedMediaType: 'send JSON, or multipart/form-data with the model in a part named file',
+    invalidBody: (detail: string) => `invalid request: ${detail}`,
+    modelTooLarge: (megabytes: number) => `models sent through the API can be up to ${megabytes} MB`,
+    pricingNotSet: 'save the workspace’s pricing in Settings → Pricing before asking for a quote',
+    noEstimate: 'this print has no estimate yet: it needs a print type and a model STL Quest has measured',
+    uploadsBusy: 'too many models are arriving in this workspace at once; try again shortly',
   },
   webhooks: {
     invalidUrl: 'enter an http or https address without a user name or password',
