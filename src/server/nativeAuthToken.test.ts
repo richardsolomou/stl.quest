@@ -549,6 +549,14 @@ describe('collecting a native sign-in in the shell', () => {
     expect(native.sessionCookie(exchanged)).not.toContain('session_token')
   })
 
+  it('spends the answer only for the verifier, so nobody else can spend it before the shell collects it', async () => {
+    const native = await member()
+    const answer = await signedInAnswer(native)
+
+    expect((await native.proof('consume', answer, { verifier: crypto.randomBytes(32).toString('base64url') })).status).toBe(400)
+    expect((await native.proof('exchange', answer)).status).toBe(200)
+  })
+
   it('refuses the answer once its window has passed', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const native = await member()
@@ -601,6 +609,8 @@ describe('collecting a native sign-in in the shell', () => {
     // A sandboxed frame on another site says `null`, and a plain-HTTP page or an older Safari sends no Fetch Metadata.
     { origin: 'null' },
     { origin: 'null', 'sec-fetch-site': 'cross-site' },
+    // A browser that sends neither, such as Firefox before 70, still names the page that posted the form.
+    { referer: 'https://evil.example/form' },
   ])('refuses a proof another site posts: %o', async (headers) => {
     const native = await member()
     const answer = await signedInAnswer(native)
@@ -611,18 +621,19 @@ describe('collecting a native sign-in in the shell', () => {
     expect((await native.proof('exchange', answer)).status).toBe(200)
   })
 
-  it.each<Record<string, string>>([{ 'sec-fetch-site': 'none' }, { origin: 'null', 'sec-fetch-site': 'none' }])(
-    'lands a form the WebView posts itself: %o',
-    async (headers) => {
-      const native = await member()
-      const answer = await signedInAnswer(native, '/plan')
+  it.each<Record<string, string>>([
+    { 'sec-fetch-site': 'none' },
+    { origin: 'null', 'sec-fetch-site': 'none' },
+    { referer: `${ORIGIN}/plan` },
+  ])('lands a form the WebView posts itself: %o', async (headers) => {
+    const native = await member()
+    const answer = await signedInAnswer(native, '/plan')
 
-      const exchanged = await native.proof('exchange', answer, { navigation: true, headers })
+    const exchanged = await native.proof('exchange', answer, { navigation: true, headers })
 
-      expect(exchanged.headers.get('location')).toBe(`${ORIGIN}/plan?__native_auth=${answer.id}`)
-      expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('member@example.com')
-    },
-  )
+    expect(exchanged.headers.get('location')).toBe(`${ORIGIN}/plan?__native_auth=${answer.id}`)
+    expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('member@example.com')
+  })
 
   it('leaves an origin missing from any other auth request to Better Auth', async () => {
     const native = await member()
