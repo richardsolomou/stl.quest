@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   canAttachModel,
+  MAX_REQUEST_MATERIAL_ID_LENGTH,
   MAX_REQUEST_NAME_LENGTH,
   MAX_REQUEST_NOTES_LENGTH,
   MAX_REQUEST_PRINTER_ID_LENGTH,
@@ -80,6 +81,8 @@ describe('validRequestUpdate', () => {
         printerId: null,
       }),
     ).toBe(true)
+    expect(validRequestUpdate({ materialId: 'material' })).toBe(true)
+    expect(validRequestUpdate({ materialId: null })).toBe(true)
   })
 
   it.each([
@@ -90,6 +93,8 @@ describe('validRequestUpdate', () => {
     ['invalid source URLs', { sourceUrl: 'ftp://example.com/model' }],
     ['invalid print types', { requestedPrintType: 'powder' }],
     ['long printer IDs', { printerId: 'x'.repeat(MAX_REQUEST_PRINTER_ID_LENGTH + 1) }],
+    ['long material IDs', { materialId: 'x'.repeat(MAX_REQUEST_MATERIAL_ID_LENGTH + 1) }],
+    ['material IDs that are not text', { materialId: 7 }],
   ])('rejects %s', (_name, fields) => {
     expect(validRequestUpdate(fields)).toBe(false)
   })

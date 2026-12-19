@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import type { Consumable } from './consumables'
+import type { PublicPrintRequest } from './types'
 import { namedRequestMaterial, requestMaterial, validateRequestMaterial } from './requestMaterial'
 
 const grey: Consumable = { id: 'grey', kind: 'resin', name: 'Grey', pricePerLitre: 120, densityGramsPerMl: 1.2 }
@@ -64,5 +65,12 @@ describe('validating a request material', () => {
 
   it('refuses an archived material', () => {
     expect(validateRequestMaterial(workspace, 'resin', 'old')).toEqual({ ok: false, reason: 'archived' })
+  })
+})
+
+describe('the public request', () => {
+  it('names its material as an object, never the stored id field', () => {
+    expectTypeOf<PublicPrintRequest>().not.toHaveProperty('materialId')
+    expectTypeOf<PublicPrintRequest['material']>().toEqualTypeOf<{ id: string } | null>()
   })
 })

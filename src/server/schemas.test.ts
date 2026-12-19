@@ -173,6 +173,9 @@ describe('server input schemas', () => {
       requestedPrintType: 'resin',
       printerId: 'printer',
     })
+    expect(updateRequestSchema.parse({ id: 'request', materialId: 'material' })).toEqual({ id: 'request', materialId: 'material' })
+    expect(updateRequestSchema.parse({ id: 'request', materialId: null })).toEqual({ id: 'request', materialId: null })
+    expect(() => updateRequestSchema.parse({ id: 'request', materialId: '' })).toThrow()
   })
 
   it('validates and normalizes linked requests', () => {

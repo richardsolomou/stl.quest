@@ -45,6 +45,13 @@ describe('request editor', () => {
     expect(requestEditorDirty({ ...request, canEdit: false }, values)).toBe(false)
   })
 
+  it('treats a new material choice as an unsaved change', () => {
+    expect(requestEditorDirty(request, { ...requestEditorValues(request), materialId: 'grey' })).toBe(true)
+    expect(requestEditorDirty({ ...request, material: { id: 'grey' } }, { ...requestEditorValues(request), materialId: 'grey' })).toBe(
+      false,
+    )
+  })
+
   it('treats a staged model as an unsaved change', () => {
     const values = requestEditorValues(request)
 

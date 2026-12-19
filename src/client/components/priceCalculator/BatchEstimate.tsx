@@ -24,7 +24,7 @@ import { RatesLink } from './PricingSections'
 type Line = { request: PublicPrintRequest; printType: PrintType; printer?: PrinterProfile; cost: number; price: number }
 
 /** Prices each print on the printer it is assigned to, in its own material, rounded as listed so the totals add up. */
-function priceLines(
+export function priceLines(
   requests: PublicPrintRequest[],
   rates: PriceCalculatorSettings,
   printers: PrinterProfile[],
