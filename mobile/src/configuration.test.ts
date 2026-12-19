@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { mobileAppId } from '../../src/contracts/appLinks.ts'
 import resolveConfig from '../app.config.ts'
 import appConfig from '../app.json'
+import packageMetadata from '../package.json'
 
 const resolved = resolveConfig({
   config: appConfig.expo as ExpoConfig,
