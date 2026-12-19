@@ -74,7 +74,7 @@ import { prunePendingOrders } from './pendingOrderPrune'
 import { WorkspaceRuntimeRegistry } from './workspaceRuntimeRegistry'
 import { buildManagedAssetStore, clearManagedStoragePrefix, QuotaAssetStore, QuotaUploadStaging } from './managedStorage'
 import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
-import { cancelStripeSubscriptionsNow } from './billing'
+import { cancelStripeSubscriptionNow } from './billing'
 import { basePath } from '../basePath'
 import { signSlicerLink, verifySlicerLink, type SlicerLinkClaims } from './slicerLinks'
 import { normalizeBasePath } from '../core/basePath'
@@ -678,7 +678,7 @@ async function createApp() {
       // Each row is marked as soon as Stripe cancels it, so a failure partway leaves no cancelled plan looking billable.
       for (const { id, stripeSubscriptionId } of await repository!.listBillableSubscriptions(userId)) {
         try {
-          await cancelStripeSubscriptionsNow(stripeSubscriptionId ? [stripeSubscriptionId] : [])
+          if (stripeSubscriptionId) await cancelStripeSubscriptionNow(stripeSubscriptionId)
         } catch (error) {
           logger.error({ err: error, event: 'subscription_cancel_failed' }, 'could not cancel a subscription for account deletion')
           throw new Response(serverMessages().server.account.subscriptionNotCancelled, { status: 502 })
