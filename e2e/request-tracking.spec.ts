@@ -53,7 +53,8 @@ test('someone without an account follows their request through its tracking link
 
   await dragCardToColumn(page, 'tracked-box', 'in_progress')
   await expect(page.locator('[data-status="in_progress"] button.card[data-request-name="tracked-box"]')).toBeVisible()
-  await tracking.reload()
+  // Coming back to the tab refetches the page's query, without a reload or a realtime connection.
+  await tracking.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
   await expect(tracking.locator('[data-stage-row="in_progress"]')).toContainText('1')
   await expect(tracking.locator('[data-stage-row="todo"]')).toContainText('0')
   await screenshot(tracking, 'tracking-printing-phone')
