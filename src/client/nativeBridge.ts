@@ -73,6 +73,6 @@ export function requestNativePush(prompt: boolean, timeoutMs = prompt ? 120_000 
     }
     const timer = setTimeout(() => finish(null), timeoutMs)
     window.addEventListener(NATIVE_EVENTS.push, listener)
-    if (!postNative('push', { type: 'push-token', prompt })) finish(null)
+    postNative('push', { type: 'push-token', prompt })
   })
 }

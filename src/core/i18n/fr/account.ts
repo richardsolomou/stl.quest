@@ -168,6 +168,7 @@ export const account: typeof en = {
       description: 'Afficher aussi une notification sur ce téléphone quand des copies de mes demandes passent à Prêt.',
       denied: 'Les notifications de STL Quest sont désactivées dans les réglages de ce téléphone. Activez-les puis réessayez.',
       unavailable: 'Cette version de l’app ne peut pas encore afficher de notifications.',
+      tokenFailed: 'Le téléphone n’a pas pu activer les notifications pour le moment. Réessayez dans un instant.',
       failedTitle: 'Les notifications de ce téléphone n’ont pas changé',
       failedHint: 'Réessayez dans un instant.',
     },

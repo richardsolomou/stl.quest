@@ -156,16 +156,17 @@ export const account = {
     loadFailed: 'Could not load notification settings',
     saveFailedTitle: 'That preference was not saved',
     saveFailedHint: 'Your notifications are still set the way they were before. Try again in a moment.',
-    // Keyed by notification kind id from src/core/notifications.ts.
     // Shown only inside the STL Quest app on a phone; it uses each workspace's Prints ready choice above.
     push: {
       name: 'Notify this phone',
       description: 'Also show a notification on this phone when copies of my requests reach Ready.',
       denied: 'Notifications are turned off for STL Quest in this phone’s settings. Turn them on there, then try again.',
       unavailable: 'This version of the app cannot show notifications yet.',
+      tokenFailed: 'The phone could not turn notifications on just now. Try again in a moment.',
       failedTitle: 'Notifications on this phone did not change',
       failedHint: 'Try again in a moment.',
     },
+    // Keyed by notification kind id from src/core/notifications.ts.
     kinds: {
       'print-ready': { name: 'Prints ready', description: 'Email me when copies of my requests reach Ready.' },
     },

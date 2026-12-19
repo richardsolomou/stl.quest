@@ -28,6 +28,14 @@ export function pushAnswerScript(answer: NativePushAnswer) {
 }
 
 /**
+ * Whether asking for permission should show the system prompt: only when the person asked, and only while the system still
+ * allows a prompt. Android 13 and later allow a second prompt after one refusal; after that, only the phone's settings can.
+ */
+export function shouldAskPermission(prompt: boolean, permission: { status: string; canAskAgain: boolean }) {
+  return prompt && permission.status !== 'granted' && permission.canAskAgain
+}
+
+/**
  * Remembers which notifications were opened, so the tap a cold start reads back and the same tap the listener reports open
  * the page once.
  */

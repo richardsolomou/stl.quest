@@ -44,8 +44,14 @@ export type NativeMessage = { type: 'push-token'; prompt: boolean }
 /** Events the shell dispatches on `window` to answer the page, with the answer as the event's `detail`. */
 export const NATIVE_EVENTS = { push: 'stlquest-native-push' } as const
 
-/** What the shell said about notifications on this device: a token once they are allowed, or why there is none. */
-export type NativePushAnswer = { status: 'granted'; token: string } | { status: 'denied' | 'undetermined' | 'unavailable' }
+/**
+ * What the shell said about notifications on this device: a token once they are allowed, or why there is none. `unavailable`
+ * means this app build can never have a token; `failed` means it could not get one this time, such as while offline.
+ */
+export type NativePushAnswer = { status: 'granted'; token: string } | { status: 'denied' | 'undetermined' | 'unavailable' | 'failed' }
+
+/** Longer than any Expo push token; the server checks the exact shape. */
+const MAX_PUSH_TOKEN_LENGTH = 256
 
 /** Longer than any message the page sends, so the shell never parses an unbounded string. */
 const MAX_MESSAGE_LENGTH = 1_024
@@ -64,12 +70,13 @@ export function parseNativeMessage(raw: unknown): NativeMessage | null {
   return type === 'push-token' && typeof prompt === 'boolean' ? { type, prompt } : null
 }
 
-/** The shell's push answer, or null for anything else, including a token that is not text. */
+/** The shell's push answer, or null for anything else, including a token that is not text or is too long. */
 export function parseNativePushAnswer(detail: unknown): NativePushAnswer | null {
   if (!detail || typeof detail !== 'object') return null
   const { status, token } = detail as Record<string, unknown>
-  if (status === 'granted') return typeof token === 'string' && token.length > 0 ? { status, token } : null
-  return status === 'denied' || status === 'undetermined' || status === 'unavailable' ? { status } : null
+  if (status === 'granted')
+    return typeof token === 'string' && token.length > 0 && token.length <= MAX_PUSH_TOKEN_LENGTH ? { status, token } : null
+  return status === 'denied' || status === 'undetermined' || status === 'unavailable' || status === 'failed' ? { status } : null
 }
 
 /**

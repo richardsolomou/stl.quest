@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { messageFromApp, notificationUrl, pushAnswerScript, tapOnce } from './notifications'
+import { messageFromApp, notificationUrl, pushAnswerScript, shouldAskPermission, tapOnce } from './notifications'
 
 const APP = 'https://stl.quest/'
 
@@ -42,5 +42,17 @@ describe('tapOnce', () => {
   it('opens a notification once when a cold start and the listener both report its tap', () => {
     const open = tapOnce()
     expect([open('n-1'), open('n-1'), open('n-2')]).toEqual([true, false, true])
+  })
+})
+
+describe('shouldAskPermission', () => {
+  it.each([
+    ['a first ask', true, { status: 'undetermined', canAskAgain: true }, true],
+    ['an Android refusal the system still lets the app ask about again', true, { status: 'denied', canAskAgain: true }, true],
+    ['a refusal only the phone’s settings can change', true, { status: 'denied', canAskAgain: false }, false],
+    ['notifications already allowed', true, { status: 'granted', canAskAgain: true }, false],
+    ['a silent check', false, { status: 'undetermined', canAskAgain: true }, false],
+  ] as const)('%s: %s', (_case, prompt, permission, expected) => {
+    expect(shouldAskPermission(prompt, permission)).toBe(expected)
   })
 })

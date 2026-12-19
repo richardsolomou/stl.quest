@@ -108,6 +108,8 @@ describe('the messages between the page and the shell', () => {
     [{ status: 'denied', token: 'ExponentPushToken[abc]' }, { status: 'denied' }],
     [{ status: 'undetermined' }, { status: 'undetermined' }],
     [{ status: 'unavailable' }, { status: 'unavailable' }],
+    [{ status: 'failed' }, { status: 'failed' }],
+    [{ status: 'granted', token: `ExponentPushToken[${'a'.repeat(300)}]` }, null],
     [{ status: 'granted' }, null],
     [{ status: 'granted', token: '' }, null],
     [{ status: 'maybe' }, null],

@@ -172,6 +172,7 @@ export const account: typeof en = {
       denied:
         'Mitteilungen für STL Quest sind in den Einstellungen dieses Telefons ausgeschaltet. Schalten Sie sie dort ein und versuchen Sie es erneut.',
       unavailable: 'Diese Version der App kann noch keine Mitteilungen anzeigen.',
+      tokenFailed: 'Das Telefon konnte Mitteilungen gerade nicht einschalten. Versuchen Sie es gleich noch einmal.',
       failedTitle: 'Die Mitteilungen auf diesem Telefon wurden nicht geändert',
       failedHint: 'Versuchen Sie es gleich noch einmal.',
     },

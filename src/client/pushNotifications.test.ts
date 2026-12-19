@@ -4,21 +4,37 @@ import { NATIVE_EVENTS, nativeUserAgent, type NativePushAnswer } from '../contra
 import { disablePush, enablePush, notificationOpen, pushOptedIn, refreshPush } from './pushNotifications'
 
 const TOKEN = 'ExponentPushToken[phone]'
+const NEW_TOKEN = 'ExponentPushToken[phone-2]'
 const browserAgent = navigator.userAgent
 
-/** A shell with `push` that answers every ask with `answer`, recording whether each ask may show the system prompt. */
-function shellAnswering(answer: NativePushAnswer) {
-  const prompts: boolean[] = []
+function inShell() {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
     `${browserAgent} ${nativeUserAgent({ version: '1.0.0', platform: 'ios', capabilities: ['push'] })}`,
   )
+}
+
+/**
+ * A shell with `push` that answers every ask with `answer`, after `delayMs` when given, recording whether each ask may show
+ * the system prompt.
+ */
+function shellAnswering(answer: NativePushAnswer, delayMs?: number) {
+  const prompts: boolean[] = []
+  inShell()
+  const answerPage = () => window.dispatchEvent(new CustomEvent(NATIVE_EVENTS.push, { detail: answer }))
   window.ReactNativeWebView = {
     postMessage: (sent) => {
       prompts.push((JSON.parse(sent) as { prompt: boolean }).prompt)
-      queueMicrotask(() => window.dispatchEvent(new CustomEvent(NATIVE_EVENTS.push, { detail: answer })))
+      if (delayMs === undefined) queueMicrotask(answerPage)
+      else setTimeout(answerPage, delayMs)
     },
   }
   return prompts
+}
+
+/** A shell with `push` that never answers. */
+function shellSilent() {
+  inShell()
+  window.ReactNativeWebView = { postMessage: () => undefined }
 }
 
 const deviceCalls = () => vi.fn(async (_input: { data: { token: string } }) => undefined)
@@ -39,12 +55,28 @@ describe('turning notifications on for this phone', () => {
     expect([pushOptedIn('user-1'), pushOptedIn('user-2')]).toEqual([true, false])
   })
 
-  it.each(['denied', 'undetermined', 'unavailable'] as const)('leaves everything as it was when the phone answers %s', async (status) => {
-    shellAnswering({ status })
-    const register = deviceCalls()
-    await expect(enablePush('user-1', register)).resolves.toEqual({ status })
-    expect(register).not.toHaveBeenCalled()
-    expect(pushOptedIn('user-1')).toBe(false)
+  it.each(['denied', 'undetermined', 'unavailable', 'failed'] as const)(
+    'leaves everything as it was when the phone answers %s',
+    async (status) => {
+      shellAnswering({ status })
+      const register = deviceCalls()
+      await expect(enablePush('user-1', register)).resolves.toEqual({ status })
+      expect(register).not.toHaveBeenCalled()
+      expect(pushOptedIn('user-1')).toBe(false)
+    },
+  )
+
+  it('counts a shell that never answers as a passing failure', async () => {
+    vi.useFakeTimers()
+    try {
+      shellSilent()
+      const turningOn = enablePush('user-1', deviceCalls())
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(await turningOn).toEqual({ status: 'failed' })
+      expect(pushOptedIn('user-1')).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not count as on when the server refuses the phone', async () => {
@@ -59,7 +91,7 @@ describe('binding the phone again on each visit', () => {
     const prompts = shellAnswering({ status: 'granted', token: TOKEN })
     await enablePush('user-1', deviceCalls())
     const register = deviceCalls()
-    await refreshPush('user-1', register)
+    await refreshPush('user-1', register, deviceCalls())
     expect(prompts).toEqual([true, false])
     expect(register).toHaveBeenCalledWith({ data: { token: TOKEN } })
   })
@@ -68,23 +100,82 @@ describe('binding the phone again on each visit', () => {
     const prompts = shellAnswering({ status: 'granted', token: TOKEN })
     await enablePush('user-1', deviceCalls())
     const register = deviceCalls()
-    await refreshPush('user-2', register)
+    await refreshPush('user-2', register, deviceCalls())
     expect(prompts).toEqual([true])
     expect(register).not.toHaveBeenCalled()
+  })
+
+  it('turns the phone off when notifications were turned off in the phone’s settings', async () => {
+    shellAnswering({ status: 'granted', token: TOKEN })
+    await enablePush('user-1', deviceCalls())
+    shellAnswering({ status: 'denied' })
+    const unregister = deviceCalls()
+    await refreshPush('user-1', deviceCalls(), unregister)
+    expect(unregister).toHaveBeenCalledWith({ data: { token: TOKEN } })
+    expect(pushOptedIn('user-1')).toBe(false)
+  })
+
+  it('keeps the phone on when the token could not be read this time', async () => {
+    shellAnswering({ status: 'granted', token: TOKEN })
+    await enablePush('user-1', deviceCalls())
+    shellAnswering({ status: 'failed' })
+    const unregister = deviceCalls()
+    await refreshPush('user-1', deviceCalls(), unregister)
+    expect(unregister).not.toHaveBeenCalled()
+    expect(pushOptedIn('user-1')).toBe(true)
+  })
+
+  it('remembers a new token the system hands out, so turning off later unbinds that one', async () => {
+    shellAnswering({ status: 'granted', token: TOKEN })
+    await enablePush('user-1', deviceCalls())
+    shellAnswering({ status: 'granted', token: NEW_TOKEN })
+    await refreshPush('user-1', deviceCalls(), deviceCalls())
+    const unregister = deviceCalls()
+    await disablePush('user-1', unregister)
+    expect(unregister).toHaveBeenCalledWith({ data: { token: NEW_TOKEN } })
   })
 })
 
 describe('turning notifications off for this phone', () => {
-  it('unbinds the phone without the system prompt, and stops binding it again', async () => {
+  it('unbinds the phone it registered without asking the shell, and stops binding it again', async () => {
     const prompts = shellAnswering({ status: 'granted', token: TOKEN })
     await enablePush('user-1', deviceCalls())
     const unregister = deviceCalls()
     await disablePush('user-1', unregister)
     expect(unregister).toHaveBeenCalledWith({ data: { token: TOKEN } })
     const register = deviceCalls()
-    await refreshPush('user-1', register)
+    await refreshPush('user-1', register, deviceCalls())
     expect(register).not.toHaveBeenCalled()
-    expect(prompts).toEqual([true, false])
+    expect(prompts).toEqual([true])
+  })
+
+  it('unbinds the phone even when it no longer hands out a token', async () => {
+    shellAnswering({ status: 'granted', token: TOKEN })
+    await enablePush('user-1', deviceCalls())
+    shellAnswering({ status: 'denied' })
+    const unregister = deviceCalls()
+    await disablePush('user-1', unregister)
+    expect(unregister).toHaveBeenCalledWith({ data: { token: TOKEN } })
+    expect(pushOptedIn('user-1')).toBe(false)
+  })
+
+  it('stays on, and fails, when the server cannot be told', async () => {
+    shellAnswering({ status: 'granted', token: TOKEN })
+    await enablePush('user-1', deviceCalls())
+    await expect(disablePush('user-1', vi.fn().mockRejectedValue(new Error('offline')))).rejects.toThrow('offline')
+    expect(pushOptedIn('user-1')).toBe(true)
+  })
+
+  it('wins over a visit’s refresh that was still waiting on the shell', async () => {
+    shellAnswering({ status: 'granted', token: TOKEN })
+    await enablePush('user-1', deviceCalls())
+    shellAnswering({ status: 'granted', token: TOKEN }, 20)
+    const calls: string[] = []
+    const register = vi.fn(async () => void calls.push('register'))
+    const unregister = vi.fn(async () => void calls.push('unregister'))
+    await Promise.all([refreshPush('user-1', register, unregister), disablePush('user-1', unregister)])
+    expect(calls.at(-1)).toBe('unregister')
+    expect(pushOptedIn('user-1')).toBe(false)
   })
 })
 

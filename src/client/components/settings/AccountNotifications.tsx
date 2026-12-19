@@ -7,7 +7,7 @@ import { notificationKinds } from '../../../core/notifications'
 import { registerPushDevice, unregisterPushDevice, updateNotificationPreference } from '../../../server/fns'
 import { useI18n } from '../../i18n'
 import { supportsNative } from '../../nativeBridge'
-import { disablePush, enablePush, pushOptedIn } from '../../pushNotifications'
+import { PUSH_OPT_IN_CHANGED, disablePush, enablePush, pushOptedIn } from '../../pushNotifications'
 import { notificationPreferencesQuery, sessionQuery } from '../../queries'
 import { QueryState } from '../QueryState'
 import { SettingNotice, errorNotice } from '../SettingNotice'
@@ -69,13 +69,20 @@ export function AccountNotifications({
 function PushOnThisPhone({ workspaceSlug }: { workspaceSlug: string }) {
   const { t } = useI18n()
   const copy = t.account.notifications.push
-  const userId = useSuspenseQuery(sessionQuery(workspaceSlug)).data.identity?.id
+  const identity = useSuspenseQuery(sessionQuery(workspaceSlug)).data.identity
+  // An administrator impersonating someone can't change their phones; the server refuses it, so the switch stays hidden.
+  const userId = identity?.impersonatedBy ? undefined : identity?.id
   // The page renders on the server first, which cannot know about the app, so the switch appears after hydration.
   const [available, setAvailable] = useState(false)
   const [optedIn, setOptedIn] = useState(false)
   useEffect(() => {
     setAvailable(supportsNative('push'))
-    if (userId) setOptedIn(pushOptedIn(userId))
+    if (!userId) return
+    // A visit's silent check can turn the phone off while this page shows, such as after a change in the phone's settings.
+    const follow = () => setOptedIn(pushOptedIn(userId))
+    follow()
+    window.addEventListener(PUSH_OPT_IN_CHANGED, follow)
+    return () => window.removeEventListener(PUSH_OPT_IN_CHANGED, follow)
   }, [userId])
   const callRegister = useServerFn(registerPushDevice)
   const callUnregister = useServerFn(unregisterPushDevice)
@@ -86,12 +93,19 @@ function PushOnThisPhone({ workspaceSlug }: { workspaceSlug: string }) {
         await disablePush(userId, callUnregister)
         return undefined
       }
-      return (await enablePush(userId, callRegister))?.status ?? 'unavailable'
+      return (await enablePush(userId, callRegister)).status
     },
     onSettled: () => userId && setOptedIn(pushOptedIn(userId)),
   })
   if (!available || !userId) return null
-  const refusal = mutation.data === 'denied' ? copy.denied : mutation.data === 'unavailable' ? copy.unavailable : undefined
+  const refusal =
+    mutation.data === 'denied'
+      ? copy.denied
+      : mutation.data === 'unavailable'
+        ? copy.unavailable
+        : mutation.data === 'failed'
+          ? copy.tokenFailed
+          : undefined
   return (
     <>
       <Field orientation="horizontal">
