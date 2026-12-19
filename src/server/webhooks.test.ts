@@ -166,6 +166,52 @@ describe('outbound webhooks', () => {
     expect(types[4][1]).toEqual({ id: second, number: 2, tag: 'SQ-2', name: 'Bracket v2' })
   })
 
+  it('records the changes made outside a person’s edit: a direct delete, automatic archiving, removed copies, and an attached model', async () => {
+    await subscribe(['request.updated', 'request.archived', 'request.deleted'])
+    const deleted = await linkedRequest()
+    await repository.deleteRequest(deleted)
+    await repository.setSetting('board', { privateRequests: false, autoArchiveDays: 7 })
+    const ready = await linkedRequest(1)
+    await service.moveCopies({ id: ready, from: 'todo', to: 'done', count: 1 }, admin)
+    await service.autoArchiveReadyRequests((await repository.getRequest(ready))!.completedAt! + 7 * 24 * 3_600_000)
+    const trimmed = await linkedRequest(3)
+    await service.removeCopiesBatch([{ id: trimmed, status: 'todo', count: 1 }], admin)
+    const attached = await linkedRequest(1)
+    const part = new UploadStaging(path.join(directory, 'staging')).uploadPart('webhook-upload')
+    await fs.promises.writeFile(part, 'stl')
+    await repository.createUploadSession('webhook-upload', requester.id, Date.now() + 60_000, 3)
+    await service.attachModel('webhook-upload', part, attached, 'bracket.stl', requester)
+
+    const events = (await repository.database.select().from(webhookOutbox).all()).map((event) => [
+      event.type,
+      JSON.parse(event.payloadJson).request.id,
+    ])
+    expect(events).toEqual([
+      ['request.deleted', deleted],
+      ['request.archived', ready],
+      ['request.updated', trimmed],
+      ['request.updated', attached],
+    ])
+  })
+
+  it('leaves requests on another printer where they are when a printer is deleted', async () => {
+    for (const printer of ['saturn', 'mars'])
+      await service.createInventoryItem('printers', { id: printer, name: printer, printType: 'resin' }, admin)
+    await subscribe(['request.updated'])
+    const onSaturn = await linkedRequest(1)
+    const onMars = await linkedRequest(1)
+    await service.update(onSaturn, { printerId: 'saturn' }, admin)
+    await service.update(onMars, { printerId: 'mars' }, admin)
+
+    await service.setInventoryItemArchived('printers', 'saturn', true, admin)
+    await service.deleteInventoryItem('printers', 'saturn', admin)
+
+    expect((await repository.getRequest(onSaturn))?.printerId).toBeUndefined()
+    expect((await repository.getRequest(onMars))?.printerId).toBe('mars')
+    const events = (await repository.database.select().from(webhookOutbox).all()).map((event) => JSON.parse(event.payloadJson).request)
+    expect(events.at(-1)).toMatchObject({ id: onSaturn, printer_id: null })
+  })
+
   it('writes events in the transaction of their change, so a change that fails records none', async () => {
     await subscribe(['copies.moved'])
     const id = await linkedRequest(2)
@@ -564,7 +610,8 @@ describe('outbound webhooks', () => {
     await deliver()
 
     expect(await pruneWebhookDeliveries(repository, START + WEBHOOK_DELIVERY_RETENTION_MS + 1)).toBe(1)
-    expect(await repository.database.select().from(webhookDeliveries).all()).toHaveLength(1)
-    expect(await repository.database.select().from(webhookOutbox).all()).toHaveLength(1)
+    const kept = START + WEBHOOK_DELIVERY_RETENTION_MS - 1
+    expect((await repository.database.select().from(webhookDeliveries).all()).map(({ createdAt }) => createdAt)).toEqual([kept])
+    expect((await repository.database.select().from(webhookOutbox).all()).map(({ createdAt }) => createdAt)).toEqual([kept])
   })
 })
