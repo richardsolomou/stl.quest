@@ -353,6 +353,35 @@ describe('asset generation queue', () => {
     expect((await repository.getRequest(second))!.meshPath).toBeTruthy()
   })
 
+  it('converts one STEP model at a time across workspace queues', async () => {
+    const step = stepFixture('cube-with-hole.step')
+    const budget = { concurrency: 2, sourceByteBudget: 64 * 1024 * 1024 * 1024 }
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, budget)
+    const other = new AssetGenerationQueue(repository, assets, events, telemetry, budget)
+    const first = await requestWithFile(step, 'first.step')
+    const second = await requestWithFile(step, 'second.step')
+    const order: string[] = []
+    const start = repository.startAssetGeneration.bind(repository)
+    const finish = repository.finishAssetGeneration.bind(repository)
+    vi.spyOn(repository, 'startAssetGeneration').mockImplementation(async (id, stages) => {
+      order.push(`start ${id}`)
+      return start(id, stages)
+    })
+    vi.spyOn(repository, 'finishAssetGeneration').mockImplementation(async (id, stage, outcome) => {
+      if (stage === 'geometry') order.push(`finish ${id}`)
+      return finish(id, stage, outcome)
+    })
+
+    await queue.enqueue(first)
+    await other.enqueue(second)
+    await Promise.all([queue.idle(), other.idle()])
+
+    expect(order.filter((entry) => entry.startsWith('start'))).toHaveLength(2)
+    // Each queue's budget fits both, but the process converts one STEP model at a time.
+    expect(order[1]).toMatch(/^finish /)
+    expect((await repository.getRequest(second))!.meshPath).toBeTruthy()
+  })
+
   it('replaces the mesh of a STEP model when the model is replaced', async () => {
     const staging = new UploadStaging(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-assets-staging-')))
     await staging.initialize()
