@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_EMAIL_TEMPLATE_PLACEHOLDERS } from '../core/email'
+import { PINNED_GRAMS_PER_HOUR_LIMITS } from '../core/estimateCalibration'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS } from '../core/priceCalculator'
 import { MAX_BULK_CARDS } from '../core/request'
 import { MAX_COVER_BYTES } from '../core/coverImage'
@@ -374,6 +375,14 @@ describe('server input schemas', () => {
   it('rejects the same add-on twice', () => {
     const addOn = 'accessory-heygears-pulsing-release-module'
     expect(printer({ id: 'rs', name: 'Reflex RS', printType: 'resin', addOnPresetIds: [addOn, addOn] }).success).toBe(false)
+  })
+
+  it('takes a pinned print rate only inside what an operator may set', () => {
+    const pinned = (pinnedGramsPerHour: number) => printer({ id: 'x1', name: 'X1C', printType: 'filament', pinnedGramsPerHour })
+    expect(pinned(PINNED_GRAMS_PER_HOUR_LIMITS.min).data?.item).toMatchObject({ pinnedGramsPerHour: PINNED_GRAMS_PER_HOUR_LIMITS.min })
+    expect(pinned(PINNED_GRAMS_PER_HOUR_LIMITS.max).success).toBe(true)
+    expect(pinned(PINNED_GRAMS_PER_HOUR_LIMITS.min - 0.5).success).toBe(false)
+    expect(pinned(PINNED_GRAMS_PER_HOUR_LIMITS.max + 1).success).toBe(false)
   })
 })
 
