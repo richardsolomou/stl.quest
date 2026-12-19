@@ -23,6 +23,7 @@ import { appLinkTarget } from './src/appLinks'
 import {
   appShellRenderChanged,
   confirmWebLoadSucceeded,
+  documentBeforeLoadStart,
   drainAppShell,
   initialAppShellState,
   isHistoryOnlyStart,
@@ -35,6 +36,7 @@ import {
   webViewRemounted,
   type AppShellCommand,
   type AppShellState,
+  type DocumentSnapshot,
 } from './src/appShellState'
 import {
   applicationNavigationScript,
@@ -145,8 +147,8 @@ function AppShell() {
   const mainFrameUrl = useRef<string | null>(null)
   /** Whether the web view has a page to go back to, so Android Back stays in the app until the first page. */
   const canGoBack = useRef(false)
-  /** The shell and the address from before the last new document started, which a download's load start goes back to. */
-  const beforeLoadStart = useRef<{ state: AppShellState; url: string | null } | null>(null)
+  /** The document on screen before the load starts since the last finish, which a download's load start goes back to. */
+  const beforeLoadStart = useRef<DocumentSnapshot | null>(null)
   const loadGeneration = useRef(0)
   const loadDrainTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -261,7 +263,7 @@ function AppShell() {
           mainFrameUrl.current = nativeEvent.url
           // A history change has no load finish to wait for, so it must not cancel the one a loading page has scheduled.
           if (isHistoryOnlyStart(start)) return commit(webNavigationChanged(shellRef.current, start.url))
-          beforeLoadStart.current = { state: shellRef.current, url: start.previousUrl }
+          beforeLoadStart.current = documentBeforeLoadStart(beforeLoadStart.current, shellRef.current, start.previousUrl)
           cancelScheduledDrain()
           commit(webNavigationStarted(shellRef.current))
         }}

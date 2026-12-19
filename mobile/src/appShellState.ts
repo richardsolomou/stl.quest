@@ -74,6 +74,17 @@ export function webNavigationStarted(state: AppShellState): AppShellState {
   return { ...state, ready: false, loadStarted: true }
 }
 
+/** The shell and the address of the document on screen, which a download's load start goes back to. */
+export type DocumentSnapshot = { state: AppShellState; url: string | null }
+
+/**
+ * The document to go back to if a load start turns into a download. A later start before any finish replaces a load
+ * that never showed, such as a second tap on a download, so the first snapshot since the last finish stays.
+ */
+export function documentBeforeLoadStart(saved: DocumentSnapshot | null, state: AppShellState, url: string | null): DocumentSnapshot {
+  return saved ?? { state, url }
+}
+
 /**
  * A load start that turned into a download. iOS reports the download's load start and then cancels it for the shell's
  * download handler, and no load finish follows, so the shell goes back to the document it was showing, as `before` the

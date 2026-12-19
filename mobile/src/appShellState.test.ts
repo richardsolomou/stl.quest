@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   appShellRenderChanged,
   confirmWebLoadSucceeded,
+  documentBeforeLoadStart,
   drainAppShell,
   initialAppShellState,
   isHistoryOnlyStart,
@@ -124,6 +125,16 @@ describe('the application shell', () => {
     const restored = webDownloadStarted(started, ready)
     expect(restored).toMatchObject({ ready: true, loadStarted: false, lastInternalUrl: 'https://stl.quest/' })
     expect(drainAppShell(restored).command).toEqual({ kind: 'navigation', url: 'https://stl.quest/w/farm' })
+  })
+
+  it('goes back past every load start since the last finish, so a second download tap restores the page', () => {
+    const ready = load(initialAppShellState())
+    const first = documentBeforeLoadStart(null, ready, 'https://stl.quest/')
+    const started = webNavigationChanged(webNavigationStarted(ready), 'https://stl.quest/api/files/r1')
+    const second = documentBeforeLoadStart(first, started, 'https://stl.quest/api/files/r1')
+    const again = webNavigationChanged(webNavigationStarted(started), 'https://stl.quest/api/files/r1')
+    expect(second).toBe(first)
+    expect(webDownloadStarted(again, second.state)).toMatchObject({ ready: true, lastInternalUrl: 'https://stl.quest/' })
   })
 
   it('keeps work queued since the download started', () => {
