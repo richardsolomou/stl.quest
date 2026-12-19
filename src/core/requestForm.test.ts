@@ -9,6 +9,7 @@ import {
   EMBED_HEIGHT_MESSAGE,
   embedOrigin,
   embedSnippet,
+  scriptLiteral,
   REQUEST_FORM_LIMITS,
   quotePublicRequest,
   requestFormMaterials,
@@ -240,6 +241,17 @@ describe('embed snippet', () => {
     )
   })
 
+  it('writes values into its script so none can end the script element', () => {
+    const hostile = '</script><script>alert(1)</script>\u2028'
+    const literal = scriptLiteral(hostile)
+
+    expect(literal).not.toMatch(/[<>/\u2028\u2029]/)
+    expect(runInNewContext(literal)).toBe(hostile)
+    // The whole snippet holds exactly one script element, whatever the case of its tags.
+    const lower = snippet.toLowerCase()
+    expect([lower.split('<script').length, lower.split('</script').length]).toEqual([2, 2])
+  })
+
   it("sizes only the frame that posted, and only from the form's origin", () => {
     const form = {}
     const other = {}
@@ -249,7 +261,7 @@ describe('embed snippet', () => {
     ]
     // The snippet's script, run on a host page that holds the form's frame and one other.
     let listener: (event: { origin: string; source: unknown; data: unknown }) => void = () => {}
-    const script = /<script>(.*)<\/script>/s.exec(snippet)![1]!
+    const script = snippet.slice(snippet.indexOf('<script>') + '<script>'.length, snippet.lastIndexOf('</script>'))
     runInNewContext(script, {
       addEventListener: (_type: string, handler: typeof listener) => (listener = handler),
       document: { querySelectorAll: () => frames },

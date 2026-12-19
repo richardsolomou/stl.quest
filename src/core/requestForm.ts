@@ -110,6 +110,14 @@ export function accentForeground(accentColor: string) {
 export const EMBED_HEIGHT_MESSAGE = 'stlquest:request-form-height'
 
 /**
+ * `value` as a JavaScript string literal that stays inside an inline `<script>`: JSON, with `<`, `>` and `/` escaped so no
+ * `</script>` can end the element, and the two line separators older parsers end a string at.
+ */
+export function scriptLiteral(value: string) {
+  return JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+/**
  * The HTML an operator pastes into their own site: a frame of the form and a script that sizes it to the form's height,
  * trusting only messages from the form's own origin and frame.
  */
@@ -120,7 +128,7 @@ export function embedSnippet(formUrl: string, title: string) {
   const attribute = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
   return [
     `<iframe src="${attribute(src)}" title="${attribute(title)}" loading="lazy" style="display:block;width:100%;max-width:560px;height:640px;border:0"></iframe>`,
-    `<script>addEventListener("message",function(e){if(e.origin!==${JSON.stringify(origin)}||!e.data||e.data.type!==${JSON.stringify(EMBED_HEIGHT_MESSAGE)})return;for(var f of document.querySelectorAll("iframe"))if(f.contentWindow===e.source)f.style.height=Math.ceil(e.data.height)+"px"})</script>`,
+    `<script>addEventListener("message",function(e){if(e.origin!==${scriptLiteral(origin)}||!e.data||e.data.type!==${scriptLiteral(EMBED_HEIGHT_MESSAGE)})return;for(var f of document.querySelectorAll("iframe"))if(f.contentWindow===e.source)f.style.height=Math.ceil(e.data.height)+"px"})</script>`,
   ].join('\n')
 }
 
