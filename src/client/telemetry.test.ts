@@ -4,6 +4,7 @@ import {
   dropDuplicateServerFunctionException,
   dropExpectedStorageProblems,
   dropOpaqueScriptError,
+  dropTrackingPages,
   requestViewedProperties,
 } from './telemetry'
 
@@ -145,5 +146,18 @@ describe('requestViewedProperties', () => {
 
   it('reports no stages when the print is not loaded', () => {
     expect(requestViewedProperties(undefined, false).active_statuses).toEqual([])
+  })
+})
+
+describe('dropTrackingPages', () => {
+  const pageview = (url: string) => ({ uuid: 'test', event: '$pageview', properties: { $current_url: url } }) as unknown as CaptureResult
+
+  it('drops anything captured on a tracking page, whose URL is the link itself', () => {
+    expect(dropTrackingPages(pageview('https://print.example/track/abc'))).toBeNull()
+  })
+
+  it('keeps events from the rest of the app', () => {
+    const event = pageview('https://print.example/requests/track')
+    expect(dropTrackingPages(event)).toBe(event)
   })
 })

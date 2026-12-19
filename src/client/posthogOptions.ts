@@ -1,6 +1,12 @@
 import type { PostHogConfig } from 'posthog-js'
 import { ingestPath, serviceName, type PostHogEnvironment } from '../contracts/posthog'
-import { dropDuplicateServerFunctionException, dropExpectedStorageProblems, dropOpaqueScriptError, tagAppPlatform } from './telemetry'
+import {
+  dropDuplicateServerFunctionException,
+  dropExpectedStorageProblems,
+  dropOpaqueScriptError,
+  dropTrackingPages,
+  tagAppPlatform,
+} from './telemetry'
 import { appPath } from '../basePath'
 
 /** Browser SDK options; `defaults` pins the SDK's behavior to a dated snapshot, so raise it only after reading what changed. */
@@ -11,7 +17,13 @@ export function postHogOptions(environment: PostHogEnvironment, hostname: string
     ui_host: environment.uiHost,
     defaults: '2026-05-30',
     person_profiles: 'identified_only',
-    before_send: [dropExpectedStorageProblems, dropDuplicateServerFunctionException, dropOpaqueScriptError, tagAppPlatform],
+    before_send: [
+      dropTrackingPages,
+      dropExpectedStorageProblems,
+      dropDuplicateServerFunctionException,
+      dropOpaqueScriptError,
+      tagAppPlatform,
+    ],
     capture_exceptions: { capture_console_errors: false, capture_unhandled_errors: true, capture_unhandled_rejections: true },
     capture_performance: true,
     mask_personal_data_properties: true,

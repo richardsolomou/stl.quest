@@ -264,7 +264,9 @@ export function RequestModal({
           />
         </div>
 
-        {!editing && <RequestDetails request={request} people={people} hideRequester={hideRequester} showCost={isAdmin} />}
+        {!editing && (
+          <RequestDetails request={request} people={people} hideRequester={hideRequester} showCost={isAdmin} isAdmin={isAdmin} />
+        )}
 
         {canEdit && editing && (
           <form id={editFormId} className="min-w-0 space-y-3" onSubmit={save}>

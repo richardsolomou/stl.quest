@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "22549128-4290-4391-b53a-a206d7ff1cfe",
+  "id": "d439fc21-4d35-4ea1-98b2-6cb87e127757",
   "prevId": "a21737f3-c452-42e7-be3f-950b495533e0",
   "tables": {
     "asset_generation_jobs": {
@@ -2054,13 +2054,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "pinned_grams_per_hour": {
-          "name": "pinned_grams_per_hour",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "add_on_preset_ids_json": {
           "name": "add_on_preset_ids_json",
           "type": "text",
@@ -4049,6 +4042,27 @@
           "notNull": true,
           "autoincrement": false
         },
+        "contact_name": {
+          "name": "contact_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "contact_email": {
+          "name": "contact_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "tracking_token": {
+          "name": "tracking_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "notes": {
           "name": "notes",
           "type": "text",
@@ -4271,6 +4285,13 @@
             "owner_user_id"
           ],
           "isUnique": false
+        },
+        "requests_tracking_token_unique": {
+          "name": "requests_tracking_token_unique",
+          "columns": [
+            "tracking_token"
+          ],
+          "isUnique": true
         },
         "requests_material": {
           "name": "requests_material",

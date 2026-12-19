@@ -10,6 +10,7 @@ import type { InventoryItems, InventoryKind } from './inventory'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
 import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from './requestForm'
+import type { RequestContact } from './tracking'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
 import type { EstimateTimeSource, RecordedPlateItem } from './estimateCalibration'
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
@@ -117,9 +118,15 @@ export type PrintRequest = {
   fileName?: string
   filePath?: string
   quantity: number
-  ownerUserId: string
+  /** The member who asked for the print, or null when a contact without an account did. */
+  ownerUserId: string | null
+  /** The requester's email and name: the member's, or the contact's when there is no member. */
   ownerEmail: string
   ownerName: string
+  /** Who asked for the print when they have no account; a request has either this or an owner, never neither. */
+  contact: RequestContact | null
+  /** The secret in the request's public tracking link (see `trackingPath`). */
+  trackingToken: string
   counts: Record<string, number>
   orders: Record<string, number | undefined>
   completedAt?: number
@@ -206,8 +213,15 @@ export type PublicPrintRequest = Omit<
   | 'modelVolumeMm3'
   | 'modelSurfaceAreaMm2'
   | 'materialId'
+  | 'contact'
+  | 'trackingToken'
 > & {
+  /** A member's user ID, or `contact:<ID of the contact's first request>`, shared by all of one contact's requests. */
   requesterId: string
+  /** Only admins see who a contact is beyond their name. */
+  contact?: RequestContact
+  /** Only for admins and the requester, who can share the tracking link. */
+  trackingToken?: string
   requesterImage?: string
   requesterName: string
   mine: boolean
@@ -341,7 +355,7 @@ export type NewPrintRequest = Pick<
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'
   | 'materialId'
->
+> & { contact?: RequestContact | null }
 
 /** A store connection as stored: `credentialsJson` is encrypted and only the server reads it. */
 export type StoreConnectionRecord = {
@@ -436,6 +450,12 @@ interface RepositoryShape {
   listRequests(): PrintRequest[]
   queryRequests(query?: RequestQuery): RequestQueryResult
   getRequest(id: string): PrintRequest | undefined
+  rotateTrackingToken(id: string): string | undefined
+  /**
+   * Each contact email's first request ID, which stands for that contact wherever requests are grouped by requester: it
+   * stays put while that request exists and says nothing about the email.
+   */
+  contactRequesterKeys(): Map<string, string>
   listGroups(): PrintGroup[]
   getGroup(id: string): PrintGroup | undefined
   createGroup(
