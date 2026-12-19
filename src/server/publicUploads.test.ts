@@ -101,6 +101,8 @@ describe('public form uploads', { timeout: 30_000 }, () => {
 
   it('removes a model the worker cannot read, so it holds none of the workspace’s allowance', async () => {
     const { context, create, send } = await openForm()
+    const { logger } = await import('./logger')
+    const failures = vi.spyOn(logger, 'error')
     const bytes = new TextEncoder().encode('solid nothing\nendsolid nothing\n')
 
     const location = (await create(bytes)).headers.get('location')!
@@ -108,6 +110,32 @@ describe('public form uploads', { timeout: 30_000 }, () => {
 
     expect(refused.status).toBe(422)
     expect(await context.repository.guestUpload(location.split('/').at(-1)!, Date.now())).toBeUndefined()
+    // A visitor's broken file is their mistake, not a server fault worth an error in the log.
+    expect(failures).not.toHaveBeenCalled()
+  })
+
+  it('answers an upload that expired while the worker measured it as gone', async () => {
+    const { context, create, send } = await openForm()
+    const { AssetGenerationQueue } = await import('./assets/queue')
+    const bytes = boxStl('bracket', 40, 30, 20)
+    const location = (await create(bytes)).headers.get('location')!
+    const uploadId = location.split('/').at(-1)!
+    vi.spyOn(AssetGenerationQueue.prototype, 'measureModel').mockImplementationOnce(async () => {
+      await context.repository.removeGuestUpload(uploadId)
+      return { modelDimensions: { widthMm: 40, depthMm: 30, heightMm: 20 }, modelVolumeMm3: 24_000, modelSurfaceAreaMm2: 5_200 }
+    })
+
+    expect((await send(location, bytes)).status).toBe(410)
+    expect(await context.service.publicModel(uploadId)).toBeNull()
+  })
+
+  it('stops resuming an upload once its record is gone', async () => {
+    const { context, create, send } = await openForm()
+    const bytes = boxStl('bracket', 40, 30, 20)
+    const location = (await create(bytes)).headers.get('location')!
+    await context.repository.removeGuestUpload(location.split('/').at(-1)!)
+
+    expect((await send(location, bytes)).status).toBe(404)
   })
 
   it('gives a final answer when the worker cannot measure a model, rather than a server error the browser retries', async () => {
@@ -278,6 +306,10 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     )
 
     expect(crossed.status).toBe(404)
+    const deleted = await handlePublicUpload(
+      new Request(`http://print.test${location}`, { method: 'DELETE', headers: { ...headers, [PUBLIC_FORM_TOKEN_HEADER]: otherToken } }),
+    )
+    expect(deleted.status).toBe(404)
     expect((await send(location, bytes)).status).toBe(204)
   })
 })

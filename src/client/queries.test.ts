@@ -145,6 +145,10 @@ describe('preloadSettingsSection', () => {
     ])
   })
 
+  it('loads the request form section with its settings', async () => {
+    expect(await preloadedKeys('request-form')).toEqual([['request-form-settings', 'workshop']])
+  })
+
   it('loads the consumables section with its stock when usage is tracked', async () => {
     expect(await preloadedKeys('consumables')).toContainEqual(['stock', 'workshop'])
   })

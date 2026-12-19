@@ -120,6 +120,10 @@ describe('public form tokens', () => {
     expect(verifyPublicFormToken(secret, `${forged}.${signature}`, 0)).toBeUndefined()
   })
 
+  it('refuses a token with anything appended to its signature', () => {
+    expect(verifyPublicFormToken(secret, `${signPublicFormToken(secret, 'workspace-1', 1_000)}.extra`, 1_000)).toBeUndefined()
+  })
+
   it('refuses malformed tokens', () => {
     for (const token of ['', 'one-part', 'a.b.c', `${Buffer.from('not json').toString('base64url')}.sig`])
       expect(verifyPublicFormToken(secret, token, 0)).toBeUndefined()

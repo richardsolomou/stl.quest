@@ -17,7 +17,8 @@ test('a signed-out visitor measures a model on the public form and sees the work
   await page.getByLabel(/^Labour \(/).fill('18')
   await expect(autosaveStatus(page)).toHaveText('Saved')
 
-  await page.goto('/settings/request-form')
+  // Settings lists the form with the workspace's own sections.
+  await page.getByRole('link', { name: 'Request form', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Request form', level: 1 })).toBeVisible()
   await page.getByRole('switch', { name: 'Open the page' }).click()
   await expect(page.getByText('The page opens once prices are on')).toBeVisible()
