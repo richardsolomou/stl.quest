@@ -3076,6 +3076,29 @@ export class DrizzleRepository implements Repository {
     return await this.platesWith(this.database, await this.workspace())
   }
 
+  async platePrintGeometry() {
+    const workspaceId = await this.workspace()
+    const rows = await this.database
+      .selectDistinct({
+        requestId: requests.id,
+        modelVolumeMm3: requests.modelVolumeMm3,
+        modelSurfaceAreaMm2: requests.modelSurfaceAreaMm2,
+        modelHeightMm: requests.modelHeightMm,
+        materialId: requests.materialId,
+      })
+      .from(plateItems)
+      .innerJoin(requests, and(eq(requests.workspaceId, plateItems.workspaceId), eq(requests.id, plateItems.requestId)))
+      .where(eq(plateItems.workspaceId, workspaceId))
+      .all()
+    return rows.map(({ requestId, modelVolumeMm3, modelSurfaceAreaMm2, modelHeightMm, materialId }) => ({
+      requestId,
+      ...(modelVolumeMm3 !== null && { modelVolumeMm3 }),
+      ...(modelSurfaceAreaMm2 !== null && { modelSurfaceAreaMm2 }),
+      ...(modelHeightMm !== null && { modelHeightMm }),
+      ...(materialId !== null && { materialId }),
+    }))
+  }
+
   private async platesWith(database: DatabaseExecutor, workspaceId: string, id?: string) {
     const rows = await database
       .select()

@@ -1,8 +1,9 @@
 import type { Consumable } from './consumables'
 import { requestMaterial } from './requestMaterial'
 import type { PriceCalculatorSettings } from './priceCalculator'
-import { automaticEstimateFields, requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
-import type { PrinterProfile, PrintRequest } from './types'
+import { automaticEstimateFields } from './estimateCalibration'
+import { requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
+import type { PrinterProfile, PrintRequest, PrintType } from './types'
 import { stepUsageDrafts, type UsageDraft } from './usage'
 import { isReadyStatus } from './workflow'
 
@@ -44,6 +45,8 @@ export function usageBackfill(
   requests: BackfillRequest[],
   resolved: {
     rates: Pick<PriceCalculatorSettings, 'electricityPricePerKwh'> & MaterialEstimateSettings
+    /** The automatic estimate of a print, calibrated as the workspace estimates now; uncalibrated when absent. */
+    estimateFields?: (request: BackfillRequest, printType: PrintType) => ReturnType<typeof automaticEstimateFields>
     printers: PrinterProfile[]
     consumables: Consumable[]
     /** Prints with live usage, which keep what was recorded. */
@@ -60,7 +63,7 @@ export function usageBackfill(
       printType,
       estimatedMaterialOverride: request.estimatedMaterialOverride,
       estimatedPrintMinutesOverride: request.estimatedPrintMinutesOverride,
-      ...automaticEstimateFields(request, printType, resolved.rates),
+      ...(resolved.estimateFields?.(request, printType) ?? automaticEstimateFields(request, printType, resolved.rates)),
     })
     if (!((estimate?.material ?? 0) > 0 && (estimate?.minutes ?? 0) > 0)) return []
     const printer = assigned?.archived ? undefined : assigned
