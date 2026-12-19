@@ -2,7 +2,7 @@ import { parentPort, workerData } from 'node:worker_threads'
 import { errorMessage } from '../../core/error'
 import { InvalidMeshError } from '../../core/mesh/stl'
 import { readSlicedFile, SlicedFileError } from '../../core/slicedPlate'
-import { generateVisualAssets } from './pipeline'
+import { generateVisualAssets, type VisualAssetWants } from './pipeline'
 import { type PlateObject, writePlateObject } from './plateObject'
 
 // worker_threads entry, bundled separately by `pnpm build` into
@@ -10,7 +10,7 @@ import { type PlateObject, writePlateObject } from './plateObject'
 // transferred, results transfer back, and the process isolation means a
 // pathological mesh cannot stall or crash request handling.
 const job = workerData as
-  | { mode: 'visual'; file: Uint8Array; wants: { thumbnail: boolean; preview: boolean } }
+  | { mode: 'visual'; file: Uint8Array; wants: VisualAssetWants }
   | { mode: 'plate'; file: Uint8Array; object: PlateObject; xmlPath: string }
   | { mode: 'sliced'; file: Uint8Array; stoppedAt?: number }
 

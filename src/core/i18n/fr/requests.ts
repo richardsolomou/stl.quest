@@ -262,6 +262,12 @@ export const requests: typeof en = {
     convertFailedTitle: 'nous n’avons pas pu convertir ce modèle STEP',
     convertFailedHint:
       'ses solides n’ont pas pu être transformés en maillage, il n’a donc ni aperçu ni STL. Exportez-le à nouveau ou téléversez un STL.',
+    tooLargeTitle: 'ce modèle STEP est trop volumineux pour être converti',
+    tooLargeHint:
+      'il dépasse la taille que ce serveur convertit, il n’a donc ni aperçu ni STL. Exportez-en un STL et téléversez-le à la place.',
+    storageTitle: 'nous n’avons pas encore pu lire ce modèle STEP',
+    storageHint:
+      'le stockage ne l’a pas renvoyé, il n’a donc pour l’instant ni aperçu ni STL. Il sera converti dès que le stockage sera de nouveau accessible.',
     stagedStep: 'un modèle STEP reçoit son aperçu une fois téléversé',
   },
   archive: {

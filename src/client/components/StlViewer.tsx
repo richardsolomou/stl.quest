@@ -40,7 +40,12 @@ export default function StlViewer({
 
   const showingPreview = hasPreview && !fullRequested
   const canLoadFull = file ? !isTessellatedFormat(modelFormat(file.name)) : meshState === 'ready'
-  const notice = showingPreview || canLoadFull ? undefined : file ? 'staged' : meshState
+  const notice = showingPreview || canLoadFull ? undefined : file ? 'staged' : meshState === 'ready' ? undefined : meshState
+  const conversionFailure = {
+    failed: { title: t.requests.viewer.convertFailedTitle, hint: t.requests.viewer.convertFailedHint },
+    too_large: { title: t.requests.viewer.tooLargeTitle, hint: t.requests.viewer.tooLargeHint },
+    storage: { title: t.requests.viewer.storageTitle, hint: t.requests.viewer.storageHint },
+  }
 
   useEffect(() => {
     const mount = mountRef.current
@@ -190,10 +195,10 @@ export default function StlViewer({
         <div className="absolute inset-0 grid place-items-center px-4 text-center font-mono text-xs text-muted-foreground">
           {notice === 'converting' ? t.requests.viewer.converting : t.requests.viewer.stagedStep}
         </div>
-      ) : notice === 'failed' ? (
+      ) : notice ? (
         <div className="absolute inset-0 grid content-center place-items-center gap-1 px-4 text-center font-mono text-xs text-muted-foreground">
-          <span>{t.requests.viewer.convertFailedTitle}</span>
-          <span className="opacity-70">{t.requests.viewer.convertFailedHint}</span>
+          <span>{conversionFailure[notice].title}</span>
+          <span className="opacity-70">{conversionFailure[notice].hint}</span>
         </div>
       ) : null}
       {!notice && status === 'loading' && (

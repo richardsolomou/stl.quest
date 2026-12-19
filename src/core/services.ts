@@ -243,9 +243,7 @@ export class STLQuestService {
     const profiles = await this.repository.listInventory('printers')
     const printers = new Map(profiles.map(({ id, name, printType }) => [id, { id, name, printType }] as const))
     const allGroups = await this.repository.listGroups()
-    const geometryJobs = new Map(
-      (await this.repository.listAssetGenerationJobs('geometry')).map((job) => [job.requestId, job.status] as const),
-    )
+    const geometryJobs = new Map((await this.repository.listAssetGenerationJobs('geometry')).map((job) => [job.requestId, job] as const))
     const estimateSettings = await this.rates()
     const mappedRequests = result.requests.map(
       ({
@@ -274,7 +272,8 @@ export class STLQuestService {
         const compatiblePrinters = modelDimensions
           ? profiles.filter((profile) => !profile.archived && profile.printType === printType && printerFitsModel(profile, modelDimensions))
           : undefined
-        const geometryStatus = geometryJobs.get(request.id)
+        const geometryJob = geometryJobs.get(request.id)
+        const geometryStatus = geometryJob?.status
         const fitState: PublicPrintRequest['fitState'] =
           !_filePath || !printType || (!modelDimensions && geometryStatus === 'failed')
             ? undefined
@@ -299,6 +298,7 @@ export class STLQuestService {
           fitState,
           ...automaticEstimateFields({ modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }, printType, estimateSettings),
           estimateGeometryStatus: geometryStatus,
+          estimateGeometryFailure: geometryJob?.failureKind,
           groups: allGroups.flatMap((group) => {
             return group.items
               .filter((candidate) => candidate.requestId === request.id)

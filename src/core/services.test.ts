@@ -1218,6 +1218,19 @@ describe('STLQuestService crash recovery', () => {
     expect((await service.listRequests(requester)).requests[0].fitState).toBeUndefined()
   })
 
+  it('tells a STEP model too large to convert apart from one that has no mesh yet', async () => {
+    const id = await stepRequest(false)
+    expect((await service.listRequests(requester)).requests[0]).toMatchObject({ hasMesh: false })
+    await repository.startAssetGeneration(id, ['geometry'])
+    await repository.finishAssetGeneration(id, 'geometry', { status: 'failed', error: 'generation limit', failureKind: 'too_large' })
+
+    expect((await service.listRequests(requester)).requests[0]).toMatchObject({
+      hasMesh: false,
+      estimateGeometryStatus: 'failed',
+      estimateGeometryFailure: 'too_large',
+    })
+  })
+
   it('passes server filters through without exposing private searchable metadata to requesters', async () => {
     await request()
     expect((await service.listRequests(requester, false, { query: 'model.stl' })).requests).toHaveLength(0)

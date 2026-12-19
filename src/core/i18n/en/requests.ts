@@ -250,6 +250,10 @@ export const requests = {
     converting: 'converting this STEP model…',
     convertFailedTitle: "we couldn't convert this STEP model",
     convertFailedHint: 'its solids could not be turned into a mesh, so it has no preview or STL. Try exporting it again, or upload an STL.',
+    tooLargeTitle: 'this STEP model is too large to convert',
+    tooLargeHint: 'it is over the size this server converts, so it has no preview or STL. Export an STL from it and upload that instead.',
+    storageTitle: "we couldn't read this STEP model yet",
+    storageHint: 'storage did not return it, so it has no preview or STL for now. It converts once storage is reachable again.',
     stagedStep: 'a STEP model gets its preview once it is uploaded',
   },
   archive: {

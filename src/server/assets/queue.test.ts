@@ -316,7 +316,12 @@ describe('asset generation queue', () => {
     await queue.idle()
 
     expect(await repository.assetGenerationJobs(stepId)).toContainEqual(
-      expect.objectContaining({ stage: 'geometry', status: 'failed', error: expect.stringContaining('generation limit') }),
+      expect.objectContaining({
+        stage: 'geometry',
+        status: 'failed',
+        failureKind: 'too_large',
+        error: expect.stringContaining('generation limit'),
+      }),
     )
     expect((await repository.getRequest(meshId))!.hasThumbnail).toBe(true)
   })
@@ -658,9 +663,24 @@ describe('asset generation queue', () => {
 
     expect(read).not.toHaveBeenCalled()
     expect(await repository.assetGenerationJobs(id)).toEqual([
-      expect.objectContaining({ stage: 'geometry', status: 'failed', error: expect.stringContaining('generation limit') }),
-      expect.objectContaining({ stage: 'preview', status: 'failed', error: expect.stringContaining('generation limit') }),
-      expect.objectContaining({ stage: 'thumbnail', status: 'failed', error: expect.stringContaining('generation limit') }),
+      expect.objectContaining({
+        stage: 'geometry',
+        status: 'failed',
+        failureKind: 'too_large',
+        error: expect.stringContaining('generation limit'),
+      }),
+      expect.objectContaining({
+        stage: 'preview',
+        status: 'failed',
+        failureKind: 'too_large',
+        error: expect.stringContaining('generation limit'),
+      }),
+      expect.objectContaining({
+        stage: 'thumbnail',
+        status: 'failed',
+        failureKind: 'too_large',
+        error: expect.stringContaining('generation limit'),
+      }),
     ])
   })
 

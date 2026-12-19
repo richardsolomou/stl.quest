@@ -7,13 +7,13 @@ import { errorMessage } from '../../core/error'
 import type { AssetGenerationFailureKind, AssetGenerationStage, AssetStore, EventBus, Repository, Telemetry } from '../../core/types'
 import { InvalidMeshError } from '../../core/mesh/stl'
 import { readSlicedFile, SlicedFileError, type SlicedPlate } from '../../core/slicedPlate'
-import { meshKey, thumbnailKey } from '../../core/assetKeys'
+import { isTessellatedFormat, meshKey, modelFormat, thumbnailKey } from '../../core/assetKeys'
 import {
   ASSET_GENERATION_MEMORY_BUDGET,
   ASSET_GENERATION_MEMORY_MULTIPLIER,
   assetGenerationMemoryMultiplier,
 } from '../../core/uploadLimits'
-import { generateVisualAssets, type GeneratedAssets } from './pipeline'
+import { generateVisualAssets, type GeneratedAssets, type VisualAssetWants } from './pipeline'
 import { type PlateFootprint, type PlateObject, writePlateObject } from './plateObject'
 import { logger } from '../logger'
 import { acquireWorkLease, type WorkLocker, WorkLeaseLost } from '../workLock'
@@ -346,7 +346,12 @@ export class AssetGenerationQueue {
       if (!(await this.retry(requestId, stages, error))) {
         if (!(error instanceof SourceTooLargeError)) this.telemetry.exception(error, { action: 'assets_read', print_type: printType })
         // Only a missing or oversized source is the print's own fault; other storage faults heal once storage is healthy again.
-        await this.fail(requestId, stages, error, error instanceof SourceTooLargeError || isAssetMissing(error) ? 'permanent' : 'storage')
+        await this.fail(
+          requestId,
+          stages,
+          error,
+          error instanceof SourceTooLargeError ? 'too_large' : isAssetMissing(error) ? 'permanent' : 'storage',
+        )
       }
       this.publishUpdate()
       return
@@ -355,7 +360,8 @@ export class AssetGenerationQueue {
     await setImmediate()
     try {
       signal?.throwIfAborted()
-      const generated = await this.runPipeline(file, wants, async (thumbnailPng) => {
+      const visual = { thumbnail: wants.thumbnail, preview: wants.preview, tessellate: isTessellatedFormat(modelFormat(filePath)) }
+      const generated = await this.runPipeline(file, visual, async (thumbnailPng) => {
         signal?.throwIfAborted()
         const thumbnailPath = thumbnailKey(filePath, 'image/png')
         try {
@@ -507,7 +513,7 @@ export class AssetGenerationQueue {
 
   private async runPipeline(
     file: Uint8Array,
-    wants: { thumbnail: boolean; preview: boolean },
+    wants: VisualAssetWants,
     thumbnailReady: (thumbnail: Uint8Array) => void | Promise<void>,
   ): Promise<GeneratedAssets> {
     if (!this.workerConfig) return generateVisualAssets(file, wants, thumbnailReady)
@@ -626,7 +632,7 @@ export class AssetGenerationQueue {
     const error = new SourceTooLargeError(maxSourceBytes, sourceBytes)
     await this.repository.startAssetGeneration(requestId, stages)
     for (const stage of stages)
-      await this.repository.finishAssetGeneration(requestId, stage, { status: 'failed', error: error.message, failureKind: 'permanent' })
+      await this.repository.finishAssetGeneration(requestId, stage, { status: 'failed', error: error.message, failureKind: 'too_large' })
     this.publishUpdate()
     logger.warn(
       {

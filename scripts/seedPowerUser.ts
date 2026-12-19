@@ -465,7 +465,7 @@ async function sizedThing(printType: PrintType, target?: PrinterProfile) {
   for (;;) {
     const [thingName, , shape, scale] = pick(things.filter((thing) => thing[1] === printType))
     const file = previewModelStl(shape, scale * (0.85 + random() * 0.3))
-    const geometry = await generateVisualAssets(file, { thumbnail: false, preview: false })
+    const geometry = await generateVisualAssets(file, { thumbnail: false, preview: false, tessellate: false })
     if (!target || fits(geometry.modelDimensions, target)) return { thingName, file, geometry }
   }
 }

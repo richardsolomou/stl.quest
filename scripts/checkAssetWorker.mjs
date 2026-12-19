@@ -14,7 +14,7 @@ if (!file.byteLength) throw new Error('pipe a STEP file into stdin')
 const started = performance.now()
 const result = await new Promise((resolve, reject) => {
   const worker = new Worker(workerPath, {
-    workerData: { mode: 'visual', file, wants: { thumbnail: true, preview: false } },
+    workerData: { mode: 'visual', file, wants: { thumbnail: true, preview: false, tessellate: true } },
     // Not this script's flags: the smoke test runs it through `node --input-type=module -e`.
     execArgv: [],
     transferList: [file.buffer],

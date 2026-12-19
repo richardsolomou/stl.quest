@@ -264,6 +264,12 @@ export const requests: typeof en = {
     convertFailedTitle: 'dieses STEP-Modell konnte nicht umgewandelt werden',
     convertFailedHint:
       'seine Volumenkörper ließen sich nicht in ein Netz umwandeln, daher hat es weder Vorschau noch STL. Exportieren Sie es erneut oder laden Sie eine STL hoch.',
+    tooLargeTitle: 'dieses STEP-Modell ist zu groß zum Umwandeln',
+    tooLargeHint:
+      'es ist größer, als dieser Server umwandelt, daher hat es weder Vorschau noch STL. Exportieren Sie daraus eine STL und laden Sie diese stattdessen hoch.',
+    storageTitle: 'dieses STEP-Modell konnte noch nicht gelesen werden',
+    storageHint:
+      'der Speicher hat es nicht geliefert, daher hat es vorerst weder Vorschau noch STL. Es wird umgewandelt, sobald der Speicher wieder erreichbar ist.',
     stagedStep: 'ein STEP-Modell erhält seine Vorschau nach dem Hochladen',
   },
   archive: {

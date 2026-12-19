@@ -220,12 +220,16 @@ export type PublicPrintRequest = Omit<
   automaticEstimatedPrintMinutes?: number
   estimatedMaterialUnit?: 'g' | 'ml'
   estimateGeometryStatus?: AssetGenerationJob['status']
+  estimateGeometryFailure?: AssetGenerationFailureKind
   groups: { id: string; name: string; color: PrintGroupColor; parentId?: string; status: string; count: number }[]
 }
 
 export type AssetGenerationStage = 'geometry' | 'thumbnail' | 'preview'
-/** `storage` failures are requeued when the workspace runtime next starts; `permanent` ones stay terminal. */
-export type AssetGenerationFailureKind = 'permanent' | 'storage'
+/**
+ * `storage` failures are requeued when the workspace runtime next starts; `permanent` ones stay terminal, and so do
+ * `too_large` ones, whose source is bigger than the generation memory budget lets its format convert.
+ */
+export type AssetGenerationFailureKind = 'permanent' | 'storage' | 'too_large'
 export type AssetGenerationOutcome =
   | { status: 'ready' | 'skipped'; path?: string; error?: string }
   | { status: 'failed'; error: string; failureKind: AssetGenerationFailureKind }

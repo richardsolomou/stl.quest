@@ -2,7 +2,6 @@ import { MeshoptSimplifier } from 'meshoptimizer'
 import { decodePreviewMesh, encodePreviewMesh, MAX_PREVIEW_TRIANGLES } from '../../core/mesh/previewMesh'
 import { parseModelPositions } from '../../core/mesh/model'
 import { rasterize } from '../../core/mesh/rasterize'
-import { isStep } from '../../core/mesh/step'
 import { exportBinaryStl } from '../../core/mesh/stl'
 import { encodePng } from './png'
 import { tessellateStep } from './step'
@@ -25,12 +24,18 @@ export type GeneratedAssets = {
   modelSurfaceAreaMm2?: number
 }
 
+/**
+ * What one visual-asset pass makes. `tessellate` comes from the file's extension, the same rule every reader of the
+ * mesh uses, so a file is converted exactly when its STL is what the viewer, slicer links, and plates will read.
+ */
+export type VisualAssetWants = { thumbnail: boolean; preview: boolean; tessellate: boolean }
+
 export async function generateVisualAssets(
   file: Uint8Array,
-  wants: { thumbnail: boolean; preview: boolean },
+  wants: VisualAssetWants,
   thumbnailReady?: (thumbnail: Uint8Array) => void | Promise<void>,
 ): Promise<GeneratedAssets> {
-  const step = isStep(file)
+  const step = wants.tessellate
   const positions = step ? await tessellateStep(file) : await parseMesh(file)
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)

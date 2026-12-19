@@ -62,11 +62,18 @@ export function requestMeshPath(request: { filePath?: string; meshPath?: string 
 
 /**
  * Whether a print's full mesh can be shown: a mesh file always can, and a CAD model can once the asset worker has
- * tessellated it, or never when that failed.
+ * tessellated it. A failed conversion says why, since only an unreadable model is fixed by exporting it again: one over
+ * the conversion size limit needs an STL instead, and one storage could not serve converts once storage is back.
  */
-export function requestMeshState(request: { hasMesh: boolean; estimateGeometryStatus?: AssetGenerationJob['status'] }) {
+export function requestMeshState(request: {
+  hasMesh: boolean
+  estimateGeometryStatus?: AssetGenerationJob['status']
+  estimateGeometryFailure?: AssetGenerationFailureKind
+}) {
   if (request.hasMesh) return 'ready'
-  return request.estimateGeometryStatus === 'failed' ? 'failed' : 'converting'
+  if (request.estimateGeometryStatus !== 'failed') return 'converting'
+  if (request.estimateGeometryFailure === 'too_large') return 'too_large'
+  return request.estimateGeometryFailure === 'storage' ? 'storage' : 'failed'
 }
 export type RequestMeshState = ReturnType<typeof requestMeshState>
 
@@ -122,7 +129,7 @@ export function validRequestUpdate(fields: unknown): fields is RequestUpdateFiel
 function validOptionalEstimate(value: unknown) {
   return value === undefined || value === null || (typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1_000_000)
 }
-import type { AssetGenerationJob, PrintType } from './types'
+import type { AssetGenerationFailureKind, AssetGenerationJob, PrintType } from './types'
 
 /** How a request is named outside STL Quest, such as in a slicer's object list, so plate objects can be traced back to it. */
 export function requestTag(number: number) {
