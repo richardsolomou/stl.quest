@@ -242,7 +242,8 @@ function EmbedSection({
       <Field data-invalid={problem ? true : undefined}>
         <FieldLabel htmlFor="request-form-site">{copy.sites}</FieldLabel>
         {origins.length > 0 && (
-          <ul className="flex flex-col gap-1.5">
+          // The sites already allowed stay in the normal colour while the address being typed is invalid.
+          <ul className="flex flex-col gap-1.5 text-foreground">
             {origins.map((origin) => (
               <li key={origin} className="flex min-w-0 items-center justify-between gap-2 rounded-md border bg-field py-1 pr-1 pl-3">
                 <span className="min-w-0 text-sm break-all">{origin}</span>

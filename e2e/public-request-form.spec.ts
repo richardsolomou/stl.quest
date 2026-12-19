@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures/test'
@@ -95,22 +97,26 @@ test('a site the workspace lists frames the form, sized to fit, and any other si
   await page.getByLabel('Website address').fill('not a site')
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(page.getByText('Enter a website address')).toBeVisible()
-  await page.getByLabel('Website address').fill('http://shop.example.test/order')
+  // Both sites serve the same pasted snippet over real HTTP on this machine, as Chrome lets only a local page frame the
+  // local server; only the listed one may frame the form.
+  const shopSite = await localSite()
+  const elsewhereSite = await localSite()
+  await page.getByLabel('Website address').fill(`${shopSite.origin}/order`)
   await page.getByLabel('Website address').press('Enter')
-  await expect(page.getByText('http://shop.example.test', { exact: true })).toBeVisible()
+  await expect(page.getByText(shopSite.origin, { exact: true })).toBeVisible()
   await expect(autosaveStatus(page)).toHaveText('Saved')
   await screenshot(page, 'request-form-embed-settings')
   const snippet = (await page.locator('code').filter({ hasText: '<iframe' }).textContent())!
+  // The snippet shows before the autosave lands, so wait until the form's page opens to the site.
+  const formPage = new URL(/src="([^"]+)"/.exec(snippet)![1].replaceAll('&amp;', '&')).pathname
+  await expect
+    .poll(async () => (await page.request.get(formPage)).headers()['content-security-policy'])
+    .toContain(`frame-ancestors ${shopSite.origin}`)
+  for (const site of [shopSite, elsewhereSite]) site.serve(`<!doctype html><title>Shop</title><h1>Our prints</h1>${snippet}`)
 
   const visitor = await browser.newContext()
-  // Both sites serve the same pasted snippet; only the listed one may frame the form.
-  for (const site of ['http://shop.example.test', 'http://elsewhere.example.test'])
-    await visitor.route(`${site}/**`, (route) =>
-      route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>Shop</title><h1>Our prints</h1>${snippet}` }),
-    )
-
   const shop = await visitor.newPage()
-  await shop.goto('http://shop.example.test/')
+  await shop.goto(shopSite.origin)
   const framed = shop.frameLocator('iframe')
   await expect(framed.getByRole('heading', { name: /^Get an estimate from / })).toBeVisible()
   // The snippet starts the frame at 640 px; the form's height replaces it.
@@ -120,25 +126,39 @@ test('a site the workspace lists frames the form, sized to fit, and any other si
     .setInputFiles({ name: 'bracket.stl', mimeType: 'model/stl', buffer: boxStl('bracket', 40, 30, 20) })
   await expect(framed.getByText('40 × 30 × 20 mm')).toBeVisible()
   await expect(framed.getByTestId('public-quote-total')).toBeVisible()
-  const frameHeight = await shop.locator('iframe').evaluate((frame) => frame.getBoundingClientRect().height)
-  const formHeight = await framed.locator('main').evaluate((main) => main.getBoundingClientRect().height)
-  expect(Math.abs(frameHeight - formHeight)).toBeLessThanOrEqual(2)
+  // The frame follows the form's height a message later each time it changes.
+  await expect
+    .poll(async () => {
+      const frameHeight = await shop.locator('iframe').evaluate((frame) => frame.getBoundingClientRect().height)
+      const formHeight = await framed.locator('main').evaluate((main) => main.getBoundingClientRect().height)
+      return Math.abs(frameHeight - formHeight)
+    })
+    .toBeLessThanOrEqual(2)
   await screenshot(shop, 'request-form-embedded')
 
   const elsewhere = await visitor.newPage()
-  await elsewhere.goto('http://elsewhere.example.test/')
-  // The browser refuses to render the framed page and shows its own error document instead.
-  await expect
-    .poll(() =>
-      elsewhere
-        .frames()
-        .find((frame) => frame !== elsewhere.mainFrame())
-        ?.url(),
-    )
-    .toMatch(/^chrome-error:/)
+  const refusals: string[] = []
+  elsewhere.on('console', (message) => refusals.push(message.text()))
+  await elsewhere.goto(elsewhereSite.origin)
+  // The browser refuses to render the framed page for the form's framing policy, and shows its own error document instead.
+  await expect.poll(() => refusals.find((text) => text.includes('frame-ancestors'))).toContain(shopSite.origin)
   await expect(elsewhere.frameLocator('iframe').getByRole('heading', { name: /^Get an estimate from / })).toHaveCount(0)
   await visitor.close()
+  await Promise.all([shopSite.close(), elsewhereSite.close()])
 })
+
+/** A website on this machine at its own origin, serving whatever page `serve` last set. */
+async function localSite() {
+  let html = ''
+  const server = http.createServer((_request, response) => response.writeHead(200, { 'content-type': 'text/html' }).end(html))
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    serve: (page: string) => (html = page),
+    close: () => new Promise((resolve) => server.close(resolve)),
+  }
+}
 
 function amount(text: string | null) {
   return Number(text?.replace(/[^\d.]/g, ''))

@@ -5,8 +5,9 @@ import { publicRequestFormQuery } from '../client/queries'
 import { EMBED_HEIGHT_MESSAGE } from '../core/requestForm'
 
 export const Route = createFileRoute('/r/$slug')({
-  // `?embed=1` from the snippet another site frames the form with; Start reads the 1 back as a number.
-  validateSearch: (input: Record<string, unknown>): { embed?: true } => (String(input.embed) === '1' ? { embed: true } : {}),
+  // `?embed=1` from the snippet another site frames the form with. Start reads the 1 back as a number and writes the
+  // search back into the URL, so it stays the number 1: any other value would redirect the frame away from the snippet's URL.
+  validateSearch: (input: Record<string, unknown>): { embed?: 1 } => (String(input.embed) === '1' ? { embed: 1 } : {}),
   loader: async ({ context, params }) => {
     const form = await context.queryClient.ensureQueryData(publicRequestFormQuery(params.slug))
     if (!form) throw notFound()
