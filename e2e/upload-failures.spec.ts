@@ -8,8 +8,9 @@ import { enterAdminWorkspace } from './fixtures/workspace'
 const captureScreenshots = process.env.CAPTURE_E2E_SCREENSHOTS === '1' || process.env.CAPTURE_SCREENSHOTS === '1'
 
 test('explains model loads and uploads that fail instead of leaving them stuck', async ({ page }) => {
-  // The model viewer gives up on a stalled load after 20 seconds, which this test waits out.
-  test.setTimeout(120_000)
+  test.setTimeout(90_000)
+  // The model viewer gives up on a stalled load after 20 seconds; a controlled clock skips that wait instead of sitting it out.
+  await page.clock.install()
   await enterAdminWorkspace(page)
   const modelName = 'stalled-model'
   await upload(page, modelName)
@@ -22,7 +23,9 @@ test('explains model loads and uploads that fail instead of leaving them stuck',
   // The modal's controls stay usable while the model load is in flight.
   await page.getByRole('button', { name: 'Edit' }).click()
   await expect(page.getByRole('button', { name: 'Save changes' })).toBeEnabled()
-  await expect(page.getByText("couldn't load this model")).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText("couldn't load this model")).toHaveCount(0)
+  await page.clock.fastForward(20_000)
+  await expect(page.getByText("couldn't load this model")).toBeVisible()
   const retryModel = page.getByRole('button', { name: 'retry' })
   await expect(retryModel).toBeVisible()
   await screenshot(page, 'stl-viewer-load-error')
