@@ -160,6 +160,39 @@ test('shares included storage across three hosted workspaces and enforces the ow
 })
 
 // Popovers fade in, so settle before capturing and freeze animations to avoid half-drawn panels.
+test('lets a hosted user find the public deletion page and delete their own account', async ({ page }) => {
+  await page.goto('/delete-account')
+  await expect(page.getByRole('heading', { name: 'Delete your account' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'What is deleted' })).toBeVisible()
+  await screenshot(page, 'hosted-delete-account-page', true)
+
+  await page.goto('/sign-in?signup=true')
+  await page.getByRole('button', { name: 'Set up STL Quest' }).click()
+  await page.getByLabel('Name').fill('Leaving Maker')
+  await page.getByLabel('Email').fill('leaving-maker@example.com')
+  await page.getByLabel('Password').fill('correct-horse-battery-staple')
+  await page.getByLabel('Password').press('Enter')
+  await page.getByRole('button', { name: 'Use included storage' }).click()
+  await page.getByRole('button', { name: 'Skip for now' }).click()
+
+  await page.goto('/account')
+  const section = page.getByRole('group', { name: 'Delete account' })
+  await section.getByRole('button', { name: 'Delete account' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete your account?' })
+  await expect(dialog.getByText("Workspaces only you use are deleted with it: Leaving Maker's workspace.")).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Delete account' })).toBeDisabled()
+  await dialog.getByLabel('Email address').fill('leaving-maker@example.com')
+  await screenshot(page, 'hosted-delete-account-dialog')
+  await dialog.getByRole('button', { name: 'Delete account' }).click()
+
+  await expect(page.getByRole('heading', { name: 'The 3D-print queue you run yourself' })).toBeVisible()
+  await page.goto('/sign-in')
+  await page.getByLabel('Email').fill('leaving-maker@example.com')
+  await page.getByLabel('Password').fill('correct-horse-battery-staple')
+  await page.getByLabel('Password').press('Enter')
+  await expect(page.getByText('Email or password is incorrect.')).toBeVisible()
+})
+
 async function screenshot(page: Page, name: string, fullPage = false) {
   if (!captureScreenshots) return
   await page.waitForTimeout(400)
