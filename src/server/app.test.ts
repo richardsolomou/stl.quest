@@ -699,10 +699,30 @@ describe('app initialization', () => {
     expect(await resolveSelfSignupConfig({ getSetting: async () => ({ enabled: false }) } as never)).toEqual({ enabled: false })
   })
 
-  it('keeps native social sign-in off until a super admin turns it on', async () => {
-    const { resolveNativeSocialSignInConfig } = await import('./app')
-    expect(await resolveNativeSocialSignInConfig({ getSetting: async () => undefined } as never)).toEqual({ enabled: false })
-    expect(await resolveNativeSocialSignInConfig({ getSetting: async () => ({ enabled: true }) } as never)).toEqual({ enabled: true })
+  it('keeps native social sign-in off until the deployment setting turns it on, and back off, without a restart', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-native-sign-in-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    vi.stubEnv('AUTH_GOOGLE_CLIENT_ID', 'google-id')
+    vi.stubEnv('AUTH_GOOGLE_CLIENT_SECRET', 'google-secret')
+    const { app, NATIVE_SOCIAL_SIGN_IN_SETTING } = await import('./app')
+    const instance = await app()
+    const start = async () =>
+      (
+        await instance.auth.handler(
+          new Request('http://localhost:3000/api/auth/native-auth-token/start', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+            body: JSON.stringify({ action: 'sign-in', provider: 'google', challenge: 'c'.repeat(43), next: '/' }),
+          }),
+        )
+      ).status
+
+    expect(await start()).toBe(403)
+    await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, { enabled: true })
+    expect(await start()).toBe(200)
+    await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, { enabled: false })
+    expect(await start()).toBe(403)
   })
 
   it('resolves the default storage folder to an absolute path', async () => {
