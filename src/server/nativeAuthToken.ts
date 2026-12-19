@@ -437,7 +437,10 @@ export function nativeAuthToken() {
               throw refuse('Session not found')
             const accounts = await context.context.internalAdapter.findAccounts(record.userId)
             if (!accounts.some((account) => account.providerId === record.provider)) throw refuse('Provider is not linked')
-            await setSessionCookie(context, session)
+            // The callback left the session to lapse with its answer; the shell collected it, so it lives as long as any other.
+            const expiresAt = new Date(Date.now() + context.context.sessionConfig.expiresIn * 1000)
+            await context.context.internalAdapter.updateSession(record.sessionToken, { expiresAt })
+            await setSessionCookie(context, { ...session, session: { ...session.session, expiresAt } })
           }
           if (context.body.navigation === '1') throw land(record.next, NATIVE_AUTH_SUCCESS_QUERY)
           return context.json({ id: context.body.id, action: record.action, provider: record.provider, next: record.next })

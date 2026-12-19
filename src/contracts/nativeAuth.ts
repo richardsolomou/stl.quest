@@ -36,11 +36,9 @@ export type NativeAuthAction = (typeof NATIVE_AUTH_ACTIONS)[number]
 /** Where the system browser hands its answer back: the scheme the shell registers in `mobile/app.json`. */
 export const NATIVE_AUTH_CALLBACK = 'stlquest://native-auth'
 
-const ERROR_CODE = /^[a-z0-9_]{1,100}$/
-
 /** A provider's refusal as the shell is told it: a short machine-readable code, or a generic one for anything else. */
 export function nativeAuthErrorCode(value: string | undefined) {
-  return value && ERROR_CODE.test(value) ? value : 'authentication_failed'
+  return value && NATIVE_AUTH_ERROR_CODE.test(value) ? value : 'authentication_failed'
 }
 
 export type NativeAuthRequest = { action: NativeAuthAction; challenge: string; next: string; provider: string }

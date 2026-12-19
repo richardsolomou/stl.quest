@@ -530,6 +530,16 @@ describe('collecting a native sign-in in the shell', () => {
     expect((await native.proof('exchange', answer)).status).toBe(400)
   })
 
+  it('keeps the collected session past the window an uncollected one lapses in', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const native = await member()
+    const exchanged = await native.proof('exchange', await signedInAnswer(native))
+
+    vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000)
+
+    expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('member@example.com')
+  })
+
   it('refuses the answer to anyone without the verifier', async () => {
     const native = await member()
     const answer = await signedInAnswer(native)
