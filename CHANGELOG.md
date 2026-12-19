@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.28.0
+
+### Minor Changes
+
+- ed45f2c: Connect a Shopify store under Settings → Online stores so its paid orders list their products, and choose the model and material each product prints as.
+
 ## 2.27.0
 
 ### Minor Changes
