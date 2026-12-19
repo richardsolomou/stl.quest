@@ -186,18 +186,15 @@ export function nativeAuthLanding(url: string, answer: NativeAuthAnswer): 'colle
 
 /**
  * Spends the collected answer, so nobody, this shell included, collects it again, then takes the outcome out of the
- * address and reloads, so the page renders with the session it now holds. A page the shell moved to meanwhile stays.
+ * address and reloads, so the page renders with the session it now holds.
  */
 export function nativeAuthConsumeScript(answer: NativeAuthAnswer, appUrl = APP_URL) {
   const body = JSON.stringify(JSON.stringify({ id: answer.id, token: answer.token, verifier: answer.verifier }))
   return `(() => {
-  const landed = location.href;
-  const settled = new URL(landed);
+  const settled = new URL(location.href);
   settled.searchParams.delete(${JSON.stringify(NATIVE_AUTH_SUCCESS_QUERY)});
   settled.searchParams.delete(${JSON.stringify(NATIVE_AUTH_ERROR_QUERY)});
-  const reload = () => {
-    if (location.href === landed) location.replace(settled.href);
-  };
+  const reload = () => location.replace(settled.href);
   fetch(${JSON.stringify(apiPath('consume', appUrl))}, {
     method: 'POST',
     credentials: 'same-origin',

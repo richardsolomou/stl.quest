@@ -220,22 +220,4 @@ describe('collecting the answer in the web view', () => {
     expect(new URL(replace.mock.calls[0]![0] as string).search).toBe('?tab=1')
     vi.unstubAllGlobals()
   })
-
-  it('leaves a page the shell moved to meanwhile where it is', async () => {
-    let spent!: (response: Response) => void
-    vi.stubGlobal(
-      'fetch',
-      vi.fn<typeof window.fetch>(() => new Promise((resolve) => (spent = resolve))),
-    )
-    const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => undefined)
-    window.history.replaceState(null, '', `/plan?__native_auth=${answer.id}`)
-
-    window.eval(nativeAuthConsumeScript(answer, 'https://print.example/stlquest/'))
-    window.history.pushState(null, '', '/queue')
-    spent(new Response('{}'))
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect(replace).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
-  })
 })
