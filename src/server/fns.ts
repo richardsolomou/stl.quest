@@ -1341,9 +1341,11 @@ export async function quotePublicFormRequest(
   take = takePublicQuote,
 ) {
   const workspace = await instance.repository.workspaceBySlug(workspaceSlug)
-  if (!workspace) throw new Response(errors().workspace.notFound, { status: 404 })
-  const limit = take(workspace.id, clientAddress(request))
+  // Guessed slugs spend the visitor's share too, so a visitor over it gets the same answer for every slug and cannot tell
+  // which workspaces exist.
+  const limit = take(workspace?.id ?? 'unknown-workspace', clientAddress(request))
   if (!limit.allowed) return { status: 'rate-limited' as const, retryAfterSeconds: limit.retryAfterSeconds }
+  if (!workspace) throw new Response(errors().workspace.notFound, { status: 404 })
   const context = await instance.publicWorkspace(workspace.slug)
   return await context.service.quotePublicRequest(input)
 }

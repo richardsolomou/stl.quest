@@ -191,6 +191,12 @@ describe('public form uploads', { timeout: 30_000 }, () => {
       status: 'rate-limited',
       retryAfterSeconds: expect.any(Number),
     })
+    // Over its share, the visitor gets the same answer for a slug that names no workspace.
+    expect(
+      await quotePublicFormRequest(instance, from('198.51.100.9'), { ...choices, workspaceSlug: 'no-such-workspace' }, take),
+    ).toMatchObject({
+      status: 'rate-limited',
+    })
     expect(await quotePublicFormRequest(instance, from('198.51.100.10'), choices, take)).toMatchObject({ status: 'quoted' })
     await expect(
       quotePublicFormRequest(instance, from('198.51.100.10'), { ...choices, workspaceSlug: 'no-such-workspace' }, take),

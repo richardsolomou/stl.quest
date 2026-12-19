@@ -57,7 +57,7 @@ async function asTusResponse(error: unknown) {
   return new Response(null, { status: error.status, statusText: message || error.statusText })
 }
 
-async function readUpload(store: DataStore, upload: Upload) {
+async function readUpload(store: DataStore, upload: Upload, maxBytes: number) {
   if (upload.storage?.type === 'file' && upload.storage.path) return new Uint8Array(await fs.promises.readFile(upload.storage.path))
   const readable = store as DataStore & { read?: (id: string) => Promise<Readable> | Readable }
   if (!readable.read) throw new Error('upload store cannot read finished uploads')
@@ -65,7 +65,7 @@ async function readUpload(store: DataStore, upload: Upload) {
   let length = 0
   for await (const chunk of await readable.read(upload.id)) {
     length += (chunk as Buffer).byteLength
-    if (length > PUBLIC_UPLOAD_LIMITS.maxBytes) throw new GuestUploadError(413, 'upload is larger than it declared')
+    if (length > maxBytes) throw new GuestUploadError(413, 'upload is larger than it declared')
     chunks.push(chunk as Buffer)
   }
   return new Uint8Array(Buffer.concat(chunks))
@@ -78,7 +78,8 @@ async function readUpload(store: DataStore, upload: Upload) {
 async function measure(store: DataStore, upload: Upload, context: FormContext) {
   const messages = serverMessages().server.publicUpload
   try {
-    const measured = await context.assetQueue.measureModel(await readUpload(store, upload))
+    const size = upload.size ?? PUBLIC_UPLOAD_LIMITS.maxBytes
+    const measured = await context.assetQueue.measureModel(size, async () => await readUpload(store, upload, size))
     const recorded = await context.service.measureGuestUpload(upload.id, {
       dimensions: measured.modelDimensions,
       volumeMm3: measured.modelVolumeMm3,

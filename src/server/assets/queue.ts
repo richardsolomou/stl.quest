@@ -432,12 +432,19 @@ export class AssetGenerationQueue {
 
   /**
    * Measures a model that belongs to no request yet, such as a visitor's upload to a public form, in the same worker,
-   * deadline, and memory budget as a request's assets, without drawing a thumbnail or preview. The worker takes the buffer.
+   * deadline, and memory budget as a request's assets, without drawing a thumbnail or preview. The budget is reserved for
+   * `size` before `read` loads the file, so uploads finishing together wait their turn rather than all sit in memory. The
+   * worker takes the buffer.
    */
-  async measureModel(file: Uint8Array): Promise<Pick<GeneratedAssets, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2'>> {
-    if (file.byteLength > this.maxSourceBytes) throw new SourceTooLargeError(this.maxSourceBytes, file.byteLength)
-    const release = await this.sourceBytes.acquire(file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER)
+  async measureModel(
+    size: number,
+    read: () => Promise<Uint8Array>,
+  ): Promise<Pick<GeneratedAssets, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2'>> {
+    if (size > this.maxSourceBytes) throw new SourceTooLargeError(this.maxSourceBytes, size)
+    const release = await this.sourceBytes.acquire(size * ASSET_GENERATION_MEMORY_MULTIPLIER)
     try {
+      const file = await read()
+      if (file.byteLength > size) throw new SourceTooLargeError(size, file.byteLength)
       await setImmediate()
       const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 } = await this.runPipeline(
         file,

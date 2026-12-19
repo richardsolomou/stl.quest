@@ -450,8 +450,34 @@ describe('asset generation queue', () => {
       sourceByteBudget: file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER,
     })
 
-    expect(await queue.measureModel(file.slice())).toMatchObject({ modelDimensions: { widthMm: 10, depthMm: 20, heightMm: 5 } })
-    await expect(queue.measureModel(new Uint8Array(file.byteLength + 1))).rejects.toBeInstanceOf(SourceTooLargeError)
+    expect(await queue.measureModel(file.byteLength, async () => file.slice())).toMatchObject({
+      modelDimensions: { widthMm: 10, depthMm: 20, heightMm: 5 },
+    })
+    const read = vi.fn(async () => new Uint8Array(file.byteLength + 1))
+    // Too large to measure: refused before the file is read into memory.
+    await expect(queue.measureModel(file.byteLength + 1, read)).rejects.toBeInstanceOf(SourceTooLargeError)
+    expect(read).not.toHaveBeenCalled()
+    // Larger than it declared: refused once read.
+    await expect(queue.measureModel(file.byteLength, read)).rejects.toBeInstanceOf(SourceTooLargeError)
+  })
+
+  it('reads a model to measure only once the source budget has room for it', async () => {
+    const file = triangleStl(10, 20, 5)
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, {
+      sourceByteBudget: file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER,
+    })
+    let finishFirstRead!: () => void
+    const firstRead = new Promise<Uint8Array>((resolve) => (finishFirstRead = () => resolve(file.slice())))
+    const secondRead = vi.fn(async () => file.slice())
+
+    const first = queue.measureModel(file.byteLength, async () => await firstRead)
+    const second = queue.measureModel(file.byteLength, secondRead)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(secondRead).not.toHaveBeenCalled()
+
+    finishFirstRead()
+    await Promise.all([first, second])
+    expect(secondRead).toHaveBeenCalledOnce()
   })
 
   it('serializes jobs that each consume the source byte budget', async () => {
