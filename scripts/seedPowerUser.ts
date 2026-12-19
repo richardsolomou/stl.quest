@@ -622,7 +622,7 @@ for (const [index, spec] of specs.entries()) {
   // Part of a big order often runs ahead of the rest, so many prints have copies in two stages.
   const moved = spec.status === 'todo' ? 0 : quantity > 3 && random() < 0.5 ? Math.ceil(quantity / 2) : quantity
   const movedAt = spec.status === 'in_progress' ? printedAt : spec.status === 'up_next' ? NOW - between(1, 48) * HOUR : finishedAt
-  if (moved) await scoped.moveCopies({ id, from: 'todo', to: spec.status, count: moved, movedAt: Math.min(NOW, movedAt!) })
+  if (moved) await scoped.moveCopies({ id, from: 'todo', to: spec.status, count: moved, movedAt: Math.round(Math.min(NOW, movedAt!)) })
   await repo.database.update(requestsTable).set({ createdAt }).where(eq(requestsTable.id, id)).run()
   const status = moved ? spec.status : 'todo'
   const tag = tagSpecs.find(([, , tagStatus]) => tagStatus === status)

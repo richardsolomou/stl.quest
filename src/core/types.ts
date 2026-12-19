@@ -1,4 +1,5 @@
 import type { ModelFormat } from './assetKeys'
+import type { ApiToken, ApiTokenScope } from './apiTokens'
 import type { StoragePlan } from './plans'
 import type { NotificationKind, NotificationPreferences } from './notifications'
 import type { OnboardingProgress } from './onboarding'
@@ -12,6 +13,7 @@ import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage 
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
+import type { CopyStageChange } from './report'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from './spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from './spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from './orders/pendingOrders'
@@ -528,6 +530,16 @@ interface RepositoryShape {
   claimInvite(tokenHash: string, now: number): Invite | undefined
   completeInvite(id: string, userId: string): void
   deleteInvite(id: string): void
+  /** The workspace's API tokens, oldest first, each with the member it acts as. */
+  listApiTokens(): ApiToken[]
+  /** Stores a new token by the hash of its secret, unless the workspace already holds `maxTokens` tokens. */
+  createApiToken(
+    token: { id: string; name: string; scope: ApiTokenScope; tokenHash: string; createdBy: string },
+    now: number,
+    maxTokens: number,
+  ): boolean
+  /** Deletes a token, after which its secret no longer authenticates; false when the workspace holds no such token. */
+  revokeApiToken(id: string): boolean
   spoolmanConnection(): { createdAt: number; receivedAt?: number } | undefined
   /** Stores the hash of a new token, which replaces the old one and keeps the spools already received. */
   connectSpoolman(tokenHash: string, now: number): void
@@ -586,6 +598,10 @@ interface RepositoryShape {
   /** Prints with live usage. */
   usageRequestIds(): string[]
   listUsage(filters: UsageFilters): UsageEvent[]
+  /** Every logged change of each print created or changed since `since`, oldest first. */
+  copyStageHistory(since: number): CopyStageChange[]
+  /** When the first logged copy stage change of a print still here happened; undefined while there is none. */
+  copyStageLogStart(): number | undefined
   /** Live events summed per consumable, kind, and unit, leaving out estimates of past prints, which never moved stock. */
   stockTotals(): StockTotal[]
   /** Every printer's printing runs over its whole life, and since each part's last replacement on it (see core/maintenance). */

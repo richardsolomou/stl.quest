@@ -152,6 +152,7 @@ import {
   type SpoolmanMatch,
 } from './spoolman'
 import { SPOOLMAN_CATALOGUE } from './spoolmanCatalogue'
+import { apiTokenName, MAX_API_TOKENS, type ApiTokenScope } from './apiTokens'
 import {
   MAX_SPOOLMAN_RESTOCKS,
   restockFilament,
@@ -1642,6 +1643,49 @@ export class STLQuestService {
         }
       }),
     }
+  }
+
+  /** A workspace inventory list, for admins and the API tokens that act as one. */
+  async inventory<Kind extends InventoryKind>(kind: Kind, identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.repository.listInventory(kind)
+  }
+
+  async listApiTokens(identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.repository.listApiTokens()
+  }
+
+  /** Stores the hash of a new API token that acts as the admin who creates it; the secret itself is never stored. */
+  async createApiToken(input: { name: string; scope: ApiTokenScope }, tokenHash: string, identity: Identity) {
+    this.requireAdmin(identity)
+    // A token outlives the session that made it, so impersonating an admin must not leave one behind in their name.
+    if (identity.impersonatedBy) throw new Response(this.text.api.impersonating, { status: 403 })
+    const name = apiTokenName(input.name)
+    if (!name) throw new Response(this.text.api.invalidTokenName, { status: 400 })
+    const id = crypto.randomUUID()
+    if (
+      !(await this.repository.createApiToken(
+        { id, name, scope: input.scope, tokenHash, createdBy: identity.id },
+        Date.now(),
+        MAX_API_TOKENS,
+      ))
+    )
+      throw new Response(this.text.api.tooManyTokens(MAX_API_TOKENS), { status: 409 })
+    this.changed('settings.changed')
+    this.capture(identity.id, 'api_token_created', { scope: input.scope })
+    return { id }
+  }
+
+  async revokeApiToken(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.revokeApiToken(id))) throw new Response(this.text.api.tokenNotFound, { status: 404 })
+    this.changed('settings.changed')
+  }
+
+  /** Records that an API call finished, by its route and status alone. */
+  apiRequestCompleted(identity: Identity, endpoint: string, status: number) {
+    this.capture(identity.id, 'api_request_completed', { endpoint, status })
   }
 
   /** Starts or replaces the workspace's connection with the hash of a new token; the old token stops working at once. */
