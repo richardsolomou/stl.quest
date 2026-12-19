@@ -155,6 +155,18 @@ describe('push devices', () => {
     await expect(register(asMaker, 'ExponentPushToken[admin-phone]')).rejects.toThrow('forbidden')
     expect(await instance.repository.pushTokens(makerId)).toEqual([])
   })
+
+  it('keeps an impersonating administrator from turning off the impersonated account’s device', async () => {
+    const admin = await signUp('admin@example.com')
+    const maker = await signUp('maker@example.com')
+    await register(maker, 'ExponentPushToken[maker-phone]')
+    const makerId = await userId(maker)
+    const impersonated = await instance.auth.api.impersonateUser({ body: { userId: makerId }, headers: admin, returnHeaders: true })
+    const asMaker = cookiesOf(impersonated.headers)
+
+    await expect(unregister(asMaker, 'ExponentPushToken[maker-phone]')).rejects.toThrow('forbidden')
+    expect(await instance.repository.pushTokens(makerId)).toEqual(['ExponentPushToken[maker-phone]'])
+  })
 })
 
 describe('push device tokens', () => {

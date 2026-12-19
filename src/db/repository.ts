@@ -66,6 +66,7 @@ import type { InventoryItems, InventoryKind } from '../core/inventory'
 import type { Consumable } from '../core/consumables'
 import type { Store } from '../core/stores'
 import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type InventoryReferences } from '../core/inventoryDeletion'
+import type { ApiToken, ApiTokenScope } from '../core/apiTokens'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
@@ -76,6 +77,7 @@ import { configuredDatabaseBackend } from './config'
 import type { STLQuestDatabase } from './connection'
 import {
   account as authAccount,
+  apiTokens,
   assetGenerationJobs,
   assetMigrations,
   deploymentSettings,
@@ -103,6 +105,7 @@ import {
   printers,
   pushDevice,
   consumables,
+  copyStageChanges,
   equipment,
   managedStorageAccounts,
   managedStorageUsage,
@@ -131,6 +134,7 @@ import {
 } from './repository/mappers'
 import type { MaintenanceTotals } from '../core/maintenance'
 import { MAX_USAGE_LIST, type UsageEvent, type UsageFilters } from '../core/usage'
+import type { CopyStageChange } from '../core/report'
 import type { PriceCalculatorCurrency } from '../core/priceCalculator'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from '../core/plates'
 import { MAX_PRINT_JOBS, type PrintJob, type PrintJobChanges, type PrintSkips } from '../core/printJobs'
@@ -1522,6 +1526,9 @@ export class DrizzleRepository implements Repository {
         const started = workflow.statuses.slice(1).reduce((sum, status) => sum + (request.counts[status.id] ?? 0), 0)
         if (fields.quantity < Math.max(started, 1)) throw new Response('cannot reduce below started copies', { status: 409 })
         const initialQuantity = fields.quantity - started
+        const cut = (request.counts[initialStatus().id] ?? 0) - initialQuantity
+        if (cut > 0) await this.logCopyStageChange(tx, { requestId: id, from: initialStatus().id, copies: cut, at: Date.now() })
+        if (cut < 0) await this.logCopyStageChange(tx, { requestId: id, to: initialStatus().id, copies: -cut, at: Date.now() })
         const assignments = and(
           eq(printGroupItems.workspaceId, await this.workspace()),
           eq(printGroupItems.requestId, id),
@@ -1576,6 +1583,15 @@ export class DrizzleRepository implements Repository {
 
   async deleteRequest(id: string, database: DatabaseExecutor = this.database) {
     const workspaceId = await this.workspace()
+    // The stage log outlives the print, so the copies it finished stay in the report's past periods.
+    const stages = await database
+      .select({ status: requestStatuses.statusId, quantity: requestStatuses.quantity })
+      .from(requestStatuses)
+      .where(and(eq(requestStatuses.workspaceId, workspaceId), eq(requestStatuses.requestId, id), gt(requestStatuses.quantity, 0)))
+      .all()
+    const deletedAt = Date.now()
+    for (const { status, quantity } of stages)
+      await this.logCopyStageChange(database, { requestId: id, from: status, copies: quantity, at: deletedAt })
     await database
       .delete(requests)
       .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
@@ -1704,6 +1720,7 @@ export class DrizzleRepository implements Repository {
             )
             .run()
           if (statusUpdate.changes !== 1) throw new Response('invalid group delete', { status: 409 })
+          await this.logCopyStageChange(tx, { requestId: id, from: status, copies: copyCount(stageInputs), at: Date.now() })
         }
         const total = copyCount(requestInputs)
         if (deleteRequest) {
@@ -2627,6 +2644,46 @@ export class DrizzleRepository implements Repository {
       .limit(Math.min(filters.limit ?? MAX_USAGE_LIST, MAX_USAGE_LIST))
       .all()
     return rows.map(mapUsageEvent)
+  }
+
+  async copyStageHistory(since: number) {
+    const workspaceId = await this.workspace()
+    const changedSince = this.database
+      .select({ requestId: copyStageChanges.requestId })
+      .from(copyStageChanges)
+      .where(and(eq(copyStageChanges.workspaceId, workspaceId), gte(copyStageChanges.changedAt, since)))
+    const createdSince = this.database
+      .select({ id: requests.id })
+      .from(requests)
+      .where(and(eq(requests.workspaceId, workspaceId), gte(requests.createdAt, since)))
+    const rows = await this.database
+      .select()
+      .from(copyStageChanges)
+      .where(
+        and(
+          eq(copyStageChanges.workspaceId, workspaceId),
+          or(inArray(copyStageChanges.requestId, changedSince), inArray(copyStageChanges.requestId, createdSince)),
+        ),
+      )
+      .orderBy(copyStageChanges.changedAt, copyStageChanges.id)
+      .all()
+    return rows.map((row): CopyStageChange => ({
+      requestId: row.requestId,
+      ...(row.fromStatus !== null && { from: row.fromStatus }),
+      ...(row.toStatus !== null && { to: row.toStatus }),
+      copies: row.copies,
+      at: row.changedAt,
+    }))
+  }
+
+  async copyStageLogStart() {
+    const workspaceId = await this.workspace()
+    const row = await this.database
+      .select({ first: sql<number | null>`min(${copyStageChanges.changedAt})`.mapWith(Number) })
+      .from(copyStageChanges)
+      .where(eq(copyStageChanges.workspaceId, workspaceId))
+      .get()
+    return row?.first ?? undefined
   }
 
   async stockTotals() {
@@ -3719,6 +3776,36 @@ export class DrizzleRepository implements Repository {
       .get()
   }
 
+  /**
+   * The API token with this hash, its workspace, and the member it acts as, with their current role; global, since the
+   * token is all the request carries.
+   */
+  async apiTokenForHash(tokenHash: string) {
+    return await this.database
+      .select({
+        id: apiTokens.id,
+        scope: apiTokens.scope,
+        lastUsedAt: apiTokens.lastUsedAt,
+        workspace: { id: organization.id, name: organization.name, slug: organization.slug },
+        role: member.role,
+        user: { id: user.id, email: user.email, name: user.name },
+      })
+      .from(apiTokens)
+      .innerJoin(organization, eq(organization.id, apiTokens.workspaceId))
+      .innerJoin(member, and(eq(member.organizationId, apiTokens.workspaceId), eq(member.userId, apiTokens.createdBy)))
+      .innerJoin(user, eq(user.id, apiTokens.createdBy))
+      .where(eq(apiTokens.tokenHash, tokenHash))
+      .get()
+  }
+
+  async recordApiTokenUse(workspaceId: string, id: string, now: number) {
+    await this.database
+      .update(apiTokens)
+      .set({ lastUsedAt: now })
+      .where(and(eq(apiTokens.workspaceId, workspaceId), eq(apiTokens.id, id)))
+      .run()
+  }
+
   /** The workspace a Spoolman token sends to; global, since the token is all the request carries. */
   async workspaceForSpoolmanToken(tokenHash: string) {
     return await this.database
@@ -3949,11 +4036,20 @@ export class DrizzleRepository implements Repository {
     if (!current) throw new Response('member not found', { status: 404 })
     if (current.role === 'owner') throw new Response('transfer workspace ownership before changing the owner role', { status: 409 })
     if (role === 'owner') throw new Response('ownership transfer is not supported here', { status: 400 })
-    await this.database
-      .update(member)
-      .set({ role })
-      .where(and(eq(member.organizationId, await this.workspace()), eq(member.userId, userId)))
-      .run()
+    const workspaceId = await this.workspace()
+    await this.database.transaction(async (tx) => {
+      await tx
+        .update(member)
+        .set({ role })
+        .where(and(eq(member.organizationId, workspaceId), eq(member.userId, userId)))
+        .run()
+      // A token acts as the admin who created it, so it goes with their admin role rather than waiting for it to return.
+      if (role === 'member')
+        await tx
+          .delete(apiTokens)
+          .where(and(eq(apiTokens.workspaceId, workspaceId), eq(apiTokens.createdBy, userId)))
+          .run()
+    })
   }
 
   async removeWorkspaceMember(userId: string) {
@@ -4044,6 +4140,56 @@ export class DrizzleRepository implements Repository {
       await this.addWorkspaceMemberWith(tx, workspaceId, identity.id, invite.role === 'admin' ? 'admin' : 'member')
       return { ...mapInvite(invite), usedAt: now }
     })
+  }
+
+  async listApiTokens(): Promise<ApiToken[]> {
+    const rows = await this.database
+      .select({
+        id: apiTokens.id,
+        name: apiTokens.name,
+        scope: apiTokens.scope,
+        createdAt: apiTokens.createdAt,
+        lastUsedAt: apiTokens.lastUsedAt,
+        createdById: apiTokens.createdBy,
+        createdByName: user.name,
+      })
+      .from(apiTokens)
+      .innerJoin(user, eq(user.id, apiTokens.createdBy))
+      .where(eq(apiTokens.workspaceId, await this.workspace()))
+      .orderBy(asc(apiTokens.createdAt), asc(apiTokens.id))
+      .all()
+    return rows.map(({ createdById, createdByName, lastUsedAt, ...token }) => ({
+      ...token,
+      createdBy: { id: createdById, name: createdByName },
+      ...(lastUsedAt !== null && { lastUsedAt }),
+    }))
+  }
+
+  async createApiToken(
+    token: { id: string; name: string; scope: ApiTokenScope; tokenHash: string; createdBy: string },
+    now: number,
+    maxTokens: number,
+  ) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const held = (await tx.select({ total: count() }).from(apiTokens).where(eq(apiTokens.workspaceId, workspaceId)).get())?.total ?? 0
+      if (held >= maxTokens) return false
+      await tx
+        .insert(apiTokens)
+        .values({ ...token, workspaceId, createdAt: now })
+        .run()
+      return true
+    })
+  }
+
+  async revokeApiToken(id: string) {
+    const removed = await this.database
+      .delete(apiTokens)
+      .where(and(eq(apiTokens.workspaceId, await this.workspace()), eq(apiTokens.id, id)))
+      .returning({ id: apiTokens.id })
+      .all()
+    return removed.length > 0
   }
 
   async spoolmanConnection() {
@@ -4875,6 +5021,31 @@ export class DrizzleRepository implements Repository {
   }
 
   /**
+   * Logs a change after the print's latest logged one, so its rows sort in the order they were written: a move whose
+   * time was read before a concurrent move committed, or a second change in the same millisecond, lands just after.
+   */
+  private async logCopyStageChange(db: DatabaseExecutor, change: CopyStageChange) {
+    const workspaceId = await this.workspace()
+    const latest = await db
+      .select({ at: sql<number | null>`max(${copyStageChanges.changedAt})`.mapWith(Number) })
+      .from(copyStageChanges)
+      .where(and(eq(copyStageChanges.workspaceId, workspaceId), eq(copyStageChanges.requestId, change.requestId)))
+      .get()
+    await db
+      .insert(copyStageChanges)
+      .values({
+        id: crypto.randomUUID(),
+        workspaceId,
+        requestId: change.requestId,
+        fromStatus: change.from ?? null,
+        toStatus: change.to ?? null,
+        copies: change.copies,
+        changedAt: latest?.at !== undefined && change.at <= latest.at ? latest.at + 1 : change.at,
+      })
+      .run()
+  }
+
+  /**
    * Moves a print's copy counts between stages, leaving tag assignments to the caller, and fails with 409 when the
    * source stage no longer holds `fromQuantity` copies, the count the caller's checks read.
    */
@@ -4901,6 +5072,7 @@ export class DrizzleRepository implements Repository {
       )
       .get()
     if (!target) throw new Error('invalid target status')
+    const movedAt = input.movedAt ?? Date.now()
     const source = await db
       .update(requestStatuses)
       .set({
@@ -4925,12 +5097,13 @@ export class DrizzleRepository implements Repository {
       .set({
         quantity: sql`${requestStatuses.quantity} + ${input.count}`,
         sortOrder: sql`CASE WHEN ${requestStatuses.quantity} = 0 THEN ${from.sortOrder} ELSE ${requestStatuses.sortOrder} END`,
-        completedAt: input.to === 'done' ? (input.movedAt ?? Date.now()) : requestStatuses.completedAt,
+        completedAt: input.to === 'done' ? movedAt : requestStatuses.completedAt,
       })
       .where(
         and(eq(requestStatuses.workspaceId, workspaceId), eq(requestStatuses.requestId, input.id), eq(requestStatuses.statusId, input.to)),
       )
       .run()
+    await this.logCopyStageChange(db, { requestId: input.id, from: input.from, to: input.to, copies: input.count, at: movedAt })
     await db
       .update(requests)
       .set({ ...(input.filePath ? { filePath: input.filePath } : {}), updatedAt: Date.now() })

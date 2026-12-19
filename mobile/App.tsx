@@ -21,6 +21,7 @@ import {
   type AppShellCommand,
   type AppShellState,
 } from './src/appShellState'
+import { listenForAppLinks } from './src/appLinkListener'
 import {
   applicationNavigationScript,
   classifyNavigation,
@@ -151,6 +152,23 @@ function AppShell() {
   }, [])
   useEffect(() => cancelScheduledDrain, [cancelScheduledDrain])
 
+  /** Commits a state whose web view starts over, such as after a crash or at a launch link. */
+  const startOver = useCallback(
+    (state: AppShellState) => {
+      cancelScheduledDrain()
+      // A fresh web view has reported nothing yet, so its first load start always counts as a new document.
+      mainFrameUrl.current = null
+      commit(state)
+    },
+    [cancelScheduledDrain, commit],
+  )
+
+  // A verified link opens the app at its page: the link that launched it, or one tapped while it runs.
+  useEffect(
+    () => listenForAppLinks(Linking, { current: () => shellRef.current, startOver, navigate: commitAndDrain }),
+    [commitAndDrain, startOver],
+  )
+
   // A load finishes before the web view reports an error for the same document, so readiness waits one turn for it.
   const finishWebLoad = (url: string) => {
     cancelScheduledDrain()
@@ -168,12 +186,7 @@ function AppShell() {
     commit(webLoadFailed(shellRef.current))
   }
 
-  const remount = () => {
-    cancelScheduledDrain()
-    // A fresh web view has reported nothing yet, so its first load start always counts as a new document.
-    mainFrameUrl.current = null
-    commit(webViewRemounted(shellRef.current))
-  }
+  const remount = () => startOver(webViewRemounted(shellRef.current))
 
   // A tapped notice opens its page inside the app, once, whether its tap started the app or reached it while open.
   const [openOnce] = useState(tapOnce)

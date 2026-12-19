@@ -37,6 +37,11 @@ export const PUSH_TTL_SECONDS = 24 * 60 * 60
 
 type Outcome = { status?: unknown; id?: unknown; details?: { error?: unknown } }
 
+/** Expo's replies are read as untrusted JSON: an object whose fields are checked before use. */
+function isRecord(value: unknown): value is Outcome & Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
 export function expoPushSenderFromEnvironment(
   options: Pick<ExpoPushSenderOptions, 'onUnregistered' | 'log'>,
   environment: NodeJS.ProcessEnv = process.env,
@@ -52,10 +57,12 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
   const { log } = options
 
   /**
-   * The parsed body of a successful answer, or undefined once retrying stops helping. A send whose answer was lost
-   * may already have reached the phones, so only `resendLost` requests, which change nothing, retry after one.
+   * The parsed body of a successful answer, or undefined once retrying stops helping. Every request retries a rate
+   * limit, which Expo answers before it sends anything. A send that fails any other way, by a lost answer or a server
+   * error, may already have reached some phones, and a pushed notice can't be recalled, so only `idempotent`
+   * requests, which change nothing, retry after one.
    */
-  async function post(path: string, body: unknown, resendLost: boolean): Promise<unknown> {
+  async function post(path: string, body: unknown, idempotent: boolean): Promise<unknown> {
     for (let attempt = 1; attempt <= PUSH_ATTEMPTS; attempt += 1) {
       if (attempt > 1) await sleep(RETRY_BASE_MS * 2 ** (attempt - 2))
       try {
@@ -67,10 +74,10 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
         })
         if (response.ok) return (await response.json()) as unknown
         log('push_request_refused', { status: response.status, attempt })
-        if (response.status !== 429 && response.status < 500) return undefined
+        if (response.status !== 429 && !(idempotent && response.status >= 500)) return undefined
       } catch (error) {
         log('push_request_failed', { error: error instanceof Error ? error.name : 'unknown', attempt })
-        if (!resendLost) return undefined
+        if (!idempotent) return undefined
       }
     }
     return undefined
@@ -88,10 +95,11 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
   async function checkReceipts(tickets: Map<string, string>) {
     const gone: string[] = []
     for (const ids of chunks([...tickets.keys()], RECEIPTS_PER_REQUEST)) {
-      const answer = (await post('/--/api/v2/push/getReceipts', { ids }, true)) as { data?: Record<string, Outcome> } | undefined
-      for (const [id, receipt] of Object.entries(answer?.data ?? {})) {
+      const answer = await post('/--/api/v2/push/getReceipts', { ids }, true)
+      const receipts = isRecord(answer) && isRecord(answer.data) ? answer.data : {}
+      for (const [id, receipt] of Object.entries(receipts)) {
         const token = tickets.get(id)
-        if (!token || receipt.status !== 'error') continue
+        if (!token || !isRecord(receipt) || receipt.status !== 'error') continue
         if (receipt.details?.error === 'DeviceNotRegistered') gone.push(token)
         else log('push_receipt_failed', { error: errorCode(receipt) })
       }
@@ -104,7 +112,7 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
       const gone: string[] = []
       const tickets = new Map<string, string>()
       for (const batch of chunks(messages, MESSAGES_PER_REQUEST)) {
-        const answer = (await post(
+        const answer = await post(
           '/--/api/v2/push/send',
           batch.map((message) => ({
             to: message.to,
@@ -116,17 +124,27 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
             channelId: 'default',
           })),
           false,
-        )) as { data?: Outcome[] } | undefined
-        answer?.data?.forEach((ticket, index) => {
+        )
+        const sent = isRecord(answer) && Array.isArray(answer.data) ? (answer.data as unknown[]) : []
+        sent.forEach((ticket, index) => {
           const token = batch[index]?.to
-          if (!token) return
+          if (!token || !isRecord(ticket)) return
           if (ticket.status === 'ok' && typeof ticket.id === 'string') tickets.set(ticket.id, token)
           else if (ticket.details?.error === 'DeviceNotRegistered') gone.push(token)
           else if (ticket.status === 'error') log('push_ticket_failed', { error: errorCode(ticket) })
         })
       }
       await forget(gone)
-      if (tickets.size > 0) later(() => void checkReceipts(tickets), RECEIPT_DELAY_MS)
+      if (tickets.size > 0) {
+        // Runs outside any caller, so a failure here would otherwise surface as an unhandled rejection.
+        later(
+          () =>
+            void checkReceipts(tickets).catch((error: unknown) =>
+              log('push_receipt_check_failed', { error: error instanceof Error ? error.name : 'unknown' }),
+            ),
+          RECEIPT_DELAY_MS,
+        )
+      }
       return tickets.size
     },
   }

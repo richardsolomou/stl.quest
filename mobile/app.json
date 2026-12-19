@@ -10,7 +10,6 @@
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#dcdfdd",
     "ios": {
-      "bundleIdentifier": "quest.stl",
       "supportsTablet": true,
       "infoPlist": {
         "NSAppTransportSecurity": {
@@ -36,7 +35,6 @@
       }
     },
     "android": {
-      "package": "quest.stl",
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.SYSTEM_ALERT_WINDOW",

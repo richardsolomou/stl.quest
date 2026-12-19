@@ -79,14 +79,90 @@ describe('Expo push sender', () => {
     expect(expo.sent().map(({ to }) => to)).toEqual(messages.map(({ to }) => to))
   })
 
-  it('retries an overloaded service with growing waits', async () => {
-    expo.script('send', { status: 503 }, { status: 500 })
+  it('retries a rate limit with growing waits', async () => {
+    expo.script('send', { status: 429 }, { status: 429 })
 
     await sender().send([message('phone')])
 
     expect(expo.received).toHaveLength(3)
     expect(waits).toEqual([1_000, 2_000])
     expect(deferred).toHaveLength(1)
+  })
+
+  it('does not resend a notice after a server error, since Expo may have sent part of it', async () => {
+    expo.script('send', { status: 503 })
+
+    await expect(sender().send([message('phone')])).resolves.toBe(0)
+
+    expect(expo.received).toHaveLength(1)
+    expect(waits).toEqual([])
+    expect(logs).toEqual([{ event: 'push_request_refused', detail: { status: 503, attempt: 1 } }])
+  })
+
+  it('asks again for receipts after a server error', async () => {
+    expo.script('getReceipts', { status: 502 })
+
+    await sender().send([message('phone')])
+    await checkReceipts()
+
+    expect(expo.received.filter(({ path }) => path === 'getReceipts')).toHaveLength(2)
+  })
+
+  it('survives a send reply it cannot read', async () => {
+    expo.script('send', { status: 200, body: { data: { ticket: 'not a list' } } }, { status: 200, body: { data: [null] } })
+
+    await expect(sender().send([message('phone')])).resolves.toBe(0)
+    await expect(sender().send([message('phone')])).resolves.toBe(0)
+
+    expect(deferred).toEqual([])
+  })
+
+  it('still reads the rest of a receipt reply that holds an unreadable receipt', async () => {
+    expo.script('getReceipts', {
+      status: 200,
+      body: {
+        data: {
+          'ticket-ExponentPushToken[odd]': null,
+          'ticket-ExponentPushToken[gone]': { status: 'error', details: { error: 'DeviceNotRegistered' } },
+        },
+      },
+    })
+    const rejections: unknown[] = []
+    const onRejection = (reason: unknown) => void rejections.push(reason)
+    process.on('unhandledRejection', onRejection)
+    try {
+      await sender().send([message('odd'), message('gone')])
+      await checkReceipts()
+    } finally {
+      process.off('unhandledRejection', onRejection)
+    }
+
+    expect(rejections).toEqual([])
+    expect(forgotten).toEqual(['ExponentPushToken[gone]'])
+  })
+
+  it('logs a receipt check that fails instead of leaving it to crash the process', async () => {
+    const rejections: unknown[] = []
+    const onRejection = (reason: unknown) => void rejections.push(reason)
+    process.on('unhandledRejection', onRejection)
+    try {
+      await expoPushSender({
+        accessToken: ACCESS_TOKEN,
+        origin: expo.origin,
+        onUnregistered: () => undefined,
+        log: (event, detail) => logs.push({ event, detail }),
+        sleep: () => Promise.reject(new RangeError('clock gone')),
+        later: (work, milliseconds) => void deferred.push({ work, milliseconds }),
+      }).send([message('phone')])
+      expo.script('getReceipts', { status: 503 })
+      await checkReceipts()
+      await expect.poll(() => logs.map(({ event }) => event)).toContain('push_receipt_check_failed')
+    } finally {
+      process.off('unhandledRejection', onRejection)
+    }
+
+    expect(rejections).toEqual([])
+    expect(logs.at(-1)).toEqual({ event: 'push_receipt_check_failed', detail: { error: 'RangeError' } })
   })
 
   it('does not resend a notice whose answer was lost, since the phones may already show it', async () => {
@@ -117,7 +193,7 @@ describe('Expo push sender', () => {
   })
 
   it('gives up quietly after its last attempt', async () => {
-    expo.script('send', ...Array.from({ length: PUSH_ATTEMPTS }, () => ({ status: 502 })))
+    expo.script('send', ...Array.from({ length: PUSH_ATTEMPTS }, () => ({ status: 429 })))
 
     await expect(sender().send([message('phone')])).resolves.toBe(0)
 
@@ -174,7 +250,7 @@ describe('Expo push sender', () => {
   it('keeps device tokens out of its logs', async () => {
     expo.script(
       'send',
-      { status: 500, body: { errors: [{ message: 'ExponentPushToken[phone] failed' }] } },
+      { status: 429, body: { errors: [{ message: 'ExponentPushToken[phone] failed' }] } },
       {
         status: 200,
         body: { data: [{ status: 'error', message: 'ExponentPushToken[phone]', details: { error: 'ExponentPushToken[phone]' } }] },
