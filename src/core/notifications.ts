@@ -46,6 +46,31 @@ export function readyPrintsByRequester(prints: ReadyPrint[], actorId: string) {
   return new Map([...byRequester].map(([ownerUserId, items]) => [ownerUserId, [...items.values()]]))
 }
 
+/** Generic enough for a lock screen: it counts copies and names nothing a person typed. */
+export function printReadyPush(t: Messages['server']['push'], prints: { count: number }[]) {
+  const copies = prints.reduce((sum, print) => sum + print.count, 0)
+  return { title: t.printReady.title(copies), body: t.printReady.body(copies) }
+}
+
+/** Where tapping a print-ready notification goes: the workspace the prints are in. */
+export function printReadyDestination(workspaceId: string) {
+  return `/?${new URLSearchParams({ workspace: workspaceId })}`
+}
+
+const DESTINATION_ID = /^[A-Za-z0-9_-]{1,64}$/
+
+/**
+ * What a notification's destination opens, or undefined for anything this server does not write. The app checks every
+ * destination before opening it, so a notification can only ever lead to a workspace the person still has to load.
+ */
+export function notificationDestination(path: unknown): { workspaceId: string } | undefined {
+  if (typeof path !== 'string' || !path.startsWith('/?')) return undefined
+  const search = new URLSearchParams(path.slice(2))
+  const workspaceId = search.get('workspace')
+  if ([...search.keys()].length !== 1 || !workspaceId || !DESTINATION_ID.test(workspaceId)) return undefined
+  return { workspaceId }
+}
+
 /** A custom template replaces the subject and HTML; the plain-text part keeps the standard wording as a fallback. */
 function withTemplate<Kind extends EmailTemplateKind>(
   rendered: ReturnType<typeof renderEmail>,

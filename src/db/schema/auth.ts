@@ -55,6 +55,22 @@ export const session = sqliteTable(
   (table) => [index('session_userId_idx').on(table.userId)],
 )
 
+/** A phone that gets push notifications, bound to the session that registered it, so signing out there stops them. */
+export const pushDevice = sqliteTable(
+  'push_device',
+  {
+    token: text().primaryKey().notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => session.id, { onDelete: 'cascade' }),
+    lastSeenAt: integer('last_seen_at').notNull(),
+  },
+  (table) => [index('push_device_user_idx').on(table.userId), index('push_device_session_idx').on(table.sessionId)],
+)
+
 export const organization = sqliteTable(
   'organization',
   {
