@@ -213,7 +213,7 @@ STL Quest is also a [Model Context Protocol](https://modelcontextprotocol.io) se
 | `list_printers`  | Lists printers.                                   | `GET /api/v1/printers`                   |
 | `list_materials` | Lists materials.                                  | `GET /api/v1/materials`                  |
 
-A read-only token is offered only the tools that change nothing, so an agent you give one cannot create or move anything. Tools take JSON, so models are not sent through MCP: create a request from a model, or price one, through the REST endpoints. A tool that fails answers with a tool error whose text is the API's error shape, such as `{ "error": { "code": "not_found", "message": "…" } }`.
+A read-only token is offered only the tools that change nothing, so an agent you give one cannot create or move anything. Tools take JSON, so models are not sent through MCP: create a request from a model, or price one, through the REST endpoints. A tool that fails answers with a tool error whose text is the API's error shape, such as `{ "error": { "code": "not_found", "message": "…" } }`. Arguments that do not match a tool's input schema, and a tool the token is not offered, get the protocol's own invalid-params error instead.
 
 The server keeps no session between calls, so it answers `405` to `GET` and `DELETE` and every message is a `POST`.
 
