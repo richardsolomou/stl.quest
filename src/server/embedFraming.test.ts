@@ -67,10 +67,13 @@ describe('who may frame a page', { timeout: 30_000 }, () => {
     })
     const policy = (result instanceof Response ? result : result.response).headers.get('content-security-policy') ?? ''
     const sources = (directive: string) => new RegExp(`${directive} ([^;]+)`).exec(policy)?.[1].split(' ') ?? []
-    return {
-      script: sources('script-src').includes('https://challenges.cloudflare.com'),
-      frame: sources('frame-src').includes('https://challenges.cloudflare.com'),
-    }
+    const allowsCaptcha = (directive: string) =>
+      sources(directive).some((source) => {
+        if (!URL.canParse(source)) return false
+        const url = new URL(source)
+        return url.protocol === 'https:' && url.hostname === 'challenges.cloudflare.com'
+      })
+    return { script: allowsCaptcha('script-src'), frame: allowsCaptcha('frame-src') }
   }
 
   it("opens each workspace's form only to the sites that workspace lists", async () => {
