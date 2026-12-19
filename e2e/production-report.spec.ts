@@ -37,20 +37,21 @@ function table(page: Page, id: string) {
 test('reports throughput, lead time, and printers on a seeded print farm', async ({ page, browser, baseURL }) => {
   test.setTimeout(180_000)
   await page.setViewportSize({ width: 1280, height: 900 })
-  // The shared owner's workspace starts with one printer and no finished work.
-  await enterAdminWorkspace(page)
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Report' }).click()
-  await expect(page).toHaveURL(/\/report$/)
-  await expect(page.getByRole('heading', { name: 'Report' })).toBeVisible()
-  await expect(table(page, 'printers').getByRole('rowheader').first()).toBeVisible()
-  await capture(page, 'report-one-printer')
+  // Sets the shared deployment up when this spec runs first, so the specs after it find their owner. Otherwise it
+  // signs in only as the power user: sign-ins are rate limited per minute across the whole run.
+  await page.goto('/')
+  const setUp = page.getByRole('button', { name: 'Set up STL Quest' })
+  await expect(setUp.or(page.getByRole('button', { name: 'Sign in', exact: true }))).toBeVisible()
+  if (await setUp.isVisible()) await enterAdminWorkspace(page)
 
   seedPowerUser()
   const context = await browser.newContext({ baseURL })
   const farm = await context.newPage()
   await farm.setViewportSize({ width: 1280, height: 900 })
   await signInAsPowerUser(farm)
-  await farm.goto('/report')
+  await farm.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Report' }).click()
+  await expect(farm).toHaveURL(/\/report$/)
+  await expect(farm.getByRole('heading', { name: 'Report' })).toBeVisible()
 
   const throughput = farm.getByRole('group', { name: 'Throughput' })
   await expect(throughput.getByText('Requests received')).toBeVisible()
