@@ -5,7 +5,7 @@ import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAssetKey } from '../core/assetKeys'
-import { member, organization, subscription, user, webhookDeliveries, webhookOutbox } from '../db/schema'
+import { member, organization, subscription, user, webhookDeliveries, webhookEndpoints, webhookOutbox } from '../db/schema'
 import type { WorkLocker } from './workLock'
 
 async function signUp(instance: Awaited<ReturnType<typeof import('./app').app>>, email: string, name: string) {
@@ -428,6 +428,63 @@ describe('app initialization', () => {
       vi.useRealTimers()
       await new Promise((resolve) => server.close(resolve))
     }
+  })
+
+  it('emails the admins of a workspace whose endpoint its delivery sweep switches off', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-webhook-switch-off-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    // A port nothing listens on, so every attempt fails to connect.
+    const closed = http.createServer()
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve))
+    const { port } = closed.address() as { port: number }
+    await new Promise((resolve) => closed.close(resolve))
+    const { DrizzleRepository } = await import('../db/repository')
+    const webhooks = await import('./webhooks')
+    const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    await seed.database.insert(organization).values({ id: 'farm', name: 'Farm', slug: 'farm', createdAt: new Date() }).run()
+    const { endpoint } = await webhooks.createWebhookEndpoint(
+      await seed.scoped('farm'),
+      { url: `http://127.0.0.1:${port}/hooks`, events: ['request.created'] },
+      { publicOnly: false },
+    )
+    const now = Date.now()
+    await seed.database
+      .update(webhookEndpoints)
+      .set({ failingSince: now - 4 * 24 * 3_600_000 })
+      .where(eq(webhookEndpoints.id, endpoint.id))
+      .run()
+    await seed.database
+      .insert(webhookOutbox)
+      .values({ workspaceId: 'farm', id: 'due', type: 'request.created', payloadJson: '{}', createdAt: now })
+      .run()
+    await seed.database
+      .insert(webhookDeliveries)
+      .values({
+        workspaceId: 'farm',
+        id: 'delivery-due',
+        endpointId: endpoint.id,
+        eventId: 'due',
+        status: 'pending',
+        nextAttemptAt: now,
+        createdAt: now,
+      })
+      .run()
+    await seed.close()
+    const emailed = vi.spyOn(webhooks, 'emailWebhookSwitchedOff').mockResolvedValue(1)
+
+    const { app } = await import('./app')
+    const instance = await app()
+    await vi.waitFor(
+      () => expect(emailed).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'farm', endpointId: endpoint.id })),
+      {
+        timeout: 10_000,
+      },
+    )
+    const [stored] = await instance.repository.database.select().from(webhookEndpoints).all()
+    expect(stored).toMatchObject({ enabled: false })
+    expect(emailed).toHaveBeenCalledTimes(1)
+    await instance.close()
   })
 
   it('reloads only the workspace whose storage migration completes', async () => {
