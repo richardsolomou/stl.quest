@@ -2985,8 +2985,10 @@ export class DrizzleRepository implements Repository {
         .insert(plateItems)
         .values(plate.items.map(({ requestId, copies }) => ({ workspaceId, plateId: plate.id, requestId, copies })))
         .run()
-      // A running plate's prints print on its printer, so the board shows them on its station. Assigned before the
-      // copies move, so the move's webhook events carry the printer the change leaves them on.
+      await this.moveCards(tx, moves, 'invalid move')
+      // A running plate's prints print on its printer, so the board shows them on its station. Assigned after the
+      // copies move, in the order every copy move locks its rows (stages, then the request), so the two cannot
+      // deadlock; receivers hear the new printer from the request.updated that follows the move's events.
       if (plate.stage && plate.printerId) {
         const plated = and(
           eq(requests.workspaceId, workspaceId),
@@ -3001,7 +3003,6 @@ export class DrizzleRepository implements Repository {
         await tx.update(requests).set({ printerId: plate.printerId, automaticPrinterAssignment: false }).where(plated).run()
         for (const id of reassigned) await this.recordRequestEvent(tx, 'request.updated', id)
       }
-      await this.moveCards(tx, moves, 'invalid move')
       return (await this.platesWith(tx, workspaceId, plate.id))[0]
     })
   }
