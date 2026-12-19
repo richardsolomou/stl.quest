@@ -2332,7 +2332,7 @@ test('prints, stocks, and connects the queue, then opens a second workspace', as
   await expect(storeProduct('Planter')).toContainText('1 order ·')
   // Only a myshopify.com address serves the Admin API, so a custom domain is refused before anything is sent.
   await page.getByRole('button', { name: 'Connect store' }).click()
-  const connectStoreDialog = page.getByRole('dialog', { name: 'Connect a Shopify store' })
+  const connectStoreDialog = page.getByRole('dialog', { name: 'Connect a store' })
   await connectStoreDialog.getByLabel('Store address').fill('shop.example.com')
   await connectStoreDialog.getByLabel('Client ID').fill('client-id')
   await connectStoreDialog.getByLabel('Client secret').fill('client-secret')

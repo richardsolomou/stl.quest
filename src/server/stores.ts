@@ -1,6 +1,8 @@
+import { guardedAgents } from '../adapters/outbound'
 import { storeAdapters, StoreRequestError } from '../adapters/stores'
 import type { StoreProvider } from '../core/storeOrders'
 import type { StoreConnectionRecord } from '../core/types'
+import { hostedDeployment } from './hosted'
 import { decryptSetting, encryptSetting, type EncryptedSetting } from './integrations'
 import { publicUrl } from './origins'
 
@@ -8,6 +10,9 @@ import { publicUrl } from './origins'
 export function storeWebhookUrl(request: Request, provider: StoreProvider, connectionId: string) {
   return publicUrl(request, `/api/stores/${provider}/${connectionId}`)
 }
+
+/** How STL Quest reaches a store: on the hosted service only through agents that refuse private networks, as for storage. */
+const storeAgents = () => (hostedDeployment() ? guardedAgents() : undefined)
 
 /** The credentials a connection keeps encrypted. */
 export function storeCredentials(connection: Pick<StoreConnectionRecord, 'credentialsJson'>): unknown {
@@ -28,8 +33,8 @@ export function registerStore(
   const adapter = storeAdapters[provider]
   return async (connectionId: string) => {
     try {
-      const { webhookId } = await adapter.register(shop, credentials, storeWebhookUrl(request, provider, connectionId))
-      return { credentialsJson: JSON.stringify(encryptSetting(credentials)), webhookId }
+      const registered = await adapter.register(shop, credentials, storeWebhookUrl(request, provider, connectionId), storeAgents())
+      return { credentialsJson: JSON.stringify(encryptSetting(registered.credentials ?? credentials)), webhookId: registered.webhookId }
     } catch (error) {
       if (error instanceof StoreRequestError) throw new Response(refused(error.message), { status: 400 })
       throw error
@@ -40,5 +45,5 @@ export function registerStore(
 /** Removes a connection's webhook from its store. */
 export async function unregisterStore(connection: StoreConnectionRecord) {
   if (!connection.webhookId) return
-  await storeAdapters[connection.provider].unregister(connection.shop, storeCredentials(connection), connection.webhookId)
+  await storeAdapters[connection.provider].unregister(connection.shop, storeCredentials(connection), connection.webhookId, storeAgents())
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.34.0
+
+### Minor Changes
+
+- 2e6cc9c: List, read, and create requests, move their copies between stages, and price a model or a request through `/api/v1/`, with an OpenAPI document, so that your website, scripts, or an AI agent can work with your queue.
+
+## 2.33.0
+
+### Minor Changes
+
+- c09939a: Show each filament printer's measured print rate in Settings → Pricing, with how many prints it came from, how close calibrated estimates land, and a pin to set the rate yourself, and say on each quote whether its print time came from the measured, pinned, or default rate.
+
 ## 2.32.0
 
 ### Minor Changes

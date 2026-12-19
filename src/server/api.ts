@@ -1,8 +1,16 @@
+import busboy, { type Busboy } from 'busboy'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { Readable } from 'node:stream'
+import { finished, pipeline } from 'node:stream/promises'
+import type { z } from 'zod'
 import { API_TOKEN_PREFIX, apiScopeAllows, type ApiTokenScope } from '../core/apiTokens'
 import { API_ERROR_CODES, apiErrorCode, type ApiErrorCode } from '../core/api'
 import { app, hashToken } from './app'
 import { serverMessages } from './locale'
 import { logger } from './logger'
+import { readLimitedBody } from './readLimitedBody'
 import { fixedWindowLimiter } from './rateLimit'
 import { withRequestContext } from './requestContext'
 
@@ -10,7 +18,8 @@ import { withRequestContext } from './requestContext'
 const takeRequest = fixedWindowLimiter(120, 60_000)
 
 export type ApiContext = NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof app>>['apiWorkspace']>>>
-type ApiHandler = (context: ApiContext, input: { request: Request }) => Promise<Response>
+type ApiInput = { request: Request; params: Record<string, string> }
+type ApiHandler = (context: ApiContext, input: ApiInput) => Promise<Response>
 
 export function apiError(code: ApiErrorCode, message: string, headers?: Record<string, string>) {
   return Response.json({ error: { code, message } }, { status: API_ERROR_CODES[code], headers })
@@ -49,13 +58,13 @@ async function apiProblem(error: unknown) {
  * status. Every failure answers in the API's error shape. `endpoint` is the route as documented, never the requested path, so no ID reaches telemetry.
  */
 export function apiRoute(endpoint: string, scope: ApiTokenScope, handle: ApiHandler) {
-  return ({ request }: { request: Request }) =>
+  return ({ request, params = {} }: { request: Request; params?: Record<string, string> }) =>
     withRequestContext(request, async () => {
       try {
         const context = await apiWorkspace(request)
         if (context instanceof Response) return context
         const response = apiScopeAllows(context.token.scope, scope)
-          ? await handle(context, { request }).catch(apiProblem)
+          ? await handle(context, { request, params }).catch(apiProblem)
           : apiError('forbidden', serverMessages().server.api.readOnly)
         context.service.apiRequestCompleted(context.identity, endpoint, response.status)
         return response
@@ -63,4 +72,156 @@ export function apiRoute(endpoint: string, scope: ApiTokenScope, handle: ApiHand
         return await apiProblem(error)
       }
     })
+}
+
+/** `value` checked against `schema`, or a thrown 400 that names the first field it got wrong. */
+export function apiParse<Schema extends z.ZodType>(schema: Schema, value: unknown): z.output<Schema> {
+  const parsed = schema.safeParse(value)
+  if (parsed.success) return parsed.data
+  const issue = parsed.error.issues[0]
+  const detail = issue ? `${issue.path.length ? `${issue.path.join('.')}: ` : ''}${issue.message}` : 'malformed'
+  throw new Response(serverMessages().server.api.invalidBody(detail), { status: 400 })
+}
+
+/** The kind of body a call sends, from its Content-Type; anything but JSON and multipart is refused with 415. */
+export function apiBodyKind(request: Request) {
+  const type = request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+  if (type === 'application/json') return 'json'
+  if (type === 'multipart/form-data') return 'multipart'
+  throw new Response(serverMessages().server.api.unsupportedMediaType, { status: 415 })
+}
+
+/** Room for a multipart body's other parts and boundaries next to its model. */
+const MULTIPART_OVERHEAD_BYTES = 1024 * 1024
+/** A JSON body, and the JSON part of a multipart one, hold a few fields; anything larger is not one. */
+const MAX_JSON_BYTES = 64 * 1024
+/** How long a body may go without a byte arriving before it is refused, so a stalled sender frees its upload slot. */
+export const API_BODY_IDLE_MS = 30_000
+
+/** A JSON body checked against `schema`; any other kind of body is refused with 415, and one over 64 KB with 413. */
+export async function apiJson<Schema extends z.ZodType>(request: Request, schema: Schema) {
+  const text = serverMessages().server.api
+  if (apiBodyKind(request) !== 'json') throw new Response(text.unsupportedMediaType, { status: 415 })
+  const bytes = await readLimitedBody(request, MAX_JSON_BYTES)
+  if (!bytes) throw new Response(text.invalidBody('the body is over 64 KB'), { status: 413 })
+  let body: unknown
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes))
+  } catch {
+    throw new Response(text.invalidBody('the body is not JSON'), { status: 400 })
+  }
+  return apiParse(schema, body)
+}
+
+/** A model received from an API call: kept in a temporary file, and read from disk only when it is asked for. */
+export type ApiModelFile = { name: string; size: number; blob: Blob }
+
+/**
+ * Receives a multipart body with a model in its `file` part and JSON in its `field` part, checked against `schema`,
+ * and runs `work` with them. The model streams to a temporary file as it arrives, so memory only ever holds the small
+ * JSON part; the file is removed once `work` settles. A model over `maxModelBytes` is refused with 413 as soon as it
+ * passes the limit, and a body that stops arriving for `API_BODY_IDLE_MS` with 400.
+ */
+export async function withApiModelUpload<Schema extends z.ZodType, T>(
+  request: Request,
+  field: string,
+  schema: Schema,
+  maxModelBytes: number,
+  work: (upload: { file: ApiModelFile; fields: z.output<Schema> }) => Promise<T>,
+): Promise<T> {
+  const text = serverMessages().server.api
+  const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-api-model-'))
+  try {
+    const received = await receiveMultipart(request, field, maxModelBytes, path.join(directory, 'model'))
+    const blob = received.file && (await fs.openAsBlob(received.file.path))
+    if (!received.file || !blob?.size) throw new Response(text.invalidBody('file: send the model in a part named file'), { status: 400 })
+    if (received.fields === undefined)
+      throw new Response(text.invalidBody(`${field}: send the fields as JSON in a part named ${field}`), { status: 400 })
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(received.fields)
+    } catch {
+      throw new Response(text.invalidBody(`${field}: the part is not JSON`), { status: 400 })
+    }
+    const fields = apiParse(schema, parsed)
+    return await work({ file: { name: received.file.name, size: blob.size, blob }, fields })
+  } finally {
+    await fs.promises.rm(directory, { recursive: true, force: true })
+  }
+}
+
+/** Streams a multipart body: its `file` part to `target`, its `field` part into memory, and every other part away. */
+async function receiveMultipart(request: Request, field: string, maxModelBytes: number, target: string) {
+  const text = serverMessages().server.api
+  const tooLarge = () => new Response(text.modelTooLarge(maxModelBytes / 1024 / 1024), { status: 413 })
+  const invalid = (detail: string) => new Response(text.invalidBody(detail), { status: 400 })
+  if (Number(request.headers.get('content-length')) > maxModelBytes + MULTIPART_OVERHEAD_BYTES) {
+    await request.body?.cancel()
+    throw tooLarge()
+  }
+  if (!request.body) throw invalid('file: send the model in a part named file')
+  let parser: Busboy
+  try {
+    parser = busboy({
+      headers: { 'content-type': request.headers.get('content-type') ?? '' },
+      limits: { fileSize: maxModelBytes, fieldSize: MAX_JSON_BYTES, files: 4, fields: 4, parts: 8 },
+    })
+  } catch {
+    await request.body.cancel()
+    throw invalid('the multipart body is malformed')
+  }
+  const source = Readable.fromWeb(request.body as import('node:stream/web').ReadableStream)
+  const result: { file?: { name: string; path: string }; fields?: string } = {}
+  const writes: Promise<unknown>[] = []
+  return await new Promise<typeof result>((resolve, reject) => {
+    let settled = false
+    let idle: ReturnType<typeof setTimeout> | undefined
+    const finish = (failure?: Response) => {
+      if (settled) return
+      settled = true
+      clearTimeout(idle)
+      if (!failure) return resolve(result)
+      source.destroy()
+      parser.destroy()
+      reject(failure)
+    }
+    const stillArriving = () => {
+      clearTimeout(idle)
+      idle = setTimeout(() => finish(invalid('the body stopped arriving')), API_BODY_IDLE_MS)
+    }
+    stillArriving()
+    source.on('data', stillArriving)
+    source.on('error', () => finish(invalid('the body could not be read')))
+    parser.on('error', () => finish(invalid('the multipart body is malformed')))
+    parser.on('partsLimit', () => finish(invalid('the multipart body has too many parts')))
+    parser.on('field', (name, value, info) => {
+      if (name !== field || result.fields !== undefined) return
+      if (info.valueTruncated) finish(invalid(`${field}: the part is over 64 KB`))
+      else result.fields = value
+    })
+    parser.on('file', (name, stream, info) => {
+      if (name === 'file' && !result.file) {
+        result.file = { name: info.filename ?? '', path: target }
+        stream.on('limit', () => finish(tooLarge()))
+        writes.push(pipeline(stream, fs.createWriteStream(target)))
+      } else if (name === field && result.fields === undefined) {
+        // Sent as a file part, such as curl's `-F field=@fields.json`.
+        const chunks: Buffer[] = []
+        let size = 0
+        stream.on('data', (chunk: Buffer) => {
+          size += chunk.length
+          if (size > MAX_JSON_BYTES) finish(invalid(`${field}: the part is over 64 KB`))
+          else chunks.push(chunk)
+        })
+        writes.push(finished(stream).then(() => (result.fields ??= Buffer.concat(chunks).toString('utf8'))))
+      } else stream.resume()
+    })
+    parser.on('close', () => {
+      Promise.all(writes).then(
+        () => finish(),
+        () => finish(invalid('the body could not be read')),
+      )
+    })
+    source.pipe(parser)
+  })
 }

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { z } from 'zod'
 import type { StoreOrder } from '../../core/storeOrders'
-import { StoreRequestError, type StoreAdapter } from './adapter'
+import { StoreRequestError, storeText as text, type StoreAdapter } from './adapter'
 
 /** Pinned so a change to the Admin API cannot change what STL Quest sends; Shopify supports each version for a year. */
 export const SHOPIFY_API_VERSION = '2026-10'
@@ -17,11 +17,6 @@ export type ShopifyCredentials = { clientId: string; clientSecret: string; acces
 const id = z
   .union([z.number().nonnegative(), z.string().min(1).max(64)])
   .transform((value) => (typeof value === 'number' ? value.toFixed(0) : value))
-const text = (max: number) =>
-  z
-    .string()
-    .nullish()
-    .transform((value) => value?.trim().slice(0, max) ?? '')
 
 /** The exact ID from a `gid://shopify/<Type>/<id>`, since a numeric ID past 2^53 loses digits when JSON is parsed. */
 const gid = z

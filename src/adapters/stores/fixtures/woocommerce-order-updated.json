@@ -1,0 +1,83 @@
+{
+  "id": 727,
+  "parent_id": 0,
+  "number": "727",
+  "order_key": "wc_order_58d2d042d1d",
+  "created_via": "checkout",
+  "version": "9.5.1",
+  "status": "processing",
+  "currency": "EUR",
+  "date_created": "2026-12-19T10:00:00",
+  "date_modified": "2026-12-19T10:02:11",
+  "date_paid": "2026-12-19T10:02:11",
+  "date_completed": null,
+  "total": "58.00",
+  "customer_id": 26,
+  "customer_note": "Please pack the dragon in a box.",
+  "billing": {
+    "first_name": "Jon",
+    "last_name": "Doe",
+    "address_1": "1 Example Street",
+    "city": "Example City",
+    "postcode": "12345",
+    "country": "DE",
+    "email": "jon@example.com",
+    "phone": "000-0000"
+  },
+  "shipping": {
+    "first_name": "Jon",
+    "last_name": "Doe",
+    "address_1": "1 Example Street",
+    "city": "Example City",
+    "postcode": "12345",
+    "country": "DE"
+  },
+  "payment_method": "bacs",
+  "payment_method_title": "Direct bank transfer",
+  "transaction_id": "",
+  "line_items": [
+    {
+      "id": 315,
+      "name": "Articulated Dragon - Red",
+      "product_id": 93,
+      "variation_id": 101,
+      "quantity": 2,
+      "tax_class": "",
+      "subtotal": "40.00",
+      "total": "40.00",
+      "sku": "DRAGON-RED",
+      "price": 20,
+      "meta_data": [{ "id": 2870, "key": "pa_colour", "value": "red", "display_key": "Colour", "display_value": "Red" }]
+    },
+    {
+      "id": 316,
+      "name": "Cable Clip Set",
+      "product_id": 94,
+      "variation_id": 0,
+      "quantity": 3,
+      "tax_class": "",
+      "subtotal": "12.00",
+      "total": "12.00",
+      "sku": "CLIP-SET",
+      "price": 4,
+      "meta_data": []
+    },
+    {
+      "id": 317,
+      "name": "Sticker",
+      "product_id": 95,
+      "variation_id": 0,
+      "quantity": 1,
+      "tax_class": "",
+      "subtotal": "6.00",
+      "total": "6.00",
+      "sku": "STICKER",
+      "price": 6,
+      "meta_data": []
+    }
+  ],
+  "shipping_lines": [],
+  "fee_lines": [],
+  "coupon_lines": [],
+  "refunds": []
+}

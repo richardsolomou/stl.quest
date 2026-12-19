@@ -362,8 +362,15 @@
     {
       "idx": 51,
       "version": "7",
-      "when": 1797715310747,
-      "tag": "0051_stage_emails",
+      "when": 1797715169231,
+      "tag": "0051_woocommerce_stores",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797721639242,
+      "tag": "0052_stage_emails",
       "breakpoints": true
     }
   ]

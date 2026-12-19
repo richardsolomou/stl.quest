@@ -542,7 +542,7 @@ export const storeConnections = pgTable(
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
     id: text().notNull(),
-    provider: text({ enum: ['shopify'] }).notNull(),
+    provider: text({ enum: ['shopify', 'woocommerce'] }).notNull(),
     shop: text().notNull(),
     credentialsJson: text('credentials_json').notNull(),
     webhookId: text('webhook_id'),
@@ -552,7 +552,7 @@ export const storeConnections = pgTable(
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.id] }),
     uniqueIndex('store_connections_id').on(table.id),
-    check('store_connections_provider_check', sql`${table.provider} IN ('shopify')`),
+    check('store_connections_provider_check', sql`${table.provider} IN ('shopify', 'woocommerce')`),
   ],
 )
 
