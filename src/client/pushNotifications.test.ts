@@ -9,7 +9,7 @@ const browserAgent = navigator.userAgent
 
 function inShell() {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
-    `${browserAgent} ${nativeUserAgent({ version: '1.0.0', platform: 'ios', capabilities: ['push'] })}`,
+    `${browserAgent} ${nativeUserAgent({ version: '1.0.0', platform: 'ios', capabilities: ['push', 'push-question-ids'] })}`,
   )
 }
 

@@ -40,8 +40,10 @@ export type AppPlatform = NativePlatform | 'web'
  *   request silently, so the page sends Apple there only on this capability and otherwise starts the web redirect.
  * - `push`: the shell answers `push-token` with this device's Expo push token, showing the system prompt only when the page
  *   says so, and opens the app-relative destination of a tapped notification inside the web view.
+ * - `push-question-ids`: the shell's `push-token` answer carries the id of the question it answers. A shell built before
+ *   it answers without one, so the page matches answers by id only on this capability and otherwise takes any answer.
  */
-export const NATIVE_CAPABILITIES = ['auth-session', 'auth-session-apple', 'push'] as const
+export const NATIVE_CAPABILITIES = ['auth-session', 'auth-session-apple', 'push', 'push-question-ids'] as const
 
 export type NativeCapability = (typeof NATIVE_CAPABILITIES)[number]
 
@@ -104,12 +106,12 @@ export function parseNativeMessage(raw: unknown): NativeMessage | null {
 
 /**
  * The shell's answer to the push question `id`, or null for anything else: an answer to another question or to none, or
- * a token that is not text or is too long.
+ * a token that is not text or is too long. Without `id`, for a shell that names no questions, any answer counts.
  */
-export function parseNativePushAnswer(detail: unknown, id: string): NativePushAnswer | null {
+export function parseNativePushAnswer(detail: unknown, id: string | undefined): NativePushAnswer | null {
   if (!detail || typeof detail !== 'object') return null
   const { status, token, id: answered } = detail as Record<string, unknown>
-  if (answered !== id) return null
+  if (id !== undefined && answered !== id) return null
   if (status === 'granted')
     return typeof token === 'string' && token.length > 0 && token.length <= MAX_PUSH_TOKEN_LENGTH ? { status, token } : null
   return status === 'denied' || status === 'undetermined' || status === 'unavailable' || status === 'failed' ? { status } : null

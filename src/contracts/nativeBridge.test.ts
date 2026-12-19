@@ -141,8 +141,12 @@ describe('the messages between the page and the shell', () => {
 
   it.each([
     ['another question', { status: 'failed', id: 'b'.repeat(32) }],
-    ['no question, as a shell built before ids answers', { status: 'granted', token: 'ExponentPushToken[abc]' }],
+    ['no question, once the shell names its questions', { status: 'granted', token: 'ExponentPushToken[abc]' }],
   ])('ignores an answer to %s', (_, detail) => {
     expect(parseNativePushAnswer(detail, QUESTION)).toBeNull()
+  })
+
+  it('reads any answer from a shell that names no questions', () => {
+    expect(parseNativePushAnswer({ status: 'denied' }, undefined)).toEqual({ status: 'denied' })
   })
 })

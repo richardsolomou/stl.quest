@@ -83,8 +83,15 @@ describe('asking the shell for a push token', () => {
     expect(posted).toEqual([])
   })
 
+  it('takes an answer without an id from a shell built before question ids', async () => {
+    openInShell('ios', ['push'])
+    const asked = requestNativePush(true)
+    answer({ status: 'granted', token: 'ExponentPushToken[abc]' })
+    await expect(asked).resolves.toEqual({ status: 'granted', token: 'ExponentPushToken[abc]' })
+  })
+
   it('asks with or without the system prompt and takes the token the shell sends back', async () => {
-    const posted = openInShell('android', ['push'])
+    const posted = openInShell('android', ['push', 'push-question-ids'])
     const lastId = () => (JSON.parse(posted.at(-1)!) as { id: string }).id
     const asked = requestNativePush(true)
     answer({ status: 'granted', token: 'ExponentPushToken[abc]', id: lastId() })
@@ -101,7 +108,7 @@ describe('asking the shell for a push token', () => {
   it('takes only the answer to its own question, not a late one to a question that gave up', async () => {
     vi.useFakeTimers()
     try {
-      const posted = openInShell('android', ['push'])
+      const posted = openInShell('android', ['push', 'push-question-ids'])
       const first = requestNativePush(true, 1_000)
       await vi.advanceTimersByTimeAsync(1_000)
       await expect(first).resolves.toBeNull()
