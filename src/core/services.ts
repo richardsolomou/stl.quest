@@ -29,7 +29,7 @@ import type {
   UploadStagingArea,
 } from './types'
 import { recordOnboardingTask, type OnboardingTaskId } from './onboarding'
-import { initialStatus, isReadyStatus, requestStarted, statusById } from './workflow'
+import { initialStatus, isReadyStatus, readyCopyCount, requestStarted, statusById } from './workflow'
 import { requestContact, trackingStages, type RequestContact, type TrackedRequest } from './tracking'
 import {
   STAGE_EMAIL_WINDOW_MS,
@@ -1157,11 +1157,7 @@ export class STLQuestService {
     const ids = await this.repository.archiveRequestsStillDue(candidates, now, due)
     if (ids.length === 0) return 0
     this.changed('request.archived')
-    const archived = (await Promise.all(ids.map((id) => this.repository.getRequest(id)))).filter((request) => request !== undefined)
-    await this.notifyStages(
-      archived.map((request) => ({ request, stage: 'archived', count: request.quantity })),
-      undefined,
-    )
+    await this.notifyStages({ stage: 'archived', requestIds: ids }, undefined)
     this.capture('server', 'requests_auto_archived', { request_count: ids.length, auto_archive_days: days })
     return ids.length
   }
@@ -2235,7 +2231,13 @@ export class STLQuestService {
       start.moves.map((move) => ({ ...move, filePath: requests.get(move.id)?.filePath, movedAt: createdAt })),
     )
     this.changed('plate.changed')
-    if (start.moves.length > 0) this.changed('request.copiesMoved')
+    if (start.moves.length > 0) {
+      this.changed('request.copiesMoved')
+      await this.notifyReady(
+        start.moves.map(({ id, to, count }) => ({ request: requests.get(id)!, to, count })),
+        identity,
+      )
+    }
     this.capture(identity.id, 'plate_created', {
       print_count: start.items.length,
       copy_count: start.items.reduce((total, item) => total + item.copies, 0),
@@ -3630,33 +3632,43 @@ export class STLQuestService {
   }
 
   private async notifyReceived(id: string, actor: Identity) {
-    const request = await this.repository.getRequest(id)
-    if (request) await this.notifyStages([{ request, stage: 'received', count: request.quantity }], actor)
+    await this.notifyStages({ stage: 'received', requestIds: [id] }, actor)
   }
 
   /**
    * Emails each request's requester about a stage it reached, when the workspace sends that stage's email: the member,
    * unless they made the change or turned these emails off, else the contact, unless they unsubscribed. A request emails
-   * about each stage at most once a window, however many batches of copies arrive, and a failure never fails the change.
+   * about each stage at most once a window, however many batches of copies arrive, and a failure never fails the change,
+   * including a failure to read the requests it names. Saved requests are read only once their stage's email is due. The
+   * ready email counts every copy then in Ready, so it stays true when the window holds back the batches that follow it.
    */
-  private async notifyStages(emails: { request: PrintRequest; stage: StageEmail; count: number }[], actor: Identity | undefined) {
-    if (!this.notifier || emails.length === 0) return
+  private async notifyStages(source: StageEmailBatch | SavedRequestsStage, actor: Identity | undefined) {
+    if (!this.notifier) return
     try {
       const enabled = stageEmailSettings(await this.repository.getSetting(STAGE_EMAILS_SETTING))
+      const wanted = Array.isArray(source) ? source.some(({ stage }) => enabled[stage]) : enabled[source.stage]
+      if (!wanted || !(await this.notifier.canEmail())) return
+      const emails = Array.isArray(source) ? source : await this.savedRequestEmails(source)
       const due = emails.filter(({ stage }) => enabled[stage])
-      if (due.length === 0 || !(await this.notifier.canEmail())) return
       const now = Date.now()
       for (const { request, stage, count } of due) {
         const recipient = stageEmailRecipient(request, actor?.id)
         if (!recipient) continue
         if (recipient.kind === 'member' && !(await this.repository.notificationPreferences(recipient.userId))?.['print-ready']) continue
         if (!(await this.repository.claimStageEmail(request.id, stage, now, STAGE_EMAIL_WINDOW_MS))) continue
-        const delivery = { id: request.id, name: request.name, trackingToken: request.trackingToken }
-        void this.notifier.stageEmail({ stage, request: delivery, count, recipient, actorId: actor?.id }).catch(() => undefined)
+        const current = stage === 'ready' ? await this.repository.getRequest(request.id) : undefined
+        const delivery = { id: request.id, name: request.name, trackingToken: request.trackingToken, quantity: request.quantity }
+        const copies = current ? Math.max(readyCopyCount(current.counts), count) : count
+        void this.notifier.stageEmail({ stage, request: delivery, count: copies, recipient, actorId: actor?.id }).catch(() => undefined)
       }
     } catch (error) {
       this.telemetry.exception(error, { event: 'stage_email_failed' })
     }
+  }
+
+  private async savedRequestEmails({ stage, requestIds }: SavedRequestsStage): Promise<StageEmailBatch> {
+    const requests = await Promise.all(requestIds.map((id) => this.repository.getRequest(id)))
+    return requests.filter((request) => request !== undefined).map((request) => ({ request, stage, count: request.quantity }))
   }
 
   private changed(event: AppEvent) {
@@ -3671,6 +3683,10 @@ export class STLQuestService {
     this.telemetry.capture(identity, event, properties)
   }
 }
+
+type StageEmailBatch = { request: PrintRequest; stage: StageEmail; count: number }[]
+/** Requests already saved that reached a stage as a whole, which the email counts every copy of. */
+type SavedRequestsStage = { stage: 'received' | 'archived'; requestIds: string[] }
 
 function unique<T extends string | undefined>(values: T[]) {
   return [...new Set(values)]

@@ -53,7 +53,7 @@ describe('stage emails', () => {
     t,
     workspaceName: 'Lab',
     name: 'Maya',
-    request: { name: 'Bracket' },
+    request: { name: 'Bracket', quantity: 2 },
     count: 2,
     trackingUrl: 'https://print.example/track/token',
     link: 'https://print.example',
@@ -62,6 +62,11 @@ describe('stage emails', () => {
   it('counts the ready copies of the request', () => {
     const email = stageEmailMessage({ ...base, stage: 'ready' })
     expect(email.text).toContain('- Bracket (2 copies)')
+  })
+
+  it('says how many of the request’s copies are ready while some are still to come', () => {
+    const email = stageEmailMessage({ ...base, stage: 'ready', count: 1, request: { name: 'Bracket', quantity: 5 } })
+    expect(email.text).toContain('- Bracket (1 of 5 copies)')
   })
 
   it('uses a singular subject for one ready copy', () => {
@@ -79,7 +84,7 @@ describe('stage emails', () => {
   })
 
   it('escapes request names in the HTML body', () => {
-    expect(stageEmailMessage({ ...base, stage: 'ready', request: { name: '<b>x</b>' } }).html).not.toContain('<b>x</b>')
+    expect(stageEmailMessage({ ...base, stage: 'ready', request: { name: '<b>x</b>', quantity: 2 } }).html).not.toContain('<b>x</b>')
   })
 
   it('cuts an over-long requester name in a custom template', () => {
@@ -136,7 +141,7 @@ describe('French emails', () => {
     t: fr,
     workspaceName: 'Lab',
     name: 'Maya',
-    request: { name: 'Bracket' },
+    request: { name: 'Bracket', quantity: 2 },
     trackingUrl: 'https://print.example/track/token',
     link: 'https://print.example',
   }
@@ -146,7 +151,9 @@ describe('French emails', () => {
   })
 
   it('treats a single copy as singular in French', () => {
-    expect(stageEmailMessage({ ...french, stage: 'ready', count: 1 }).text).toContain('- Bracket (1 copie)')
+    expect(stageEmailMessage({ ...french, stage: 'ready', count: 1, request: { name: 'Bracket', quantity: 1 } }).text).toContain(
+      '- Bracket (1 copie)',
+    )
   })
 
   it('writes the default template in French', () => {
@@ -161,7 +168,7 @@ describe('custom email templates', () => {
     stage: 'ready' as const,
     workspaceName: 'Lab',
     name: 'Maya',
-    request: { name: 'Bracket' },
+    request: { name: 'Bracket', quantity: 2 },
     count: 2,
     trackingUrl: 'https://print.example/track/token',
     link: 'https://print.example',
@@ -214,6 +221,15 @@ describe('custom email templates', () => {
       inviteEmail({ t, workspaceName: 'Lab', url: 'https://print.example/invite/t', template: defaultEmailTemplate('invite', t) }).html,
     ).not.toMatch(/\{\{\w+\}\}/)
   })
+
+  it.each(stageEmails.map((stage) => stage.template))(
+    'starts the %s template from a note that fits a requester without an account',
+    (kind) => {
+      const html = defaultEmailTemplate(kind, t).html
+      expect(html).toContain('You get these emails because {{workspace}} took a print request from you.')
+      expect(html).not.toContain('account settings')
+    },
+  )
 
   it('lists the ready prints in the default template', () => {
     expect(stageEmailMessage({ ...input, template: defaultEmailTemplate('print-ready', t) }).html).toContain('<li>Bracket (2 copies)</li>')

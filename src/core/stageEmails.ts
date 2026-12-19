@@ -1,5 +1,5 @@
 import type { EmailTemplateKind } from './email'
-import type { RequestContact } from './tracking'
+import type { PrintRequest } from './types'
 import type { StatusId } from './workflow'
 
 /** The workspace setting that holds which stage emails it sends. */
@@ -23,10 +23,6 @@ export const stageEmails = [
 
 export type StageEmail = (typeof stageEmails)[number]['id']
 export type StageEmailSettings = Record<StageEmail, boolean>
-
-export function isStageEmail(value: unknown): value is StageEmail {
-  return stageEmails.some(({ id }) => id === value)
-}
 
 /** The stored switches over the defaults, ignoring anything that is not a known stage's boolean. */
 export function stageEmailSettings(stored: unknown): StageEmailSettings {
@@ -52,14 +48,7 @@ export type StageEmailRecipient =
   | { kind: 'member'; userId: string; email: string; name: string }
   | { kind: 'contact'; email: string; name: string }
 
-export type StageEmailRequest = {
-  ownerUserId: string | null
-  ownerEmail: string
-  ownerName: string
-  contact: RequestContact | null
-  /** When the contact stopped emails about this request from an email's unsubscribe link. */
-  contactUnsubscribedAt?: number
-}
+export type StageEmailRequest = Pick<PrintRequest, 'ownerUserId' | 'ownerEmail' | 'ownerName' | 'contact' | 'contactUnsubscribedAt'>
 
 /**
  * Who hears about a request's stages: its member, unless they made the change themselves, or else its contact, unless

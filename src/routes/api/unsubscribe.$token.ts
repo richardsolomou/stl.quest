@@ -1,4 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { appPath } from '../../basePath'
+import { unsubscribePath } from '../../core/tracking'
 import { app } from '../../server/app'
 import { withRequestContext } from '../../server/requestContext'
 
@@ -6,6 +8,11 @@ import { withRequestContext } from '../../server/requestContext'
 export async function unsubscribeResponse(token: string) {
   const done = await (await app()).unsubscribeContact(token)
   return new Response(done ? null : 'not found', { status: done ? 204 : 404, headers: { 'Cache-Control': 'no-store' } })
+}
+
+/** Sends a mail client that opens the one-click link in a browser, rather than posting to it, to the unsubscribe page. */
+export async function unsubscribePageRedirect(token: string) {
+  return new Response(null, { status: 303, headers: { Location: appPath(unsubscribePath(token)), 'Cache-Control': 'no-store' } })
 }
 
 /**
@@ -16,6 +23,7 @@ export async function unsubscribeResponse(token: string) {
 export const Route = createFileRoute('/api/unsubscribe/$token')({
   server: {
     handlers: {
+      GET: ({ request, params }) => withRequestContext(request, () => unsubscribePageRedirect(params.token), '/api/unsubscribe/…'),
       POST: ({ request, params }) => withRequestContext(request, () => unsubscribeResponse(params.token), '/api/unsubscribe/…'),
     },
   },

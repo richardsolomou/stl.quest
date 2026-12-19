@@ -89,8 +89,8 @@ export type StageEmailContent = {
   logoSrc?: string
   /** The recipient's name, the member's or the contact's. */
   name: string
-  request: { name: string }
-  /** How many copies reached the stage, which the ready email counts. */
+  request: { name: string; quantity: number }
+  /** How many of its copies are in Ready, which the ready email counts. */
   count: number
   /** The request's public tracking page. */
   trackingUrl: string
@@ -105,7 +105,10 @@ export type StageEmailContent = {
 export function stageEmailMessage(input: StageEmailContent) {
   const { t, stage, workspaceName } = input
   const request = input.request.name
-  const items = [t.printReady.item(request, input.count)]
+  const { quantity } = input.request
+  const items = [
+    input.count < quantity ? t.printReady.partialItem(request, input.count, quantity) : t.printReady.item(request, input.count),
+  ]
   const words =
     stage === 'ready'
       ? { subject: t.printReady.subject(input.count, workspaceName), intro: t.printReady.intro(input.count, workspaceName) }
@@ -217,7 +220,7 @@ function defaultTemplateMarkup(kind: EmailTemplateKind, t: EmailMessages): Email
       intro: words.intro,
       itemsHtml: '{{prints}}',
       action: { label: t.stage.action, url: '{{trackingLink}}' },
-      note: t.printReady.note,
+      note: t.stage.contactNote(workspace),
     }).html,
   }
 }

@@ -10,15 +10,17 @@ import { deliveryTracker, emailNotifier, mailerTemplate, sendInviteEmail, worksp
 
 function notifier(send: () => Promise<void>, branding: EmailBranding = {}, relayed = false, ownServer = false, locale?: Locale) {
   const capture = vi.fn(async () => undefined)
+  const exception = vi.fn(async () => undefined)
   const email = { send: vi.fn(send), verify: async () => undefined }
   const deliveries = deliveryTracker()
   return {
     email,
     capture,
+    exception,
     deliveries,
     notifier: emailNotifier({
       mailer: async () => ({ delivery: email, relayed, ownServer }),
-      telemetry: { capture, exception: async () => undefined },
+      telemetry: { capture, exception },
       workspaceId: 'workspace',
       workspaceName: async () => 'Print lab',
       branding: async () => branding,
@@ -34,7 +36,7 @@ const member = { kind: 'member' as const, userId: 'requester', email: 'owner@exa
 const contact = { kind: 'contact' as const, email: 'guest@example.com', name: 'Sam' }
 const stageDelivery = (overrides: Partial<StageEmailDelivery> = {}): StageEmailDelivery => ({
   stage: 'ready',
-  request: { id: 'request-1', name: 'Bracket', trackingToken: 'token' },
+  request: { id: 'request-1', name: 'Bracket', trackingToken: 'token', quantity: 2 },
   count: 2,
   recipient: member,
   ...overrides,
@@ -182,18 +184,42 @@ describe('stage email notifier', () => {
     expect(email.send).toHaveBeenCalledWith(expect.objectContaining({ fromName: undefined, replyTo: undefined }))
   })
 
-  it('records an anonymous success event', async () => {
+  it('records an anonymous success event under whoever made the change', async () => {
     const { capture, notifier: sender } = notifier(async () => undefined)
+    await sender.stageEmail(stageDelivery({ actorId: 'admin' }))
     await sender.stageEmail(stageDelivery())
-    expect(capture).toHaveBeenCalledWith('request-1', 'stage_email_sent', { stage: 'ready' })
+    expect(capture.mock.calls).toEqual([
+      ['admin', 'stage_email_sent', { stage: 'ready' }],
+      ['server', 'stage_email_sent', { stage: 'ready' }],
+    ])
   })
 
-  it('contains delivery failures without recording success', async () => {
-    const { capture, notifier: sender } = notifier(async () => {
-      throw new Error('smtp down')
+  it('reports delivery failures without recording success', async () => {
+    const failure = new Error('smtp down')
+    const {
+      capture,
+      exception,
+      notifier: sender,
+    } = notifier(async () => {
+      throw failure
     })
     await expect(sender.stageEmail(stageDelivery({ count: 1 }))).resolves.toBeUndefined()
     expect(capture).not.toHaveBeenCalled()
+    expect(exception).toHaveBeenCalledWith(failure, { event: 'stage_email_failed', stage: 'ready' })
+  })
+
+  it('sends one email at a time, so a bulk move stays within the mail server’s connection limit', async () => {
+    let release = () => undefined as void
+    const { email, notifier: sender } = notifier(async () => await new Promise<void>((resolve) => (release = resolve)))
+    const first = sender.stageEmail(stageDelivery())
+    const second = sender.stageEmail(stageDelivery({ stage: 'received', recipient: contact }))
+    await vi.waitFor(() => expect(email.send).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(email.send).toHaveBeenCalledTimes(1)
+    release()
+    await vi.waitFor(() => expect(email.send).toHaveBeenCalledTimes(2))
+    release()
+    await Promise.all([first, second])
   })
 
   it('lets shutdown wait for an email that is still sending', async () => {

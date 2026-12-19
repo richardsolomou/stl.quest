@@ -11,6 +11,7 @@ import { user } from '../db/schema'
 import { deliveryTracker, emailNotifier } from '../server/notifications'
 import { STLQuestService } from './services'
 import { STAGE_EMAIL_WINDOW_MS, STAGE_EMAILS_SETTING } from './stageEmails'
+import { USAGE_TRACKING_SETTING } from './usageTracking'
 import type { EventBus, Identity, Notifier, StageEmailDelivery, Telemetry } from './types'
 
 const admin: Identity = { id: 'admin', email: 'op@example.com', name: 'Admin', role: 'admin' }
@@ -101,7 +102,7 @@ describe('request stage emails', () => {
     const trackingUrl = emails[0]!.text.match(/https:\/\/print\.example\/track\/([\w-]+)/)
     expect(trackingUrl).not.toBeNull()
     expect((await repository.requestForTrackingToken(trackingUrl![1]!))?.requestId).toBe(id)
-    expect(telemetry.capture).toHaveBeenCalledWith(id, 'stage_email_sent', { stage: 'received' })
+    expect(telemetry.capture).toHaveBeenCalledWith(admin.id, 'stage_email_sent', { stage: 'received' })
   })
 
   it('emails the received email to the member a request is for', async () => {
@@ -135,6 +136,66 @@ describe('request stage emails', () => {
     await service.moveCopies({ id, from: 'todo', to: 'in_progress', count: 1 }, admin)
 
     expect(stages()).toEqual(['received', 'printing', 'printing'])
+  })
+
+  it('emails the printing email when an admin starts a plate with the request’s copies', async () => {
+    await enable({ printing: true })
+    await repository.setSetting(USAGE_TRACKING_SETTING, true)
+    await repository.changeInventory('printers', (current) => [...current, { id: 'fdm', name: 'X1C', printType: 'filament' }])
+    const id = await forContact()
+    sent.mockClear()
+
+    await service.createPlate({ printerId: 'fdm', otherStuff: false, items: [{ requestId: id, status: 'todo', copies: 2 }] }, admin)
+
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ stage: 'printing', count: 2, request: expect.objectContaining({ id }) }))
+  })
+
+  it('counts every copy then in Ready, so a batch the window held back shows in the next ready email', async () => {
+    const id = await forContact()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    await service.moveCopies({ id, from: 'todo', to: 'done', count: 2 }, admin)
+    await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+    vi.setSystemTime(Date.now() + STAGE_EMAIL_WINDOW_MS + 1)
+    await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+
+    const ready = sent.mock.calls.map(([email]) => email).filter(({ stage }) => stage === 'ready')
+    expect(ready.map(({ count, request }) => [count, request.quantity])).toEqual([
+      [2, 5],
+      [4, 5],
+    ])
+  })
+
+  it('emails the archived email when the workspace archives the request automatically', async () => {
+    await enable({ archived: true })
+    await repository.setSetting('board', { privateRequests: false, autoArchiveDays: 7 })
+    const id = await forContact()
+    await service.moveCopies({ id, from: 'todo', to: 'done', count: 5 }, admin)
+    sent.mockClear()
+
+    await service.autoArchiveReadyRequests((await repository.getRequest(id))!.completedAt! + 7 * 24 * 60 * 60_000)
+
+    expect(sent).toHaveBeenCalledWith(
+      expect.objectContaining({ stage: 'archived', actorId: undefined, request: expect.objectContaining({ id }) }),
+    )
+  })
+
+  it('reads a saved request back only when its stage emails', async () => {
+    await enable({ received: false })
+    const getRequest = vi.spyOn(repository, 'getRequest')
+
+    await forContact()
+
+    expect(getRequest).not.toHaveBeenCalled()
+  })
+
+  it('keeps the new request when reading it back for the received email fails', async () => {
+    const getRequest = vi.spyOn(repository, 'getRequest').mockRejectedValue(new Error('database busy'))
+
+    const id = await forContact()
+
+    getRequest.mockRestore()
+    expect(await repository.getRequest(id)).toBeDefined()
+    expect(telemetry.capture).toHaveBeenCalledWith(admin.id, 'request_created', expect.anything())
   })
 
   it('sends one email per request in a batch move', async () => {

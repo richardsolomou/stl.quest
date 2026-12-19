@@ -41,7 +41,7 @@ export function sampleStageEmail(input: {
     workspaceName: input.workspaceName,
     logoSrc: input.logoSrc,
     name: sample.name,
-    request: { name: sample.firstPrint },
+    request: { name: sample.firstPrint, quantity: 2 },
     count: 2,
     trackingUrl: 'about:blank',
     link: 'about:blank',

@@ -59,6 +59,18 @@ describe('unsubscribe endpoint', () => {
     expect((await runtime.service.getRequest(id))?.contactUnsubscribedAt).toBeUndefined()
   })
 
+  it('sends a browser that opens the one-click link to the page, without unsubscribing', async () => {
+    const { runtime, id, sign } = await contactRequest()
+    const token = sign(contact.email)
+    const { unsubscribePageRedirect } = await import('./unsubscribe.$token')
+
+    const response = await unsubscribePageRedirect(token)
+
+    expect(response.status).toBe(303)
+    expect(response.headers.get('location')).toBe(`/unsubscribe/${encodeURIComponent(token)}`)
+    expect((await runtime.service.getRequest(id))?.contactUnsubscribedAt).toBeUndefined()
+  })
+
   it('refuses a link this deployment did not sign', async () => {
     const { sign } = await contactRequest()
     const { unsubscribeResponse } = await import('./unsubscribe.$token')

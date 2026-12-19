@@ -10,6 +10,7 @@ export const email: typeof en = {
         ? `Une copie de vos demandes est prête à être récupérée dans ${workspaceName} :`
         : `${copies} copies de vos demandes sont prêtes à être récupérées dans ${workspaceName} :`,
     item: (name, copies) => `${name} (${copies} ${copies <= 1 ? 'copie' : 'copies'})`,
+    partialItem: (name, copies, quantity) => `${name} (${copies} copie${copies <= 1 ? '' : 's'} sur ${quantity})`,
     note: 'Vous pouvez désactiver ces e-mails dans les paramètres de votre compte STL Quest.',
     templateSubject: (workspaceName) => `Vos impressions sont prêtes dans ${workspaceName}`,
     templateIntro: (name, workspaceName) => `Bonjour ${name}, vos impressions sont prêtes à être récupérées dans ${workspaceName} :`,

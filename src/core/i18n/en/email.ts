@@ -8,6 +8,7 @@ export const email = {
         ? `A copy of your requests is ready to collect in ${workspaceName}:`
         : `${copies} copies of your requests are ready to collect in ${workspaceName}:`,
     item: (name: string, copies: number) => `${name} (${copies} ${copies === 1 ? 'copy' : 'copies'})`,
+    partialItem: (name: string, copies: number, quantity: number) => `${name} (${copies} of ${quantity} copies)`,
     note: 'You can turn these emails off from your STL Quest account settings.',
     templateSubject: (workspaceName: string) => `Your prints are ready in ${workspaceName}`,
     templateIntro: (name: string, workspaceName: string) => `Hi ${name}, your prints are ready to collect in ${workspaceName}:`,

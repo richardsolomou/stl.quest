@@ -157,8 +157,7 @@ export function emailNotifier(options: {
   /** The token of the link that stops a contact's emails about one request, signed for the address it was sent to. */
   unsubscribeToken: (requestId: string, email: string) => string
 }): Notifier {
-  const deliver = async ({ stage, request, count, recipient, actorId }: StageEmailDelivery) => {
-    const url = options.appUrl()
+  const deliver = async ({ stage, request, count, recipient, actorId }: StageEmailDelivery, url: string | undefined) => {
     try {
       const mailer = await options.mailer()
       if (!url || !mailer) return
@@ -193,15 +192,28 @@ export function emailNotifier(options: {
             }
           : undefined,
       })
-      options.telemetry.capture(request.id, 'stage_email_sent', { stage })
+      options.telemetry.capture(actorId ?? 'server', 'stage_email_sent', { stage })
     } catch (error) {
       logger.warn({ err: error, event: 'stage_email_failed', workspace_id: options.workspaceId, stage }, 'could not send a stage email')
+      options.telemetry.exception(error, { event: 'stage_email_failed', stage })
     }
   }
+  // A bulk move emails many requesters at once, and mail servers refuse past a few connections, so they go one at a time.
+  let sending = Promise.resolve()
   return {
     canSend: async () => false,
     printsReady: async () => undefined,
-    canEmail: async () => options.appUrl() !== undefined && (await options.mailer()) !== undefined,
-    stageEmail: (email) => options.deliveries.track(deliver(email)),
+    canEmail: async () => {
+      if ((await options.mailer()) === undefined) return false
+      if (options.appUrl() !== undefined) return true
+      // Outside a request, such as the automatic archive, only BETTER_AUTH_URL gives the links their address.
+      logger.warn({ event: 'stage_email_without_url', workspace_id: options.workspaceId }, 'stage emails need BETTER_AUTH_URL here')
+      return false
+    },
+    stageEmail: (email) => {
+      const url = options.appUrl()
+      sending = sending.then(() => deliver(email, url))
+      return options.deliveries.track(sending)
+    },
   }
 }

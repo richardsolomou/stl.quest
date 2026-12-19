@@ -987,8 +987,8 @@ export interface EventBus {
 
 export type StageEmailDelivery = {
   stage: StageEmail
-  request: { id: string; name: string; trackingToken: string }
-  /** How many copies reached the stage. */
+  request: { id: string; name: string; trackingToken: string; quantity: number }
+  /** How many copies the email counts: those in Ready for the ready email, else how many reached the stage. */
   count: number
   recipient: StageEmailRecipient
   /** Whose language a contact's email is written in: the member who made the change, as invites use the inviter's. */
