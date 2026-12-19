@@ -20,6 +20,7 @@ import { authClient } from '../client/authClient'
 import { useI18n } from '../client/i18n'
 import { errorMessage } from '../core/error'
 import { socialProviderName, type SocialAuthProvider } from '../core/auth'
+import { askShellForProvider } from '../client/nativeAuth'
 import { authCapabilitiesQuery } from '../client/queries'
 import { MAX_USER_NAME_LENGTH } from '../core/identity'
 import { appPath } from '../basePath'
@@ -59,6 +60,8 @@ function InvitePage() {
     setProviderBusy(provider)
     try {
       await callBeginProvider({ data: { token, provider } })
+      // The system browser holds none of this page's cookies, so the invite it continues to is named by where it lands.
+      if (askShellForProvider({ action: 'sign-in', provider, next: `/invite/${token}`, requestSignUp: true })) return
       const { error: failed } = await authClient.signIn.social({
         provider,
         callbackURL: appPath(`/invite/${token}`),

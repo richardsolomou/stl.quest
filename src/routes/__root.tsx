@@ -103,7 +103,8 @@ function RootComponent() {
   )
   const observedContent = (
     <PostHogIntegration
-      enabled={telemetryEnabled}
+      // The native sign-in page carries the shell's answer in its address, which telemetry would record.
+      enabled={telemetryEnabled && pathname !== '/native-auth'}
       fallback={
         <main className="mx-auto mt-[15vh] p-6 text-center">
           <h1>{t.common.somethingWentWrong}</h1>

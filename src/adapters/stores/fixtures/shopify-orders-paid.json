@@ -1,0 +1,69 @@
+{
+  "id": 820982911946154508,
+  "admin_graphql_api_id": "gid://shopify/Order/820982911946154508",
+  "name": "#1001",
+  "order_number": 1001,
+  "email": "jon@example.com",
+  "contact_email": "jon@example.com",
+  "created_at": "2026-12-19T10:00:00-05:00",
+  "currency": "USD",
+  "financial_status": "paid",
+  "fulfillment_status": null,
+  "note": null,
+  "total_price": "64.00",
+  "customer": {
+    "id": 115310627314723954,
+    "email": "jon@example.com",
+    "first_name": "Jon",
+    "last_name": "Doe"
+  },
+  "billing_address": { "name": "Jon Doe", "city": "Toronto", "country": "Canada" },
+  "shipping_address": { "name": "Jon Doe", "city": "Toronto", "country": "Canada" },
+  "line_items": [
+    {
+      "id": 866550311766439020,
+      "admin_graphql_api_id": "gid://shopify/LineItem/866550311766439020",
+      "product_id": 632910392,
+      "variant_id": 808950810,
+      "title": "Articulated Dragon",
+      "variant_title": "Red / Large",
+      "name": "Articulated Dragon - Red / Large",
+      "quantity": 3,
+      "price": "18.00",
+      "sku": "DRAGON-RED-L",
+      "requires_shipping": true,
+      "properties": [
+        { "name": "Colour", "value": "Red" },
+        { "name": "_internal", "value": "hidden" }
+      ]
+    },
+    {
+      "id": 141249953214522974,
+      "admin_graphql_api_id": "gid://shopify/LineItem/141249953214522974",
+      "product_id": 921728736,
+      "variant_id": 457924702,
+      "title": "Planter",
+      "variant_title": "",
+      "name": "Planter",
+      "quantity": 1,
+      "price": "6.00",
+      "sku": "PLANTER",
+      "requires_shipping": true,
+      "properties": [{ "name": "Engraving", "value": "For Sam" }]
+    },
+    {
+      "id": 518995019,
+      "admin_graphql_api_id": "gid://shopify/LineItem/518995019",
+      "product_id": 788032119,
+      "variant_id": 39072856,
+      "title": "Sticker pack",
+      "variant_title": null,
+      "name": "Sticker pack",
+      "quantity": 2,
+      "price": "2.00",
+      "sku": "STICKERS",
+      "requires_shipping": true,
+      "properties": []
+    }
+  ]
+}

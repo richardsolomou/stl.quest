@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   appShellRenderChanged,
+  authReceived,
+  authSettled,
   backPressAction,
   confirmWebLoadSucceeded,
   documentBeforeLoadStart,
@@ -22,6 +24,8 @@ import {
 function load(state: AppShellState, url = state.sourceUrl) {
   return confirmWebLoadSucceeded(webLoadFinished(webNavigationStarted(state), url))
 }
+
+const answer = { id: 'i'.repeat(32), token: 't'.repeat(43), verifier: 'v'.repeat(43), next: '/plan' }
 
 describe('the application shell', () => {
   it('opens the hosted service', () => {
@@ -211,6 +215,46 @@ describe('the application shell', () => {
       appShellRenderChanged(state, webViewRemounted(state)),
       appShellRenderChanged(state, webLoadFailed(state)),
     ]).toEqual([false, true, true])
+  })
+})
+
+describe('a sign-in answer from the system browser', () => {
+  it('waits for a loaded page, then goes before any queued navigation', () => {
+    const queued = authReceived(navigationRequested(initialAppShellState(), 'https://stl.quest/a'), answer)
+    const first = drainAppShell(load(queued))
+    expect([drainAppShell(queued).command, first.command]).toEqual([null, { kind: 'auth', answer }])
+    expect(drainAppShell(load(first.state)).command).toEqual({ kind: 'navigation', url: 'https://stl.quest/a' })
+  })
+
+  it('is collected once however many times the browser hands it over', () => {
+    const delivering = drainAppShell(authReceived(load(initialAppShellState()), answer)).state
+    expect([authReceived(authReceived(initialAppShellState(), answer), answer).pendingAuth, authReceived(delivering, answer)]).toEqual([
+      answer,
+      delivering,
+    ])
+  })
+
+  it('goes back in the queue when the page fails or the web view remounts before it lands', () => {
+    const delivering = drainAppShell(authReceived(load(initialAppShellState()), answer)).state
+    expect([webLoadFailed(delivering).pendingAuth, webViewRemounted(delivering).pendingAuth]).toEqual([answer, answer])
+  })
+
+  it('stays settled once a page lands, even one the server fails, since the form post may have spent it', () => {
+    const delivering = drainAppShell(authReceived(load(initialAppShellState()), answer)).state
+    const failedFirst = authSettled(webLoadFailed(delivering), answer.id)
+    const settledFirst = webLoadFailed(authSettled(delivering, answer.id))
+    expect([failedFirst.pendingAuth, failedFirst.delivering, settledFirst.pendingAuth, settledFirst.delivering]).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ])
+  })
+
+  it('settles only the answer that landed', () => {
+    const queued = authReceived(initialAppShellState(), answer)
+    const delivering = drainAppShell(authReceived(load(initialAppShellState()), answer)).state
+    expect([authSettled(queued, 'o'.repeat(32)), authSettled(delivering, 'o'.repeat(32))]).toEqual([queued, delivering])
   })
 })
 

@@ -742,6 +742,12 @@ async function createApp() {
       return runtime(found)
     }
 
+    /** The workspace and connection a store webhook names; undefined for a connection that is gone. */
+    const storeWebhookTarget = async (connectionId: string) => {
+      const found = await repository!.storeConnectionForWebhook(connectionId)
+      return found && { runtime: await runtime(found.workspace), connection: found.connection }
+    }
+
     /**
      * The workspace an API token opens, as the admin who created it, or undefined once the token is revoked or that
      * member is no longer an owner or admin there. Records the token's use, at most once a minute.
@@ -885,6 +891,7 @@ async function createApp() {
       publicFormWorkspace,
       publicFormBySlug,
       spoolmanWorkspace,
+      storeWebhookTarget,
       apiWorkspace,
       defaultWorkspaceRuntime,
       listWorkspaces: async (userId: string) => await repository!.listWorkspacesForUser(userId),
