@@ -25,6 +25,10 @@ export const server: typeof en = {
     includedStorageFull: (workspaces, limit) =>
       `les autres propriétaires de ${workspaces.join(', ')} utilisent déjà le stockage inclus pour ${limit} espaces de travail. Déplacez d’abord ${workspaces.length <= 1 ? 'cet espace de travail' : 'ces espaces de travail'} vers un autre stockage`,
     activeSubscription: 'cet utilisateur a un abonnement actif. Résiliez-le d’abord dans Stripe',
+    lastSuperAdmin:
+      'vous êtes le seul super administrateur : personne d’autre ne pourrait gérer cette installation. Supprimez d’abord les autres utilisateurs',
+    impersonatedDeletion: 'arrêtez l’usurpation d’identité avant de supprimer un compte',
+    subscriptionNotCancelled: 'votre abonnement n’a pas pu être résilié, donc rien n’a été supprimé. Réessayez dans quelques minutes',
     passwordAuthDisabled: 'l’authentification par mot de passe est désactivée',
     alreadyHasPassword: 'ce compte a déjà un mot de passe',
     passwordBeforeEmailChange: 'créez un mot de passe avant de modifier votre adresse e-mail',
@@ -124,6 +128,17 @@ export const server: typeof en = {
     managedBySpoolman: 'Spoolman gère le stock de ce filament',
     pendingOrderNotFound: 'aucune commande de ce type n’attend de confirmation',
   },
+  api: {
+    invalidTokenName: 'nommez le jeton en 80 caractères maximum',
+    tooManyTokens: (max: number) => `un espace de travail peut avoir au plus ${max} jetons d’API ; révoquez-en un d’abord`,
+    tokenNotFound: 'ce jeton d’API n’existe pas',
+    impersonating: 'arrêtez l’emprunt d’identité pour créer un jeton d’API ; un jeton créé maintenant survivrait à cette session',
+    unauthorized: 'envoyez un jeton d’API STL Quest valide comme jeton Bearer',
+    readOnly: 'ce jeton peut seulement lire ; créez un jeton de lecture et d’écriture pour modifier',
+    rateLimited: 'trop de requêtes avec ce jeton ; attendez une minute et réessayez',
+    notFound: 'ce point de terminaison n’existe pas',
+    methodNotAllowed: 'ce point de terminaison n’accepte pas cette méthode',
+  },
   spoolman: {
     notConnected: 'ce jeton Spoolman n’est relié à aucun espace de travail',
     tooManySpools: (max: number) => `envoyez au plus ${max} bobines`,
@@ -158,5 +173,14 @@ export const server: typeof en = {
     invalidSlicedFile: 'envoyez les octets du fichier tranché avec ?run_id=…, et &plate=… pour un fichier de plusieurs plateaux',
     slicedUnreadable: 'ce n’est pas un fichier tranché de Bambu Studio ou d’OrcaSlicer aux objets étiquetés',
     slicedPlateUnknown: 'ce fichier contient plusieurs plateaux tranchés ; envoyez celui qui a été imprimé avec &plate=…',
+  },
+  push: {
+    printReady: {
+      title: (copies) => (copies <= 1 ? 'Votre impression est prête' : 'Vos impressions sont prêtes'),
+      body: (copies) =>
+        copies <= 1
+          ? 'Une copie de vos demandes est prête à être récupérée.'
+          : `${copies} copies de vos demandes sont prêtes à être récupérées.`,
+    },
   },
 }

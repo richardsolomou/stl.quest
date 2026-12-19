@@ -78,7 +78,7 @@ test('shares included storage across three hosted workspaces and enforces the ow
 
   // The plan moved off the account page, which now only covers profile and sign-in.
   await page.goto('/account')
-  await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
   await expect(page.getByText('Change plan', { exact: true })).toHaveCount(0)
   await screenshot(page, 'hosted-account-page', true)
 
@@ -158,6 +158,40 @@ test('shares included storage across three hosted workspaces and enforces the ow
   await page.getByRole('button', { name: /storage available/ }).click()
   await expect(page.getByText('Included storage', { exact: true })).toBeVisible()
   await screenshot(page, 'hosted-allowance-off-board')
+})
+
+test('lets a hosted user find the public deletion page and delete their own account', async ({ page }) => {
+  await page.goto('/delete-account')
+  await expect(page.getByRole('heading', { name: 'Delete your account' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'What is deleted' })).toBeVisible()
+  await screenshot(page, 'hosted-delete-account-page', true)
+
+  await page.goto('/sign-in?signup=true')
+  // The owner signed up first, so this visitor creates an account rather than setting up the installation.
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await page.getByLabel('Name').fill('Leaving Maker')
+  await page.getByLabel('Email').fill('leaving-maker@example.com')
+  await page.getByLabel('Password').fill('correct-horse-battery-staple')
+  await page.getByLabel('Password').press('Enter')
+  await page.getByRole('button', { name: 'Use included storage' }).click()
+  await page.getByRole('button', { name: 'Skip for now' }).click()
+
+  await page.goto('/account')
+  const section = page.getByRole('group', { name: 'Delete account' })
+  await section.getByRole('button', { name: 'Delete account' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete your account?' })
+  await expect(dialog.getByText("Workspaces only you use are deleted with it: Leaving Maker's workspace.")).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Delete account' })).toBeDisabled()
+  await dialog.getByLabel('Email address').fill('leaving-maker@example.com')
+  await screenshot(page, 'hosted-delete-account-dialog')
+  await dialog.getByRole('button', { name: 'Delete account' }).click()
+
+  await expect(page.getByRole('heading', { name: 'The 3D-print queue you run yourself' })).toBeVisible()
+  await page.goto('/sign-in')
+  await page.getByLabel('Email').fill('leaving-maker@example.com')
+  await page.getByLabel('Password').fill('correct-horse-battery-staple')
+  await page.getByLabel('Password').press('Enter')
+  await expect(page.getByText('Email or password is incorrect.')).toBeVisible()
 })
 
 test.describe('inside the native app', () => {

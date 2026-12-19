@@ -98,6 +98,7 @@ export const settings: typeof en = {
     storage: 'Stockage',
     spoolman: 'Spoolman',
     bambuddy: 'Bambuddy',
+    api: 'API',
   },
   pricing: {
     title: 'Tarifs',
@@ -907,6 +908,51 @@ export const settings: typeof en = {
       remove: 'Retirer',
       removeLabel: (name: string) => `Retirer la bobine ${name}`,
       error: 'La bobine n’a pas pu être modifiée.',
+    },
+  },
+  api: {
+    title: 'API',
+    description:
+      'Laissez votre site web, vos scripts, votre domotique ou un agent IA travailler avec cet espace de travail. Chaque jeton agit au nom de l’administrateur qui le crée, et cesse de fonctionner si cette personne n’est plus propriétaire ou administratrice ici.',
+    loading: 'Chargement des jetons d’API…',
+    loadError: 'Impossible de charger les jetons d’API',
+    tokens: {
+      title: 'Jetons',
+      description:
+        'Envoyez un jeton comme jeton Bearer. Un jeton en lecture seule peut seulement consulter ; un jeton en lecture et écriture peut aussi modifier.',
+      empty: 'Aucun jeton pour l’instant.',
+      scopes: { read: 'Lecture seule', write: 'Lecture et écriture' },
+      created: (name, date) => `Créé par ${name} le ${date}`,
+      lastUsed: (date) => `Dernière utilisation le ${date}`,
+      neverUsed: 'Jamais utilisé',
+      revoke: 'Révoquer',
+    },
+    endpoint: {
+      title: 'Point de terminaison',
+      description: 'Chaque requête va à cette adresse, suivie du chemin du point de terminaison.',
+      url: 'URL de l’API',
+      docs: 'Documentation de l’API',
+    },
+    create: {
+      open: 'Nouveau jeton',
+      title: 'Nouveau jeton d’API',
+      description: 'Nommez-le d’après ce qui l’utilisera, pour savoir lequel révoquer plus tard.',
+      nameLabel: 'Nom',
+      namePlaceholder: 'Formulaire de commande du site',
+      scopeLabel: 'Accès',
+      scopeHint: 'Choisissez la lecture seule, sauf si l’outil doit faire des modifications.',
+      submit: 'Créer le jeton',
+      error: 'Le jeton n’a pas pu être créé.',
+      createdTitle: 'Copiez votre jeton',
+      token: 'Jeton',
+      tokenHint:
+        'Affiché uniquement maintenant. Conservez-le là où l’outil garde ses secrets ; si vous le perdez, révoquez-le et créez-en un autre.',
+    },
+    revoke: {
+      title: (name) => `Révoquer « ${name} » ?`,
+      description: 'Tout ce qui utilise ce jeton cesse de fonctionner immédiatement. Cette action est irréversible.',
+      confirm: 'Révoquer le jeton',
+      error: 'Le jeton n’a pas pu être révoqué.',
     },
   },
   bambuddy: {
