@@ -95,6 +95,7 @@ export const settings: typeof en = {
     pricing: 'Tarifs',
     users: 'Membres',
     'request-form': 'Formulaire de demande',
+    notifications: 'Notifications',
     email: 'E-mail',
     storage: 'Stockage',
     spoolman: 'Spoolman',
@@ -1088,6 +1089,29 @@ export const settings: typeof en = {
       materialsFailed: 'Impossible de charger les matières.',
     },
   },
+  notifications: {
+    title: 'Notifications',
+    description: 'Choisissez quand les demandeurs reçoivent des e-mails de cet espace de travail.',
+    loading: 'Chargement des paramètres de notification…',
+    loadError: 'Impossible de charger les paramètres de notification',
+    stages: {
+      title: 'E-mails aux demandeurs',
+      description:
+        'Chaque e-mail renvoie à la page de suivi de la demande. Une demande envoie chaque e-mail au plus une fois toutes les 10 minutes, quel que soit le nombre d’exemplaires déplacés.',
+      recipients:
+        'Les membres les reçoivent sauf s’ils désactivent « Mes demandes » dans les paramètres de leur compte. Une personne sans compte les reçoit à l’adresse saisie pour elle, avec un lien pour les arrêter.',
+      kinds: {
+        received: { name: 'Demande reçue', description: 'Quand une demande est créée, par n’importe quel moyen.' },
+        printing: { name: 'Impression', description: 'Quand des exemplaires passent à Impression.' },
+        finishing: { name: 'Finition', description: 'Quand des exemplaires passent à Finition.' },
+        ready: { name: 'Exemplaires prêts', description: 'Quand des exemplaires passent à Prêt.' },
+        archived: { name: 'Demande archivée', description: 'Quand la demande est archivée.' },
+      },
+    },
+    notConfigured: 'L’envoi d’e-mails n’est pas encore configuré, ces e-mails attendront qu’il le soit.',
+    templatesNone: 'Connectez votre propre serveur de messagerie pour rédiger ces e-mails vous-même.',
+    emailSettings: 'Paramètres e-mail',
+  },
   webhooks: {
     title: 'Webhooks',
     description:
@@ -1164,7 +1188,7 @@ export const settings: typeof en = {
   },
   email: {
     title: 'E-mail',
-    description: 'Choisissez l’apparence et l’expéditeur des invitations et des e-mails « impression prête » de cet espace de travail.',
+    description: 'Choisissez l’apparence et l’expéditeur des e-mails de cet espace de travail.',
     loading: 'Chargement des paramètres e-mail…',
     loadError: 'Impossible de charger les paramètres e-mail',
     sample: { name: 'Maya', firstPrint: 'Support', secondPrint: 'Clip de câble' },
@@ -1226,14 +1250,24 @@ export const settings: typeof en = {
       descriptionOwnServer: 'Rédigez vous-même l’objet et le HTML. La version texte brut garde la formulation standard.',
       descriptionSaved: 'Vos modèles enregistrés seront de nouveau utilisés dès que vous connecterez votre propre serveur de messagerie.',
       descriptionNone: 'Connectez votre propre serveur de messagerie pour rédiger vos propres modèles d’e-mail.',
-      kinds: { 'print-ready': 'Impressions prêtes', invite: 'Invitation' },
+      kinds: {
+        'request-received': 'Demande reçue',
+        'request-printing': 'Impression',
+        'request-finishing': 'Finition',
+        'print-ready': 'Exemplaires prêts',
+        'request-archived': 'Demande archivée',
+        invite: 'Invitation',
+      },
       placeholderDescriptions: {
         name: 'le nom du demandeur',
         workspace: 'le nom de cet espace de travail',
-        prints: 'la liste des impressions prêtes',
-        link: 'le lien vers STL Quest',
+        prints: 'la demande et le nombre d’exemplaires prêts',
+        link: 'le lien vers STL Quest, ou la page de suivi pour une personne sans compte',
+        trackingLink: 'la page de suivi de la demande',
+        stage: 'le nom de l’étape, par exemple Impression',
         logo: 'votre logo, ou le nom de l’espace de travail à défaut',
       },
+      inviteTitle: 'Modèle d’invitation',
       kindLabel: 'E-mail',
       subjectLabel: 'Objet',
       htmlLabel: 'HTML',
@@ -1251,7 +1285,7 @@ export const settings: typeof en = {
   smtp: {
     title: 'E-mail sortant',
     description:
-      'Facultatif. SMTP envoie les invitations aux espaces de travail, les réinitialisations de mot de passe et les e-mails « impression prête ».',
+      'Facultatif. SMTP envoie les invitations aux espaces de travail, les réinitialisations de mot de passe et les e-mails aux demandeurs.',
     sending: 'Actif',
     notSetUp: 'Non configuré',
     sentFrom: (from: string) => `Les messages sont envoyés depuis ${from}.`,

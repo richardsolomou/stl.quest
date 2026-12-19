@@ -83,13 +83,13 @@ test('manages profile details through the protected account surface', async ({ p
   await expect(profileDialog).toHaveCount(0)
   await expect(page.getByText('Owner Updated', { exact: true })).toBeVisible()
 
-  const printsReady = page.getByRole('switch', { name: 'Prints ready' })
+  const printsReady = page.getByRole('switch', { name: 'My requests' })
   await expect(printsReady).toBeChecked()
   await printsReady.click()
   await expect(printsReady).not.toBeChecked()
   if (captureScreenshots) await page.screenshot({ path: path.join(screenshots, 'account-notifications.png'), fullPage: true })
   await page.reload()
-  await expect(page.getByRole('switch', { name: 'Prints ready' })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: 'My requests' })).not.toBeChecked()
 
   const html = page.locator('html')
   await expect(html).toHaveAttribute('data-theme', 'dark')
@@ -118,10 +118,10 @@ test('manages profile details through the protected account surface', async ({ p
       ? route.continue({ url: new URL(removedServerFunction, route.request().url()).href })
       : route.fallback(),
   )
-  await page.getByRole('switch', { name: 'Prints ready' }).click()
+  await page.getByRole('switch', { name: 'My requests' }).click()
   await expect(page.locator('[data-sonner-toast]', { hasText: 'STL Quest has been updated. Refresh the page to continue.' })).toBeVisible()
   await expect(page.locator('[data-sonner-toaster]')).toHaveAttribute('data-sonner-theme', 'light')
-  await expect(page.getByRole('switch', { name: 'Prints ready' })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: 'My requests' })).not.toBeChecked()
   await page.unroute('**/_serverFn/*')
 
   await page.getByRole('combobox', { name: 'Theme' }).click()

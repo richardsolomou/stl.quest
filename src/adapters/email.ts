@@ -19,6 +19,8 @@ export type EmailMessage = {
   /** Replaces the configured sender's display name; the address stays the configured one so SPF and DKIM still pass. */
   fromName?: string
   replyTo?: string
+  /** Extra headers, such as `List-Unsubscribe`. */
+  headers?: Record<string, string>
 }
 
 export type EmailDelivery = {

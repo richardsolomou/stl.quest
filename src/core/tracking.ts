@@ -22,9 +22,19 @@ export function trackingPath(token: string) {
   return `/track/${encodeURIComponent(token)}`
 }
 
-/** Whether an app path (without the base path) is a tracking page, whose URL is the link's secret. */
-export function isTrackingPage(pathname: string) {
-  return pathname.startsWith('/track/')
+/** The page that stops a contact's emails about one request, below the application's base path. */
+export function unsubscribePath(token: string) {
+  return `/unsubscribe/${encodeURIComponent(token)}`
+}
+
+/** Where the unsubscribe page, and a mail client's one-click unsubscribe (RFC 8058), post to stop the emails. */
+export function unsubscribeApiPath(token: string) {
+  return `/api${unsubscribePath(token)}`
+}
+
+/** Whether an app path (without the base path) is a tracking or unsubscribe page, whose URL is the link's secret. */
+export function isSecretLinkPage(pathname: string) {
+  return pathname.startsWith('/track/') || pathname.startsWith('/unsubscribe/')
 }
 
 const TRACKING_TOKEN_BYTES = 32

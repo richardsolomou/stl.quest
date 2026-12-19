@@ -97,6 +97,8 @@ export const server = {
     invalidSettings: 'invalid request form settings',
   },
   request: {
+    invalidContact: 'enter a name and a valid email for the contact',
+    notContactRequest: 'this print belongs to a member, so it has no contact to change',
     coverTooLarge: (megabytes: number) => `the cover image is larger than ${megabytes} MB`,
     coverNotImage: 'the cover must be a PNG, JPEG, GIF, WebP, or AVIF image',
     coverHasModel: 'this print has a model, so its thumbnail is its picture',

@@ -35,6 +35,8 @@ export function pushNotifier(options: {
   return {
     canSend: async () => true,
     printsReady: (recipient, prints) => options.deliveries.track(deliver(recipient, prints)),
+    canEmail: async () => false,
+    stageEmail: async () => undefined,
   }
 }
 
@@ -44,6 +46,10 @@ export function everyChannel(channels: Notifier[]): Notifier {
     canSend: async () => (await Promise.all(channels.map((channel) => channel.canSend()))).some(Boolean),
     printsReady: async (recipient, prints) => {
       await Promise.all(channels.map((channel) => channel.printsReady(recipient, prints)))
+    },
+    canEmail: async () => (await Promise.all(channels.map((channel) => channel.canEmail()))).some(Boolean),
+    stageEmail: async (email) => {
+      await Promise.all(channels.map((channel) => channel.stageEmail(email)))
     },
   }
 }

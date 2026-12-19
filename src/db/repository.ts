@@ -96,6 +96,7 @@ import {
   printGroups,
   requests,
   requestStatuses,
+  requestStageEmails,
   session as authSession,
   settings,
   spoolmanConnections,
@@ -152,7 +153,8 @@ import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage 
 import { MAX_PRINT_JOBS, type PrintJob, type PrintJobChanges, type PrintSkips } from '../core/printJobs'
 import { inventoryColumns, inventoryItem, inventoryTables } from './repository/inventory'
 import { requestConditions, requestOrderBy, requestSelection, type RequestFilterOptions } from './repository/requestQuery'
-import { newTrackingToken } from '../core/tracking'
+import { newTrackingToken, type RequestContact } from '../core/tracking'
+import type { StageEmail } from '../core/stageEmails'
 import {
   copyMoveEvents,
   plateMoveEvent,
@@ -1662,6 +1664,7 @@ export class DrizzleRepository implements Repository {
       materialId?: string | null
       estimatedMaterialOverride?: number | null
       estimatedPrintMinutesOverride?: number | null
+      contact?: RequestContact
     },
   ) {
     await this.database.transaction(async (tx) => {
@@ -1727,6 +1730,11 @@ export class DrizzleRepository implements Repository {
             fields.estimatedPrintMinutesOverride === undefined
               ? (request.estimatedPrintMinutesOverride ?? null)
               : fields.estimatedPrintMinutesOverride,
+          ...(fields.contact && {
+            contactName: fields.contact.name,
+            contactEmail: fields.contact.email,
+            ...(fields.contact.email !== request.contact?.email && { contactUnsubscribedAt: null }),
+          }),
           updatedAt: Date.now(),
         })
         .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
@@ -3506,6 +3514,30 @@ export class DrizzleRepository implements Repository {
       .groupBy(requests.contactEmail)
       .all()
     return new Map(rows.flatMap(({ email, id }) => (email ? [[email, id] as const] : [])))
+  }
+
+  async claimStageEmail(requestId: string, stage: StageEmail, now: number, windowMs: number) {
+    const claimed = await this.database
+      .insert(requestStageEmails)
+      .values({ workspaceId: await this.workspace(), requestId, stage, sentAt: now })
+      .onConflictDoUpdate({
+        target: [requestStageEmails.workspaceId, requestStageEmails.requestId, requestStageEmails.stage],
+        set: { sentAt: now },
+        setWhere: lte(requestStageEmails.sentAt, now - windowMs),
+      })
+      .returning({ requestId: requestStageEmails.requestId })
+      .all()
+    return claimed.length > 0
+  }
+
+  async unsubscribeContact(requestId: string, email: string, now: number) {
+    const updated = await this.database
+      .update(requests)
+      .set({ contactUnsubscribedAt: sql`coalesce(${requests.contactUnsubscribedAt}, ${now})` })
+      .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, requestId), eq(requests.contactEmail, email)))
+      .returning({ id: requests.id })
+      .all()
+    return updated.length > 0
   }
 
   async setRequestCharge(id: string, charged: PrintCharge | null) {

@@ -2,6 +2,7 @@ import type { ModelFormat } from './assetKeys'
 import type { ApiToken, ApiTokenScope } from './apiTokens'
 import type { StoragePlan } from './plans'
 import type { NotificationKind, NotificationPreferences } from './notifications'
+import type { StageEmail, StageEmailRecipient } from './stageEmails'
 import type { OnboardingProgress } from './onboarding'
 import type { Locale } from './i18n/locales'
 import type { MaintenanceTotals } from './maintenance'
@@ -126,6 +127,8 @@ export type PrintRequest = {
   ownerName: string
   /** Who asked for the print when they have no account; a request has either this or an owner, never neither. */
   contact: RequestContact | null
+  /** When the contact stopped emails about this request; changing the contact's address starts them again. */
+  contactUnsubscribedAt?: number
   /** The secret in the request's public tracking link (see `trackingPath`). */
   trackingToken: string
   counts: Record<string, number>
@@ -215,12 +218,15 @@ export type PublicPrintRequest = Omit<
   | 'modelSurfaceAreaMm2'
   | 'materialId'
   | 'contact'
+  | 'contactUnsubscribedAt'
   | 'trackingToken'
 > & {
   /** A member's user ID, or `contact:<ID of the contact's first request>`, shared by all of one contact's requests. */
   requesterId: string
   /** Only admins see who a contact is beyond their name. */
   contact?: RequestContact
+  /** Only admins see whether the contact stopped stage emails about this request. */
+  contactUnsubscribedAt?: number
   /** Only for admins and the requester, who can share the tracking link. */
   trackingToken?: string
   requesterImage?: string
@@ -457,6 +463,13 @@ interface RepositoryShape {
    * stays put while that request exists and says nothing about the email.
    */
   contactRequesterKeys(): Map<string, string>
+  /**
+   * Takes the request's turn to send `stage`'s email at `now`: true when it had not sent one in the last `windowMs`, so of
+   * any number of concurrent callers, one sends. The request must exist.
+   */
+  claimStageEmail(requestId: string, stage: StageEmail, now: number, windowMs: number): boolean
+  /** Stops stage emails to the request's contact while it still has the address `email`; false when it no longer does. */
+  unsubscribeContact(requestId: string, email: string, now: number): boolean
   listGroups(): PrintGroup[]
   getGroup(id: string): PrintGroup | undefined
   createGroup(
@@ -546,6 +559,8 @@ interface RepositoryShape {
       materialId?: string | null
       estimatedMaterialOverride?: number | null
       estimatedPrintMinutesOverride?: number | null
+      /** A contact request's new name and address; a new address clears the contact's unsubscribe. */
+      contact?: RequestContact
     },
   ): void
   deleteRequest(id: string): void
@@ -974,10 +989,24 @@ export interface EventBus {
   publish(event: AppEvent): void
 }
 
+export type StageEmailDelivery = {
+  stage: StageEmail
+  request: { id: string; name: string; trackingToken: string; quantity: number }
+  /** How many copies the email counts: those in Ready for the ready email, else how many reached the stage. */
+  count: number
+  recipient: StageEmailRecipient
+  /** Whose language a contact's email is written in: the member who made the change, as invites use the inviter's. */
+  actorId?: string
+}
+
 export interface Notifier {
-  /** False when nothing is configured to deliver, so callers can skip gathering recipients. */
+  /** False when nothing is configured to deliver print-ready pushes, so callers can skip gathering recipients. */
   canSend(): Promise<boolean>
+  /** Pushes a print-ready notice to the requester's phones. */
   printsReady(recipient: { id: string; email: string; name: string }, prints: { name: string; count: number }[]): Promise<void>
+  /** False when no mail server can send, so callers take no stage email's turn. */
+  canEmail(): Promise<boolean>
+  stageEmail(email: StageEmailDelivery): Promise<void>
 }
 
 export interface Telemetry {
