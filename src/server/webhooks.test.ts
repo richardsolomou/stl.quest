@@ -227,8 +227,8 @@ describe('outbound webhooks', () => {
       JSON.parse(event.payloadJson).request.printer_id,
     ])
     expect(events).toEqual([
+      ['copies.moved', null],
       ['request.updated', 'saturn'],
-      ['copies.moved', 'saturn'],
       ['copies.moved', 'saturn'],
       ['request.updated', null],
     ])
