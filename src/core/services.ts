@@ -153,6 +153,17 @@ import {
 } from './spoolman'
 import { SPOOLMAN_CATALOGUE } from './spoolmanCatalogue'
 import {
+  PUBLIC_UPLOAD_LIMITS,
+  quotePublicRequest,
+  REQUEST_FORM_SETTING,
+  requestFormMaterials,
+  storedRequestFormSettings,
+  type GuestUploadMeasurement,
+  type PublicModel,
+  type PublicQuoteRequest,
+  type RequestFormSettings,
+} from './requestForm'
+import {
   MAX_SPOOLMAN_RESTOCKS,
   restockFilament,
   SPOOLMAN_RESTOCK_BATCH,
@@ -2944,6 +2955,124 @@ export class STLQuestService {
       ...(draft.unitPrice !== undefined && { currency }),
     }))
     return { transactionId, events }
+  }
+
+  /** The public request form's settings, with whether the workspace has priced its work so the form can show prices. */
+  async requestFormSettings(identity: Identity) {
+    this.requireAdmin(identity)
+    return { settings: await this.storedRequestForm(), pricingSaved: await this.pricingSaved() }
+  }
+
+  async saveRequestFormSettings(identity: Identity, settings: RequestFormSettings) {
+    this.requireAdmin(identity)
+    await this.repository.setSetting(REQUEST_FORM_SETTING, settings)
+    this.changed('settings.changed')
+    return settings
+  }
+
+  /**
+   * What the public request form shows a signed-out visitor: what the workspace prints, in which materials, and how its
+   * estimate reads. Until the form takes requests it only quotes, so a closed form and one without prices both answer as
+   * a workspace that does not exist, and reveal nothing.
+   */
+  async publicRequestForm() {
+    const form = await this.quotingRequestForm()
+    const printTypes = await storedWorkspacePrintTypes(this.repository)
+    return { printTypes, materials: requestFormMaterials(await this.consumables(), printTypes), priceNote: form.priceNote }
+  }
+
+  /**
+   * Starts a visitor's model upload to the public form, before any request exists: the form must be open, the model must be
+   * a format and size the form takes, and the workspace must hold fewer guest uploads than its cap. The upload expires
+   * after a few hours whether or not a request takes it.
+   */
+  async startGuestUpload(upload: { id: string; fileName: string; bytes: number }, now = Date.now()) {
+    await this.quotingRequestForm()
+    if (!modelFormat(upload.fileName)) throw new Response(this.text.publicUpload.unsupported, { status: 415 })
+    if (!(upload.bytes > 0) || upload.bytes > PUBLIC_UPLOAD_LIMITS.maxBytes)
+      throw new Response(this.text.publicUpload.tooLarge(PUBLIC_UPLOAD_LIMITS.maxBytes / 1024 / 1024), { status: 413 })
+    const reserved = await this.repository.reserveGuestUpload(
+      { ...upload, createdAt: now, expiresAt: now + PUBLIC_UPLOAD_LIMITS.ttlMs },
+      PUBLIC_UPLOAD_LIMITS.perWorkspace,
+    )
+    if (!reserved) throw new Response(this.text.publicUpload.workspaceBusy, { status: 429 })
+  }
+
+  /** Records what the asset worker measured of a finished guest upload; false when it expired meanwhile. */
+  async measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now = Date.now()) {
+    return await this.repository.measureGuestUpload(id, measurement, now)
+  }
+
+  async removeGuestUpload(id: string) {
+    await this.repository.removeGuestUpload(id)
+  }
+
+  /** A visitor's measured model, as the public form shows it back; null once it expired or before it is measured. */
+  async publicModel(uploadId: string, now = Date.now()): Promise<PublicModel | null> {
+    await this.quotingRequestForm()
+    const upload = await this.measuredGuestUpload(uploadId, now)
+    return upload ? { fileName: upload.fileName, dimensions: upload.measurement.dimensions } : null
+  }
+
+  /**
+   * The estimate the public form shows for a visitor's measured upload and their choices: `expired` once the upload is
+   * gone, and a null quote for a model with no closed volume to price.
+   */
+  async quotePublicRequest(input: PublicQuoteRequest, now = Date.now()) {
+    const form = await this.quotingRequestForm()
+    if (!(await storedWorkspacePrintTypes(this.repository)).includes(input.printType))
+      throw new Response(this.text.request.printTypeNotOffered, { status: 400 })
+    const upload = await this.measuredGuestUpload(input.uploadId, now)
+    if (!upload) return { status: 'expired' as const }
+    const { measurement } = upload
+    const quote =
+      measurement.volumeMm3 === undefined
+        ? undefined
+        : quotePublicRequest(
+            {
+              rates: await this.rates(),
+              consumables: await this.pricedConsumables(),
+              equipment: await this.repository.listInventory('equipment'),
+              form,
+            },
+            {
+              printType: input.printType,
+              materialId: input.materialId,
+              quantity: input.quantity,
+              geometry: {
+                volumeMm3: measurement.volumeMm3,
+                surfaceAreaMm2: measurement.surfaceAreaMm2,
+                heightMm: measurement.dimensions.heightMm,
+              },
+            },
+          )
+    if (quote)
+      this.capture('server', 'public_quote_shown', {
+        print_type: input.printType,
+        quantity: input.quantity,
+        minimum_applied: quote.minimumApplied,
+      })
+    return { status: 'quoted' as const, quote: quote ?? null }
+  }
+
+  private async measuredGuestUpload(uploadId: string, now: number) {
+    const upload = await this.repository.guestUpload(uploadId, now)
+    return upload?.measurement ? { ...upload, measurement: upload.measurement } : undefined
+  }
+
+  private async storedRequestForm() {
+    return storedRequestFormSettings(await this.repository.getSetting<Partial<RequestFormSettings>>(REQUEST_FORM_SETTING))
+  }
+
+  /** Prices show only once the workspace saved its rates: the defaults would quote work nobody priced. */
+  private async quotingRequestForm() {
+    const form = await this.storedRequestForm()
+    if (!form.enabled || !form.showPrices || !(await this.pricingSaved())) throw new Response(this.text.workspace.notFound, { status: 404 })
+    return form
+  }
+
+  private async pricingSaved() {
+    return (await this.repository.getSetting(PRICE_CALCULATOR_SETTING)) !== undefined
   }
 
   private async pastPrintUsage() {

@@ -373,17 +373,19 @@ export type RequestPriceInput = {
 }
 
 /**
- * Prices every copy on its own plate with no hands-on time, on the printer given, the material the calculator offers
- * first, and the workspace's own wash and cure; a partial estimate prices nothing rather than understating it.
+ * Prices every copy on its own plate with no hands-on time, on the printer given, the material given or else the one the
+ * calculator offers first, and the workspace's own wash and cure; a partial estimate prices nothing rather than
+ * understating it.
  */
 export function priceRequest(
   {
     rates,
     consumables,
     printer,
+    material: chosen,
     equipment = [],
     printerRuns,
-  }: Pick<PrintCostInput, 'rates' | 'consumables' | 'printer' | 'equipment' | 'printerRuns'>,
+  }: Pick<PrintCostInput, 'rates' | 'consumables' | 'printer' | 'material' | 'equipment' | 'printerRuns'>,
   request: RequestPriceInput,
 ) {
   if (request.material === undefined || request.minutes === undefined) return undefined
@@ -394,7 +396,7 @@ export function priceRequest(
     plates: request.quantity,
     handsOnMinutes: 0,
   }
-  const material = consumablesOfKind(consumables, request.printType)[0]
+  const material = chosen?.kind === request.printType ? chosen : consumablesOfKind(consumables, request.printType)[0]
   return {
     job,
     result: costPrint({

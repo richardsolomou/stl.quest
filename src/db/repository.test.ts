@@ -199,6 +199,47 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     })
   })
 
+  describe('models visitors upload to a public form', () => {
+    const upload = (id: string, bytes = 100, createdAt = 0) => ({ id, fileName: `${id}.stl`, bytes, createdAt, expiresAt: createdAt + 100 })
+    const measurement = { dimensions: { widthMm: 10, depthMm: 20, heightMm: 30 }, volumeMm3: 6_000 }
+
+    it('holds a workspace to its count and size of unexpired uploads', async () => {
+      const limits = { uploads: 2, bytes: 250 }
+      expect(await repository.reserveGuestUpload(upload('a'), limits)).toBe(true)
+      expect(await repository.reserveGuestUpload(upload('b', 200), limits)).toBe(false)
+      expect(await repository.reserveGuestUpload(upload('b'), limits)).toBe(true)
+      expect(await repository.reserveGuestUpload(upload('c'), limits)).toBe(false)
+      // Expired uploads stop counting before the sweep removes them.
+      expect(await repository.reserveGuestUpload(upload('c', 100, 100), limits)).toBe(true)
+    })
+
+    it('measures an upload until it expires, then removes it with the sweep', async () => {
+      await repository.reserveGuestUpload(upload('a'), { uploads: 5, bytes: 1_000 })
+      await repository.reserveGuestUpload(upload('late', 100, 50), { uploads: 5, bytes: 1_000 })
+
+      expect(await repository.guestUpload('a', 10)).toEqual({ ...upload('a') })
+      expect(await repository.measureGuestUpload('a', measurement, 10)).toBe(true)
+      expect(await repository.guestUpload('a', 10)).toEqual({ ...upload('a'), measurement })
+      expect(await repository.guestUpload('a', 100)).toBeUndefined()
+      expect(await repository.measureGuestUpload('a', measurement, 100)).toBe(false)
+
+      expect(await repository.expireGuestUploads(100)).toEqual(['a'])
+      expect(await repository.guestUpload('late', 100)).toEqual(upload('late', 100, 50))
+    })
+
+    it('keeps each workspace to its own uploads', async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
+      await repository.reserveGuestUpload(upload('a'), { uploads: 1, bytes: 1_000 })
+
+      expect(await other.reserveGuestUpload(upload('b'), { uploads: 1, bytes: 1_000 })).toBe(true)
+      expect(await other.guestUpload('a', 0)).toBeUndefined()
+      expect(await other.measureGuestUpload('a', measurement, 0)).toBe(false)
+      await other.removeGuestUpload('a')
+      expect(await other.expireGuestUploads(1_000)).toEqual(['b'])
+      expect(await repository.guestUpload('a', 0)).toEqual(upload('a'))
+    })
+  })
+
   it('records the spool the bridge added to Spoolman', async () => {
     await repository.connectSpoolman('hash', 1)
     await repository.queueSpoolmanRestocks([{ id: 'r1', filamentId: 10, status: 'queued', createdAt: 1, updatedAt: 1 }], 10)
@@ -2300,7 +2341,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 55 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 56 })
     await migrated.close()
   })
 

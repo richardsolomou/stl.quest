@@ -8,6 +8,7 @@ import type { StockTotal, UsageEvent, UsageFilters } from './usage'
 import type { InventoryItems, InventoryKind } from './inventory'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
+import type { GuestUpload, GuestUploadMeasurement } from './requestForm'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
@@ -442,6 +443,15 @@ interface RepositoryShape {
     limits: { count: number; bytes: number; managedBytes?: number },
   ): boolean
   expireUploads(now: number): string[]
+  /** Records a visitor's upload to the public form, unless the workspace already holds `limits` of unexpired ones. */
+  reserveGuestUpload(upload: Omit<GuestUpload, 'measurement'>, limits: { uploads: number; bytes: number }): boolean
+  /** Stores what the asset worker measured; false when the upload expired or was removed meanwhile. */
+  measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now: number): boolean
+  /** The visitor's upload while it has not expired. */
+  guestUpload(id: string, now: number): GuestUpload | undefined
+  removeGuestUpload(id: string): void
+  /** Deletes the workspace's expired guest uploads and returns their ids, so their files can be removed. */
+  expireGuestUploads(now: number): string[]
   activeUploadIds(now: number): Set<string>
   hasActiveUploads(now: number): boolean
   incompleteUploadStats(now: number): { count: number; bytes: number }

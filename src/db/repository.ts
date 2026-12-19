@@ -69,6 +69,7 @@ import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type I
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
+import type { GuestUpload, GuestUploadMeasurement } from '../core/requestForm'
 import { supportsDatabaseBackup, type DatabaseBackend } from './backend'
 import type { MigrationLog } from './dataMigrations/types'
 import { SQLiteBackend } from './backends/sqlite'
@@ -79,6 +80,7 @@ import {
   assetGenerationJobs,
   assetMigrations,
   deploymentSettings,
+  guestUploads,
   invites,
   member,
   memberNotificationPreferences,
@@ -769,6 +771,93 @@ export class DrizzleRepository implements Repository {
       )
       const ids = (await tx.select({ id: uploadSessions.id }).from(uploadSessions).where(expired).all()).map(({ id }) => id)
       await tx.delete(uploadSessions).where(expired).run()
+      return ids
+    })
+  }
+
+  async reserveGuestUpload(upload: Omit<GuestUpload, 'measurement'>, limits: { uploads: number; bytes: number }) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      const held = (await tx
+        .select({ count: count(), bytes: sql<number>`coalesce(sum(${guestUploads.bytes}),0)`.mapWith(Number) })
+        .from(guestUploads)
+        .where(and(eq(guestUploads.workspaceId, workspaceId), gt(guestUploads.expiresAt, upload.createdAt)))
+        .get()) ?? { count: 0, bytes: 0 }
+      if (held.count + 1 > limits.uploads || held.bytes + upload.bytes > limits.bytes) return false
+      await tx
+        .insert(guestUploads)
+        .values({
+          id: upload.id,
+          workspaceId,
+          fileName: upload.fileName,
+          bytes: upload.bytes,
+          createdAt: upload.createdAt,
+          expiresAt: upload.expiresAt,
+        })
+        .run()
+      return true
+    })
+  }
+
+  async measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now: number) {
+    const workspaceId = await this.workspace()
+    const updated = await this.database
+      .update(guestUploads)
+      .set({
+        measuredAt: now,
+        widthMm: measurement.dimensions.widthMm,
+        depthMm: measurement.dimensions.depthMm,
+        heightMm: measurement.dimensions.heightMm,
+        volumeMm3: measurement.volumeMm3 ?? null,
+        surfaceAreaMm2: measurement.surfaceAreaMm2 ?? null,
+      })
+      .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now)))
+      .returning({ id: guestUploads.id })
+      .all()
+    return updated.length > 0
+  }
+
+  async guestUpload(id: string, now: number): Promise<GuestUpload | undefined> {
+    const workspaceId = await this.workspace()
+    const row = await this.database
+      .select()
+      .from(guestUploads)
+      .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now)))
+      .get()
+    if (!row) return undefined
+    const measured = row.measuredAt !== null && row.widthMm !== null && row.depthMm !== null && row.heightMm !== null
+    return {
+      id: row.id,
+      fileName: row.fileName,
+      bytes: row.bytes,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      ...(measured
+        ? {
+            measurement: {
+              dimensions: { widthMm: row.widthMm!, depthMm: row.depthMm!, heightMm: row.heightMm! },
+              ...(row.volumeMm3 === null ? {} : { volumeMm3: row.volumeMm3 }),
+              ...(row.surfaceAreaMm2 === null ? {} : { surfaceAreaMm2: row.surfaceAreaMm2 }),
+            },
+          }
+        : {}),
+    }
+  }
+
+  async removeGuestUpload(id: string) {
+    const workspaceId = await this.workspace()
+    await this.database
+      .delete(guestUploads)
+      .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id)))
+      .run()
+  }
+
+  async expireGuestUploads(now: number) {
+    const workspaceId = await this.workspace()
+    const expired = and(eq(guestUploads.workspaceId, workspaceId), lte(guestUploads.expiresAt, now))
+    return await this.database.transaction(async (tx) => {
+      const ids = (await tx.select({ id: guestUploads.id }).from(guestUploads).where(expired).all()).map(({ id }) => id)
+      await tx.delete(guestUploads).where(expired).run()
       return ids
     })
   }

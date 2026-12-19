@@ -147,6 +147,9 @@ import {
   telemetrySettingsSchema,
   selfSignupSettingsSchema,
   priceCalculatorSettingsSchema,
+  publicQuoteSchema,
+  publicUploadSchema,
+  requestFormSettingsSchema,
   onboardingUpdateSchema,
   notificationPreferenceSchema,
   unlinkOwnAccountSchema,
@@ -187,6 +190,8 @@ import { LOCALES } from '../core/i18n/locales'
 import { workspaceMutation } from './workspaceRpc'
 import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
+import { clientAddress, publicFormLimiter } from './publicRequestForm'
+import { requestFormPath } from '../core/requestForm'
 
 const INVITE_TTL = 7 * 24 * 60 * 60 * 1000
 
@@ -1267,6 +1272,76 @@ export const savePriceCalculatorSettings = createServerFn({ method: 'POST' })
         electricity_preset: Boolean(settings.electricityCountryCode),
       })
       return settings
+    }),
+  )
+
+export const getRequestFormSettings = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
+      return {
+        ...(await context.service.requestFormSettings(context.identity)),
+        url: publicUrl(getRequest(), requestFormPath(context.workspace.slug)),
+      }
+    }),
+  )
+
+export const saveRequestFormSettings = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(requestFormSettingsSchema))
+  .handler(async ({ data }) =>
+    mutationRpc(async () => {
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
+      const { workspaceSlug: _, ...settings } = data
+      return await context.service.saveRequestFormSettings(context.identity, settings)
+    }),
+  )
+
+// Public: the signed-out request form, or null, which the page answers with 404, for a workspace that does not exist or
+// keeps its form closed. Its token authorises the visitor's model uploads to this workspace's form.
+export const getPublicRequestForm = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const instance = await app()
+      const workspace = await instance.repository.workspaceBySlug(data.workspaceSlug)
+      if (!workspace) return null
+      const context = await instance.publicWorkspace(workspace.slug)
+      const form = await context.service.publicRequestForm().catch((error: unknown) => {
+        if (error instanceof Response && error.status === 404) return null
+        throw error
+      })
+      return form && { workspaceName: workspace.name, ...form, formToken: instance.signPublicFormToken(workspace.id) }
+    }),
+  )
+
+const takePublicQuote = publicFormLimiter()
+
+// Public: the visitor's model as the asset worker measured it once their upload to the form finished, or null once it expired.
+export const getPublicModel = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(publicUploadSchema))
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await (await app()).publicWorkspace(data.workspaceSlug)
+      return await context.service.publicModel(data.uploadId)
+    }),
+  )
+
+// Public and read-only: it prices the visitor's measured upload with their choices, and stores nothing.
+export const quotePublicRequest = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(publicQuoteSchema))
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const instance = await app()
+      const workspace = await instance.repository.workspaceBySlug(data.workspaceSlug)
+      if (!workspace) throw new Response(errors().workspace.notFound, { status: 404 })
+      const limit = takePublicQuote(workspace.id, clientAddress(getRequest().headers))
+      if (!limit.allowed) return { status: 'rate-limited' as const, retryAfterSeconds: limit.retryAfterSeconds }
+      const context = await instance.publicWorkspace(workspace.slug)
+      const { workspaceSlug: _, ...input } = data
+      return await context.service.quotePublicRequest(input)
     }),
   )
 

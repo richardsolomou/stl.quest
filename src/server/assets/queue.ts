@@ -431,6 +431,26 @@ export class AssetGenerationQueue {
   }
 
   /**
+   * Measures a model that belongs to no request yet, such as a visitor's upload to a public form, in the same worker,
+   * deadline, and memory budget as a request's assets, without drawing a thumbnail or preview. The worker takes the buffer.
+   */
+  async measureModel(file: Uint8Array): Promise<Pick<GeneratedAssets, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2'>> {
+    if (file.byteLength > this.maxSourceBytes) throw new SourceTooLargeError(this.maxSourceBytes, file.byteLength)
+    const release = await this.sourceBytes.acquire(file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER)
+    try {
+      await setImmediate()
+      const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 } = await this.runPipeline(
+        file,
+        { thumbnail: false, preview: false },
+        () => undefined,
+      )
+      return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
+    } finally {
+      release()
+    }
+  }
+
+  /**
    * Converts the model at `path` and appends it to a plate's model XML, off the request thread and within the same
    * deadline and memory budget as visual assets, so a plate build can't stall or exhaust the server.
    */

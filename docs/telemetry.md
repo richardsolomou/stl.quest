@@ -72,6 +72,7 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 | `print_spools_received`           | `spool_count`, `builtin_count`, `matched_count`, `recorded`                                                                                                                      |
 | `print_sliced_file_received`      | `outcome`, `object_count`, `matched_count`, `cut`, `recorded`                                                                                                                    |
 | `print_attached`                  | `target` (`plate` or `request`), `outcome`                                                                                                                                       |
+| `public_quote_shown`              | `print_type`, `quantity`, `minimum_applied`                                                                                                                                      |
 | `print_marked_personal`           | `personal`                                                                                                                                                                       |
 | `print_charge_recorded`           | `has_amount`                                                                                                                                                                     |
 | `equipment_saved`                 | `equipment_count`, `catalogue_count`, `with_supplies_count`                                                                                                                      |
@@ -131,6 +132,8 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 `account_created` is only present for password sign-in; `trusted_device` is only present for two-factor sign-in. `workspace_deleted.deleted_by` is `owner` when an owner deleted their workspace and `super_admin` when a super admin deleted it from **Super Admin → Workspaces**. `account_deleted` records that a super admin deleted another account; `deleted_workspace_count` is the number of workspaces deleted with it because the account was their only member. `user_sign_in_failed` records a rejected password sign-in with an anonymous categorical `reason` of `invalid_credentials`, `rate_limited`, or `error`; `password_reset_requested` records that a reset was requested and carries no email address or other identifier.
 
 `interface_language_changed.locale` is `en` or `fr` for a chosen language, or `browser` when the account goes back to following the browser's languages.
+
+`public_quote_shown` records that the public request form showed a visitor an estimate. It uses the fixed ID `server` because the visitor is signed out, and carries the chosen `print_type`, the `quantity` of copies, and whether the workspace's minimum order set the total (`minimum_applied`). It never sends the model, its measurements, or the price.
 
 `price_calculator_settings_saved.currency` is the ISO 4217 code of the calculator's display currency, such as `EUR` or `CAD`.
 

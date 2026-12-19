@@ -91,6 +91,7 @@ export const settings = {
     equipment: 'Equipment',
     pricing: 'Pricing',
     users: 'Members',
+    'request-form': 'Request form',
     email: 'Email',
     storage: 'Storage',
     spoolman: 'Spoolman',

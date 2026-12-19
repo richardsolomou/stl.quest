@@ -1,0 +1,203 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { boxStl } from '../../e2e/fixtures/stl'
+import { PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS } from '../core/priceCalculator'
+import { DEFAULT_REQUEST_FORM_SETTINGS, PUBLIC_FORM_TOKEN_HEADER, PUBLIC_UPLOAD_LIMITS, REQUEST_FORM_SETTING } from '../core/requestForm'
+
+function cookies(headers: Headers) {
+  return headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(';')[0])
+    .join('; ')
+}
+
+function metadata(values: Record<string, string>) {
+  return Object.entries(values)
+    .map(([key, value]) => `${key} ${Buffer.from(value).toString('base64')}`)
+    .join(',')
+}
+
+const sameOrigin = { origin: 'http://print.test', 'sec-fetch-site': 'same-origin', 'tus-resumable': '1.0.0' }
+
+// Each test starts the whole application, and the first also warms up the mesh pipeline.
+describe('public form uploads', { timeout: 30_000 }, () => {
+  let temporary: string
+  let address = 0
+
+  beforeEach(async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-guest-upload-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    const { DrizzleRepository } = await import('../db/repository')
+    const repository = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    await repository.setSetting('storage', { adapter: 'local', root: path.join(temporary, 'prints') })
+    await repository.close()
+  })
+
+  afterEach(async () => {
+    delete process.env.DATA_DIR
+    vi.useRealTimers()
+    await (await import('./app')).resetApp()
+    vi.resetModules()
+    await fs.promises.rm(temporary, { recursive: true, force: true })
+  })
+
+  /** A workspace whose form is open with prices, the token its page hands out, and a fresh visitor address. */
+  async function openForm(email = 'owner@example.com') {
+    const { app } = await import('./app')
+    const instance = await app()
+    const signup = await instance.auth.api.signUpEmail({ body: { email, password: 'password1234', name: 'Owner' }, returnHeaders: true })
+    const context = await instance.workspace(new Headers({ cookie: cookies(signup.headers) }))
+    await context.repository.setSetting(REQUEST_FORM_SETTING, { ...DEFAULT_REQUEST_FORM_SETTINGS, enabled: true, showPrices: true })
+    await context.repository.setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS)
+    const { handlePublicUpload } = await import('./publicUploads')
+    address++
+    const headers = {
+      ...sameOrigin,
+      'x-forwarded-for': `203.0.113.${address}`,
+      [PUBLIC_FORM_TOKEN_HEADER]: instance.signPublicFormToken(context.workspace.id),
+    }
+    const create = (bytes: Uint8Array, fileName = 'bracket.stl', extra: Record<string, string> = {}) =>
+      handlePublicUpload(
+        new Request('http://print.test/api/public-upload', {
+          method: 'POST',
+          headers: { ...headers, 'upload-length': String(bytes.length), 'upload-metadata': metadata({ filename: fileName }), ...extra },
+        }),
+      )
+    const send = (location: string, bytes: Uint8Array, extra: Record<string, string> = {}) =>
+      handlePublicUpload(
+        new Request(`http://print.test${location}`, {
+          method: 'PATCH',
+          headers: { ...headers, 'content-type': 'application/offset+octet-stream', 'upload-offset': '0', ...extra },
+          body: Buffer.from(bytes),
+        }),
+      )
+    return { instance, context, headers, create, send, handlePublicUpload }
+  }
+
+  it('measures a visitor’s model in the asset worker, with no request and no account', async () => {
+    const { context, create, send } = await openForm()
+    const bytes = boxStl('bracket', 40, 30, 20)
+
+    const created = await create(bytes)
+    expect(created.status).toBe(201)
+    const location = created.headers.get('location')!
+    expect(location).toMatch(/^\/api\/public-upload\//)
+    const uploadId = location.split('/').at(-1)!
+    expect(await context.service.publicModel(uploadId)).toBeNull()
+
+    expect((await send(location, bytes)).status).toBe(204)
+    expect(await context.service.publicModel(uploadId)).toEqual({
+      fileName: 'bracket.stl',
+      dimensions: { widthMm: 40, depthMm: 30, heightMm: 20 },
+    })
+    expect(await context.service.quotePublicRequest({ uploadId, printType: 'resin', quantity: 1 })).toMatchObject({
+      status: 'quoted',
+      quote: { total: expect.any(Number) },
+    })
+    expect(await context.repository.listRequests()).toEqual([])
+  })
+
+  it('removes a model the worker cannot read, so it holds none of the workspace’s allowance', async () => {
+    const { context, create, send } = await openForm()
+    const bytes = new TextEncoder().encode('solid nothing\nendsolid nothing\n')
+
+    const location = (await create(bytes)).headers.get('location')!
+    const refused = await send(location, bytes)
+
+    expect(refused.status).toBe(422)
+    expect(await context.repository.guestUpload(location.split('/').at(-1)!, Date.now())).toBeUndefined()
+  })
+
+  it('refuses an upload without the form page’s token, or with one from another deployment', async () => {
+    const { headers, handlePublicUpload } = await openForm()
+    const bytes = boxStl('bracket', 10, 10, 10)
+    const post = (token?: string) => {
+      const { [PUBLIC_FORM_TOKEN_HEADER]: _, ...rest } = headers
+      return handlePublicUpload(
+        new Request('http://print.test/api/public-upload', {
+          method: 'POST',
+          headers: {
+            ...rest,
+            ...(token === undefined ? {} : { [PUBLIC_FORM_TOKEN_HEADER]: token }),
+            'upload-length': String(bytes.length),
+            'upload-metadata': metadata({ filename: 'bracket.stl' }),
+          },
+        }),
+      )
+    }
+
+    expect((await post()).status).toBe(401)
+    expect((await post(`${headers[PUBLIC_FORM_TOKEN_HEADER].split('.')[0]}.forged`)).status).toBe(401)
+  })
+
+  it('refuses a token once it expires', async () => {
+    const { create } = await openForm()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 7 * 60 * 60_000)
+
+    expect((await create(boxStl('bracket', 10, 10, 10))).status).toBe(401)
+  })
+
+  it('refuses an upload from another site', async () => {
+    const { create } = await openForm()
+
+    const response = await create(boxStl('bracket', 10, 10, 10), 'bracket.stl', {
+      origin: 'https://elsewhere.test',
+      'sec-fetch-site': 'cross-site',
+    })
+
+    expect(response.status).toBe(403)
+  })
+
+  it('stops taking uploads while the form is closed', async () => {
+    const { context, create } = await openForm()
+    await context.repository.setSetting(REQUEST_FORM_SETTING, DEFAULT_REQUEST_FORM_SETTINGS)
+
+    expect((await create(boxStl('bracket', 10, 10, 10))).status).toBe(404)
+  })
+
+  it('refuses files that are not models, and models over the guest size limit', async () => {
+    const { create } = await openForm()
+
+    expect((await create(boxStl('bracket', 10, 10, 10), 'bracket.zip')).status).toBe(415)
+    expect((await create(new Uint8Array(1), 'huge.stl', { 'upload-length': String(PUBLIC_UPLOAD_LIMITS.maxBytes + 1) })).status).toBe(413)
+  })
+
+  it('limits how many uploads one visitor address starts', async () => {
+    const { create } = await openForm()
+    const bytes = boxStl('bracket', 10, 10, 10)
+    for (let index = 0; index < PUBLIC_UPLOAD_LIMITS.perClient.uploads; index++) expect((await create(bytes)).status).toBe(201)
+
+    expect((await create(bytes)).status).toBe(429)
+  })
+
+  it('keeps one workspace’s token away from another workspace’s uploads', async () => {
+    const { instance, context, headers, create, send, handlePublicUpload } = await openForm()
+    const other = await instance.repository.createWorkspace({ id: context.identity.id }, 'Second farm')
+    const otherRepository = await instance.repository.scoped(other.id)
+    await otherRepository.setSetting('storage', { adapter: 'local', root: path.join(temporary, 'second') })
+    await otherRepository.setSetting(REQUEST_FORM_SETTING, { ...DEFAULT_REQUEST_FORM_SETTINGS, enabled: true, showPrices: true })
+    await otherRepository.setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS)
+    const otherToken = instance.signPublicFormToken(other.id)
+    const bytes = boxStl('bracket', 10, 10, 10)
+    const location = (await create(bytes)).headers.get('location')!
+
+    const crossed = await handlePublicUpload(
+      new Request(`http://print.test${location}`, {
+        method: 'PATCH',
+        headers: {
+          ...headers,
+          [PUBLIC_FORM_TOKEN_HEADER]: otherToken,
+          'content-type': 'application/offset+octet-stream',
+          'upload-offset': '0',
+        },
+        body: Buffer.from(bytes),
+      }),
+    )
+
+    expect(crossed.status).toBe(404)
+    expect((await send(location, bytes)).status).toBe(204)
+  })
+})
