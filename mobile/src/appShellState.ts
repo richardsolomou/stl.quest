@@ -34,9 +34,9 @@ export function initialAppShellState(url = APP_URL): AppShellState {
   }
 }
 
-/** Whether the change needs a render: only the web view's source or key decide what is on screen. */
+/** Whether the change needs a render: the web view's source and key, and the error screen, decide what is on screen. */
 export function appShellRenderChanged(previous: AppShellState, next: AppShellState) {
-  return previous.sourceUrl !== next.sourceUrl || previous.renderKey !== next.renderKey
+  return previous.sourceUrl !== next.sourceUrl || previous.renderKey !== next.renderKey || previous.loadFailed !== next.loadFailed
 }
 
 /** Queues a move to `url` when it stays inside the app. */
@@ -50,13 +50,26 @@ export function webNavigationChanged(state: AppShellState, url: string): AppShel
   return decision.kind === 'internal' ? { ...state, lastInternalUrl: decision.url } : state
 }
 
+/** A load start the web view reports, with the address of the document it last reported. */
+export type WebLoadStart = { platform: string; loading: boolean; url: string; previousUrl: string | null }
+
 /**
- * A main document started loading. Android also reports history-only changes as load starts, with `loading` false; those
- * keep a loaded page ready.
+ * Whether a load start stays in the current document, so no load finish follows it. Android reports history changes as
+ * load starts with `loading` false, and iOS reports a fragment link as one.
  */
-export function webNavigationStarted(state: AppShellState, platform: string, loading: boolean): AppShellState {
-  if (state.ready && platform === 'android' && !loading) return state
-  return { ...state, ready: false, loadStarted: true, loadFailed: false }
+export function isHistoryOnlyStart({ platform, loading, url, previousUrl }: WebLoadStart) {
+  if (platform === 'android' && !loading) return true
+  const next = URL.parse(url)
+  const previous = previousUrl === null ? null : URL.parse(previousUrl)
+  if (!next?.hash || !previous) return false
+  next.hash = ''
+  previous.hash = ''
+  return next.href === previous.href
+}
+
+/** A new main document started loading. A failure stays on screen until a remount, whatever loads behind it. */
+export function webNavigationStarted(state: AppShellState): AppShellState {
+  return { ...state, ready: false, loadStarted: true }
 }
 
 function restoreDelivery(state: AppShellState): AppShellState {

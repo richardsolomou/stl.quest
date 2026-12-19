@@ -35,28 +35,20 @@ export function classifyNavigation(url: string, appUrl = APP_URL): NavigationDec
 type ExternalOpenStrategy = 'system' | 'in-app-browser'
 
 /**
- * An external link opens in the operating system when a handler exists. A web page also lists the in-app browser as a
- * fallback, so a device that cannot hand the link to the system still reaches the page instead of a dead end.
+ * The ways to try an external link, in order. The system goes first, since asking it whether it can open a link first
+ * answers no on Android 11 and later for any scheme the manifest does not query. A web page falls back to the in-app
+ * browser, so a device that cannot hand the link to the system still reaches the page instead of a dead end.
  */
-export function externalOpenStrategies(url: string, canOpenWithSystem: boolean): ExternalOpenStrategy[] {
-  const strategies: ExternalOpenStrategy[] = []
-  if (canOpenWithSystem) strategies.push('system')
-  if (WEB_PROTOCOLS.has(URL.parse(url)?.protocol ?? '')) strategies.push('in-app-browser')
-  return strategies
+export function externalOpenStrategies(url: string): ExternalOpenStrategy[] {
+  return WEB_PROTOCOLS.has(URL.parse(url)?.protocol ?? '') ? ['system', 'in-app-browser'] : ['system']
 }
 
 /**
- * Whether an HTTP error belongs to the page itself rather than one of its resources, so only the page's own failure takes
- * it down. The fragment is ignored because it sends no request.
+ * Whether the main document's HTTP status means the server could not answer, such as a proxy's 502 during a deploy. The
+ * application renders its own page for every other status, a 404 included. Both platforms report only main-frame errors.
  */
-export function isMainFrameHttpError(errorUrl: string, statusCode: number, mainFrameUrl: string | null) {
-  if (statusCode < 400 || mainFrameUrl === null) return false
-  return documentKey(errorUrl) === documentKey(mainFrameUrl)
-}
-
-function documentKey(url: string) {
-  const parsed = URL.parse(url)
-  return parsed ? `${parsed.origin}${parsed.pathname}${parsed.search}` : url
+export function isServerFailure(statusCode: number) {
+  return statusCode >= 500
 }
 
 /** Moves the page to an internal `url` with a top-level navigation, which keeps the cross-document history. */

@@ -4,6 +4,7 @@ import {
   confirmWebLoadSucceeded,
   drainAppShell,
   initialAppShellState,
+  isHistoryOnlyStart,
   navigationRequested,
   webLoadFailed,
   webLoadFinished,
@@ -13,8 +14,8 @@ import {
   type AppShellState,
 } from './appShellState'
 
-function load(state: AppShellState, url = state.sourceUrl, platform = 'ios') {
-  return confirmWebLoadSucceeded(webLoadFinished(webNavigationStarted(state, platform, true), url))
+function load(state: AppShellState, url = state.sourceUrl) {
+  return confirmWebLoadSucceeded(webLoadFinished(webNavigationStarted(state), url))
 }
 
 describe('the application shell', () => {
@@ -58,17 +59,55 @@ describe('the application shell', () => {
   })
 
   it('does not count a load that failed before it finished as ready', () => {
-    const failed = webLoadFailed(webNavigationStarted(initialAppShellState(), 'ios', true))
+    const failed = webLoadFailed(webNavigationStarted(initialAppShellState()))
     expect(confirmWebLoadSucceeded(webLoadFinished(failed, 'https://stl.quest/')).ready).toBe(false)
   })
 
-  it('keeps a loaded page ready through an Android history-only change', () => {
-    const loaded = load(initialAppShellState(), undefined, 'android')
-    expect(webNavigationStarted(loaded, 'android', false).ready).toBe(true)
+  it('treats an Android load start without loading as a history-only change, loaded or not', () => {
+    const start = { platform: 'android', loading: false, url: 'https://stl.quest/w/farm', previousUrl: 'https://stl.quest/' }
+    expect([isHistoryOnlyStart(start), isHistoryOnlyStart({ ...start, previousUrl: null })]).toEqual([true, true])
   })
 
-  it('treats an iOS load start as a new document', () => {
-    expect(webNavigationStarted(load(initialAppShellState()), 'ios', false).ready).toBe(false)
+  it('treats a load start that changes only the fragment as the same document', () => {
+    expect(
+      isHistoryOnlyStart({
+        platform: 'ios',
+        loading: false,
+        url: 'https://stl.quest/w/farm#plates',
+        previousUrl: 'https://stl.quest/w/farm',
+      }),
+    ).toBe(true)
+  })
+
+  it.each([
+    [
+      'an iOS load start on another page',
+      { platform: 'ios', loading: false, url: 'https://stl.quest/w/farm', previousUrl: 'https://stl.quest/' },
+    ],
+    [
+      'an Android load that is loading',
+      { platform: 'android', loading: true, url: 'https://stl.quest/w/farm', previousUrl: 'https://stl.quest/' },
+    ],
+    ['the first load', { platform: 'ios', loading: true, url: 'https://stl.quest/#top', previousUrl: null }],
+    [
+      'a reload of the same page',
+      { platform: 'ios', loading: false, url: 'https://stl.quest/w/farm', previousUrl: 'https://stl.quest/w/farm' },
+    ],
+  ])('treats %s as a new document', (_, start) => {
+    expect(isHistoryOnlyStart(start)).toBe(false)
+  })
+
+  it('ignores a stale finish from a web view it replaced', () => {
+    const remounted = webViewRemounted(load(initialAppShellState()))
+    expect(confirmWebLoadSucceeded(webLoadFinished(remounted, 'https://stl.quest/')).ready).toBe(false)
+  })
+
+  it('keeps a failed load failed through later load starts until a remount', () => {
+    const failed = webLoadFailed(webNavigationStarted(initialAppShellState()))
+    expect(confirmWebLoadSucceeded(webLoadFinished(webNavigationStarted(failed), 'https://stl.quest/'))).toMatchObject({
+      loadFailed: true,
+      ready: false,
+    })
   })
 
   it('remembers the last address inside the app, not one outside it', () => {
@@ -90,18 +129,17 @@ describe('the application shell', () => {
     expect(appShellRenderChanged(delivering, remounted)).toBe(true)
   })
 
-  it('ignores a stale finish from a web view it replaced', () => {
-    const remounted = webViewRemounted(load(initialAppShellState()))
-    expect(confirmWebLoadSucceeded(webLoadFinished(remounted, 'https://stl.quest/')).ready).toBe(false)
-  })
-
   it('retries a failed load with a fresh web view', () => {
-    const failed = webLoadFailed(webNavigationStarted(initialAppShellState(), 'ios', true))
+    const failed = webLoadFailed(webNavigationStarted(initialAppShellState()))
     expect(webViewRemounted(failed)).toMatchObject({ loadFailed: false, renderKey: 1, sourceUrl: 'https://stl.quest/' })
   })
 
-  it('renders only when the web view source or key changes', () => {
+  it('renders only when the web view source, its key, or a failure changes', () => {
     const state = initialAppShellState()
-    expect([appShellRenderChanged(state, load(state)), appShellRenderChanged(state, webViewRemounted(state))]).toEqual([false, true])
+    expect([
+      appShellRenderChanged(state, load(state)),
+      appShellRenderChanged(state, webViewRemounted(state)),
+      appShellRenderChanged(state, webLoadFailed(state)),
+    ]).toEqual([false, true, true])
   })
 })

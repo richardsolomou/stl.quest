@@ -11,6 +11,7 @@ import {
   confirmWebLoadSucceeded,
   drainAppShell,
   initialAppShellState,
+  isHistoryOnlyStart,
   navigationRequested,
   webLoadFailed,
   webLoadFinished,
@@ -20,7 +21,7 @@ import {
   type AppShellCommand,
   type AppShellState,
 } from './src/appShellState'
-import { applicationNavigationScript, classifyNavigation, externalOpenStrategies, isMainFrameHttpError } from './src/navigation'
+import { applicationNavigationScript, classifyNavigation, externalOpenStrategies, isServerFailure } from './src/navigation'
 import { shellUserAgent } from './src/shell'
 
 /** The web application's `--background` in each theme, so the safe areas continue its header and the splash hands over to it. */
@@ -38,16 +39,8 @@ const WEB_DECELERATION = Platform.OS === 'ios' ? 'normal' : undefined
 const SPLASH_MARK = 160
 const PROGRESS_WIDTH = 96
 
-async function systemCanOpen(url: string) {
-  try {
-    return await Linking.canOpenURL(url)
-  } catch {
-    return false
-  }
-}
-
 async function openExternal(url: string) {
-  for (const strategy of externalOpenStrategies(url, await systemCanOpen(url))) {
+  for (const strategy of externalOpenStrategies(url)) {
     try {
       if (strategy === 'system') await Linking.openURL(url)
       else await WebBrowser.openBrowserAsync(url)
@@ -114,6 +107,7 @@ function AppShell() {
   const webView = useRef<WebView<object>>(null)
   const shellRef = useRef(initialAppShellState())
   const [rendered, setRendered] = useState(shellRef.current)
+  /** The address the web view last reported, to tell a same-document load start from a new document. */
   const mainFrameUrl = useRef<string | null>(null)
   const loadGeneration = useRef(0)
   const loadDrainTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -189,9 +183,12 @@ function AppShell() {
         renderLoading={() => <LoadingView colors={colors} />}
         renderError={() => <ErrorView colors={colors} retry={remount} />}
         onLoadStart={({ nativeEvent }) => {
+          const start = { platform: Platform.OS, loading: nativeEvent.loading, url: nativeEvent.url, previousUrl: mainFrameUrl.current }
           mainFrameUrl.current = nativeEvent.url
+          // A history change has no load finish to wait for, so it must not cancel the one a loading page has scheduled.
+          if (isHistoryOnlyStart(start)) return commit(webNavigationChanged(shellRef.current, start.url))
           cancelScheduledDrain()
-          commit(webNavigationStarted(shellRef.current, Platform.OS, nativeEvent.loading))
+          commit(webNavigationStarted(shellRef.current))
         }}
         onLoad={({ nativeEvent }) => {
           mainFrameUrl.current = nativeEvent.url
@@ -199,11 +196,14 @@ function AppShell() {
         }}
         onError={failWebLoad}
         onHttpError={({ nativeEvent }) => {
-          if (isMainFrameHttpError(nativeEvent.url, nativeEvent.statusCode, mainFrameUrl.current)) failWebLoad()
+          if (isServerFailure(nativeEvent.statusCode)) failWebLoad()
         }}
         onContentProcessDidTerminate={remount}
         onRenderProcessGone={remount}
-        onNavigationStateChange={({ url }) => commit(webNavigationChanged(shellRef.current, url))}
+        onNavigationStateChange={({ url }) => {
+          mainFrameUrl.current = url
+          commit(webNavigationChanged(shellRef.current, url))
+        }}
         onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
           // Frames inside the page load what the page asked for; the content security policy already limits them.
           if (!isTopFrame) return true
@@ -213,6 +213,7 @@ function AppShell() {
         }}
         onOpenWindow={({ nativeEvent }) => openWindow(nativeEvent.targetUrl)}
       />
+      {rendered.loadFailed && <ErrorView colors={colors} retry={remount} />}
     </SafeAreaView>
   )
 }

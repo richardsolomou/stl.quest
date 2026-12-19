@@ -4,7 +4,7 @@ import {
   applicationNavigationScript,
   classifyNavigation,
   externalOpenStrategies,
-  isMainFrameHttpError,
+  isServerFailure,
   resolveApplicationUrl,
 } from './navigation'
 
@@ -59,33 +59,22 @@ describe('classifyNavigation', () => {
 })
 
 describe('externalOpenStrategies', () => {
-  it('opens a web page in the system and falls back to the in-app browser', () => {
-    expect(externalOpenStrategies('https://www.printables.com/', true)).toEqual(['system', 'in-app-browser'])
+  it('tries the system for a web page, then the in-app browser', () => {
+    expect(externalOpenStrategies('https://www.printables.com/')).toEqual(['system', 'in-app-browser'])
   })
 
-  it('still reaches a web page when no app can open it', () => {
-    expect(externalOpenStrategies('https://www.printables.com/', false)).toEqual(['in-app-browser'])
-  })
-
-  it('has nowhere to open an email link without a mail app', () => {
-    expect(externalOpenStrategies('mailto:help@stl.quest', false)).toEqual([])
+  it.each(['mailto:help@stl.quest', 'tel:+441234567890'])('hands %s to the system alone', (url) => {
+    expect(externalOpenStrategies(url)).toEqual(['system'])
   })
 })
 
-describe('isMainFrameHttpError', () => {
-  it('fails the page when the page itself answers with an error', () => {
-    expect(isMainFrameHttpError('https://stl.quest/w/farm#top', 502, 'https://stl.quest/w/farm')).toBe(true)
+describe('isServerFailure', () => {
+  it.each([500, 502, 503])('replaces the page with the error screen for %i', (status) => {
+    expect(isServerFailure(status)).toBe(true)
   })
 
-  it('leaves the page when one of its resources fails', () => {
-    expect(isMainFrameHttpError('https://stl.quest/api/model.stl', 404, 'https://stl.quest/w/farm')).toBe(false)
-  })
-
-  it('ignores a success and a page that has not started', () => {
-    expect([
-      isMainFrameHttpError('https://stl.quest/', 200, 'https://stl.quest/'),
-      isMainFrameHttpError('https://stl.quest/', 500, null),
-    ]).toEqual([false, false])
+  it.each([200, 304, 404])('leaves the application its own page for %i', (status) => {
+    expect(isServerFailure(status)).toBe(false)
   })
 })
 
