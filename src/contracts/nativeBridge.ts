@@ -6,8 +6,9 @@
  * script, and every request the page makes carries it. The page checks one capability at a time and never a version, so it
  * keeps working in an ordinary browser and in an older shell that lacks a capability.
  *
- * Store policy keys on the platform alone. Anything an app store rules on, such as hiding purchases and purchase links,
- * asks `isNativeShell()` in `src/client/nativeBridge.ts`, never `supportsNative`. The platform is in every shell's token,
+ * Store policy keys on the platform alone, never `supportsNative`. Purchases follow the session's `billing.available`,
+ * which the session server function turns off for the app from the request's user agent, so server-rendered pages hide
+ * them too; client code that needs the check elsewhere asks `isNativeShell()` in `src/client/nativeBridge.ts`. The platform is in every shell's token,
  * old or new, and `nativePlatformFromUserAgent` reads it even from a token this page cannot otherwise parse, so the policy
  * fails closed in every shell version.
  *

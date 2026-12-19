@@ -48,8 +48,10 @@ export const PAGES: readonly SitePage[] = [
   { path: '/privacy', title: 'Privacy Policy — STL Quest', description: 'How STL Quest collects, uses, and protects information.' },
 ]
 
-/** The hosted service greets signed-out visitors with the landing page; a self-hosted install shows its sign-in and setup screen. */
-/** The hosted front door for signed-out visitors. The native app opens on sign-in instead: the landing page lists plan prices. */
+/**
+ * The hosted service greets signed-out visitors with the landing page; a self-hosted install shows its sign-in and setup
+ * screen, and so does the native app, because the landing page lists plan prices.
+ */
 export const showsLanding = (session: { hosted: boolean; identity: unknown; nativeApp: boolean }) =>
   session.hosted && !session.identity && !session.nativeApp
 
