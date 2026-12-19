@@ -54,12 +54,11 @@ export function webNavigationChanged(state: AppShellState, url: string): AppShel
 export type WebLoadStart = { platform: string; loading: boolean; url: string; previousUrl: string | null; navigationType?: string }
 
 /**
- * Whether a load start stays in the current document, so no load finish follows it. Android reports history changes,
- * fragment links included, as load starts with `loading` false, and sends no kind, so a reload while loading counts as a
- * new document whatever its address. iOS reports a fragment link as a load start and names a reload.
+ * Whether a load start stays in the current document, so no load finish follows it. Android reports history changes as
+ * load starts with `loading` false, and iOS reports a fragment link as one.
  */
 export function isHistoryOnlyStart({ platform, loading, url, previousUrl, navigationType }: WebLoadStart) {
-  if (platform === 'android') return !loading
+  if (platform === 'android' && !loading) return true
   if (navigationType === 'reload') return false
   const next = URL.parse(url)
   const previous = previousUrl === null ? null : URL.parse(previousUrl)
