@@ -21,6 +21,7 @@ import type { PendingOrder, ReceivedOrder } from './orders/pendingOrders'
 import type { SlicerId } from './slicers'
 import type { Consumable } from './consumables'
 import type { Store } from './stores'
+import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView, StoreProvider } from './storeOrders'
 
 export type Role = 'admin' | 'requester'
 export type AccountRole = 'super_admin' | 'requester'
@@ -337,6 +338,15 @@ export type NewPrintRequest = Pick<
   | 'materialId'
 >
 
+/** A store connection as stored: `credentialsJson` is encrypted and only the server reads it. */
+export type StoreConnectionRecord = {
+  id: string
+  provider: StoreProvider
+  shop: string
+  credentialsJson: string
+  webhookId?: string
+}
+
 export type MoveOperation = {
   kind: 'move'
   requestId: string
@@ -595,6 +605,19 @@ interface RepositoryShape {
   /** Queues a spool Spoolman refused again; false when it did not fail. */
   retrySpoolmanRestock(id: string, now: number): boolean
   deleteSpoolmanRestock(id: string): boolean
+  listStoreConnections(): StoreConnectionView[]
+  createStoreConnection(connection: StoreConnectionRecord, now: number): void
+  /** The connection with its encrypted credentials, for removing its webhook. */
+  storeConnection(id: string): StoreConnectionRecord | undefined
+  deleteStoreConnection(id: string): boolean
+  setStoreProductLink(connectionId: string, link: StoreProductLink, now: number): void
+  storeProductLink(connectionId: string, productId: string): StoreProductLink | undefined
+  /** The products that arrived in each connection's orders, newest title first. */
+  listStoreProducts(): StoreProductView[]
+  /** Every request with a model file, archived ones included, that a store product can print: newest first. */
+  listStoreModels(): StoreModelView[]
+  /** Records the order's lines that were not recorded before, so a replayed delivery records nothing; returns how many were new. */
+  recordStoreOrder(connectionId: string, order: StoreOrder, now: number): number
   /** Orders received after `since` that wait to be confirmed, newest first. */
   listPendingOrders(since: number): PendingOrder[]
   /** Stores an order to confirm; false, storing nothing, when the workspace already has one from the same message. */
@@ -902,6 +925,7 @@ export type AppEvent =
   | 'spoolman.received'
   | 'spoolman.restocksChanged'
   | 'orders.pendingChanged'
+  | 'stores.changed'
 
 export interface EventBus {
   publish(event: AppEvent): void
