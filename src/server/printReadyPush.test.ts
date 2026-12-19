@@ -13,7 +13,8 @@ import type { Identity, Telemetry } from '../core/types'
 import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
 import { session, user } from '../db/schema'
-import { deliveryTracker, emailNotifier, type DeliveryTracker } from './notifications'
+import type { EmailMessage } from '../adapters/email'
+import { deliveryTracker, emailNotifier, type DeliveryTracker, type WorkspaceMailer } from './notifications'
 import { everyChannel, pushNotifier } from './pushNotifications'
 
 const WORKSPACE = 'test-workspace'
@@ -28,6 +29,9 @@ let service: STLQuestService
 let deliveries: DeliveryTracker
 let expo: FakeExpo
 let capture: ReturnType<typeof vi.fn<Telemetry['capture']>>
+/** The workspace's mail server; none unless a test sets one up. */
+let mailer: WorkspaceMailer | undefined
+let emails: EmailMessage[]
 
 beforeEach(async () => {
   root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-print-ready-push-'))
@@ -58,9 +62,10 @@ beforeEach(async () => {
   const assets = new LocalAssetStore(path.join(root, 'prints'))
   const staging = new UploadStaging(path.join(root, 'data'))
   await Promise.all([assets.initialize(), staging.initialize()])
-  // As on a server without a mail server: the email channel has nothing to send through.
+  mailer = undefined
+  emails = []
   const email = emailNotifier({
-    mailer: async () => undefined,
+    mailer: async () => mailer,
     telemetry,
     workspaceId: WORKSPACE,
     workspaceName: async () => 'Print lab',
@@ -75,6 +80,7 @@ beforeEach(async () => {
       origin: expo.origin,
       onUnregistered: (tokens) => repository.forgetPushTokens(tokens),
       log: () => undefined,
+      sleep: async () => undefined,
       later: () => undefined,
     }),
     pushTokens: (userId) => repository.pushTokens(userId),
@@ -111,7 +117,38 @@ async function move(moves: { id: string; from: string; to: string; count: number
   expect(await deliveries.drain(5_000)).toBe(true)
 }
 
+/** Gives the workspace a working mail server. */
+function withMailServer() {
+  mailer = {
+    delivery: { send: async (message) => void emails.push(message), verify: async () => undefined },
+    relayed: false,
+    ownServer: true,
+  }
+}
+
 describe('print-ready push', () => {
+  it('emails and pushes the requester when the workspace has a mail server', async () => {
+    withMailServer()
+    const id = await request()
+
+    await move([{ id, from: 'todo', to: 'done', count: 1 }])
+
+    expect(emails.map(({ to }) => to)).toEqual([requester.email])
+    expect(expo.sent().map(({ to }) => to)).toEqual([PHONE, TABLET])
+  })
+
+  it('still emails the requester when Expo is down', async () => {
+    withMailServer()
+    expo.script('send', { status: 503 }, { status: 503 }, { status: 503 })
+    const id = await request()
+
+    await move([{ id, from: 'todo', to: 'done', count: 1 }])
+
+    expect(emails.map(({ to }) => to)).toEqual([requester.email])
+    expect(expo.received).toHaveLength(3)
+    expect(capture).not.toHaveBeenCalledWith(requester.id, 'print_ready_push_sent', expect.anything())
+  })
+
   it('pushes one notice to each of the requester’s phones when copies reach Ready, with no mail server', async () => {
     const id = await request()
 

@@ -79,14 +79,32 @@ describe('Expo push sender', () => {
     expect(expo.sent().map(({ to }) => to)).toEqual(messages.map(({ to }) => to))
   })
 
-  it('retries an overloaded or unreachable service with growing waits', async () => {
-    expo.script('send', { status: 503 }, 'drop')
+  it('retries an overloaded service with growing waits', async () => {
+    expo.script('send', { status: 503 }, { status: 500 })
 
     await sender().send([message('phone')])
 
     expect(expo.received).toHaveLength(3)
     expect(waits).toEqual([1_000, 2_000])
     expect(deferred).toHaveLength(1)
+  })
+
+  it('does not resend a notice whose answer was lost, since the phones may already show it', async () => {
+    expo.script('send', 'drop')
+
+    await expect(sender().send([message('phone')])).resolves.toBe(0)
+
+    expect(expo.received).toHaveLength(1)
+    expect(logs).toEqual([expect.objectContaining({ event: 'push_request_failed' })])
+  })
+
+  it('asks again for receipts whose answer was lost', async () => {
+    expo.script('getReceipts', 'drop')
+
+    await sender().send([message('phone')])
+    await checkReceipts()
+
+    expect(expo.received.filter(({ path }) => path === 'getReceipts')).toHaveLength(2)
   })
 
   it('retries a rate limit', async () => {

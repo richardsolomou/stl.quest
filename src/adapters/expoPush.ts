@@ -51,8 +51,11 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
   const later = options.later ?? ((work, milliseconds) => setTimeout(work, milliseconds).unref())
   const { log } = options
 
-  /** The parsed body of a successful answer, or undefined once retrying stops helping. */
-  async function post(path: string, body: unknown): Promise<unknown> {
+  /**
+   * The parsed body of a successful answer, or undefined once retrying stops helping. A send whose answer was lost
+   * may already have reached the phones, so only `resendLost` requests, which change nothing, retry after one.
+   */
+  async function post(path: string, body: unknown, resendLost: boolean): Promise<unknown> {
     for (let attempt = 1; attempt <= PUSH_ATTEMPTS; attempt += 1) {
       if (attempt > 1) await sleep(RETRY_BASE_MS * 2 ** (attempt - 2))
       try {
@@ -67,6 +70,7 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
         if (response.status !== 429 && response.status < 500) return undefined
       } catch (error) {
         log('push_request_failed', { error: error instanceof Error ? error.name : 'unknown', attempt })
+        if (!resendLost) return undefined
       }
     }
     return undefined
@@ -84,7 +88,7 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
   async function checkReceipts(tickets: Map<string, string>) {
     const gone: string[] = []
     for (const ids of chunks([...tickets.keys()], RECEIPTS_PER_REQUEST)) {
-      const answer = (await post('/--/api/v2/push/getReceipts', { ids })) as { data?: Record<string, Outcome> } | undefined
+      const answer = (await post('/--/api/v2/push/getReceipts', { ids }, true)) as { data?: Record<string, Outcome> } | undefined
       for (const [id, receipt] of Object.entries(answer?.data ?? {})) {
         const token = tickets.get(id)
         if (!token || receipt.status !== 'error') continue
@@ -111,6 +115,7 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
             ttl: PUSH_TTL_SECONDS,
             channelId: 'default',
           })),
+          false,
         )) as { data?: Outcome[] } | undefined
         answer?.data?.forEach((ticket, index) => {
           const token = batch[index]?.to
