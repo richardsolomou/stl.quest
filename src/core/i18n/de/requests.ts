@@ -75,6 +75,7 @@ export const requests: typeof en = {
   },
   material: {
     defaultChoice: (name: string) => `${name} (Standard)`,
+    defaultUnnamed: 'Standardmaterial',
     archived: 'Archiviert · wie das Standardmaterial berechnet',
     madeIn: (name: string) => `Aus ${name}`,
   },

@@ -4444,7 +4444,7 @@ export class DrizzleRepository implements Repository {
       const completed = await this.getCompletedUploadFrom(tx, operation.payload.uploadId, operation.payload.ownerId)
       if (completed) return completed
       await this.insertRequest(tx, operation.payload.requestId, {
-        ...(await this.withStoredPrinter(tx, operation.payload.request)),
+        ...(await this.withStoredInventory(tx, operation.payload.request)),
         filePath: operation.payload.destinationPath,
       })
       await tx
@@ -4540,7 +4540,7 @@ export class DrizzleRepository implements Repository {
       const existing = await this.getRequestFrom(tx, operation.payload.newRequestId)
       if (!existing) {
         await this.insertRequest(tx, operation.payload.newRequestId, {
-          ...(await this.withStoredPrinter(tx, operation.payload.request)),
+          ...(await this.withStoredInventory(tx, operation.payload.request)),
           filePath: operation.payload.destinationPath,
         })
       }
@@ -4646,15 +4646,27 @@ export class DrizzleRepository implements Repository {
     const profiles = filters.printType ? await this.listInventory('printers') : []
     return requestConditions(await this.workspace(), filters, query, profiles, options)
   }
-  /** A journaled request without its printer once that was deleted, so replaying the journal lands it unassigned. */
-  private async withStoredPrinter<Request extends Pick<NewPrintRequest, 'printerId'>>(db: DatabaseExecutor, request: Request) {
-    if (!request.printerId) return request
-    const stored = await db
-      .select({ id: printers.id })
-      .from(printers)
-      .where(and(eq(printers.workspaceId, await this.workspace()), eq(printers.id, request.printerId)))
-      .get()
-    return stored ? request : { ...request, printerId: undefined }
+  /** A journaled request without the printer or material that was deleted since, so replaying the journal lands it unassigned and in the default material. */
+  private async withStoredInventory<Request extends Pick<NewPrintRequest, 'printerId' | 'materialId'>>(
+    db: DatabaseExecutor,
+    request: Request,
+  ) {
+    const workspaceId = await this.workspace()
+    const printer = request.printerId
+      ? await db
+          .select({ id: printers.id })
+          .from(printers)
+          .where(and(eq(printers.workspaceId, workspaceId), eq(printers.id, request.printerId)))
+          .get()
+      : undefined
+    const material = request.materialId
+      ? await db
+          .select({ id: consumables.id })
+          .from(consumables)
+          .where(and(eq(consumables.workspaceId, workspaceId), eq(consumables.id, request.materialId)))
+          .get()
+      : undefined
+    return { ...request, printerId: printer?.id, materialId: material?.id }
   }
 
   private async insertRequest(db: DatabaseExecutor, id: string, request: NewPrintRequest) {

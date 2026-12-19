@@ -1,3 +1,4 @@
+import { consumablesOfKind, type Consumable, type FilamentConsumable, type ResinConsumable } from '../core/consumables'
 import { normalizeRequestQuantity } from '../core/request'
 import type { PrintType, PublicPrintRequest } from '../core/types'
 
@@ -111,4 +112,25 @@ function positiveNumber(value: string) {
   if (!value.trim()) return null
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+/** One choice of the request's material picker. The default choice has no `id` and names the material it stands for, if any. */
+export type RequestMaterialOption =
+  | { id: string; material: ResinConsumable | FilamentConsumable }
+  | { id?: undefined; material?: ResinConsumable | FilamentConsumable }
+
+/**
+ * The material picker's choices: the default first, so a request can always go back to it, then each active material of
+ * the print type, then the stored one if it was archived since. None when there is nothing to pick or to clear.
+ */
+export function requestMaterialOptions(library: Consumable[], printType: PrintType, materialId: string): RequestMaterialOption[] {
+  const materials = consumablesOfKind(library, printType)
+  const stored = materialId ? library.find(({ id }) => id === materialId) : undefined
+  const archived = stored?.archived && stored.kind === printType ? stored : undefined
+  if (!materials.length && !archived) return []
+  return [
+    { material: materials[0] },
+    ...materials.map((material) => ({ id: material.id, material })),
+    ...(archived ? [{ id: archived.id, material: archived }] : []),
+  ]
 }

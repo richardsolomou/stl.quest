@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import type { FilamentConsumable, ResinConsumable } from '../core/consumables'
 import type { PublicPrintRequest } from '../core/types'
 import {
   requestChangedFields,
   requestEditorDirty,
   requestEditorValues,
+  requestMaterialOptions,
   requestUpdateData,
   stagedModelIncomplete,
   stagedModelState,
@@ -127,5 +129,32 @@ describe('stagedModelIncomplete', () => {
     ['the print never had a model', { hasFile: false }, { cleared: true }],
   ])('allows saving when %s', (_name, target, staged) => {
     expect(stagedModelIncomplete(target, staged)).toBe(false)
+  })
+})
+
+describe('requestMaterialOptions', () => {
+  const grey: ResinConsumable = { id: 'grey', kind: 'resin', name: 'Grey', pricePerLitre: 30, densityGramsPerMl: 1.1 }
+  const old: ResinConsumable = { ...grey, id: 'old', name: 'Old', archived: true }
+  const pla: FilamentConsumable = { id: 'pla', kind: 'filament', name: 'PLA', pricePerKg: 20 }
+
+  it('offers the default first, then each active material of the print type', () => {
+    expect(requestMaterialOptions([grey, pla, old], 'resin', '')).toEqual([{ material: grey }, { id: 'grey', material: grey }])
+  })
+
+  it('keeps an archived choice so it shows, after the active ones', () => {
+    expect(requestMaterialOptions([grey, old], 'resin', 'old')).toEqual([
+      { material: grey },
+      { id: 'grey', material: grey },
+      { id: 'old', material: old },
+    ])
+  })
+
+  it('still offers the default when the archived choice was the last material, so it can be cleared', () => {
+    expect(requestMaterialOptions([old, pla], 'resin', 'old')).toEqual([{ material: undefined }, { id: 'old', material: old }])
+  })
+
+  it('offers nothing when the print type has no material to pick or clear', () => {
+    expect(requestMaterialOptions([old, pla], 'resin', '')).toEqual([])
+    expect(requestMaterialOptions([pla], 'resin', 'pla')).toEqual([])
   })
 })

@@ -5,6 +5,7 @@ import { consumablesOfKind, type Consumable } from '../../core/consumables'
 import type { PrintType, PublicPrintRequest } from '../../core/types'
 import { printTypeLabel } from '../fleet'
 import { useI18n } from '../i18n'
+import { requestMaterialOptions } from '../requestEditor'
 import { consumablesQuery } from '../queries'
 import { useWorkspaceSlug } from '../workspace'
 import { ColourSwatch } from './ColourSwatch'
@@ -34,17 +35,16 @@ export function RequestMaterialField({
   onChange: (materialId: string) => void
 }) {
   const { t } = useI18n()
-  const library = useLibrary()
-  const materials = consumablesOfKind(library, printType)
-  const stored = value ? library.find(({ id }) => id === value) : undefined
-  if (!materials.length && !stored) return null
-  const options = [
-    ...(materials[0]
-      ? [{ value: DEFAULT, label: t.requests.material.defaultChoice(materials[0].name), hex: materialHex(materials[0]) }]
-      : []),
-    ...materials.map((material) => ({ value: material.id, label: material.name, hex: materialHex(material) })),
-    ...(stored?.archived ? [{ value: stored.id, label: stored.name, hex: materialHex(stored) }] : []),
-  ]
+  const options = requestMaterialOptions(useLibrary(), printType, value).map((option) => ({
+    value: option.id ?? DEFAULT,
+    label: option.id
+      ? option.material.name
+      : option.material
+        ? t.requests.material.defaultChoice(option.material.name)
+        : t.requests.material.defaultUnnamed,
+    hex: materialHex(option.material),
+  }))
+  if (!options.length) return null
   const selected = value || DEFAULT
   const chosen = options.find((option) => option.value === selected)
   return (

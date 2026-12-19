@@ -3469,6 +3469,36 @@ describe('STLQuestService crash recovery', () => {
 
         expect(await repository.getRequest(requestId)).toMatchObject({ name: 'Replayed', printerId: undefined })
       })
+
+      it('lands a replayed upload in the default material once its material was deleted', async () => {
+        const uploadId = 'upload-in-deleted-material'
+        const part = staging.uploadPart(uploadId)
+        await fs.promises.writeFile(part, 'stl')
+        await repository.createUploadSession(uploadId, admin.id, Date.now() + 60_000, 3)
+        const requestId = crypto.randomUUID()
+        await repository.beginUploadOperation(crypto.randomUUID(), {
+          kind: 'upload',
+          uploadId,
+          ownerId: admin.id,
+          requestId,
+          partPath: part,
+          destinationPath: 'todo/replayed.stl',
+          request: {
+            name: 'Replayed',
+            fileName: 'replayed.stl',
+            quantity: 1,
+            ownerUserId: admin.id,
+            printerId: slaPrinter.id,
+            materialId: resin.id,
+          },
+        })
+        await archive('consumables', resin.id)
+        await service.deleteInventoryItem('consumables', resin.id, admin)
+
+        await service.recoverOperations()
+
+        expect(await repository.getRequest(requestId)).toMatchObject({ name: 'Replayed', printerId: slaPrinter.id, materialId: undefined })
+      })
     })
 
     describe('while tracking is off', () => {

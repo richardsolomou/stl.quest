@@ -75,6 +75,7 @@ export const requests: typeof en = {
   },
   material: {
     defaultChoice: (name: string) => `${name} (par défaut)`,
+    defaultUnnamed: 'Matériau par défaut',
     archived: 'Archivé · chiffré comme le matériau par défaut',
     madeIn: (name: string) => `En ${name}`,
   },

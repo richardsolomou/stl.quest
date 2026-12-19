@@ -73,6 +73,7 @@ export const requests = {
   },
   material: {
     defaultChoice: (name: string) => `${name} (default)`,
+    defaultUnnamed: 'Default material',
     archived: 'Archived · priced as the default',
     madeIn: (name: string) => `Made in ${name}`,
   },
