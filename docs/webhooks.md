@@ -97,7 +97,7 @@ Stages are `todo` (Queue), `up_next` (Up next), `in_progress` (Printing), `post_
 }
 ```
 
-`request.deleted` carries only `request.id`, `number`, `tag`, and `name`. Payloads never carry storage paths, file names, or credentials.
+`requester.id` is `null` when someone without an account asked for the print; `requester.name` is then the contact's name. `request.deleted` carries only `request.id`, `number`, `tag`, and `name`. Payloads never carry storage paths, file names, or credentials.
 
 ### Copies
 

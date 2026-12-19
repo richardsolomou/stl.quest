@@ -318,6 +318,7 @@ describe.each(backends)('upgrading stored inventory (%s)', (dialect) => {
         '0003_markup_percent',
         '0004_request_numbers',
         '0005_detach_rebalanced_prints',
+        '0006_request_tracking_tokens',
       ],
       printers: [resin],
     })
@@ -373,6 +374,18 @@ describe.each(backends)('upgrading stored inventory (%s)', (dialect) => {
     const model = { name: 'Model', fileName: 'model.stl', filePath: 'todo/model.stl', quantity: 1, ownerUserId: 'maker' }
 
     expect((await upgraded.getRequest(await upgraded.createRequest(model)))?.number).toBe(3)
+  })
+
+  it('gives every existing request a tracking link of its own', async () => {
+    await released()
+    await print('first')
+    await print('second')
+
+    const upgraded = await upgrade()
+    const tokens = (await upgraded.listRequests()).map(({ trackingToken }) => trackingToken)
+
+    expect(tokens.every((token) => /^[\w-]{43}$/.test(token))).toBe(true)
+    expect(new Set(tokens).size).toBe(2)
   })
 
   it('creates no printers for a workspace whose v1.52 costing never saved any', async () => {

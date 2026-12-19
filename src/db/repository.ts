@@ -152,6 +152,7 @@ import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage 
 import { MAX_PRINT_JOBS, type PrintJob, type PrintJobChanges, type PrintSkips } from '../core/printJobs'
 import { inventoryColumns, inventoryItem, inventoryTables } from './repository/inventory'
 import { requestConditions, requestOrderBy, requestSelection, type RequestFilterOptions } from './repository/requestQuery'
+import { newTrackingToken } from '../core/tracking'
 import {
   copyMoveEvents,
   plateMoveEvent,
@@ -293,7 +294,7 @@ export class DrizzleRepository implements Repository {
     const rows = await this.database
       .select(requestSelection)
       .from(requests)
-      .innerJoin(user, eq(user.id, requests.ownerUserId))
+      .leftJoin(user, eq(user.id, requests.ownerUserId))
       .where(eq(requests.workspaceId, workspaceId))
       .orderBy(desc(requests.createdAt))
       .all()
@@ -313,7 +314,7 @@ export class DrizzleRepository implements Repository {
     const rows = await this.database
       .select(requestSelection)
       .from(requests)
-      .innerJoin(user, eq(user.id, requests.ownerUserId))
+      .leftJoin(user, eq(user.id, requests.ownerUserId))
       .where(await this.requestConditions(filters, query))
       .orderBy(...requestOrderBy(filters.sort))
       .all()
@@ -321,6 +322,7 @@ export class DrizzleRepository implements Repository {
     const requesters = await this.database
       .select({ value: user.id, label: user.name, count: count() })
       .from(requests)
+      // A contact is not a member to filter by, so only members' requests make the requester list.
       .innerJoin(user, eq(user.id, requests.ownerUserId))
       .where(await this.requestConditions(filters, query, { omitRequester: true }))
       .groupBy(user.id, user.name)
@@ -330,7 +332,7 @@ export class DrizzleRepository implements Repository {
     const available = await this.database
       .select({ count: count() })
       .from(requests)
-      .innerJoin(user, eq(user.id, requests.ownerUserId))
+      .leftJoin(user, eq(user.id, requests.ownerUserId))
       .where(await this.requestConditions({}, query, { includeOwner: false }))
       .get()
 
@@ -660,7 +662,7 @@ export class DrizzleRepository implements Repository {
     const row = await database
       .select(requestSelection)
       .from(requests)
-      .innerJoin(user, eq(user.id, requests.ownerUserId))
+      .leftJoin(user, eq(user.id, requests.ownerUserId))
       .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
       .get()
     return row ? await this.hydrate(database, row) : undefined
@@ -3484,6 +3486,28 @@ export class DrizzleRepository implements Repository {
     })
   }
 
+  /** Gives a request a new tracking token, which ends the old link; undefined when the workspace has no such request. */
+  async rotateTrackingToken(id: string) {
+    const trackingToken = newTrackingToken()
+    const updated = await this.database
+      .update(requests)
+      .set({ trackingToken })
+      .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
+      .returning({ id: requests.id })
+      .all()
+    return updated.length ? trackingToken : undefined
+  }
+
+  async contactRequesterKeys() {
+    const rows = await this.database
+      .select({ email: requests.contactEmail, id: sql<string>`min(${requests.id})` })
+      .from(requests)
+      .where(and(eq(requests.workspaceId, await this.workspace()), isNotNull(requests.contactEmail)))
+      .groupBy(requests.contactEmail)
+      .all()
+    return new Map(rows.flatMap(({ email, id }) => (email ? [[email, id] as const] : [])))
+  }
+
   async setRequestCharge(id: string, charged: PrintCharge | null) {
     await this.database
       .update(requests)
@@ -4113,6 +4137,16 @@ export class DrizzleRepository implements Repository {
       .from(spoolmanConnections)
       .innerJoin(organization, eq(organization.id, spoolmanConnections.workspaceId))
       .where(eq(spoolmanConnections.tokenHash, tokenHash))
+      .get()
+  }
+
+  /** The request a tracking link opens, with its workspace; global, since the token is all the link carries. */
+  async requestForTrackingToken(token: string) {
+    return await this.database
+      .select({ requestId: requests.id, workspace: { id: organization.id, name: organization.name, slug: organization.slug } })
+      .from(requests)
+      .innerJoin(organization, eq(organization.id, requests.workspaceId))
+      .where(eq(requests.trackingToken, token))
       .get()
   }
 
@@ -5721,6 +5755,9 @@ export class DrizzleRepository implements Repository {
         filePath: request.filePath,
         quantity: request.quantity,
         ownerUserId: request.ownerUserId,
+        contactName: request.contact?.name,
+        contactEmail: request.contact?.email,
+        trackingToken: newTrackingToken(),
         notes: request.notes,
         sourceUrl: request.sourceUrl,
         sourceImageUrl: request.sourceImageUrl,

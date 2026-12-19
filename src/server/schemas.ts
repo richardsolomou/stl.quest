@@ -38,6 +38,7 @@ import {
 import { MAX_RESTOCK_SPOOLS, type SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import { workflow } from '../core/workflow'
 import { MAX_WEBHOOK_URL_LENGTH, WEBHOOK_EVENT_TYPES } from '../core/webhooks'
+import { isTrackingToken } from '../core/tracking'
 import { MAX_CONSUMABLES, SUPPLY_UNITS } from '../core/consumables'
 import { ORDER_VENDORS } from '../core/orders/orderEmail'
 import type { OrderRestockInput } from '../core/orders/orderRestock'
@@ -95,6 +96,16 @@ const coverImage = z
   .string()
   .max(Math.ceil(MAX_COVER_BYTES / 3) * 4)
   .base64()
+/** Someone without an account a request is for; only admins enter one. */
+export const requestContactSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_USER_NAME_LENGTH),
+  email: z.email().max(MAX_EMAIL_ADDRESS_LENGTH).transform(normalizeEmail),
+})
+/** Who a new request is for, when not the person making it; see `Requester`. */
+export const requesterSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('member'), userId: id }),
+  requestContactSchema.extend({ kind: z.literal('contact') }),
+])
 export const createLinkedRequestSchema = z.object({
   name: z.string().trim().min(1).max(MAX_REQUEST_NAME_LENGTH),
   quantity: z.number().int().min(MIN_REQUEST_QUANTITY).max(MAX_REQUEST_QUANTITY),
@@ -102,7 +113,9 @@ export const createLinkedRequestSchema = z.object({
   sourceUrl: requiredSourceUrl,
   requestedPrintType: z.enum(PRINT_TYPES),
   cover: coverImage.optional(),
+  requester: requesterSchema.optional(),
 })
+export const trackedRequestSchema = z.object({ token: z.string().refine(isTrackingToken), view: z.boolean().optional() })
 export const requestCoverSchema = z.object({ id, image: coverImage })
 export const inviteInfoSchema = z.object({ token: inviteToken })
 export const beginProviderInviteSchema = z.object({ token: inviteToken, provider: z.enum(SOCIAL_AUTH_PROVIDERS) })

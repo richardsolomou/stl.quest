@@ -1,29 +1,31 @@
-import type { Page } from '@playwright/test'
-import { expect, test } from './test'
+import type { BrowserContext, Page } from '@playwright/test'
+import { expect } from './test'
 
 export const password = 'correct-horse-battery-staple'
 
+/**
+ * The owner's session from the worker's last sign-in. Later specs reuse it, because the sign-in route allows 10 attempts
+ * a minute per address and the isolated specs share one server.
+ */
+let ownerSession: Awaited<ReturnType<BrowserContext['cookies']>> | undefined
+
 /** Signs in as the owner the isolated specs share, setting the deployment up with one resin printer on first use. */
 export async function enterAdminWorkspace(page: Page) {
-  await page.goto('/')
+  const addPrint = page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' })
   const setupButton = page.getByRole('button', { name: 'Set up STL Quest' })
   const signInButton = page.getByRole('button', { name: 'Sign in', exact: true })
-  await expect(setupButton.or(signInButton)).toBeVisible()
+  if (ownerSession) await page.context().addCookies(ownerSession)
+  await page.goto('/')
+  // A spec that signs the owner out everywhere, or changes their password, ends the reused session; then sign in again.
+  await expect(addPrint.or(setupButton).or(signInButton)).toBeVisible()
+  if (await addPrint.isVisible()) return
   if (await signInButton.isVisible()) {
     await expect(page.locator('form[data-hydrated="true"]')).toBeVisible()
     await page.getByLabel('Email').fill('owner@example.com')
     await page.getByLabel('Password').fill(password)
-    // Sign-in allows ten attempts a minute per address, which the isolated specs share; past it, wait as told and retry once.
-    const signedIn = page.waitForResponse((response) => response.url().endsWith('/api/auth/sign-in/email'))
     await signInButton.click()
-    const response = await signedIn
-    if (response.status() === 429) {
-      const wait = (Number(response.headers()['x-retry-after']) || 60) * 1000 + 1000
-      test.info().setTimeout(test.info().timeout + wait)
-      await page.waitForTimeout(wait)
-      await signInButton.click()
-    }
-    await expect(page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' })).toBeVisible()
+    await expect(addPrint).toBeVisible()
+    ownerSession = await page.context().cookies()
     return
   }
 
@@ -40,4 +42,5 @@ export async function enterAdminWorkspace(page: Page) {
     await page.getByRole('button', { name: 'Done' }).click()
   }
   await page.getByRole('button', { name: 'Save and continue' }).click()
+  ownerSession = await page.context().cookies()
 }

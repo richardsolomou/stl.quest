@@ -369,6 +369,7 @@ function AuthenticatedHome() {
           initialFiles={droppedFiles}
           initialMode={addMode}
           uploadsEnabled={storageReady}
+          isAdmin={isAdmin}
           onClose={() => {
             setUploadOpen(false)
             setDroppedFiles([])

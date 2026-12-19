@@ -70,6 +70,10 @@ describe('app platform', () => {
     vi.restoreAllMocks()
   })
 
+  it('sends nothing from a tracking page, whose URL is the private link', () => {
+    expect(send({ ...pageview, properties: { $current_url: 'https://app.example/track/abc' } } as CaptureResult)).toBeNull()
+  })
+
   it('tags an ordinary browser event with the web platform', () => {
     expect(send(pageview)?.properties).toEqual({ $current_url: 'https://app.example/', app_platform: 'web' })
   })

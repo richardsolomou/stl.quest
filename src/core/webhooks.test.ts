@@ -27,6 +27,8 @@ const request: PrintRequest = {
   ownerUserId: 'user-1',
   ownerEmail: 'owner@example.com',
   ownerName: 'Owner',
+  contact: null,
+  trackingToken: 'member-tracking-secret',
   counts: { todo: 1, up_next: 0, in_progress: 0, post_processing: 0, done: 2 },
   orders: {},
   notes: 'Matte black',
@@ -124,7 +126,23 @@ describe('webhook payloads', () => {
       archived_at: null,
     })
     const serialized = JSON.stringify(payload)
-    for (const secret of ['requests/request-1', 'owner@example.com', 'bracket.stl']) expect(serialized).not.toContain(secret)
+    for (const secret of ['requests/request-1', 'owner@example.com', 'bracket.stl', 'member-tracking-secret'])
+      expect(serialized).not.toContain(secret)
+  })
+
+  it("names a contact requester without an ID, and never sends their email or the request's tracking token", () => {
+    const fromContact: PrintRequest = {
+      ...request,
+      ownerUserId: null,
+      ownerEmail: 'guest@example.com',
+      ownerName: 'Guest',
+      contact: { name: 'Guest', email: 'guest@example.com' },
+      trackingToken: 'tracking-secret',
+    }
+    const payload = webhookRequest(fromContact)
+    expect(payload.requester).toEqual({ id: null, name: 'Guest' })
+    const serialized = JSON.stringify(payload)
+    for (const secret of ['guest@example.com', 'tracking-secret']) expect(serialized).not.toContain(secret)
   })
 
   it('adds copies.ready to a move into the last stage', () => {
