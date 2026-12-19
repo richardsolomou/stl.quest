@@ -8,10 +8,14 @@ import {
   preloadSettingsSection,
   publicQuoteQuery,
   removeRequestFromQueries,
+  requestFormCaptchaQuery,
   restoreRequestQueries,
   webhookDeliveriesQuery,
 } from './queries'
 import type { SettingsSection } from './settingsSections'
+
+const { getRequestFormCaptcha } = vi.hoisted(() => ({ getRequestFormCaptcha: vi.fn(async () => ({ siteKey: 'site-key' })) }))
+vi.mock('../server/fns', async (importOriginal) => ({ ...(await importOriginal<typeof import('../server/fns')>()), getRequestFormCaptcha }))
 
 const request = {
   id: 'request-1',
@@ -159,6 +163,11 @@ describe('preloadSettingsSection', () => {
       ['request-form-settings', 'workshop'],
       ['request-form-captcha', 'workshop'],
     ])
+  })
+
+  it('asks the server for the captcha of the workspace in view', async () => {
+    expect(await new QueryClient().fetchQuery(requestFormCaptchaQuery('workshop'))).toEqual({ siteKey: 'site-key' })
+    expect(getRequestFormCaptcha).toHaveBeenCalledWith({ data: { workspaceSlug: 'workshop' } })
   })
 
   it('loads the consumables section with its stock when usage is tracked', async () => {

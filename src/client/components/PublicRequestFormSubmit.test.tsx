@@ -77,6 +77,8 @@ describe('sending the public request form', () => {
   it('sends a linked model with the choices and details, then says where to confirm it', async () => {
     submitPublicRequest.mockResolvedValue({ status: 'submitted', confirmation: 'sent' })
     await open()
+    // The form starts on an upload; the link field shows once the visitor picks a link.
+    expect(container.querySelector('#public-request-source')).toBeNull()
     await fillIn()
     await type('#public-request-notes', '  Matte, please. ')
 
@@ -156,6 +158,17 @@ describe('sending the public request form', () => {
     const honeypot = field('#public-request-website')
     expect(honeypot.tabIndex).toBe(-1)
     expect(honeypot.closest('[aria-hidden="true"]')).not.toBeNull()
+  })
+
+  it('sends what a bot typed into the honeypot, so the server can drop it', async () => {
+    submitPublicRequest.mockResolvedValue({ status: 'submitted', confirmation: 'sent' })
+    await open()
+    await fillIn()
+    await type('#public-request-website', 'https://spam.example')
+
+    await send()
+
+    expect(submitPublicRequest).toHaveBeenCalledWith({ data: expect.objectContaining({ website: 'https://spam.example' }) })
   })
 
   it('waits for the captcha, sends its token, and asks for a new check after each attempt', async () => {

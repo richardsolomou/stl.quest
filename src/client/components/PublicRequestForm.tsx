@@ -65,8 +65,6 @@ export function PublicRequestForm({ workspaceSlug, form }: { workspaceSlug: stri
   const { t } = useI18n()
   const copy = t.requestForm.page
   const [sent, setSent] = useState<Sent>()
-  // A new key gives the next request a fresh form, keeping nothing of the one sent.
-  const [round, setRound] = useState(0)
   const accent = form.accentColor
     ? ({
         '--primary': form.accentColor,
@@ -91,13 +89,11 @@ export function PublicRequestForm({ workspaceSlug, form }: { workspaceSlug: stri
           <SentNotice
             sent={sent}
             workspaceName={form.workspaceName}
-            onAnother={() => {
-              setSent(undefined)
-              setRound(round + 1)
-            }}
+            // The fields unmount while the notice shows, so the next request starts on a fresh form.
+            onAnother={() => setSent(undefined)}
           />
         ) : (
-          <RequestFields key={round} workspaceSlug={workspaceSlug} form={form} onSent={setSent} />
+          <RequestFields workspaceSlug={workspaceSlug} form={form} onSent={setSent} />
         )}
       </AuthTicket>
     </div>
