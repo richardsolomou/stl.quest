@@ -1330,6 +1330,7 @@ export const settings = {
     countFailed: 'Couldn’t check what uses it.',
     used: 'Deleting it also changes:',
     requests: (count: number) => `${count} ${count === 1 ? 'print loses its' : 'prints lose their'} printer`,
+    materials: (count: number) => `${count} ${count === 1 ? 'print goes' : 'prints go'} back to the default material`,
     plates: (count: number) => `${count} ${count === 1 ? 'plate loses its' : 'plates lose their'} printer`,
     usage: (count: number) =>
       `${count} usage ${count === 1 ? 'record keeps its cost but no longer links' : 'records keep their cost but no longer link'} to it`,

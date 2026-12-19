@@ -694,6 +694,7 @@ export const updateRequestSchema = z.object({
   sourceUrl: optionalSourceUrl.optional(),
   requestedPrintType: z.enum(PRINT_TYPES).optional(),
   printerId: id.nullable().optional(),
+  materialId: id.nullable().optional(),
   estimatedMaterialOverride: z.number().positive().max(1_000_000).nullable().optional(),
   estimatedPrintMinutesOverride: z.number().positive().max(1_000_000).nullable().optional(),
 })

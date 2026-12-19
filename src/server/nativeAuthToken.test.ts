@@ -185,7 +185,50 @@ async function nativeAuth(options: { selfSignup?: boolean; oidcAllowSignup?: boo
       .values({ id: crypto.randomUUID(), accountId, providerId, userId: member!.id, createdAt: now, updatedAt: now })
   }
   const sessionCount = async () => (await repository.database.select().from(session).all()).length
+  /** The id and token the callback put in the fragment for the shell. */
+  const fragment = (response: Response) => Object.fromEntries(new URLSearchParams(new URL(response.headers.get('location')!).hash.slice(1)))
+  /**
+   * What the shell's WebView posts with the answer and its verifier: JSON from a script, or a form whose navigation lands on
+   * the destination. A WebView may send its form without an origin.
+   */
+  const proof = async (
+    endpoint: 'exchange' | 'consume',
+    answer: Record<string, string>,
+    sent: { verifier?: string; cookie?: string; headers?: Record<string, string>; navigation?: boolean } = {},
+  ) => {
+    const body = { ...answer, verifier: sent.verifier ?? verifier, ...(sent.navigation ? { navigation: '1' } : {}) }
+    const headers: Record<string, string> = sent.navigation
+      ? { 'content-type': 'application/x-www-form-urlencoded' }
+      : { 'content-type': 'application/json', origin: ORIGIN }
+    return await auth.handler(
+      new Request(`${ORIGIN}/api/auth/native-auth-token/${endpoint}`, {
+        method: 'POST',
+        headers: { ...headers, ...(sent.cookie ? { cookie: sent.cookie } : {}), ...sent.headers },
+        body: sent.navigation ? new URLSearchParams(body).toString() : JSON.stringify(body),
+      }),
+    )
+  }
+  const sessionCookie = (response: Response) =>
+    response.headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(';')[0])
+      .join('; ')
+  const signedInAs = async (cookie: string) => (await auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.email
+  const accountsOf = async (email: string) =>
+    (
+      await repository.database
+        .select({ providerId: account.providerId })
+        .from(account)
+        .innerJoin(user, eq(user.id, account.userId))
+        .where(eq(user.email, email))
+        .all()
+    ).map((row) => row.providerId)
   return {
+    fragment,
+    proof,
+    sessionCookie,
+    signedInAs,
+    accountsOf,
     ...provider,
     repository,
     auth,
@@ -453,5 +496,207 @@ describe('native sign-in through the system browser', () => {
 
     expect(response.headers.get('location')).toBe('/')
     expect(response.headers.getSetCookie().some((cookie) => cookie.startsWith('better-auth.session_token='))).toBe(true)
+  })
+})
+
+describe('collecting a native sign-in in the shell', () => {
+  let cleanup: (() => void) | undefined
+  afterEach(() => {
+    cleanup?.()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  const member = async (options?: Parameters<typeof nativeAuth>[0]) => {
+    const native = await nativeAuth(options)
+    cleanup = () => void native.repository.close()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'google', '1001')
+    return native
+  }
+  const signedInAnswer = async (native: Awaited<ReturnType<typeof nativeAuth>>, next = '/') =>
+    native.fragment(await native.signIn('google', { sub: '1001', email: 'member@example.com' }, { next }))
+
+  it('signs the WebView in with the answer and its verifier, once', async () => {
+    const native = await member()
+    const answer = await signedInAnswer(native, '/plan')
+
+    const exchanged = await native.proof('exchange', answer)
+
+    expect(exchanged.status).toBe(200)
+    expect(await exchanged.json()).toEqual({ id: answer.id, action: 'sign-in', provider: 'google', next: '/plan' })
+    expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('member@example.com')
+    expect((await native.proof('consume', answer)).status).toBe(200)
+    expect((await native.proof('exchange', answer)).status).toBe(400)
+  })
+
+  it('keeps the collected session past the window an uncollected one lapses in', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const native = await member()
+    const exchanged = await native.proof('exchange', await signedInAnswer(native))
+
+    vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000)
+
+    expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('member@example.com')
+  })
+
+  it('refuses the answer to anyone without the verifier', async () => {
+    const native = await member()
+    const answer = await signedInAnswer(native)
+
+    const exchanged = await native.proof('exchange', answer, { verifier: crypto.randomBytes(32).toString('base64url') })
+
+    expect(exchanged.status).toBe(400)
+    expect(native.sessionCookie(exchanged)).not.toContain('session_token')
+  })
+
+  it('spends the answer only for the verifier, so nobody else can spend it before the shell collects it', async () => {
+    const native = await member()
+    const answer = await signedInAnswer(native)
+
+    expect((await native.proof('consume', answer, { verifier: crypto.randomBytes(32).toString('base64url') })).status).toBe(400)
+    expect((await native.proof('exchange', answer)).status).toBe(200)
+  })
+
+  it('refuses the answer once its window has passed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const native = await member()
+    const answer = await signedInAnswer(native)
+
+    vi.setSystemTime(Date.now() + 4 * 60 * 1000)
+
+    expect((await native.proof('exchange', answer)).status).toBe(400)
+  })
+
+  it('refuses the answer once the provider it signed in with is no longer linked', async () => {
+    const native = await member()
+    const answer = await signedInAnswer(native)
+    await native.repository.database.delete(account).where(eq(account.providerId, 'google'))
+
+    const exchanged = await native.proof('exchange', answer)
+
+    expect(exchanged.status).toBe(400)
+    expect(native.sessionCookie(exchanged)).not.toContain('session_token')
+  })
+
+  it('lands a form navigation without an origin on the destination, signed in', async () => {
+    const native = await member()
+    const answer = await signedInAnswer(native, '/plan?view=week')
+
+    const exchanged = await native.proof('exchange', answer, { navigation: true })
+
+    expect(exchanged.status).toBe(302)
+    const destination = new URL(exchanged.headers.get('location')!)
+    expect(`${destination.origin}${destination.pathname}`).toBe(`${ORIGIN}/plan`)
+    expect(Object.fromEntries(destination.searchParams)).toEqual({ view: 'week', __native_auth: answer.id })
+    expect(exchanged.headers.get('cache-control')).toBe('no-store')
+    expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('member@example.com')
+  })
+
+  it('sends a refused form navigation back to sign-in', async () => {
+    const native = await member()
+    const answer = await signedInAnswer(native)
+
+    const exchanged = await native.proof('exchange', answer, { navigation: true, verifier: crypto.randomBytes(32).toString('base64url') })
+
+    expect(exchanged.headers.get('location')).toBe(`${ORIGIN}/sign-in?__native_auth_error=${answer.id}`)
+    expect(native.sessionCookie(exchanged)).not.toContain('session_token')
+  })
+
+  it.each<Record<string, string>>([
+    { origin: 'https://evil.example' },
+    { 'sec-fetch-site': 'cross-site' },
+    { 'sec-fetch-site': 'same-site' },
+    // A sandboxed frame on another site says `null`, and a plain-HTTP page or an older Safari sends no Fetch Metadata.
+    { origin: 'null' },
+    { origin: 'null', 'sec-fetch-site': 'cross-site' },
+    // A browser that sends neither, such as Firefox before 70, still names the page that posted the form.
+    { referer: 'https://evil.example/form' },
+  ])('refuses a proof another site posts: %o', async (headers) => {
+    const native = await member()
+    const answer = await signedInAnswer(native)
+
+    const exchanged = await native.proof('exchange', answer, { navigation: true, headers })
+
+    expect(exchanged.status).toBe(403)
+    expect((await native.proof('exchange', answer)).status).toBe(200)
+  })
+
+  it.each<Record<string, string>>([
+    { 'sec-fetch-site': 'none' },
+    { origin: 'null', 'sec-fetch-site': 'none' },
+    { referer: `${ORIGIN}/plan` },
+  ])('lands a form the WebView posts itself: %o', async (headers) => {
+    const native = await member()
+    const answer = await signedInAnswer(native, '/plan')
+
+    const exchanged = await native.proof('exchange', answer, { navigation: true, headers })
+
+    expect(exchanged.headers.get('location')).toBe(`${ORIGIN}/plan?__native_auth=${answer.id}`)
+    expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('member@example.com')
+  })
+
+  it('leaves an origin missing from any other auth request to Better Auth', async () => {
+    const native = await member()
+    const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+
+    const started = await native.auth.handler(
+      new Request(`${ORIGIN}/api/auth/native-auth-token/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: webView },
+        body: JSON.stringify({ action: 'sign-in', provider: 'google', challenge: 'a'.repeat(43), next: '/' }),
+      }),
+    )
+
+    expect(started.status).toBe(403)
+  })
+
+  it('links a provider to the account the WebView is signed in as', async () => {
+    const native = await member()
+    const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+    const answer = native.fragment(
+      await native.signIn('discord', { sub: '80351110224678912', email: 'elsewhere@example.com' }, { action: 'link', next: '/account' }),
+    )
+    expect(await native.accountsOf('second@example.com')).toEqual(['credential'])
+
+    const exchanged = await native.proof('exchange', answer, { cookie: webView })
+
+    expect(await exchanged.json()).toEqual({ id: answer.id, action: 'link', provider: 'discord', next: '/account' })
+    expect((await native.accountsOf('second@example.com')).sort()).toEqual(['credential', 'discord'])
+    // Unlinking stays the WebView's own account action, the same one the web uses.
+    await native.auth.manageAccount.unlinkAccount({ headers: new Headers({ cookie: webView }), providerId: 'discord' })
+    expect(await native.accountsOf('second@example.com')).toEqual(['credential'])
+  })
+
+  it('links nothing for a WebView that is not signed in', async () => {
+    const native = await member()
+    const answer = native.fragment(
+      await native.signIn('discord', { sub: '80351110224678912', email: 'elsewhere@example.com' }, { action: 'link', next: '/account' }),
+    )
+
+    expect((await native.proof('exchange', answer)).status).toBe(400)
+    expect(await native.repository.database.select().from(account).where(eq(account.providerId, 'discord')).all()).toEqual([])
+  })
+
+  it('accepts the invite a native sign-up continues to', async () => {
+    const native = await member({ selfSignup: false })
+    await native.repository.createInvite({
+      id: 'inv-native',
+      tokenHash: hashToken('native-token'),
+      role: 'requester',
+      recipientEmail: 'customer@example.com',
+      expiresAt: Date.now() + 60_000,
+    })
+
+    const answer = native.fragment(
+      await native.signIn('google', { sub: '2002', email: 'customer@example.com' }, { next: '/invite/native-token', requestSignUp: true }),
+    )
+    const exchanged = await native.proof('exchange', answer)
+
+    expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('customer@example.com')
+    const customer = await native.repository.database.select().from(user).where(eq(user.email, 'customer@example.com')).get()
+    expect(await native.repository.listWorkspacesForUser(customer!.id)).toEqual([
+      expect.objectContaining({ id: 'test-workspace', role: 'member' }),
+    ])
+    expect((await native.repository.findInvite(hashToken('native-token')))?.usedAt).toBeDefined()
   })
 })

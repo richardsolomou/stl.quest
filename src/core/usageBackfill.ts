@@ -1,4 +1,5 @@
-import { consumablesOfKind, type Consumable } from './consumables'
+import type { Consumable } from './consumables'
+import { requestMaterial } from './requestMaterial'
 import type { PriceCalculatorSettings } from './priceCalculator'
 import { automaticEstimateFields, requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
 import type { PrinterProfile, PrintRequest } from './types'
@@ -26,6 +27,7 @@ export type BackfillRequest = Pick<
   | 'modelSurfaceAreaMm2'
   | 'estimatedMaterialOverride'
   | 'estimatedPrintMinutesOverride'
+  | 'materialId'
 >
 
 export type BackfilledPrint = { requestId: string; copies: number; usedAt: number; drafts: UsageDraft[] }
@@ -34,8 +36,9 @@ export type UsageBackfillSummary = { prints: number; copies: number; events: num
 
 /**
  * The printing step each past print would have recorded: its estimate times its Ready copies (every copy once
- * archived) on its assigned printer while that is still in use, with the first material of its print type in the
- * library, the one quotes default to. A print without a print type, a full estimate, or anything to record is skipped.
+ * archived) on its assigned printer while that is still in use, in the material it is made in: the one it names while
+ * that is active and of its print type, otherwise the first of its print type in the library, the one quotes default
+ * to. A print without a print type, a full estimate, or anything to record is skipped.
  */
 export function usageBackfill(
   requests: BackfillRequest[],
@@ -67,7 +70,7 @@ export function usageBackfill(
         rates: resolved.rates,
         printer,
         estimate,
-        material: consumablesOfKind(resolved.consumables, printType)[0],
+        material: requestMaterial(resolved.consumables, printType, request.materialId),
         equipment: [],
         consumables: resolved.consumables,
       },

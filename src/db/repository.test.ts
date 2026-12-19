@@ -13,7 +13,7 @@ import type { AccountRole, PrinterProfile, WorkspaceRole } from '../core/types'
 import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import type { UsageEvent } from '../core/usage'
-import type { Consumable } from '../core/consumables'
+import type { Consumable, ResinConsumable } from '../core/consumables'
 import type { EquipmentItem } from '../core/equipment'
 import type { InventoryItems, InventoryKind } from '../core/inventory'
 import {
@@ -1015,6 +1015,23 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         supplies: 0,
         parts: 0,
         bought: 0,
+        materials: 0,
+      })
+    })
+
+    it('unlinks a deleted material from the prints made in it and keeps their estimate', async () => {
+      const grey: ResinConsumable = { id: 'grey', kind: 'resin', name: 'Grey', pricePerLitre: 30, densityGramsPerMl: 1.1, archived: true }
+      await stock(repository, 'consumables', [grey])
+      const requestId = await assignedPrint()
+      await repository.updateRequest(requestId, { materialId: grey.id, estimatedMaterialOverride: 12, estimatedPrintMinutesOverride: 90 })
+
+      await repository.deleteInventoryItem('consumables', grey.id, accept)
+
+      expect(await repository.getRequest(requestId)).toMatchObject({
+        materialId: undefined,
+        printerId: saturn.id,
+        estimatedMaterialOverride: 12,
+        estimatedPrintMinutesOverride: 90,
       })
     })
 
@@ -2481,7 +2498,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 59 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 61 })
     await migrated.close()
   })
 

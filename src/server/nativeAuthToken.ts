@@ -1,12 +1,22 @@
 import crypto from 'node:crypto'
-import { getAuthStateVerificationIdentifier, type GenericEndpointContext } from 'better-auth'
-import { createAuthEndpoint, createAuthMiddleware, isAPIError } from 'better-auth/api'
-import { symmetricDecrypt, symmetricEncrypt } from 'better-auth/crypto'
-import { generateIdTokenNonce, getOAuthCallbackPath, handleOAuthUserInfo } from 'better-auth/oauth2'
+import { getAuthStateVerificationIdentifier, type AuthContext, type GenericEndpointContext } from 'better-auth'
+import { createAuthEndpoint, createAuthMiddleware, getSessionFromCtx, isAPIError } from 'better-auth/api'
+import { setSessionCookie } from 'better-auth/cookies'
+import { constantTimeEqual, symmetricDecrypt, symmetricEncrypt } from 'better-auth/crypto'
+import { generateIdTokenNonce, getOAuthCallbackPath, handleOAuthUserInfo, linkOAuthAccount } from 'better-auth/oauth2'
 import { z } from 'zod'
 import { appPath } from '../basePath'
 import { SOCIAL_AUTH_PROVIDERS } from '../core/auth'
-import { isNativeAuthNext, NATIVE_AUTH_ERROR_CODE, PKCE_VALUE } from '../contracts/nativeAuth'
+import {
+  isNativeAuthNext,
+  NATIVE_AUTH_ERROR_CODE,
+  NATIVE_AUTH_ERROR_QUERY,
+  NATIVE_AUTH_SUCCESS_QUERY,
+  PKCE_VALUE,
+} from '../contracts/nativeAuth'
+import { authInviteToken, withAuthInvite } from './authInvite'
+import { copyRequest } from './copyRequest'
+import { isSameOriginRequest } from './origins'
 
 /** How long the shell has to collect a sign-in the provider's callback left for it. */
 const EXCHANGE_MINUTES = 3
@@ -19,9 +29,14 @@ const ANSWER_WAIT_MS = 5000
 /** How long an 'answering' marker outlives a callback that died before clearing it. */
 const MARKER_SECONDS = 30
 const ANSWER_POLL_MS = 250
+/**
+ * The two endpoints a shell's WebView posts its answer to. Its form navigation may carry no origin at all, so these alone
+ * accept a missing one; any origin a request does name must still be this application's.
+ */
+const PROOF_ENDPOINTS = new Set(['/native-auth-token/exchange', '/native-auth-token/consume'])
 
 const asked = z.object({
-  action: z.literal('sign-in'),
+  action: z.enum(['link', 'sign-in']),
   challenge: z.string().regex(PKCE_VALUE),
   provider: z.enum(SOCIAL_AUTH_PROVIDERS),
   next: z.string().refine(isNativeAuthNext),
@@ -32,10 +47,27 @@ type Started = z.infer<typeof startedSchema>
 
 /**
  * What the browser the shell opened leaves for that shell, and never keeps itself: anyone can send an address that opens
- * that browser, so it is never signed in. Only the shell that asked holds the verifier that collects it.
+ * that browser, so it is never signed in and links nothing. Only the shell that asked holds the verifier that collects it.
  */
-const exchangeRecordSchema = asked.extend({ sessionToken: z.string().min(1), userId: z.string().min(1) })
+const exchangeRecordSchema = z.discriminatedUnion('action', [
+  /** A session the provider's sign-in created, for the shell's WebView to take. */
+  asked.extend({ action: z.literal('sign-in'), sessionToken: z.string().min(1), userId: z.string().min(1) }),
+  /** Proof of who signed in to the provider, for the shell, signed in itself, to link to its own account. */
+  asked.extend({ action: z.literal('link'), proof: z.string().min(1) }),
+])
 type ExchangeRecord = z.infer<typeof exchangeRecordSchema>
+const proofSchema = z.object({
+  account: z.record(z.string(), z.unknown()),
+  userInfo: z.record(z.string(), z.unknown()),
+  profile: z.record(z.string(), z.unknown()),
+  scopes: z.array(z.string()).optional(),
+})
+const exchangeBody = z.object({
+  id: z.string().min(32).max(128),
+  token: z.string().min(32).max(128),
+  verifier: z.string().regex(PKCE_VALUE),
+  navigation: z.literal('1').optional(),
+})
 
 const startedIdentifier = (state: string) => `native-auth-state:${state}`
 const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('base64url')
@@ -222,27 +254,32 @@ async function answerStarted(context: GenericEndpointContext, started: Started) 
     // Kept exactly as the provider names it, as Better Auth's own callback does, so it matches the account a web sign-in linked.
     const accountId = String(await provider.accountSubject({ tokens, profile: result.data }))
     if (!accountId.trim() || accountId === 'undefined' || accountId === 'null') return back({ error: 'provider_refused' })
-    if (!result.user.email) return back({ error: 'email_not_found' })
     const account = { providerId: provider.id, accountId, ...tokens, scope: tokens.scopes?.join(',') }
-    const signedIn = await handleOAuthUserInfo(context, {
-      userInfo: { ...result.user, id: accountId, email: result.user.email, name: result.user.name || '' },
-      account,
-      callbackURL: started.next,
-      disableSignUp: (provider.disableImplicitSignUp && !started.requestSignUp) || provider.options?.disableSignUp,
-      overrideUserInfo: provider.options?.overrideUserInfoOnSignIn,
-      source: { method: 'oauth', oauth: { providerId: provider.id, profile: { ...result.data } } },
-    })
-    if (signedIn.error || !signedIn.data) return back({ error: (signedIn.error ?? 'provider_refused').split(' ').join('_') })
     const expiresAt = new Date(Date.now() + EXCHANGE_MINUTES * 60 * 1000)
-    // A session nobody collects lapses with its answer; collecting it gives it the deployment's usual lifetime.
-    await context.context.internalAdapter.updateSession(signedIn.data.session.token, { expiresAt })
-    const record: ExchangeRecord = {
-      action: started.action,
-      challenge: started.challenge,
-      provider: started.provider,
-      next: started.next,
-      sessionToken: signedIn.data.session.token,
-      userId: signedIn.data.user.id,
+    const shell = { challenge: started.challenge, provider: started.provider, next: started.next }
+    let record: ExchangeRecord
+    if (started.action === 'link') {
+      const proof: z.input<typeof proofSchema> = { account, userInfo: result.user, profile: { ...result.data }, scopes: tokens.scopes }
+      // The provider's tokens rest here until the shell collects them.
+      record = { ...shell, action: 'link', proof: await symmetricEncrypt({ key: context.context.secret, data: JSON.stringify(proof) }) }
+    } else {
+      if (!result.user.email) return back({ error: 'email_not_found' })
+      const email = result.user.email
+      // This browser holds no invite cookie of the shell's, so an invite the sign-up continues to is named by where it goes.
+      const signedIn = await withAuthInvite(nextInvite(started.next) ?? authInviteToken(), () =>
+        handleOAuthUserInfo(context, {
+          userInfo: { ...result.user, id: accountId, email, name: result.user.name || '' },
+          account,
+          callbackURL: started.next,
+          disableSignUp: (provider.disableImplicitSignUp && !started.requestSignUp) || provider.options?.disableSignUp,
+          overrideUserInfo: provider.options?.overrideUserInfoOnSignIn,
+          source: { method: 'oauth', oauth: { providerId: provider.id, profile: { ...result.data } } },
+        }),
+      )
+      if (signedIn.error || !signedIn.data) return back({ error: (signedIn.error ?? 'provider_refused').split(' ').join('_') })
+      // A session nobody collects lapses with its answer; collecting it gives it the deployment's usual lifetime.
+      await context.context.internalAdapter.updateSession(signedIn.data.session.token, { expiresAt })
+      record = { ...shell, action: 'sign-in', sessionToken: signedIn.data.session.token, userId: signedIn.data.user.id }
     }
     const id = randomToken(24)
     const token = randomToken(32)
@@ -259,6 +296,75 @@ async function answerStarted(context: GenericEndpointContext, started: Started) 
   }
 }
 
+/** The invite token a destination such as `/invite/<token>` names, or undefined for any other destination. */
+function nextInvite(next: string) {
+  const invite = /^\/invite\/([^/]+)$/.exec(new URL(next, 'https://native-auth.invalid').pathname)?.[1]
+  try {
+    return invite ? decodeURIComponent(invite) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Links the proven identity to whoever the shell is signed in as, by the rules a link started on the site follows. */
+async function linkProof(context: GenericEndpointContext, record: Extract<ExchangeRecord, { action: 'link' }>) {
+  const session = await getSessionFromCtx(context)
+  if (!session) return 'Sign in before linking a provider'
+  const proof = proofSchema.parse(JSON.parse(await symmetricDecrypt({ key: context.context.secret, data: record.proof })))
+  // JSON kept the token expiry dates as strings.
+  const account = Object.fromEntries(
+    Object.entries(proof.account).map(([key, value]) => [
+      key,
+      key.endsWith('ExpiresAt') && typeof value === 'string' ? new Date(value) : value,
+    ]),
+  )
+  const linked = await linkOAuthAccount(context, {
+    link: { userId: session.user.id, email: session.user.email },
+    userInfo: proof.userInfo,
+    account: account as Parameters<typeof linkOAuthAccount>[1]['account'],
+    profile: proof.profile,
+    scopes: proof.scopes,
+  })
+  return linked.linked ? null : linked.error.message || linked.error.code
+}
+
+const hasChallenge = (record: ExchangeRecord, verifier: string) => constantTimeEqual(sha256(verifier), record.challenge)
+
+async function exchangeRecord(context: GenericEndpointContext, identifier: string) {
+  const exchange = await context.context.internalAdapter.findVerificationValue(identifier)
+  if (!exchange || exchange.expiresAt <= new Date()) return null
+  try {
+    return exchangeRecordSchema.safeParse(JSON.parse(exchange.value)).data ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The request a proof endpoint answers, or the refusal of one another site sent. A WebView may post its form without an
+ * origin, which is filled in here so Better Auth's own check passes; a browser still says when a form came from somewhere
+ * else, and such a form would sign its visitor in to whichever account the sender holds an answer for.
+ */
+function nativeAuthProofRequest(request: Request, baseURL: string) {
+  if (request.method !== 'POST') return request
+  const pathname = new URL(request.url).pathname.replace(/\/+$/, '')
+  const authPath = appPath('/api/auth')
+  if (!pathname.startsWith(`${authPath}/`) || !PROOF_ENDPOINTS.has(pathname.slice(authPath.length))) return request
+  const origin = request.headers.get('origin')
+  const site = request.headers.get('sec-fetch-site')
+  const named = Boolean(origin && origin !== 'null')
+  // The shell's own HTTP client names no origin. A page the WebView loads itself may say `null`, but a sandboxed frame
+  // on another site says the same, so `null` passes only with the browser's word that no other site started it.
+  // A browser that sends neither, such as Firefox before 70, may still name the page that posted the form.
+  const referred = request.headers.has('referer') && !isSameOriginRequest(request, { allowReferer: true })
+  const foreign = named ? !isSameOriginRequest(request) : site ? site !== 'same-origin' && site !== 'none' : origin === 'null' || referred
+  if (foreign) return new Response('cross-site request rejected', { status: 403 })
+  if (named) return request
+  const headers = new Headers(request.headers)
+  headers.set('origin', new URL(baseURL).origin)
+  return copyRequest(request, request.url, headers)
+}
+
 /**
  * Signs a person in through their provider in the system browser the native app opens, since providers refuse an
  * embedded WebView. The browser never receives the session: the callback stores it for the app to collect with the
@@ -267,6 +373,11 @@ async function answerStarted(context: GenericEndpointContext, started: Started) 
 export function nativeAuthToken() {
   return {
     id: 'stlquest-native-auth-token',
+    onRequest: async (request: Request, context: AuthContext) => {
+      const normalized = nativeAuthProofRequest(request, context.baseURL)
+      if (normalized instanceof Response) return { response: normalized }
+      if (normalized !== request) return { request: normalized }
+    },
     hooks: {
       before: [
         {
@@ -299,6 +410,48 @@ export function nativeAuthToken() {
           redirectURI: `${context.context.baseURL}${getOAuthCallbackPath(provider)}`,
         })
         return context.json({ url: url.toString() })
+      }),
+      exchangeNativeAuthToken: createAuthEndpoint(
+        '/native-auth-token/exchange',
+        { method: 'POST', body: exchangeBody, metadata: { allowedMediaTypes: ['application/json', 'application/x-www-form-urlencoded'] } },
+        async (context) => {
+          const origin = new URL(context.context.baseURL).origin
+          // A form navigation lands somewhere either way: on sign-in with the refusal, or on the destination signed in.
+          const land = (path: string, query: string) => {
+            const destination = new URL(appPath(path), origin)
+            destination.searchParams.set(query, context.body.id)
+            context.setHeader('cache-control', 'no-store')
+            return context.redirect(destination.toString())
+          }
+          const refuse = (message: string) =>
+            context.body.navigation === '1' ? land('/sign-in', NATIVE_AUTH_ERROR_QUERY) : context.error('BAD_REQUEST', { message })
+          const record = await exchangeRecord(context, exchangeIdentifier(context.body.id, context.body.token))
+          if (!record || !hasChallenge(record, context.body.verifier)) throw refuse('Invalid token')
+          if (record.action === 'link') {
+            const refusal = await linkProof(context, record)
+            if (refusal) throw refuse(refusal)
+          } else {
+            const session = await context.context.internalAdapter.findSession(record.sessionToken)
+            if (!session || session.session.userId !== record.userId || session.session.expiresAt <= new Date())
+              throw refuse('Session not found')
+            const accounts = await context.context.internalAdapter.findAccounts(record.userId)
+            if (!accounts.some((account) => account.providerId === record.provider)) throw refuse('Provider is not linked')
+            // The callback left the session to lapse with its answer; the shell collected it, so it lives as long as any other.
+            const expiresAt = new Date(Date.now() + context.context.sessionConfig.expiresIn * 1000)
+            await context.context.internalAdapter.updateSession(record.sessionToken, { expiresAt })
+            await setSessionCookie(context, { ...session, session: { ...session.session, expiresAt } })
+          }
+          if (context.body.navigation === '1') throw land(record.next, NATIVE_AUTH_SUCCESS_QUERY)
+          return context.json({ id: context.body.id, action: record.action, provider: record.provider, next: record.next })
+        },
+      ),
+      /** Spends the answer once the shell has taken it, so nobody, the shell included, collects it again. */
+      consumeNativeAuthToken: createAuthEndpoint('/native-auth-token/consume', { method: 'POST', body: exchangeBody }, async (context) => {
+        const identifier = exchangeIdentifier(context.body.id, context.body.token)
+        const record = await exchangeRecord(context, identifier)
+        if (!record || !hasChallenge(record, context.body.verifier)) throw context.error('BAD_REQUEST', { message: 'Invalid token' })
+        await context.context.internalAdapter.consumeVerificationValue(identifier)
+        return context.json({ ok: true })
       }),
     },
   }

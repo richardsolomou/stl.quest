@@ -19,6 +19,9 @@
  * `supportsNative()` is false everywhere.
  */
 
+import type { SocialAuthProvider } from '../core/socialAuthProviders'
+import type { NativeAuthAction } from './nativeAuth'
+
 /** The product token the shell adds to its web view's user agent. */
 export const NATIVE_USER_AGENT_PRODUCT = 'STLQuestNative'
 
@@ -32,15 +35,29 @@ export type AppPlatform = NativePlatform | 'web'
 /**
  * What a shell can do for the page, as fixed names.
  *
+ * - `auth-session`: signs in to or links a provider in the system browser, since providers refuse an embedded web view.
  * - `push`: the shell answers `push-token` with this device's Expo push token, showing the system prompt only when the page
  *   says so, and opens the app-relative destination of a tapped notification inside the web view.
  */
-export const NATIVE_CAPABILITIES = ['push'] as const
+export const NATIVE_CAPABILITIES = ['auth-session', 'push'] as const
 
 export type NativeCapability = (typeof NATIVE_CAPABILITIES)[number]
 
+/**
+ * Asks the shell to run a provider's sign-in, or a link to the account the web view is signed in as, in the system
+ * browser. The shell makes the PKCE pair itself, so the page never holds the verifier that collects the answer.
+ */
+export type NativeAuthSessionMessage = {
+  type: 'auth-session'
+  action: NativeAuthAction
+  provider: SocialAuthProvider
+  /** Where the web view lands once the answer is collected, as a path inside the application, before its base path. */
+  next: string
+  requestSignUp: boolean
+}
+
 /** A message the page posts to the shell; each capability adds its own. */
-export type NativeMessage = { type: 'push-token'; prompt: boolean }
+export type NativeMessage = NativeAuthSessionMessage | { type: 'push-token'; prompt: boolean }
 
 /** Events the shell dispatches on `window` to answer the page, with the answer as the event's `detail`. */
 export const NATIVE_EVENTS = { push: 'stlquest-native-push' } as const

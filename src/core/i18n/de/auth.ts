@@ -29,6 +29,12 @@ export const auth: typeof en = {
     telemetry: 'Anonyme Nutzungstelemetrie ist standardmäßig aktiviert und kann in den Einstellungen deaktiviert werden.',
     setUp: 'STL Quest einrichten',
   },
+  native: {
+    completing: 'Anmeldung wird abgeschlossen',
+    completingDescription: 'Sie kehren gleich zur STL-Quest-App zurück.',
+    failed: 'Anmeldung nicht abgeschlossen',
+    failedDescription: 'Schließen Sie dieses Fenster, kehren Sie zur STL-Quest-App zurück und versuchen Sie es erneut.',
+  },
   sourceOffer: { before: 'Open Source unter AGPLv3.', link: 'Quellcode abrufen', after: '.' },
   screen: {
     welcome: 'Willkommen',

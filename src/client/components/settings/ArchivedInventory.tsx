@@ -132,6 +132,7 @@ function DeleteInventoryDialog({
 
 const REFERENCE_ORDER = [
   'requests',
+  'materials',
   'plates',
   'usage',
   'stock',
@@ -140,7 +141,7 @@ const REFERENCE_ORDER = [
   'bought',
 ] as const satisfies (keyof InventoryReferences)[]
 
-function ReferenceSummary({ references, loading, failed }: { references?: InventoryReferences; loading: boolean; failed: boolean }) {
+export function ReferenceSummary({ references, loading, failed }: { references?: InventoryReferences; loading: boolean; failed: boolean }) {
   const copy = useI18n().t.settings.inventoryDelete
   if (loading)
     return (

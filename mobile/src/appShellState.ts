@@ -1,11 +1,12 @@
 import { APP_URL, classifyNavigation } from './navigation'
+import type { NativeAuthAnswer } from './nativeAuth'
 
-/** Work the shell hands the page once it has loaded. */
-export type AppShellCommand = { kind: 'navigation'; url: string }
+/** Work the shell hands the page once it has loaded: a move, or a sign-in answer for the page to collect. */
+export type AppShellCommand = { kind: 'navigation'; url: string } | { kind: 'auth'; answer: NativeAuthAnswer }
 
 /**
- * The shell's view of its one web view. Work waits in `pendingNavigation` until a main document has loaded, and goes back
- * there if the page fails or its renderer dies before the work lands, so nothing queued is lost.
+ * The shell's view of its one web view. Work waits in `pendingAuth` or `pendingNavigation` until a main document has
+ * loaded, and goes back there if the page fails or its renderer dies before the work lands, so nothing queued is lost.
  */
 export type AppShellState = {
   /** What the web view was mounted with; changes only on a remount. */
@@ -16,6 +17,8 @@ export type AppShellState = {
   loadStarted: boolean
   loadFailed: boolean
   pendingNavigation: string | null
+  /** A sign-in answer from the system browser, which goes before any navigation. */
+  pendingAuth: NativeAuthAnswer | null
   delivering: AppShellCommand | null
   /** A new key mounts a fresh web view. */
   renderKey: number
@@ -29,6 +32,7 @@ export function initialAppShellState(url = APP_URL): AppShellState {
     loadStarted: false,
     loadFailed: false,
     pendingNavigation: null,
+    pendingAuth: null,
     delivering: null,
     renderKey: 0,
   }
@@ -43,6 +47,24 @@ export function appShellRenderChanged(previous: AppShellState, next: AppShellSta
 export function navigationRequested(state: AppShellState, url: string): AppShellState {
   const decision = classifyNavigation(url)
   return decision.kind === 'internal' ? { ...state, pendingNavigation: decision.url } : state
+}
+
+/** Queues a sign-in answer for the page to collect, once, however many times the system browser hands it over. */
+export function authReceived(state: AppShellState, answer: NativeAuthAnswer): AppShellState {
+  const delivering = state.delivering?.kind === 'auth' ? state.delivering.answer : null
+  if (state.pendingAuth?.id === answer.id || delivering?.id === answer.id) return state
+  return { ...state, pendingAuth: answer }
+}
+
+/**
+ * Drops an answer once a page has loaded after its form post, even a page the server failed, since the post may have
+ * spent it; collecting it again could only be refused.
+ */
+export function authSettled(state: AppShellState, id: string): AppShellState {
+  const delivering = state.delivering?.kind === 'auth' && state.delivering.answer.id === id
+  const pending = state.pendingAuth?.id === id
+  if (!delivering && !pending) return state
+  return { ...state, pendingAuth: pending ? null : state.pendingAuth, delivering: delivering ? null : state.delivering }
 }
 
 export function webNavigationChanged(state: AppShellState, url: string): AppShellState {
@@ -109,8 +131,10 @@ export function backPressAction(state: AppShellState, canGoBack: boolean): 'web-
 }
 
 function restoreDelivery(state: AppShellState): AppShellState {
-  if (!state.delivering) return state
-  return { ...state, pendingNavigation: state.pendingNavigation ?? state.delivering.url, delivering: null }
+  const { delivering } = state
+  if (!delivering) return state
+  if (delivering.kind === 'auth') return { ...state, pendingAuth: state.pendingAuth ?? delivering.answer, delivering: null }
+  return { ...state, pendingNavigation: state.pendingNavigation ?? delivering.url, delivering: null }
 }
 
 export function webLoadFailed(state: AppShellState): AppShellState {
@@ -133,7 +157,12 @@ export function confirmWebLoadSucceeded(state: AppShellState): AppShellState {
  * page on screen loads no document, so no load finish would end its delivery, and the next work need not wait for it.
  */
 export function drainAppShell(state: AppShellState): { state: AppShellState; command: AppShellCommand | null } {
-  if (!state.ready || state.delivering || !state.pendingNavigation) return { state, command: null }
+  if (!state.ready || state.delivering) return { state, command: null }
+  if (state.pendingAuth) {
+    const command: AppShellCommand = { kind: 'auth', answer: state.pendingAuth }
+    return { state: { ...state, pendingAuth: null, delivering: command }, command }
+  }
+  if (!state.pendingNavigation) return { state, command: null }
   const command: AppShellCommand = { kind: 'navigation', url: state.pendingNavigation }
   const delivering = isFragmentMove(command.url, state.lastInternalUrl) ? null : command
   return { state: { ...state, pendingNavigation: null, delivering }, command }

@@ -1,5 +1,4 @@
 import {
-  consumablesOfKind,
   partCostPerHour,
   partCostPerPlate,
   wearPartsFor,
@@ -11,6 +10,7 @@ import { defaultFinishing, supplyUnitPrice, type EquipmentItem } from './equipme
 import { printingPower } from './equipmentPresets'
 import { DEFAULT_MATERIAL_ESTIMATE_SETTINGS, validMaterialEstimateSettings, type MaterialEstimateSettings } from './printEstimates'
 import type { PrinterRunCount } from './printJobs'
+import { requestMaterial } from './requestMaterial'
 import type { PrinterProfile, PrintType } from './types'
 
 export const PRICE_CALCULATOR_SETTING = 'price_calculator'
@@ -379,11 +379,13 @@ export type RequestPriceInput = {
   materialUnit: PriceCalculatorJob['materialUnit']
   minutes?: number
   quantity: number
+  /** The material the request names; without one, or once it is archived, the first active material of its print type. */
+  materialId?: string
 }
 
 /**
- * Prices every copy on its own plate with no hands-on time, on the printer given, the material given or else the one the
- * calculator offers first, and the workspace's own wash and cure; a partial estimate prices nothing rather than
+ * Prices every copy on its own plate with no hands-on time, on the printer given, in the material given or else the
+ * request's own (see `requestMaterial`), and with the workspace's own wash and cure; a partial estimate prices nothing rather than
  * understating it.
  */
 export function priceRequest(
@@ -405,7 +407,7 @@ export function priceRequest(
     plates: request.quantity,
     handsOnMinutes: 0,
   }
-  const material = chosen?.kind === request.printType ? chosen : consumablesOfKind(consumables, request.printType)[0]
+  const material = chosen?.kind === request.printType ? chosen : requestMaterial(consumables, request.printType, request.materialId)
   return {
     job,
     result: costPrint({

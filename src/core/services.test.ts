@@ -8,7 +8,7 @@ import { UploadStaging } from '../adapters/staging'
 import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
 import { messagesFor } from './i18n'
-import { organization, requests, requestStatuses, user } from '../db/schema'
+import { operations, organization, requests, requestStatuses, user } from '../db/schema'
 import type { EventBus, Identity, Notifier, PrinterProfile, Telemetry } from './types'
 import { STLQuestService } from './services'
 import { SLICED_FILE_WAIT_MS } from './printJobs'
@@ -17,7 +17,7 @@ import type { Store } from './stores'
 import { MAX_EQUIPMENT, type EquipmentItem } from './equipment'
 import { PRINTERS_SKIPPED_SETTING } from './printers'
 import { summariseSpend } from './spend'
-import { DEFAULT_PRICE_CALCULATOR_SETTINGS, PRICE_CALCULATOR_SETTING } from './priceCalculator'
+import { DEFAULT_PRICE_CALCULATOR_SETTINGS, PRICE_CALCULATOR_SETTING, priceRequest } from './priceCalculator'
 import { requestPrintEstimate } from './printEstimates'
 import type { InventoryItems, InventoryKind } from './inventory'
 import { seesOnlyOwnRequests } from './visibility'
@@ -1284,6 +1284,123 @@ describe('STLQuestService crash recovery', () => {
       await repository.updateRequest(id, { estimatedMaterialOverride: 12 })
 
       expect(requestPrintEstimate(await listed(id))?.material).toBe(12)
+    })
+  })
+
+  describe('request material', () => {
+    const grey: Consumable = { id: 'grey', kind: 'resin', name: 'Grey', pricePerLitre: 40, densityGramsPerMl: 1.1 }
+    const clear: Consumable = { id: 'clear', kind: 'resin', name: 'Clear', pricePerLitre: 200, densityGramsPerMl: 1.1 }
+    const pla: Consumable = { id: 'pla', kind: 'filament', name: 'PLA', pricePerKg: 20 }
+    const old: Consumable = { id: 'old', kind: 'resin', name: 'Old', pricePerLitre: 80, densityGramsPerMl: 1.1, archived: true }
+
+    beforeEach(async () => {
+      await stock('printers', [slaPrinter, filamentPrinter])
+      await stock('consumables', [grey, clear, pla, old])
+    })
+
+    async function resinPrint(materialId?: string) {
+      return await service.createLinkedRequest(
+        { name: 'Bracket', quantity: 2, sourceUrl: 'https://example.com/bracket', requestedPrintType: 'resin', materialId },
+        requester,
+      )
+    }
+
+    async function listed(id: string) {
+      return (await service.listRequests(admin)).requests.find((candidate) => candidate.id === id)!
+    }
+
+    it('prices a print made through the service in the material it names', async () => {
+      const id = await resinPrint(clear.id)
+      await service.update(id, { estimatedMaterialOverride: 50, estimatedPrintMinutesOverride: 60 }, admin)
+      const print = await listed(id)
+
+      const quote = priceRequest(
+        { rates: DEFAULT_PRICE_CALCULATOR_SETTINGS, consumables: await repository.listInventory('consumables') },
+        { ...requestPrintEstimate(print)!, printType: print.printType!, quantity: print.quantity, materialId: print.material?.id },
+      )
+
+      expect(print.material).toEqual({ id: clear.id })
+      expect(quote?.result.material).toEqual({ cost: 20, typical: false })
+    })
+
+    it('names no material unless one is chosen', async () => {
+      expect((await listed(await resinPrint())).material).toBeNull()
+    })
+
+    it('lets an admin change the material and go back to the default', async () => {
+      const id = await resinPrint()
+
+      await service.update(id, { materialId: clear.id }, admin)
+      const chosen = (await listed(id)).material
+      await service.update(id, { materialId: null }, admin)
+
+      expect([chosen, (await listed(id)).material]).toEqual([{ id: clear.id }, null])
+    })
+
+    it('refuses a material of the other print type', async () => {
+      const id = await resinPrint()
+
+      await expect(service.update(id, { materialId: pla.id }, admin)).rejects.toMatchObject({ status: 400 })
+      await expect(resinPrint(pla.id)).rejects.toMatchObject({ status: 400 })
+      expect((await repository.getRequest(id))?.materialId).toBeUndefined()
+    })
+
+    it('refuses an archived material', async () => {
+      const id = await resinPrint()
+
+      await expect(service.update(id, { materialId: old.id }, admin)).rejects.toMatchObject({ status: 400 })
+      await expect(resinPrint(old.id)).rejects.toMatchObject({ status: 400 })
+      expect((await repository.getRequest(id))?.materialId).toBeUndefined()
+    })
+
+    it('refuses a bad material on a file-backed print and on an upload too', async () => {
+      const part = staging.uploadPart('upload-in-bad-material')
+      await fs.promises.writeFile(part, 'stl')
+      await repository.createUploadSession('upload-in-bad-material', requester.id, Date.now() + 60_000, 3)
+      const file = { name: 'Bracket', fileName: 'bracket.stl', quantity: 1, requestedPrintType: 'resin' as const }
+
+      for (const materialId of [pla.id, old.id, 'missing']) {
+        await expect(service.createRequest({ ...file, filePath: 'todo/bracket.stl', materialId }, requester)).rejects.toMatchObject({
+          status: 400,
+        })
+        await expect(
+          service.createUploadedRequest('upload-in-bad-material', part, { ...file, materialId }, requester),
+        ).rejects.toMatchObject({
+          status: 400,
+        })
+      }
+      expect((await service.listRequests(admin)).requests).toEqual([])
+    })
+
+    it('refuses another workspace’s material', async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: admin.id }, 'Second farm')).id)
+      await other.changeInventory('consumables', () => [{ ...clear, id: 'their-clear' }])
+      const id = await resinPrint()
+
+      await expect(service.update(id, { materialId: 'their-clear' }, admin)).rejects.toMatchObject({ status: 400 })
+      expect((await repository.getRequest(id))?.materialId).toBeUndefined()
+    })
+
+    it('leaves choosing the material to admins', async () => {
+      const id = await resinPrint()
+
+      await expect(service.update(id, { materialId: clear.id }, requester)).rejects.toMatchObject({ status: 403 })
+    })
+
+    it('goes back to the default material when the print changes print type', async () => {
+      const id = await resinPrint(clear.id)
+
+      await service.update(id, { printerId: filamentPrinter.id }, admin)
+
+      expect((await listed(id)).material).toBeNull()
+    })
+
+    it('keeps the material on a repeat', async () => {
+      const id = await resinPrint(clear.id)
+
+      const repeatedId = await service.repeatRequest(id, 1, admin)
+
+      expect((await repository.getRequest(repeatedId))?.materialId).toBe(clear.id)
     })
   })
 
@@ -3089,6 +3206,7 @@ describe('STLQuestService crash recovery', () => {
 
         expect(await service.inventoryReferences('printers', slaPrinter.id, admin)).toEqual({
           requests: 1,
+          materials: 0,
           plates: 0,
           usage: 3,
           stock: 0,
@@ -3104,6 +3222,7 @@ describe('STLQuestService crash recovery', () => {
 
         expect(await service.inventoryReferences('consumables', ipa.id, admin)).toEqual({
           requests: 0,
+          materials: 0,
           plates: 0,
           usage: 1,
           stock: 1,
@@ -3219,6 +3338,28 @@ describe('STLQuestService crash recovery', () => {
         expect(await repository.listInventory('equipment')).toEqual([])
       })
 
+      it('takes a deleted material off the prints made in it and keeps their estimate', async () => {
+        const requestId = await estimatedPrint()
+        await service.update(requestId, { materialId: resin.id }, admin)
+        await archive('consumables', resin.id)
+
+        capture.mockClear()
+        await service.deleteInventoryItem('consumables', resin.id, admin)
+
+        expect(await repository.getRequest(requestId)).toMatchObject({
+          materialId: undefined,
+          estimatedMaterialOverride: 12,
+          estimatedPrintMinutesOverride: 90,
+        })
+        expect(capture).toHaveBeenCalledWith(admin.id, 'inventory_item_deleted', expect.objectContaining({ material_count: 1 }))
+      })
+
+      it('counts the prints made in a material', async () => {
+        await service.update(await estimatedPrint(), { materialId: resin.id }, admin)
+
+        expect((await service.inventoryReferences('consumables', resin.id, admin)).materials).toBe(1)
+      })
+
       it('takes a deleted printer off its prints but keeps their print type', async () => {
         const requestId = await estimatedPrint()
         await archive('printers', slaPrinter.id)
@@ -3314,6 +3455,7 @@ describe('STLQuestService crash recovery', () => {
               equipment_count: 1,
               part_count: 0,
               consumable_count: 0,
+              material_count: 0,
             },
           ],
         ])
@@ -3348,6 +3490,72 @@ describe('STLQuestService crash recovery', () => {
         await service.recoverOperations()
 
         expect(await repository.getRequest(requestId)).toMatchObject({ name: 'Replayed', printerId: undefined })
+      })
+
+      it('lands a replayed upload in the default material once its material was deleted', async () => {
+        const uploadId = 'upload-in-deleted-material'
+        const part = staging.uploadPart(uploadId)
+        await fs.promises.writeFile(part, 'stl')
+        await repository.createUploadSession(uploadId, admin.id, Date.now() + 60_000, 3)
+        const requestId = crypto.randomUUID()
+        await repository.beginUploadOperation(crypto.randomUUID(), {
+          kind: 'upload',
+          uploadId,
+          ownerId: admin.id,
+          requestId,
+          partPath: part,
+          destinationPath: 'todo/replayed.stl',
+          request: {
+            name: 'Replayed',
+            fileName: 'replayed.stl',
+            quantity: 1,
+            ownerUserId: admin.id,
+            printerId: slaPrinter.id,
+            materialId: resin.id,
+          },
+        })
+        await archive('consumables', resin.id)
+        await service.deleteInventoryItem('consumables', resin.id, admin)
+
+        await service.recoverOperations()
+
+        expect(await repository.getRequest(requestId)).toMatchObject({ name: 'Replayed', printerId: slaPrinter.id, materialId: undefined })
+      })
+
+      it('replays an upload journaled before requests named a material', async () => {
+        const uploadId = 'upload-from-before-materials'
+        const part = staging.uploadPart(uploadId)
+        await fs.promises.writeFile(part, 'stl')
+        await repository.createUploadSession(uploadId, admin.id, Date.now() + 60_000, 3)
+        // The payload exactly as the release before request materials journaled it.
+        const payload = {
+          kind: 'upload',
+          uploadId,
+          ownerId: admin.id,
+          requestId: 'request-from-before-materials',
+          partPath: part,
+          destinationPath: 'todo/before-materials.stl',
+          request: { name: 'Before materials', fileName: 'before-materials.stl', quantity: 1, ownerUserId: admin.id, printType: 'resin' },
+        }
+        const now = Date.now()
+        await repository.database
+          .insert(operations)
+          .values({
+            id: 'operation-from-before-materials',
+            workspaceId: 'test-workspace',
+            kind: 'upload',
+            requestId: payload.requestId,
+            uploadId,
+            payloadJson: JSON.stringify(payload),
+            state: 'prepared',
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run()
+
+        await service.recoverOperations()
+
+        expect(await repository.getRequest(payload.requestId)).toMatchObject({ name: 'Before materials', materialId: undefined })
       })
     })
 

@@ -411,6 +411,29 @@ describe('request quotes', () => {
     expect(priceRequest({ rates, consumables: library }, request)?.result.material).toEqual({ cost: 12, typical: false })
   })
 
+  it('prices a request in the material it names', () => {
+    const clear: ResinConsumable = { id: 'clear', kind: 'resin', name: 'Clear', pricePerLitre: 300, densityGramsPerMl: 1.1 }
+    expect(priceRequest({ rates, consumables: [...library, clear] }, { ...request, materialId: 'clear' })?.result.material).toEqual({
+      cost: 30,
+      typical: false,
+    })
+  })
+
+  it('prices a request in the first material when the one it names is archived', () => {
+    const clear: ResinConsumable = { id: 'clear', kind: 'resin', name: 'Clear', pricePerLitre: 300, densityGramsPerMl: 1.1, archived: true }
+    expect(priceRequest({ rates, consumables: [...library, clear] }, { ...request, materialId: 'clear' })?.result.material).toEqual({
+      cost: 12,
+      typical: false,
+    })
+  })
+
+  it('prices a material given over the one the request names', () => {
+    const clear: ResinConsumable = { id: 'clear', kind: 'resin', name: 'Clear', pricePerLitre: 300, densityGramsPerMl: 1.1 }
+    expect(
+      priceRequest({ rates, consumables: [...library, clear], material: grey }, { ...request, materialId: 'clear' })?.result.material,
+    ).toEqual({ cost: 12, typical: false })
+  })
+
   it('prices a material given for another print type in the first library material of the request’s own', () => {
     expect(priceRequest({ rates, consumables: library, material: pla }, request)?.result.material).toEqual({ cost: 12, typical: false })
   })

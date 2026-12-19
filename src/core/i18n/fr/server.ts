@@ -120,6 +120,9 @@ export const server: typeof en = {
     printTypeNotOffered: 'cet espace de travail n’imprime pas ce type',
     unknownPrinter: 'imprimante inconnue',
     printerArchived: 'l’imprimante est archivée',
+    materialUnknown: 'matériau inconnu',
+    materialPrintType: 'choisissez une résine ou un filament adapté à ce type d’impression',
+    materialArchived: 'le matériau est archivé',
   },
   inventory: {
     notFound: 'cet élément n’existe plus ; actualisez la page',
