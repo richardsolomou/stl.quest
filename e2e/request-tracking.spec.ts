@@ -75,6 +75,25 @@ test('someone without an account follows their request through its tracking link
   const malformed = await tracking.goto('/track/not-a-token')
   expect(malformed?.status()).toBe(404)
   await visitor.close()
+
+  // Link mode takes the same contact fields; one sign-in serves the whole spec, since the sign-in limit is shared.
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
+  await page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' }).click()
+  const addDialog = page.getByRole('dialog', { name: 'Add a print' })
+  await addDialog.getByRole('button', { name: 'Add from link' }).click()
+  await addDialog.getByLabel('Title').fill('linked-clip')
+  await addDialog.getByLabel('Source link').fill('https://example.com/models/clip')
+  await addDialog.getByRole('button', { name: 'For someone without an account' }).click()
+  await addDialog.getByLabel('Their name').fill('Robin Contact')
+  await addDialog.getByLabel('Their email').fill('robin@example')
+  await addDialog.getByRole('button', { name: 'Add to queue' }).click()
+  await expect(addDialog.getByText('Enter their name and a valid email.')).toBeVisible()
+  await addDialog.getByLabel('Their email').fill('robin@example.com')
+  await addDialog.getByRole('button', { name: 'Add to queue' }).click()
+
+  const linkedCard = page.locator('button.card[data-request-name="linked-clip"]')
+  await expect(linkedCard.getByLabel('Requested by Robin Contact')).toBeVisible({ timeout: 30_000 })
 })
 
 async function dragCardToColumn(page: Page, name: string, status: string) {
@@ -97,23 +116,3 @@ async function screenshot(page: Page, name: string) {
   await fs.mkdir(directory, { recursive: true })
   await page.screenshot({ path: path.join(directory, `${name}.png`), fullPage: true })
 }
-
-test('an admin adds a link request for someone without an account', async ({ page }) => {
-  await enterAdminWorkspace(page)
-
-  await page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Add a print' })
-  await dialog.getByRole('button', { name: 'Add from link' }).click()
-  await dialog.getByLabel('Title').fill('linked-clip')
-  await dialog.getByLabel('Source link').fill('https://example.com/models/clip')
-  await dialog.getByRole('button', { name: 'For someone without an account' }).click()
-  await dialog.getByLabel('Their name').fill('Robin Contact')
-  await dialog.getByLabel('Their email').fill('robin@example')
-  await dialog.getByRole('button', { name: 'Add to queue' }).click()
-  await expect(dialog.getByText('Enter their name and a valid email.')).toBeVisible()
-  await dialog.getByLabel('Their email').fill('robin@example.com')
-  await dialog.getByRole('button', { name: 'Add to queue' }).click()
-
-  const card = page.locator('button.card[data-request-name="linked-clip"]')
-  await expect(card.getByLabel('Requested by Robin Contact')).toBeVisible({ timeout: 30_000 })
-})
