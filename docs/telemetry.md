@@ -60,6 +60,8 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 | `pending_order_received`          | `vendor`, `line_count`                                                                                                                                                           |
 | `webhook_delivery_completed`      | `status_class`                                                                                                                                                                   |
 | `usage_undone`                    | `event_count`                                                                                                                                                                    |
+| `api_token_created`               | `scope` (`read` or `write`)                                                                                                                                                      |
+| `api_request_completed`           | `endpoint` (the documented route, such as `GET /api/v1/printers`), `status`                                                                                                      |
 | `spoolman_token_created`          | `replaced`                                                                                                                                                                       |
 | `spoolman_disconnected`           | —                                                                                                                                                                                |
 | `spoolman_filament_linked`        | `choice`                                                                                                                                                                         |
@@ -130,6 +132,8 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 | `docker_command_copy_completed`   | `success`, `method`                                                                                                                                                              |
 
 `account_created` is only present for password sign-in; `trusted_device` is only present for two-factor sign-in. `workspace_deleted.deleted_by` is `owner` when an owner deleted their workspace and `super_admin` when a super admin deleted it from **Super Admin → Workspaces**. `account_deleted` records that a super admin deleted another account; `deleted_workspace_count` is the number of workspaces deleted with it because the account was their only member. `user_sign_in_failed` records a rejected password sign-in with an anonymous categorical `reason` of `invalid_credentials`, `rate_limited`, or `error`; `password_reset_requested` records that a reset was requested and carries no email address or other identifier.
+
+`api_request_completed` records each call to a documented endpoint that a valid API token made within its rate limit, with the route as documented rather than the requested path, so no request or other ID is sent; calls without a valid token, calls the rate limit refuses, and methods an endpoint does not take send nothing.
 
 `interface_language_changed.locale` is `en` or `fr` for a chosen language, or `browser` when the account goes back to following the browser's languages.
 

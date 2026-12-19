@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
-import { bigint, check, primaryKey, pgTable, text } from 'drizzle-orm/pg-core'
-import { organization } from './auth'
+import { bigint, check, foreignKey, primaryKey, pgTable, text } from 'drizzle-orm/pg-core'
+import { member, organization } from './auth'
 
 export const settings = pgTable(
   'settings',
@@ -57,3 +57,31 @@ export const dataMigrations = pgTable('data_migrations', {
   id: text().primaryKey(),
   appliedAt: bigint('applied_at', { mode: 'number' }).notNull(),
 })
+
+/**
+ * A workspace's API tokens. Only the hash of each secret is kept. A token acts as the member who created it, so it goes
+ * when that member leaves the workspace.
+ */
+export const apiTokens = pgTable(
+  'api_tokens',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    id: text().notNull(),
+    name: text().notNull(),
+    scope: text({ enum: ['read', 'write'] }).notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    createdBy: text('created_by').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    lastUsedAt: bigint('last_used_at', { mode: 'number' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id] }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdBy],
+      foreignColumns: [member.organizationId, member.userId],
+      name: 'api_tokens_workspace_member_fk',
+    }).onDelete('cascade'),
+  ],
+)

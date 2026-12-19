@@ -41,7 +41,7 @@ import {
   uploadSessions,
   usageEvents,
 } from './production'
-import { assetMigrations, dataMigrations, deploymentSettings, invites, settings } from './settings'
+import { apiTokens, assetMigrations, dataMigrations, deploymentSettings, invites, settings } from './settings'
 import { webhookDeliveries, webhookEndpoints, webhookOutbox } from './webhooks'
 
 export * from './analysis'
@@ -53,6 +53,7 @@ export * from './webhooks'
 
 export const schema = {
   account,
+  apiTokens,
   assetGenerationJobs,
   assetMigrations,
   consumables,
