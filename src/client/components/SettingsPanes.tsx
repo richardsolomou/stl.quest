@@ -8,6 +8,7 @@ import { PricingPane } from './settings/PricingPane'
 import { PrintersPane } from './settings/PrintersPane'
 import { SpoolmanPane } from './settings/SpoolmanPane'
 import { BambuddyPane } from './settings/BambuddyPane'
+import { ApiPane } from './settings/ApiPane'
 import { StoragePane } from './settings/StoragePane'
 import { UsersPane } from './settings/UsersPane'
 
@@ -43,5 +44,7 @@ export function SettingsPanes({
       return <SpoolmanPane />
     case 'bambuddy':
       return <BambuddyPane />
+    case 'api':
+      return <ApiPane />
   }
 }

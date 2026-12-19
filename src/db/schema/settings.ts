@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
-import { check, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-import { organization } from './auth'
+import { check, foreignKey, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { member, organization } from './auth'
 
 export const settings = sqliteTable(
   'settings',
@@ -57,3 +57,31 @@ export const dataMigrations = sqliteTable('data_migrations', {
   id: text().primaryKey(),
   appliedAt: integer('applied_at').notNull(),
 })
+
+/**
+ * A workspace's API tokens. Only the hash of each secret is kept. A token acts as the member who created it, so it goes
+ * when that member leaves the workspace.
+ */
+export const apiTokens = sqliteTable(
+  'api_tokens',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    id: text().notNull(),
+    name: text().notNull(),
+    scope: text({ enum: ['read', 'write'] }).notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    createdBy: text('created_by').notNull(),
+    createdAt: integer('created_at').notNull(),
+    lastUsedAt: integer('last_used_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id] }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdBy],
+      foreignColumns: [member.organizationId, member.userId],
+      name: 'api_tokens_workspace_member_fk',
+    }).onDelete('cascade'),
+  ],
+)

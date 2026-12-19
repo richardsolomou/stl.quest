@@ -66,6 +66,7 @@ import type { InventoryItems, InventoryKind } from '../core/inventory'
 import type { Consumable } from '../core/consumables'
 import type { Store } from '../core/stores'
 import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type InventoryReferences } from '../core/inventoryDeletion'
+import type { ApiToken, ApiTokenScope } from '../core/apiTokens'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
@@ -76,6 +77,7 @@ import { configuredDatabaseBackend } from './config'
 import type { STLQuestDatabase } from './connection'
 import {
   account as authAccount,
+  apiTokens,
   assetGenerationJobs,
   assetMigrations,
   deploymentSettings,
@@ -3723,6 +3725,36 @@ export class DrizzleRepository implements Repository {
       .get()
   }
 
+  /**
+   * The API token with this hash, its workspace, and the member it acts as, with their current role; global, since the
+   * token is all the request carries.
+   */
+  async apiTokenForHash(tokenHash: string) {
+    return await this.database
+      .select({
+        id: apiTokens.id,
+        scope: apiTokens.scope,
+        lastUsedAt: apiTokens.lastUsedAt,
+        workspace: { id: organization.id, name: organization.name, slug: organization.slug },
+        role: member.role,
+        user: { id: user.id, email: user.email, name: user.name },
+      })
+      .from(apiTokens)
+      .innerJoin(organization, eq(organization.id, apiTokens.workspaceId))
+      .innerJoin(member, and(eq(member.organizationId, apiTokens.workspaceId), eq(member.userId, apiTokens.createdBy)))
+      .innerJoin(user, eq(user.id, apiTokens.createdBy))
+      .where(eq(apiTokens.tokenHash, tokenHash))
+      .get()
+  }
+
+  async recordApiTokenUse(workspaceId: string, id: string, now: number) {
+    await this.database
+      .update(apiTokens)
+      .set({ lastUsedAt: now })
+      .where(and(eq(apiTokens.workspaceId, workspaceId), eq(apiTokens.id, id)))
+      .run()
+  }
+
   /** The workspace a Spoolman token sends to; global, since the token is all the request carries. */
   async workspaceForSpoolmanToken(tokenHash: string) {
     return await this.database
@@ -3953,11 +3985,20 @@ export class DrizzleRepository implements Repository {
     if (!current) throw new Response('member not found', { status: 404 })
     if (current.role === 'owner') throw new Response('transfer workspace ownership before changing the owner role', { status: 409 })
     if (role === 'owner') throw new Response('ownership transfer is not supported here', { status: 400 })
-    await this.database
-      .update(member)
-      .set({ role })
-      .where(and(eq(member.organizationId, await this.workspace()), eq(member.userId, userId)))
-      .run()
+    const workspaceId = await this.workspace()
+    await this.database.transaction(async (tx) => {
+      await tx
+        .update(member)
+        .set({ role })
+        .where(and(eq(member.organizationId, workspaceId), eq(member.userId, userId)))
+        .run()
+      // A token acts as the admin who created it, so it goes with their admin role rather than waiting for it to return.
+      if (role === 'member')
+        await tx
+          .delete(apiTokens)
+          .where(and(eq(apiTokens.workspaceId, workspaceId), eq(apiTokens.createdBy, userId)))
+          .run()
+    })
   }
 
   async removeWorkspaceMember(userId: string) {
@@ -4048,6 +4089,56 @@ export class DrizzleRepository implements Repository {
       await this.addWorkspaceMemberWith(tx, workspaceId, identity.id, invite.role === 'admin' ? 'admin' : 'member')
       return { ...mapInvite(invite), usedAt: now }
     })
+  }
+
+  async listApiTokens(): Promise<ApiToken[]> {
+    const rows = await this.database
+      .select({
+        id: apiTokens.id,
+        name: apiTokens.name,
+        scope: apiTokens.scope,
+        createdAt: apiTokens.createdAt,
+        lastUsedAt: apiTokens.lastUsedAt,
+        createdById: apiTokens.createdBy,
+        createdByName: user.name,
+      })
+      .from(apiTokens)
+      .innerJoin(user, eq(user.id, apiTokens.createdBy))
+      .where(eq(apiTokens.workspaceId, await this.workspace()))
+      .orderBy(asc(apiTokens.createdAt), asc(apiTokens.id))
+      .all()
+    return rows.map(({ createdById, createdByName, lastUsedAt, ...token }) => ({
+      ...token,
+      createdBy: { id: createdById, name: createdByName },
+      ...(lastUsedAt !== null && { lastUsedAt }),
+    }))
+  }
+
+  async createApiToken(
+    token: { id: string; name: string; scope: ApiTokenScope; tokenHash: string; createdBy: string },
+    now: number,
+    maxTokens: number,
+  ) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const held = (await tx.select({ total: count() }).from(apiTokens).where(eq(apiTokens.workspaceId, workspaceId)).get())?.total ?? 0
+      if (held >= maxTokens) return false
+      await tx
+        .insert(apiTokens)
+        .values({ ...token, workspaceId, createdAt: now })
+        .run()
+      return true
+    })
+  }
+
+  async revokeApiToken(id: string) {
+    const removed = await this.database
+      .delete(apiTokens)
+      .where(and(eq(apiTokens.workspaceId, await this.workspace()), eq(apiTokens.id, id)))
+      .returning({ id: apiTokens.id })
+      .all()
+    return removed.length > 0
   }
 
   async spoolmanConnection() {
