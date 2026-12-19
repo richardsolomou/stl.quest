@@ -1,0 +1,396 @@
+import crypto from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SocialAuthProvider } from '../core/auth'
+import { createDatabase } from '../db'
+import { DrizzleRepository } from '../db/repository'
+import { account, session, user, verification } from '../db/schema'
+import { createAuth } from './auth'
+
+const SECRET = 'test-secret-0123456789abcdef0123456789abcdef'
+const ORIGIN = 'http://localhost:3000'
+const ISSUER = 'https://sso.example.com'
+const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex')
+
+type Identity = { sub: string; email: string; name?: string }
+
+/**
+ * Plays Google, Discord, and an OpenID Connect issuer for the server: each answers its token exchange for whoever `signsIn`
+ * names, and `held` makes the token endpoints wait until released, as a slow provider does.
+ */
+function providers() {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const identity: Identity & { nonce?: string } = { sub: '', email: '' }
+  let held: Promise<void> | undefined
+  let release = () => {}
+  const exchanged: string[] = []
+  const idToken = (issuer: string, audience: string) => {
+    const now = Math.floor(Date.now() / 1000)
+    const unsigned = `${encode({ alg: 'RS256', kid: 'key', typ: 'JWT' })}.${encode({
+      iss: issuer,
+      aud: audience,
+      sub: identity.sub,
+      email: identity.email,
+      email_verified: true,
+      name: identity.name ?? 'Native User',
+      ...(identity.nonce ? { nonce: identity.nonce } : {}),
+      iat: now,
+      exp: now + 300,
+    })}`
+    return `${unsigned}.${crypto.sign('sha256', Buffer.from(unsigned), privateKey).toString('base64url')}`
+  }
+  const tokens = (id_token?: string) => Response.json({ access_token: 'access', token_type: 'Bearer', expires_in: 300, id_token })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      const jwks = { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'key', alg: 'RS256', use: 'sig' }] }
+      if (url.href === `${ISSUER}/.well-known/openid-configuration`)
+        return Response.json({
+          issuer: ISSUER,
+          authorization_endpoint: `${ISSUER}/authorize`,
+          token_endpoint: `${ISSUER}/token`,
+          jwks_uri: `${ISSUER}/jwks`,
+          id_token_signing_alg_values_supported: ['RS256'],
+        })
+      if (url.href === `${ISSUER}/jwks` || url.href === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json(jwks)
+      if (url.href === 'https://discord.com/api/users/%40me')
+        return Response.json({
+          id: identity.sub,
+          username: 'native',
+          global_name: identity.name,
+          email: identity.email,
+          verified: true,
+          avatar: null,
+          discriminator: '0',
+        })
+      exchanged.push(url.href)
+      await held
+      if (url.href === `${ISSUER}/token`) return tokens(idToken(ISSUER, 'oidc-id'))
+      if (url.href === 'https://oauth2.googleapis.com/token') return tokens(idToken('https://accounts.google.com', 'google-id'))
+      if (url.href === 'https://discord.com/api/oauth2/token') return tokens()
+      return new Response('not found', { status: 404 })
+    }),
+  )
+  return {
+    exchanged,
+    signsIn: (next: Identity & { nonce?: string }) => Object.assign(identity, { nonce: undefined, name: undefined }, next),
+    hold: () => {
+      held = new Promise((resolve) => (release = resolve))
+      return () => {
+        held = undefined
+        release()
+      }
+    },
+  }
+}
+
+async function nativeAuth(options: { selfSignup?: boolean; oidcAllowSignup?: boolean; socialProviders?: SocialAuthProvider[] } = {}) {
+  const provider = providers()
+  const repository = await DrizzleRepository.create(createDatabase(':memory:'))
+  const auth = createAuth(repository.database, SECRET, {
+    baseURL: ORIGIN,
+    claimInvite: async (token, email) => await repository.claimInviteGlobally(hashToken(token), Date.now(), email),
+    completeInvite: async (id, userId) => await repository.completeInviteGlobally(id, userId),
+    selfSignupAllowed: async () => options.selfSignup !== false,
+    inviteClaimable: async (token, email) => await repository.inviteClaimableGlobally(hashToken(token), Date.now(), email),
+    auth: {
+      password: true,
+      passwordReset: true,
+      socialProviders: options.socialProviders ?? ['google', 'discord', 'oidc'],
+      google: { enabled: true, clientId: 'google-id', clientSecret: 'google-secret' },
+      discord: { enabled: true, clientId: 'discord-id', clientSecret: 'discord-secret' },
+      oidc: { enabled: true, clientId: 'oidc-id', clientSecret: 'oidc-secret', issuer: ISSUER, scopes: ['openid', 'email'], name: 'SSO' },
+      oidcAllowSignup: options.oidcAllowSignup,
+    },
+  })
+  const post = (path: string, body: unknown) =>
+    auth.handler(
+      new Request(`${ORIGIN}/api/auth${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN },
+        body: JSON.stringify(body),
+      }),
+    )
+  const verifier = crypto.randomBytes(32).toString('base64url')
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url')
+  /** What the system browser posts from the page the shell opened, before it goes to the provider. */
+  const start = async (name: SocialAuthProvider, extra: Record<string, unknown> = {}) =>
+    await post('/native-auth-token/start', { action: 'sign-in', provider: name, challenge, next: '/', ...extra })
+  const authorize = async (name: SocialAuthProvider, extra: Record<string, unknown> = {}) => {
+    const started = await start(name, extra)
+    expect(started.status).toBe(200)
+    return new URL(((await started.json()) as { url: string }).url)
+  }
+  /** The provider sending the system browser back, which holds no cookie of this site. */
+  const callback = async (name: SocialAuthProvider, authorization: URL, code = 'code') =>
+    await auth.handler(new Request(`${ORIGIN}/api/auth/callback/${name}?code=${code}&state=${authorization.searchParams.get('state')}`))
+  const signIn = async (name: SocialAuthProvider, identity: Identity, extra: Record<string, unknown> = {}) => {
+    const authorization = await authorize(name, extra)
+    provider.signsIn({ ...identity, nonce: authorization.searchParams.get('nonce') ?? undefined })
+    return await callback(name, authorization)
+  }
+  /** Who the answer a callback left for the shell signs in, read from the stored exchange and the session it names. */
+  const answered = async (response: Response) => {
+    const location = new URL(response.headers.get('location') ?? '')
+    const fragment = new URLSearchParams(location.hash.slice(1))
+    const id = fragment.get('id')
+    const token = fragment.get('token')
+    if (!id || !token) return undefined
+    const digest = crypto.createHash('sha256').update(token).digest('base64url')
+    const stored = await repository.database
+      .select()
+      .from(verification)
+      .where(eq(verification.identifier, `native-auth:${id}:${digest}`))
+      .get()
+    if (!stored) return undefined
+    const record = JSON.parse(stored.value) as { sessionToken: string; challenge: string; next: string; provider: string }
+    const signedIn = await repository.database
+      .select({ email: user.email })
+      .from(session)
+      .innerJoin(user, eq(user.id, session.userId))
+      .where(eq(session.token, record.sessionToken))
+      .get()
+    return { email: signedIn?.email, challenge: record.challenge, next: record.next, provider: record.provider }
+  }
+  const signUpWithPassword = async (email: string) => {
+    const { headers } = await auth.api.signUpEmail({ body: { email, password: 'password1234', name: 'Member' }, returnHeaders: true })
+    return new Headers({
+      cookie: headers
+        .getSetCookie()
+        .map((cookie) => cookie.split(';')[0])
+        .join('; '),
+    })
+  }
+  const linkAccount = async (email: string, providerId: string, accountId: string) => {
+    const member = await repository.database.select({ id: user.id }).from(user).where(eq(user.email, email)).get()
+    const now = new Date()
+    await repository.database
+      .insert(account)
+      .values({ id: crypto.randomUUID(), accountId, providerId, userId: member!.id, createdAt: now, updatedAt: now })
+  }
+  const sessionCount = async () => (await repository.database.select().from(session).all()).length
+  return {
+    ...provider,
+    repository,
+    auth,
+    post,
+    start,
+    authorize,
+    callback,
+    signIn,
+    answered,
+    challenge,
+    signUpWithPassword,
+    linkAccount,
+    sessionCount,
+  }
+}
+
+describe('native sign-in through the system browser', () => {
+  let cleanup: (() => void) | undefined
+  afterEach(() => {
+    cleanup?.()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  const open = async (options?: Parameters<typeof nativeAuth>[0]) => {
+    const harness = await nativeAuth(options)
+    cleanup = () => void harness.repository.close()
+    return harness
+  }
+
+  // Discord names its accounts by numeric snowflake, and the OpenID Connect provider keys a subject by its issuer.
+  it.each([
+    ['google', '1001', '1001'],
+    ['discord', '80351110224678912', '80351110224678912'],
+    ['oidc', '1001', `${ISSUER}#1001`],
+  ] as const)('leaves a %s sign-in for the shell and none for the system browser', async (name, sub, accountId) => {
+    const native = await open()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', name, accountId)
+
+    const response = await native.signIn(name, { sub, email: 'member@example.com' }, { next: '/requests?view=queue' })
+
+    expect(response.status).toBe(302)
+    const location = new URL(response.headers.get('location')!)
+    expect(`${location.origin}${location.pathname}`).toBe(`${ORIGIN}/native-auth`)
+    expect(Object.fromEntries(location.searchParams)).toEqual({
+      action: 'sign-in',
+      challenge: native.challenge,
+      complete: 'true',
+      next: '/requests?view=queue',
+      provider: name,
+    })
+    expect(response.headers.getSetCookie().filter((cookie) => cookie.includes('session_token'))).toEqual([])
+    expect(await native.answered(response)).toEqual({
+      email: 'member@example.com',
+      challenge: native.challenge,
+      next: '/requests?view=queue',
+      provider: name,
+    })
+  })
+
+  it('keeps a provider the deployment has not enabled out of native sign-in', async () => {
+    const native = await open({ socialProviders: ['google'] })
+
+    expect((await native.start('discord')).status).toBe(403)
+    expect((await native.start('google')).status).toBe(200)
+  })
+
+  it.each(['//evil.example/', 'https://evil.example/', '/\\evil.example', 'requests', '/?__native_auth=1'])(
+    'refuses to land a native sign-in at %s',
+    async (next) => {
+      const native = await open()
+
+      expect((await native.start('google', { next })).status).toBe(400)
+    },
+  )
+
+  it('refuses a challenge that is not a PKCE value', async () => {
+    const native = await open()
+
+    expect((await native.start('google', { challenge: 'short' })).status).toBe(400)
+  })
+
+  it('creates an account only where the web sign-in would', async () => {
+    const native = await open()
+
+    const uninvited = await native.signIn('google', { sub: 'new', email: 'new@example.com' })
+    const requested = await native.signIn('google', { sub: 'new', email: 'new@example.com' }, { requestSignUp: true })
+
+    expect(new URL(uninvited.headers.get('location')!).searchParams.get('error')).toBe('signup_disabled')
+    expect(await native.answered(uninvited)).toBeUndefined()
+    expect(await native.answered(requested)).toMatchObject({ email: 'new@example.com' })
+  })
+
+  it('keeps self-signup closed for native sign-up', async () => {
+    const native = await open({ selfSignup: false })
+    await native.signUpWithPassword('first@example.com')
+
+    const response = await native.signIn('google', { sub: 'new', email: 'new@example.com' }, { requestSignUp: true })
+
+    expect(await native.answered(response)).toBeUndefined()
+    expect(await native.repository.countUsers()).toBe(1)
+  })
+
+  it('keeps OpenID Connect sign-up off when the deployment turned it off', async () => {
+    const native = await open({ oidcAllowSignup: false })
+    await native.signUpWithPassword('first@example.com')
+
+    const response = await native.signIn('oidc', { sub: 'new', email: 'new@example.com' }, { requestSignUp: true })
+
+    expect(await native.answered(response)).toBeUndefined()
+    expect(await native.repository.countUsers()).toBe(1)
+  })
+
+  it('does not link a provider to an existing account by its email', async () => {
+    const native = await open()
+    await native.signUpWithPassword('member@example.com')
+
+    const response = await native.signIn('google', { sub: 'member', email: 'member@example.com' }, { requestSignUp: true })
+
+    expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe('account_not_linked')
+    expect(await native.answered(response)).toBeUndefined()
+  })
+
+  it('signs a two-factor account in through its provider as the web callback does', async () => {
+    const native = await open()
+    await native.signUpWithPassword('member@example.com')
+    await native.repository.database.update(user).set({ twoFactorEnabled: true }).where(eq(user.email, 'member@example.com'))
+    await native.linkAccount('member@example.com', 'google', 'member')
+
+    const response = await native.signIn('google', { sub: 'member', email: 'member@example.com' })
+
+    expect(await native.answered(response)).toMatchObject({ email: 'member@example.com' })
+  })
+
+  it('refuses a callback once the provider window has passed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const native = await open()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'google', 'member')
+    const authorization = await native.authorize('google')
+    native.signsIn({ sub: 'member', email: 'member@example.com' })
+
+    vi.setSystemTime(Date.now() + 11 * 60 * 1000)
+    const response = await native.callback('google', authorization)
+
+    expect(await native.answered(response)).toBeUndefined()
+    expect(native.exchanged).toEqual([])
+  })
+
+  it('gives a repeated callback the answer it gave the first', async () => {
+    const native = await open()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'google', 'member')
+    const authorization = await native.authorize('google')
+    native.signsIn({ sub: 'member', email: 'member@example.com' })
+
+    const first = await native.callback('google', authorization)
+    const repeated = await native.callback('google', authorization)
+
+    expect(repeated.headers.get('location')).toBe(first.headers.get('location'))
+    expect(native.exchanged).toHaveLength(1)
+    expect(await native.sessionCount()).toBe(2)
+  })
+
+  it('gives a callback that repeats one still asking the provider the same answer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const native = await open()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'google', 'member')
+    const authorization = await native.authorize('google')
+    native.signsIn({ sub: 'member', email: 'member@example.com' })
+    const release = native.hold()
+
+    const first = native.callback('google', authorization)
+    await vi.waitFor(() => expect(native.exchanged).toHaveLength(1))
+    const repeated = native.callback('google', authorization)
+    await vi.advanceTimersByTimeAsync(1000)
+    release()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    const [answer, again] = await Promise.all([first, repeated])
+    expect(again.headers.get('location')).toBe(answer.headers.get('location'))
+    expect(await native.answered(again)).toMatchObject({ email: 'member@example.com' })
+    expect(native.exchanged).toHaveLength(1)
+  })
+
+  it('keeps the answer from a callback that brings another code', async () => {
+    const native = await open()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'google', 'member')
+    const authorization = await native.authorize('google')
+    native.signsIn({ sub: 'member', email: 'member@example.com' })
+    await native.callback('google', authorization)
+
+    const forged = await native.callback('google', authorization, 'other-code')
+
+    expect(new URL(forged.headers.get('location')!).pathname).not.toBe('/native-auth')
+    expect(await native.answered(forged)).toBeUndefined()
+  })
+
+  it('leaves the web sign-in callback to Better Auth', async () => {
+    const native = await open()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'google', 'member')
+    const started = await native.auth.api.signInSocial({ body: { provider: 'google', callbackURL: '/' }, returnHeaders: true })
+    const authorization = new URL(started.response.url!)
+    native.signsIn({ sub: 'member', email: 'member@example.com', nonce: authorization.searchParams.get('nonce') ?? undefined })
+    const cookies = started.headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(';')[0])
+      .join('; ')
+
+    const response = await native.auth.handler(
+      new Request(`${ORIGIN}/api/auth/callback/google?code=code&state=${authorization.searchParams.get('state')}`, {
+        headers: { cookie: cookies },
+      }),
+    )
+
+    expect(response.headers.get('location')).toBe('/')
+    expect(response.headers.getSetCookie().some((cookie) => cookie.startsWith('better-auth.session_token='))).toBe(true)
+  })
+})
