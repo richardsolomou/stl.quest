@@ -9,6 +9,7 @@ import {
   publicQuoteQuery,
   removeRequestFromQueries,
   restoreRequestQueries,
+  webhookDeliveriesQuery,
 } from './queries'
 import type { SettingsSection } from './settingsSections'
 
@@ -172,6 +173,10 @@ describe('preloadSettingsSection', () => {
     ])
   })
 
+  it('loads the webhooks section with its endpoints', async () => {
+    expect(await preloadedKeys('webhooks')).toEqual([['webhooks', 'workshop']])
+  })
+
   it('loads the online stores section with the materials its products print in', async () => {
     expect(await preloadedKeys('online-stores')).toEqual([
       ['store-connections', 'workshop'],
@@ -232,5 +237,26 @@ describe('public quote query', () => {
       refetchInterval: false,
     })
     expect(options.retry).toBe(false)
+  })
+})
+
+describe('webhookDeliveriesQuery', () => {
+  const refetchInterval = (statuses: string[] | undefined, endpointEnabled = true) => {
+    const interval = webhookDeliveriesQuery('workshop', 'endpoint-1', endpointEnabled).refetchInterval as (query: unknown) => number | false
+    return interval({ state: { data: statuses?.map((status) => ({ status })) } })
+  }
+
+  it('keys an endpoint log by workspace and endpoint', () => {
+    expect(webhookDeliveriesQuery('workshop', 'endpoint-1', true).queryKey).toEqual(['webhooks', 'workshop', 'deliveries', 'endpoint-1'])
+  })
+
+  it('refreshes every 5 seconds only while a delivery is pending', () => {
+    expect(refetchInterval(['succeeded', 'pending'])).toBe(5_000)
+    expect(refetchInterval(['succeeded', 'failed'])).toBe(false)
+    expect(refetchInterval(undefined)).toBe(false)
+  })
+
+  it('stops refreshing while the endpoint is off, since nothing is sent to it', () => {
+    expect(refetchInterval(['pending'], false)).toBe(false)
   })
 })

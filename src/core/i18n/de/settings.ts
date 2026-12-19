@@ -102,6 +102,7 @@ export const settings: typeof en = {
     bambuddy: 'Bambuddy',
     'online-stores': 'Onlineshops',
     api: 'API',
+    webhooks: 'Webhooks',
   },
   pricing: {
     title: 'Preise',
@@ -178,7 +179,8 @@ export const settings: typeof en = {
       emailed: 'Einladung per E-Mail gesendet',
       emailedHint: (email: string) => `An ${email} gesendet. Der Link unten ist derselbe.`,
       label: 'Einladungslink — teilen Sie ihn mit einer Person; er funktioniert einmal und läuft in 7 Tagen ab',
-      shownOnce: 'Der Link wird nur dieses eine Mal angezeigt. Die Person kann mit einem Passwort, Google oder Discord fortfahren.',
+      shownOnce:
+        'Der Link wird nur dieses eine Mal angezeigt. Die Person kann mit jeder Anmeldemethode fortfahren, die dieser Server anbietet.',
     },
     create: {
       title: 'Einladungslink erstellen',
@@ -1065,6 +1067,84 @@ export const settings: typeof en = {
       materialsFailed: 'Die Materialien konnten nicht geladen werden.',
     },
   },
+  webhooks: {
+    title: 'Webhooks',
+    description:
+      'Sende Ereignisse an deinen eigenen Dienst, wenn in diesem Arbeitsbereich etwas passiert: eine Anfrage kommt an, Exemplare wandern weiter oder sind fertig, eine Platte ist fertig oder fehlgeschlagen. Jede Zustellung ist signiert, damit dein Dienst prüfen kann, dass sie von STL Quest kommt.',
+    loading: 'Webhooks werden geladen…',
+    loadError: 'Webhooks konnten nicht geladen werden',
+    add: 'Endpunkt hinzufügen',
+    full: (max) => `Ein Arbeitsbereich kann bis zu ${max} Endpunkte haben.`,
+    docs: 'Ereignisse, Nutzdaten und wie die Signatur geprüft wird',
+    endpoints: {
+      title: 'Endpunkte',
+      description:
+        'Jeder Endpunkt erhält die Ereignisse, die er abonniert. Eine fehlgeschlagene Zustellung wird etwa einen Tag lang wiederholt, und ein Endpunkt, bei dem drei Tage lang jeder Versuch fehlschlägt, wird abgeschaltet und die Admins erhalten eine E-Mail.',
+      empty: 'Noch keine Endpunkte. Füge einen hinzu, um Ereignisse zu senden.',
+    },
+    status: { on: 'An', off: 'Aus', switchedOff: 'Abgeschaltet', failing: 'Fehlerhaft' },
+    detail: {
+      events: (count) => `${count} ${count === 1 ? 'Ereignis' : 'Ereignisse'}`,
+      failing: (when) => `Fehlerhaft seit ${when}`,
+      switchedOff: (when) =>
+        `Am ${when} nach drei Tagen fehlgeschlagener Zustellungen abgeschaltet. Schalte ihn ein, um das Wartende zu senden.`,
+    },
+    enabled: (url) => `Ereignisse an ${url} senden`,
+    eventsLegend: 'Ereignisse',
+    events: {
+      'request.created': 'Anfrage erstellt',
+      'request.updated': 'Anfrage geändert',
+      'request.archived': 'Anfrage archiviert',
+      'request.deleted': 'Anfrage gelöscht',
+      'copies.moved': 'Exemplare verschoben',
+      'copies.ready': 'Exemplare fertig',
+      'plate.finished': 'Platte fertig',
+      'plate.failed': 'Platte fehlgeschlagen',
+      'webhook.test': 'Testereignis',
+    },
+    sendTest: 'Testereignis senden',
+    testQueued: 'Testereignis eingereiht. Seine Zustellung erscheint in wenigen Sekunden unten.',
+    showDeliveries: 'Zustellungen anzeigen',
+    hideDeliveries: 'Zustellungen ausblenden',
+    remove: 'Löschen',
+    removeConfirm: {
+      title: 'Diesen Endpunkt löschen?',
+      description:
+        'Er erhält sofort keine Ereignisse mehr, und sein Zustellprotokoll und alle noch wartenden Zustellungen werden gelöscht.',
+      confirm: 'Endpunkt löschen',
+    },
+    error: 'Der Endpunkt konnte nicht geändert werden.',
+    create: {
+      title: 'Endpunkt hinzufügen',
+      description:
+        'Wohin Ereignisse gesendet werden und welche. Um später an eine andere Adresse zu senden, füge einen weiteren Endpunkt hinzu.',
+      url: 'URL',
+      urlHint: (publicOnly) =>
+        publicOnly
+          ? 'Eine öffentliche http- oder https-Adresse.'
+          : 'Eine http- oder https-Adresse, die auch in deinem eigenen Netzwerk liegen kann.',
+      submit: 'Endpunkt hinzufügen',
+      error: 'Der Endpunkt konnte nicht hinzugefügt werden.',
+      secret: 'Signaturgeheimnis',
+      secretHint: 'Nur jetzt sichtbar. Dein Dienst prüft damit den STLQuest-Signature-Header jeder Zustellung.',
+      done: 'Fertig',
+    },
+    deliveries: {
+      title: 'Zustellungen',
+      description: 'Die letzten 30 Tage, neueste zuerst.',
+      loadError: 'Zustellungen konnten nicht geladen werden',
+      empty: 'Noch keine Zustellungen.',
+      status: { pending: 'Ausstehend', succeeded: 'Zugestellt', failed: 'Fehlgeschlagen' },
+      attempts: (count) => `${count} ${count === 1 ? 'Versuch' : 'Versuche'}`,
+      next: (when) => `Nächster Versuch ${when}`,
+      response: (code) => `HTTP ${code}`,
+      errors: { timeout: 'Zeitüberschreitung', network: 'Keine Verbindung', signing: 'Signieren fehlgeschlagen' },
+      duration: (milliseconds) => `${milliseconds} ms`,
+      resend: 'Erneut senden',
+      resendLabel: (event) => `Zustellung ${event} erneut senden`,
+      error: 'Die Zustellung konnte nicht erneut gesendet werden.',
+    },
+  },
   email: {
     title: 'E-Mail',
     description: 'Legen Sie fest, wie Einladungen und „Druck fertig“-E-Mails aus diesem Arbeitsbereich aussehen und von wem sie kommen.',
@@ -1186,7 +1266,7 @@ export const settings: typeof en = {
   signIn: {
     title: 'Anmeldemethoden',
     description:
-      'Passwort, Google, Discord und OpenID Connect können gleichzeitig aktiviert werden. Bestehende Konten können einem Arbeitsbereich per Einladung beitreten oder von einem Super-Admin direkt hinzugefügt werden.',
+      'Passwort, Apple, Google, Discord und OpenID Connect können gleichzeitig aktiviert werden. Bestehende Konten können einem Arbeitsbereich per Einladung beitreten oder von einem Super-Admin direkt hinzugefügt werden.',
     status: {
       enabled: 'Aktiviert',
       disabled: 'Deaktiviert',
@@ -1235,6 +1315,13 @@ export const settings: typeof en = {
       clientId: 'Client-ID',
       clientSecret: 'Client-Secret',
       secretKeep: 'Leer lassen, um das aktuelle Secret zu behalten',
+      servicesId: 'Services ID',
+      teamId: 'Team ID',
+      keyId: 'Schlüssel-ID',
+      privateKey: 'Privater Schlüssel',
+      privateKeyKeep: 'Leer lassen, um den aktuellen Schlüssel zu behalten',
+      privateKeyHint:
+        'Fügen Sie den gesamten Inhalt der .p8-Datei ein. STL Quest signiert damit das Client-Secret für Apple und erneuert es selbst.',
       issuer: 'Issuer-URL',
       allowSignup: 'Kontoerstellung bei der Anmeldung erlauben',
       allowSignupHint:
@@ -1255,7 +1342,20 @@ export const settings: typeof en = {
     instructionsLabel: (provider: string) => `Einrichtungsanleitung für ${provider}`,
     openConsole: (console: string) => `${console} öffnen`,
     originLabel: 'STL-Quest-URL',
+    domainLabel: 'Domain',
     callbackLabel: 'Callback-URL',
+    notificationsLabel: 'Benachrichtigungs-URL',
+    apple: {
+      description: 'Mit einem Apple Account anmelden.',
+      consoleName: 'Apple Developer',
+      steps: [
+        'Erstellen Sie unter „Certificates, Identifiers & Profiles“ eine Services ID und aktivieren Sie dafür „Sign in with Apple“.',
+        'Konfigurieren Sie sie mit der Domain unten und fügen Sie die Callback-URL unten genau wie angezeigt als „Return URL“ hinzu.',
+        'Erstellen Sie unter „Keys“ einen Schlüssel mit aktiviertem „Sign in with Apple“ und laden Sie dessen .p8-Datei herunter. Apple erlaubt den Download nur einmal.',
+        'Tragen Sie in den „Sign in with Apple“-Einstellungen Ihrer App ID die Benachrichtigungs-URL unten als „Server-to-Server Notification Endpoint“ ein.',
+        'Kopieren Sie Services ID, Ihre Team ID, die Schlüssel-ID und den Inhalt der .p8-Datei in STL Quest.',
+      ],
+    },
     google: {
       description: 'Mit einem Google-Konto anmelden.',
       consoleName: 'Google Auth Platform',

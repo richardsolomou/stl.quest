@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8d51206f-8b37-49c1-bcb2-10a0ab605a33",
+  "id": "da5d6e8a-09a5-47e4-9e28-ae1b24f30ff8",
   "prevId": "20ec848e-a0c0-4eee-affa-68c56cf8da4e",
   "tables": {
     "asset_generation_jobs": {
@@ -2049,13 +2049,6 @@
         },
         "power_watts": {
           "name": "power_watts",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "pinned_grams_per_hour": {
-          "name": "pinned_grams_per_hour",
           "type": "real",
           "primaryKey": false,
           "notNull": false,
@@ -5552,6 +5545,14 @@
         },
         "attempts": {
           "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "attempt_base": {
+          "name": "attempt_base",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,

@@ -1,5 +1,5 @@
 {
-  "id": "74ebe9f9-f13a-4406-854b-75c4c1920f1b",
+  "id": "ee6553cc-d373-4baa-a19d-03c41805b7bb",
   "prevId": "580f7ded-eda5-4dd8-a4bf-650e59fbc085",
   "version": "7",
   "dialect": "postgresql",
@@ -2126,12 +2126,6 @@
         },
         "power_watts": {
           "name": "power_watts",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pinned_grams_per_hour": {
-          "name": "pinned_grams_per_hour",
           "type": "double precision",
           "primaryKey": false,
           "notNull": false
@@ -5850,6 +5844,13 @@
         },
         "attempts": {
           "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "attempt_base": {
+          "name": "attempt_base",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,

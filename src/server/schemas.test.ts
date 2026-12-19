@@ -7,6 +7,8 @@ import { MAX_COVER_BYTES } from '../core/coverImage'
 import { DEFAULT_REQUEST_FORM_SETTINGS, REQUEST_FORM_LIMITS } from '../core/requestForm'
 import {
   archiveRequestsSchema,
+  createWebhookEndpointSchema,
+  updateWebhookEndpointSchema,
   publicQuoteSchema,
   publicUploadSchema,
   requestFormSettingsSchema,
@@ -446,6 +448,15 @@ describe('OIDC account creation settings', () => {
       }),
     ).toMatchObject({ allowSignup })
   })
+
+  it('reads Apple’s team and key identifiers as Apple shows them, and refuses anything else', () => {
+    const apple = (teamId: string, keyId: string) =>
+      socialProviderSettingsSchema.safeParse({ provider: 'apple', clientId: 'quest.stl.web', clientSecret: '', teamId, keyId })
+
+    expect(apple(' abcde12345 ', 'FGHIJ67890').data).toMatchObject({ teamId: 'ABCDE12345', keyId: 'FGHIJ67890' })
+    expect(apple('ABCDE1234', 'FGHIJ67890').success).toBe(false)
+    expect(apple('ABCDE12345', 'FGHIJ-6789').success).toBe(false)
+  })
 })
 
 describe('consumables schema', () => {
@@ -744,5 +755,24 @@ describe('public request form schemas', () => {
     expect(publicQuoteSchema.safeParse({ uploadId, printType: 'resin', quantity: 0 }).success).toBe(false)
     expect(publicQuoteSchema.safeParse({ uploadId, printType: 'resin', quantity: 1.5 }).success).toBe(false)
     expect(publicUploadSchema.safeParse({ uploadId: '../etc/passwd' }).success).toBe(false)
+  })
+})
+
+describe('webhook endpoint schemas', () => {
+  it('takes a URL and at least one known event for a new endpoint', () => {
+    expect(createWebhookEndpointSchema.parse({ url: ' https://hooks.example.com/stl ', events: ['request.created'] }).url).toBe(
+      'https://hooks.example.com/stl',
+    )
+    expect(createWebhookEndpointSchema.safeParse({ url: 'https://hooks.example.com/stl', events: [] }).success).toBe(false)
+    expect(createWebhookEndpointSchema.safeParse({ url: 'https://hooks.example.com/stl', events: ['webhook.test'] }).success).toBe(false)
+    expect(createWebhookEndpointSchema.safeParse({ url: ' ', events: ['request.created'] }).success).toBe(false)
+  })
+
+  it('changes only the events and the switch of an endpoint, never its URL', () => {
+    expect(updateWebhookEndpointSchema.parse({ id: 'endpoint-1', url: 'https://elsewhere.example.com', enabled: false })).toEqual({
+      id: 'endpoint-1',
+      enabled: false,
+    })
+    expect(updateWebhookEndpointSchema.safeParse({ id: 'endpoint-1', events: [] }).success).toBe(false)
   })
 })

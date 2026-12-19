@@ -1,8 +1,9 @@
 import { ExternalLink } from 'lucide-react'
 import type { SocialAuthProvider } from '../../../core/auth'
-import { SOCIAL_PROVIDER_SETTINGS } from '../../socialProviderSettings'
+import { SOCIAL_PROVIDER_SETTINGS, type SocialProviderSetupValue } from '../../socialProviderSettings'
 import { CopyableValue } from '../CopyableValue'
 import { useI18n } from '../../i18n'
+import { appPath } from '../../../basePath'
 
 export function SocialProviderSetupInstructions({
   provider,
@@ -14,6 +15,7 @@ export function SocialProviderSetupInstructions({
   callbackUrl: string
 }) {
   const settings = SOCIAL_PROVIDER_SETTINGS[provider]
+  const setupValues: readonly SocialProviderSetupValue[] = settings.setupValues
   const { t } = useI18n()
   const copy = t.settings.socialProviders
   const text = copy[provider]
@@ -35,8 +37,12 @@ export function SocialProviderSetupInstructions({
           <li key={step}>{step}</li>
         ))}
       </ol>
-      {settings.showOrigin && <CopyableValue label={copy.originLabel} value={origin} />}
+      {setupValues.includes('origin') && <CopyableValue label={copy.originLabel} value={origin} />}
+      {setupValues.includes('domain') && <CopyableValue label={copy.domainLabel} value={new URL(origin).hostname} />}
       <CopyableValue label={copy.callbackLabel} value={callbackUrl} />
+      {setupValues.includes('notifications') && (
+        <CopyableValue label={copy.notificationsLabel} value={`${origin}${appPath('/api/apple-notifications')}`} />
+      )}
     </section>
   )
 }

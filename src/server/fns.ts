@@ -7,7 +7,7 @@ import { sourceCoverChange } from '../core/request'
 import { inviteIsActive } from '../core/invites'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
-import { resolveAuthAdapterConfig } from '../adapters/auth'
+import { resolveAuthAdapterConfig, socialProviderSetByEnvironment } from '../adapters/auth'
 import {
   brandedEmailParts,
   buildEmailDelivery,
@@ -78,6 +78,7 @@ import {
   oidcDiscoveryProblem,
 } from './integrations'
 import { userImage } from './avatar'
+import { appleClientSecret } from './appleAuth'
 import { readEmailBranding, readWorkspaceSmtp, sendInviteEmail, workspaceEmailConfigured, workspaceMailer } from './notifications'
 import { registerPushDeviceRequest, unregisterPushDeviceRequest } from './pushDevices'
 import {
@@ -115,6 +116,9 @@ import {
   linkStoreProductSchema,
   storeConnectionIdSchema,
   spoolmanRestockIdSchema,
+  createWebhookEndpointSchema,
+  updateWebhookEndpointSchema,
+  webhookIdSchema,
   movePlateSchema,
   attachPrintJobSchema,
   printJobPersonalSchema,
@@ -196,6 +200,7 @@ import { mutationRpc, rpc } from './rpc'
 import { requestLocale, serverMessages } from './locale'
 import { LOCALES } from '../core/i18n/locales'
 import { workspaceMutation } from './workspaceRpc'
+import { webhookEndpointFormInput } from './webhooks'
 import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
 import { shopifyShop } from '../core/storeOrders'
@@ -250,8 +255,7 @@ async function resolvedOnboardingProgress(
 }
 
 function assertSocialProviderMutable(provider: (typeof SOCIAL_AUTH_PROVIDERS)[number]) {
-  const prefix = `AUTH_${provider.toUpperCase()}`
-  if (process.env[`${prefix}_CLIENT_ID`] || process.env[`${prefix}_CLIENT_SECRET`]) {
+  if (socialProviderSetByEnvironment(provider)) {
     throw new Response(errors().auth.providerControlledByEnvironment(provider), { status: 409 })
   }
 }
@@ -685,11 +689,15 @@ export const saveSocialProvider = createServerFn({ method: 'POST' })
       assertSocialProviderMutable(data.provider)
       const config = await integrationConfig(deploymentSettings(instance.repository))
       const current = config[data.provider]
-      const issuer = data.provider === 'oidc' ? data.issuer : undefined
-      const requiresRetest = socialProviderNeedsRetest(current, {
+      const credentials = {
         clientId: data.clientId,
         clientSecret: data.clientSecret,
-        issuer,
+        issuer: data.provider === 'oidc' ? data.issuer : undefined,
+        teamId: data.provider === 'apple' ? data.teamId : undefined,
+        keyId: data.provider === 'apple' ? data.keyId : undefined,
+      }
+      const requiresRetest = socialProviderNeedsRetest(current, {
+        ...credentials,
         scopes: data.provider === 'oidc' ? parseOidcScopes(data.scopes) : undefined,
       })
       const enabled = Boolean(current?.enabled && !requiresRetest)
@@ -701,7 +709,15 @@ export const saveSocialProvider = createServerFn({ method: 'POST' })
       if (!clientSecret) throw new Response(errors().auth.clientSecretRequired, { status: 400 })
       const discoveryProblem = data.provider === 'oidc' && requiresRetest ? await oidcDiscoveryProblem(data.issuer) : undefined
       if (discoveryProblem) throw new Response(discoveryProblem, { status: 400 })
-      if (current && socialProviderCredentialsChanged(current, data.clientId, data.clientSecret, issuer)) {
+      if (data.provider === 'apple') {
+        // Sign with the key now, so a bad paste is refused here rather than leaving Apple unavailable after the restart.
+        try {
+          appleClientSecret({ clientId: data.clientId, clientSecret, teamId: data.teamId, keyId: data.keyId })
+        } catch {
+          throw new Response(errors().auth.applePrivateKeyInvalid, { status: 400 })
+        }
+      }
+      if (current && socialProviderCredentialsChanged(current, credentials)) {
         const linked = await instance.auth.manageAccount.linkedProviders(getRequestHeaders())
         if (linked.includes(data.provider)) {
           await instance.auth.manageAccount.unlinkAccount({ headers: getRequestHeaders(), providerId: data.provider })
@@ -723,7 +739,9 @@ export const saveSocialProvider = createServerFn({ method: 'POST' })
                 scopes: parseOidcScopes(data.scopes),
                 name: oidcDisplayName(data.name),
               }
-            : { enabled, clientId: data.clientId, clientSecret },
+            : data.provider === 'apple'
+              ? { enabled, clientId: data.clientId, clientSecret, teamId: data.teamId, keyId: data.keyId }
+              : { enabled, clientId: data.clientId, clientSecret },
       })
       await resetApp()
       return { provider: data.provider, configured: true, enabled }
@@ -2185,6 +2203,59 @@ export const linkStoreProduct = createServerFn({ method: 'POST' })
   .validator(inWorkspace(linkStoreProductSchema))
   .handler(async ({ data }) =>
     workspaceMutation(data.workspaceSlug, (context) => context.service.linkStoreProduct(data.connectionId, data.link, context.identity)),
+  )
+
+export const getWebhookEndpoints = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return { endpoints: await context.service.webhookEndpoints(context.identity), publicOnly: hostedDeployment() }
+    }),
+  )
+
+export const createWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(createWebhookEndpointSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) =>
+      // The hosted service refuses private and loopback addresses; a self-hosted install may post to its own network.
+      // The secret exists in plain text only in this response; the database keeps it encrypted.
+      context.service.createWebhookEndpoint(() => webhookEndpointFormInput(data, { publicOnly: hostedDeployment() }), context.identity),
+    ),
+  )
+
+export const updateWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(updateWebhookEndpointSchema))
+  .handler(async ({ data }) => {
+    const { workspaceSlug, id, ...changes } = data
+    return workspaceMutation(workspaceSlug, (context) => context.service.updateWebhookEndpoint(id, changes, context.identity))
+  })
+
+export const deleteWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.deleteWebhookEndpoint(data.id, context.identity)),
+  )
+
+export const getWebhookDeliveries = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return await context.service.webhookDeliveries(data.id, context.identity)
+    }),
+  )
+
+export const sendWebhookTestEvent = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.sendWebhookTestEvent(data.id, context.identity)),
+  )
+
+export const resendWebhookDelivery = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.resendWebhookDelivery(data.id, context.identity)),
   )
 
 export const getPrinterLifetimes = createServerFn({ method: 'GET' })

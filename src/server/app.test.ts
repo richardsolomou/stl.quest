@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -5,7 +6,17 @@ import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAssetKey } from '../core/assetKeys'
-import { member, organization, subscription, user, webhookDeliveries, webhookOutbox } from '../db/schema'
+import {
+  account as accountTable,
+  member,
+  organization,
+  subscription,
+  user,
+  webhookDeliveries,
+  webhookEndpoints,
+  webhookOutbox,
+} from '../db/schema'
+import type { AuthContext } from 'better-auth'
 import type { WorkLocker } from './workLock'
 
 async function signUp(instance: Awaited<ReturnType<typeof import('./app').app>>, email: string, name: string) {
@@ -16,6 +27,17 @@ async function signUp(instance: Awaited<ReturnType<typeof import('./app').app>>,
       .map((cookie) => cookie.split(';')[0])
       .join('; '),
   })
+}
+
+/** Stores a webhook endpoint for `request.created` straight through a workspace's repository, as a seed. */
+async function seedWebhookEndpoint(
+  repository: { createWebhookEndpoint(endpoint: import('../core/webhooks').NewWebhookEndpoint, now: number): Promise<boolean> },
+  url: string,
+) {
+  const { webhookEndpointInput } = await import('./webhooks')
+  const { endpoint } = webhookEndpointInput({ url, events: ['request.created'] }, { publicOnly: false })
+  expect(await repository.createWebhookEndpoint(endpoint, Date.now())).toBe(true)
+  return endpoint
 }
 
 async function stubManagedStorage() {
@@ -381,14 +403,9 @@ describe('app initialization', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const { port } = server.address() as { port: number }
     const { DrizzleRepository } = await import('../db/repository')
-    const { createWebhookEndpoint } = await import('./webhooks')
     const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
     await seed.database.insert(organization).values({ id: 'farm', name: 'Farm', slug: 'farm', createdAt: new Date() }).run()
-    const { endpoint } = await createWebhookEndpoint(
-      await seed.scoped('farm'),
-      { url: `http://127.0.0.1:${port}/hooks`, events: ['request.created'] },
-      { publicOnly: false },
-    )
+    const endpoint = await seedWebhookEndpoint(await seed.scoped('farm'), `http://127.0.0.1:${port}/hooks`)
     const queue = async (database: typeof seed.database, id: string, createdAt: number) => {
       await database.insert(webhookOutbox).values({ workspaceId: 'farm', id, type: 'request.created', payloadJson: '{}', createdAt }).run()
       await database
@@ -428,6 +445,71 @@ describe('app initialization', () => {
       vi.useRealTimers()
       await new Promise((resolve) => server.close(resolve))
     }
+  })
+
+  it('emails the admins of a workspace whose endpoint its delivery sweep switches off', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-webhook-switch-off-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    // A port nothing listens on, so every attempt fails to connect.
+    const closed = http.createServer()
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve))
+    const { port } = closed.address() as { port: number }
+    await new Promise((resolve) => closed.close(resolve))
+    const { DrizzleRepository } = await import('../db/repository')
+    const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    const joined = new Date()
+    await seed.database.insert(organization).values({ id: 'farm', name: 'Farm', slug: 'farm', createdAt: joined }).run()
+    await seed.database
+      .insert(user)
+      .values({ id: 'owner', name: 'Owner', email: 'owner@example.com', emailVerified: true, createdAt: joined, updatedAt: joined })
+      .run()
+    await seed.database
+      .insert(member)
+      .values({ id: 'farm-owner', organizationId: 'farm', userId: 'owner', role: 'owner', createdAt: joined })
+      .run()
+    const url = `http://127.0.0.1:${port}/hooks`
+    const endpoint = await seedWebhookEndpoint(await seed.scoped('farm'), url)
+    const now = Date.now()
+    await seed.database
+      .update(webhookEndpoints)
+      .set({ failingSince: now - 4 * 24 * 3_600_000 })
+      .where(eq(webhookEndpoints.id, endpoint.id))
+      .run()
+    await seed.database
+      .insert(webhookOutbox)
+      .values({ workspaceId: 'farm', id: 'due', type: 'request.created', payloadJson: '{}', createdAt: now })
+      .run()
+    await seed.database
+      .insert(webhookDeliveries)
+      .values({
+        workspaceId: 'farm',
+        id: 'delivery-due',
+        endpointId: endpoint.id,
+        eventId: 'due',
+        status: 'pending',
+        nextAttemptAt: now,
+        createdAt: now,
+      })
+      .run()
+    await seed.close()
+    // The deployment's mail server, standing in for SMTP: it records each message the app sends through it.
+    const sent: import('../adapters/email').EmailMessage[] = []
+    const email = await import('../adapters/email')
+    vi.spyOn(email, 'buildEmailDelivery').mockReturnValue({
+      send: async (message) => void sent.push(message),
+      verify: async () => undefined,
+    })
+
+    const { app } = await import('./app')
+    const instance = await app()
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 10_000 })
+    expect(sent[0]).toMatchObject({ to: 'owner@example.com', subject: 'A webhook endpoint in Farm was switched off' })
+    expect(sent[0].text).toContain(`127.0.0.1:${port}/hooks`)
+    const [stored] = await instance.repository.database.select().from(webhookEndpoints).all()
+    expect(stored).toMatchObject({ enabled: false })
+    await instance.close()
+    expect(sent).toHaveLength(1)
   })
 
   it('reloads only the workspace whose storage migration completes', async () => {
@@ -1678,6 +1760,204 @@ describe('app initialization', () => {
     )
 
     expect(response.status).toBe(423)
+  })
+})
+
+describe('Sign in with Apple accounts', () => {
+  let temporary: string | undefined
+  /** What Apple's revocation endpoint was sent, and whether the Apple link still held its token at that moment. */
+  let revocations: { token: string; storedAtRevocation: boolean }[]
+  let appleAnswer: 'confirms' | 'unavailable' | 'unknown-token'
+
+  beforeEach(async () => {
+    revocations = []
+    appleAnswer = 'confirms'
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-apple-'))
+    vi.stubEnv('DATA_DIR', path.join(temporary, 'data'))
+    vi.stubEnv('PRINTS_DIR', path.join(temporary, 'prints'))
+    vi.stubEnv('AUTH_APPLE_CLIENT_ID', 'quest.stl.web')
+    vi.stubEnv('AUTH_APPLE_TEAM_ID', 'ABCDE12345')
+    vi.stubEnv('AUTH_APPLE_KEY_ID', 'KEY1234567')
+    vi.stubEnv(
+      'AUTH_APPLE_PRIVATE_KEY',
+      crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' }),
+    )
+  })
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    await (await import('./app')).resetApp()
+    vi.resetModules()
+    if (temporary) await fs.promises.rm(temporary, { recursive: true, force: true })
+  })
+
+  /** An app with an admin and a maker who linked Apple, and Apple's revocation endpoint standing by. */
+  async function appleMember() {
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    const makerHeaders = await signUp(instance, 'maker@example.com', 'Maker')
+    await instance.workspace(adminHeaders)
+    const { identity } = await instance.workspace(makerHeaders)
+    const context = await instance.auth.$context
+    const { setTokenUtil } = await import('better-auth/oauth2')
+    await context.internalAdapter.createAccount({
+      userId: identity.id,
+      providerId: 'apple',
+      accountId: '001234.apple',
+      accessToken: await setTokenUtil('apple-access', context as unknown as AuthContext),
+      refreshToken: await setTokenUtil('apple-refresh', context as unknown as AuthContext),
+    })
+    const appleLink = async () =>
+      await instance.repository.database
+        .select({ refreshToken: accountTable.refreshToken, accessToken: accountTable.accessToken })
+        .from(accountTable)
+        .where(and(eq(accountTable.userId, identity.id), eq(accountTable.providerId, 'apple')))
+        .get()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if ((input instanceof Request ? input.url : input.toString()) !== 'https://appleid.apple.com/auth/revoke')
+          return new Response('not found', { status: 404 })
+        const token = new URLSearchParams(init?.body as URLSearchParams).get('token')!
+        revocations.push({ token, storedAtRevocation: Boolean((await appleLink())?.refreshToken) })
+        if (appleAnswer === 'unavailable') return Response.json({ error: 'server_error' }, { status: 503 })
+        if (appleAnswer === 'unknown-token') return Response.json({ error: 'invalid_grant' }, { status: 400 })
+        return new Response(null, { status: 200 })
+      }),
+    )
+    return { instance, adminHeaders, makerHeaders, maker: identity, appleLink }
+  }
+
+  it('revokes the Apple grant before a user’s own deletion removes their credentials', async () => {
+    const { instance, makerHeaders, maker } = await appleMember()
+
+    await expect(instance.deleteOwnAccount(makerHeaders)).resolves.toMatchObject({ deletedWorkspaceCount: expect.any(Number) })
+
+    expect(revocations).toEqual([{ token: 'apple-refresh', storedAtRevocation: true }])
+    expect(await instance.repository.database.select().from(accountTable).where(eq(accountTable.userId, maker.id)).all()).toEqual([])
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
+  })
+
+  it('revokes the Apple grant before a super admin’s deletion removes the account’s credentials', async () => {
+    const { instance, adminHeaders, maker } = await appleMember()
+
+    await expect(instance.deleteAccount(adminHeaders, maker.id)).resolves.toMatchObject({ deletedWorkspaceCount: expect.any(Number) })
+
+    expect(revocations).toEqual([{ token: 'apple-refresh', storedAtRevocation: true }])
+    expect(await instance.repository.database.select().from(accountTable).where(eq(accountTable.userId, maker.id)).all()).toEqual([])
+  })
+
+  it('deletes nothing and keeps the user signed in when Apple does not confirm the revocation', async () => {
+    const { instance, adminHeaders, makerHeaders, maker, appleLink } = await appleMember()
+    appleAnswer = 'unavailable'
+
+    await expect(instance.deleteOwnAccount(makerHeaders)).rejects.toMatchObject({ status: 502 })
+    await expect(instance.deleteAccount(adminHeaders, maker.id)).rejects.toMatchObject({ status: 502 })
+
+    expect(revocations).toHaveLength(2)
+    expect(await appleLink()).toEqual({ refreshToken: expect.any(String), accessToken: expect.any(String) })
+    expect(await instance.auth.api.getSession({ headers: makerHeaders })).toMatchObject({ user: { id: maker.id } })
+  })
+
+  it('deletes the account when Apple no longer knows its token, as after the Services ID changes', async () => {
+    const { instance, makerHeaders, maker } = await appleMember()
+    appleAnswer = 'unknown-token'
+
+    await expect(instance.deleteOwnAccount(makerHeaders)).resolves.toMatchObject({ deletedWorkspaceCount: expect.any(Number) })
+
+    expect(revocations).toHaveLength(1)
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
+  })
+
+  it('signs the person out and forgets the Apple tokens when they stop using Apple with STL Quest', async () => {
+    const { instance, makerHeaders, maker, appleLink } = await appleMember()
+
+    await instance.appleAccountChanged({ type: 'consent-revoked', sub: '001234.apple' })
+
+    expect(await instance.auth.api.getSession({ headers: makerHeaders })).toBeNull()
+    expect(await appleLink()).toEqual({ refreshToken: null, accessToken: null })
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.id }))
+    // Apple already ended the grant, so there is nothing left to revoke.
+    expect(revocations).toEqual([])
+  })
+
+  it('removes a deleted Apple account’s link, keeping an account with another way in', async () => {
+    const { instance, makerHeaders, maker, appleLink } = await appleMember()
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' })
+
+    expect(await appleLink()).toBeUndefined()
+    expect(await instance.auth.api.getSession({ headers: makerHeaders })).toBeNull()
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.id }))
+  })
+
+  it('deletes the account a deleted Apple account was the only way into', async () => {
+    const { instance, maker } = await appleMember()
+    await instance.repository.database
+      .delete(accountTable)
+      .where(and(eq(accountTable.userId, maker.id), eq(accountTable.providerId, 'credential')))
+      .run()
+
+    const capture = vi.spyOn(instance.telemetry, 'capture')
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' })
+
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
+    expect(revocations).toEqual([])
+    expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([
+      [maker.id, 'account_deleted', { deleted_by: 'apple', deleted_workspace_count: expect.any(Number) }],
+    ])
+  })
+
+  it('keeps the Apple link for Apple’s next notice when a deletion check can only refuse for now', async () => {
+    const { instance, makerHeaders, maker, appleLink } = await appleMember()
+    await instance.repository.database
+      .delete(accountTable)
+      .where(and(eq(accountTable.userId, maker.id), eq(accountTable.providerId, 'credential')))
+      .run()
+    const shared = await instance.workspace(makerHeaders)
+
+    const refused = shared.storageMigration.withAssetsLocked(
+      async () => await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' }),
+    )
+
+    await expect(refused).rejects.toMatchObject({ status: 423 })
+    expect(await appleLink()).toEqual({ refreshToken: null, accessToken: null })
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.id }))
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' })
+
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
+    expect(revocations).toEqual([])
+  })
+
+  it('keeps the last super admin’s account when the Apple account that was its only way in is deleted', async () => {
+    const { instance, adminHeaders } = await appleMember()
+    const { identity: admin } = await instance.workspace(adminHeaders)
+    const context = await instance.auth.$context
+    await context.internalAdapter.createAccount({ userId: admin.id, providerId: 'apple', accountId: 'admin.apple' })
+    await instance.repository.database
+      .delete(accountTable)
+      .where(and(eq(accountTable.userId, admin.id), eq(accountTable.providerId, 'credential')))
+      .run()
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: 'admin.apple' })
+
+    expect(admin.superAdmin).toBe(true)
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: admin.id }))
+  })
+
+  it('ignores a notification for an Apple account nobody linked, and email forwarding changes', async () => {
+    const { instance, makerHeaders, appleLink } = await appleMember()
+
+    await instance.appleAccountChanged({ type: 'consent-revoked', sub: 'someone-else' })
+    await instance.appleAccountChanged({ type: 'email-disabled', sub: '001234.apple' })
+
+    expect(await instance.auth.api.getSession({ headers: makerHeaders })).not.toBeNull()
+    expect(await appleLink()).toEqual({ refreshToken: expect.any(String), accessToken: expect.any(String) })
   })
 })
 
