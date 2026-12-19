@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PrinterProfile } from '../core/types'
-import { boardStations, startPrinters } from './boardStations'
+import { boardStations, startPrinters, stationStart } from './boardStations'
 
 const mars = { id: 'mars', name: 'Mars', printType: 'resin' as const }
 const a1 = { id: 'a1', name: 'A1', printType: 'filament' as const }
@@ -22,7 +22,7 @@ describe('boardStations', () => {
 
   it('collects copies with no active printer into a trailing unassigned station', () => {
     const stations = boardStations([mars], [entry('loose'), entry('gone', 'retired')], [])
-    expect(stations.at(-1)).toEqual({ printer: undefined, entries: [entry('loose'), entry('gone', 'retired')], next: undefined })
+    expect(stations.at(-1)).toEqual({ printer: undefined, entries: [entry('loose'), entry('gone', 'retired')] })
   })
 
   it('omits the unassigned station when every copy has a printer', () => {
@@ -39,9 +39,72 @@ describe('boardStations', () => {
     expect(station.next?.key).toBe('second')
   })
 
-  it('offers nothing when no up-next entry is assigned to the printer', () => {
-    const [station] = boardStations([mars], [], [entry('elsewhere', 'a1')])
+  it('offers nothing when no up-next or queued entry is assigned to the printer', () => {
+    const [station] = boardStations([mars], [], [entry('elsewhere', 'a1')], [entry('queued elsewhere', 'a1')])
     expect(station.next).toBeUndefined()
+  })
+
+  it('marks an up-next offer as coming from up next', () => {
+    const [station] = boardStations([mars], [], [entry('lead', 'mars'), entry('second', 'mars')], [entry('queued', 'mars')])
+    expect(station).toMatchObject({ next: { key: 'second' }, nextFrom: 'up_next' })
+  })
+
+  it('offers the first queued entry assigned to the printer when up next has none for it', () => {
+    const [, station] = boardStations([mars, a1], [], [], [entry('resin job', 'mars'), entry('first', 'a1'), entry('second', 'a1')])
+    expect(station).toMatchObject({ next: { key: 'first' }, nextFrom: 'todo' })
+  })
+
+  it('offers a queued entry even when the printer is the lead ticket only', () => {
+    const [station] = boardStations([mars], [], [entry('lead', 'mars')], [entry('queued', 'mars')])
+    expect(station).toMatchObject({ next: { key: 'queued' }, nextFrom: 'todo' })
+  })
+
+  it('offers nothing to a printer that is printing', () => {
+    const [station] = boardStations([mars], [entry('printing', 'mars')], [], [entry('queued', 'mars')])
+    expect(station.next).toBeUndefined()
+  })
+
+  it('offers nothing on a filtered board, which may hide what a printer is running', () => {
+    const [station] = boardStations([mars], [], [entry('lead', 'mars'), entry('second', 'mars')], [entry('queued', 'mars')], {
+      filtered: true,
+    })
+    expect(station).toEqual({ printer: mars, entries: [] })
+  })
+})
+
+describe('stationStart', () => {
+  const offered = (key: string) => ({
+    key,
+    count: 2,
+    request: {
+      id: `request-${key}`,
+      groups: [
+        { id: 'queued-tag', status: 'todo' },
+        { id: 'next-tag', status: 'up_next' },
+      ],
+    },
+  })
+
+  it('starts a queued offer from the queue with its queue tags on the station printer', () => {
+    expect(stationStart({ printer: mars, entries: [], next: offered('q'), nextFrom: 'todo' })).toEqual({
+      requestId: 'request-q',
+      from: 'todo',
+      count: 2,
+      tagIds: ['queued-tag'],
+      printerId: 'mars',
+    })
+  })
+
+  it('starts an up-next offer from up next with its up-next tags', () => {
+    expect(stationStart({ printer: mars, entries: [], next: offered('n'), nextFrom: 'up_next' })).toMatchObject({
+      from: 'up_next',
+      tagIds: ['next-tag'],
+    })
+  })
+
+  it('starts nothing without a printer or an offer', () => {
+    expect(stationStart({ printer: undefined, entries: [], next: offered('n') })).toBeUndefined()
+    expect(stationStart({ printer: mars, entries: [] })).toBeUndefined()
   })
 })
 

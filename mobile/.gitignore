@@ -1,0 +1,15 @@
+node_modules/
+.expo/
+dist/
+expo-env.d.ts
+.kotlin/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+credentials.json
+.metro-health-check*
+*.tsbuildinfo
+/android
+/ios
