@@ -9,8 +9,8 @@ import { DrizzleRepository } from '../../db/repository'
 import { user } from '../../db/schema'
 import type { AppEvent, EventBus, Telemetry } from '../../core/types'
 import { exportBinaryStl } from '../../core/mesh/stl'
-import { MAX_UPLOAD_BYTES } from '../../core/uploadLimits'
-import { AssetGenerationQueue, SLICED_WORKER_HEAP_MB } from './queue'
+import { ASSET_GENERATION_MEMORY_MULTIPLIER, MAX_UPLOAD_BYTES } from '../../core/uploadLimits'
+import { AssetGenerationQueue, SLICED_WORKER_HEAP_MB, SourceTooLargeError } from './queue'
 import { STLQuestService } from '../../core/services'
 import { UploadStaging } from '../../adapters/staging'
 import { SlicedFileError } from '../../core/slicedPlate'
@@ -442,6 +442,16 @@ describe('asset generation queue', () => {
     await queue.idle()
     expect(read).not.toHaveBeenCalled()
     expect(await repository.requestsNeedingAssets()).toContain(id)
+  })
+
+  it('measures a model that belongs to no request, within the same source budget', async () => {
+    const file = triangleStl(10, 20, 5)
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, {
+      sourceByteBudget: file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER,
+    })
+
+    expect(await queue.measureModel(file.slice())).toMatchObject({ modelDimensions: { widthMm: 10, depthMm: 20, heightMm: 5 } })
+    await expect(queue.measureModel(new Uint8Array(file.byteLength + 1))).rejects.toBeInstanceOf(SourceTooLargeError)
   })
 
   it('serializes jobs that each consume the source byte budget', async () => {

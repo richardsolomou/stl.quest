@@ -171,6 +171,25 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     })
   })
 
+  it('removes an abandoned upload, and its file, once it expires', async () => {
+    const { instance, context, create, send } = await openForm()
+    const bytes = boxStl('bracket', 40, 30, 20)
+    const location = (await create(bytes)).headers.get('location')!
+    const uploadId = location.split('/').at(-1)!
+    await send(location, bytes)
+    expect(await instance.uploadDatastore.getUpload(uploadId)).toMatchObject({ id: uploadId })
+
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + PUBLIC_UPLOAD_LIMITS.ttlMs + 1)
+    const { app, resetApp } = await import('./app')
+    await resetApp()
+    const restarted = await app()
+    const repository = await restarted.repository.scoped(context.workspace.id)
+
+    await vi.waitFor(async () => expect(await repository.guestUpload(uploadId, 0)).toBeUndefined())
+    await vi.waitFor(async () => expect(await restarted.uploadDatastore.getUpload(uploadId).catch(() => undefined)).toBeUndefined())
+  })
+
   it('refuses an upload without the form page’s token, or with one from another deployment', async () => {
     const { headers, handlePublicUpload } = await openForm()
     const bytes = boxStl('bracket', 10, 10, 10)
