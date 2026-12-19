@@ -47,7 +47,10 @@ function inApp(answer: NativePushAnswer) {
     `${browserAgent} ${nativeUserAgent({ version: '1.0.0', platform: 'ios', capabilities: ['push'] })}`,
   )
   window.ReactNativeWebView = {
-    postMessage: () => queueMicrotask(() => window.dispatchEvent(new CustomEvent(NATIVE_EVENTS.push, { detail: answer }))),
+    postMessage: (sent) => {
+      const { id } = JSON.parse(sent) as { id: string }
+      queueMicrotask(() => window.dispatchEvent(new CustomEvent(NATIVE_EVENTS.push, { detail: { ...answer, id } })))
+    },
   }
 }
 

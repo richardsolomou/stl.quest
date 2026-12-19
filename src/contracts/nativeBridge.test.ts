@@ -14,6 +14,7 @@ import {
 const require = createRequire(import.meta.url)
 const { isBlockedUA } = createRequire(require.resolve('posthog-js'))('@posthog/core') as { isBlockedUA: (userAgent: string) => boolean }
 
+const QUESTION = 'a'.repeat(32)
 const SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
 
 describe('the native user agent token', () => {
@@ -119,6 +120,29 @@ describe('the messages between the page and the shell', () => {
     [{ status: 'maybe' }, null],
     ['granted', null],
   ])('reads the shell answering %j as %j', (detail, expected) => {
-    expect(parseNativePushAnswer(detail)).toEqual(expected)
+    expect(parseNativePushAnswer(typeof detail === 'object' ? { ...detail, id: QUESTION } : detail, QUESTION)).toEqual(expected)
+  })
+
+  it('reads the page asking with the id of its question', () => {
+    expect(parseNativeMessage(JSON.stringify({ type: 'push-token', prompt: true, id: QUESTION }))).toEqual({
+      type: 'push-token',
+      prompt: true,
+      id: QUESTION,
+    })
+  })
+
+  it.each([
+    ['too short', 'abc'],
+    ['not text', 42],
+    ['with characters no page sends', `${QUESTION}"`],
+  ])('ignores a push question whose id is %s', (_, id) => {
+    expect(parseNativeMessage(JSON.stringify({ type: 'push-token', prompt: true, id }))).toBeNull()
+  })
+
+  it.each([
+    ['another question', { status: 'failed', id: 'b'.repeat(32) }],
+    ['no question, as a shell built before ids answers', { status: 'granted', token: 'ExponentPushToken[abc]' }],
+  ])('ignores an answer to %s', (_, detail) => {
+    expect(parseNativePushAnswer(detail, QUESTION)).toBeNull()
   })
 })

@@ -184,6 +184,25 @@ describe('answerPushMessage', () => {
     expect(expo.requestPermissionsAsync).not.toHaveBeenCalled()
   })
 
+  it('names the question it answers, so the page can tell a late answer from the one it waits for', async () => {
+    const { answerPushMessage } = await pushDevice()
+    const inject = vi.fn()
+    const id = 'q'.repeat(32)
+    answerPushMessage(APP_URL, JSON.stringify({ type: 'push-token', prompt: false, id }), inject)
+    await vi.waitFor(() => expect(inject).toHaveBeenCalledTimes(1))
+    expect(inject).toHaveBeenCalledWith(
+      expect.stringContaining(JSON.stringify({ status: 'granted', token: 'ExponentPushToken[phone]', id })),
+    )
+  })
+
+  it('answers a page built before question ids without one', async () => {
+    const { answerPushMessage } = await pushDevice()
+    const inject = vi.fn()
+    answerPushMessage(APP_URL, ask(false), inject)
+    await vi.waitFor(() => expect(inject).toHaveBeenCalledTimes(1))
+    expect(inject).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify({ status: 'granted', token: 'ExponentPushToken[phone]' })))
+  })
+
   it("passes the page's prompt flag through", async () => {
     expo.getPermissionsAsync.mockResolvedValue(permission('undetermined'))
     const { answerPushMessage } = await pushDevice()

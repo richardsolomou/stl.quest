@@ -20,10 +20,11 @@ function inShell() {
 function shellAnswering(answer: NativePushAnswer, delayMs?: number) {
   const prompts: boolean[] = []
   inShell()
-  const answerPage = () => window.dispatchEvent(new CustomEvent(NATIVE_EVENTS.push, { detail: answer }))
   window.ReactNativeWebView = {
     postMessage: (sent) => {
-      prompts.push((JSON.parse(sent) as { prompt: boolean }).prompt)
+      const { prompt, id } = JSON.parse(sent) as { prompt: boolean; id: string }
+      prompts.push(prompt)
+      const answerPage = () => window.dispatchEvent(new CustomEvent(NATIVE_EVENTS.push, { detail: { ...answer, id } }))
       if (delayMs === undefined) queueMicrotask(answerPage)
       else setTimeout(answerPage, delayMs)
     },

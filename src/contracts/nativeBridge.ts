@@ -59,7 +59,17 @@ export type NativeAuthSessionMessage = {
 }
 
 /** A message the page posts to the shell; each capability adds its own. */
-export type NativeMessage = NativeAuthSessionMessage | { type: 'push-token'; prompt: boolean }
+export type NativeMessage = NativeAuthSessionMessage | NativePushQuestion
+
+/**
+ * Asks the shell for this device's push answer. `id` names the question, and the shell repeats it in its answer, so a late
+ * answer to a question the page gave up on never answers a later one. A page built before ids sends none, and its answer
+ * carries none.
+ */
+export type NativePushQuestion = { type: 'push-token'; prompt: boolean; id?: string }
+
+/** A push question's id: long enough that a page never repeats one, even across reloads. */
+export const NATIVE_PUSH_QUESTION_ID = /^[\w-]{16,64}$/
 
 /** Events the shell dispatches on `window` to answer the page, with the answer as the event's `detail`. */
 export const NATIVE_EVENTS = { push: 'stlquest-native-push' } as const
@@ -86,14 +96,20 @@ export function parseNativeMessage(raw: unknown): NativeMessage | null {
     return null
   }
   if (!message || typeof message !== 'object') return null
-  const { type, prompt } = message as Record<string, unknown>
-  return type === 'push-token' && typeof prompt === 'boolean' ? { type, prompt } : null
+  const { type, prompt, id } = message as Record<string, unknown>
+  if (type !== 'push-token' || typeof prompt !== 'boolean') return null
+  if (id === undefined) return { type, prompt }
+  return typeof id === 'string' && NATIVE_PUSH_QUESTION_ID.test(id) ? { type, prompt, id } : null
 }
 
-/** The shell's push answer, or null for anything else, including a token that is not text or is too long. */
-export function parseNativePushAnswer(detail: unknown): NativePushAnswer | null {
+/**
+ * The shell's answer to the push question `id`, or null for anything else: an answer to another question or to none, or
+ * a token that is not text or is too long.
+ */
+export function parseNativePushAnswer(detail: unknown, id: string): NativePushAnswer | null {
   if (!detail || typeof detail !== 'object') return null
-  const { status, token } = detail as Record<string, unknown>
+  const { status, token, id: answered } = detail as Record<string, unknown>
+  if (answered !== id) return null
   if (status === 'granted')
     return typeof token === 'string' && token.length > 0 && token.length <= MAX_PUSH_TOKEN_LENGTH ? { status, token } : null
   return status === 'denied' || status === 'undetermined' || status === 'unavailable' || status === 'failed' ? { status } : null
