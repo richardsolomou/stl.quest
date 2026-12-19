@@ -173,6 +173,7 @@ test.describe('inside the native app', () => {
     await page.goto('/home')
     await expect(page).toHaveURL('/')
     await expect(page.getByText('/month')).toHaveCount(0)
+    await screenshot(page, 'native-front-door')
 
     await page.goto('/sign-in?signup=true')
     await page.getByRole('button', { name: /^(Set up STL Quest|Create account)$/ }).click()
