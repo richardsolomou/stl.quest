@@ -294,10 +294,11 @@ describe('delivery workflows', () => {
     expect(empty).toEqual([])
   })
 
-  it('hands the Expo token to the build alone', () => {
+  it('hands the Expo token only to the steps that call EAS', () => {
     const deliver = workflow('mobile.yml').jobs.deliver!
-    const build = deliver.steps.find(({ run }) => /\bbuild --platform\b/.test(run ?? ''))
-    expect(deliver.steps.filter(({ env }) => env?.EXPO_TOKEN).map(({ name }) => name)).toEqual([build?.name])
+    const callers = deliver.steps.filter(({ run }) => /\b(build|update|env:exec)\b/.test(run ?? '') && /\$EAS_CLI/.test(run ?? ''))
+    expect(callers).toHaveLength(3)
+    expect(deliver.steps.filter(({ env }) => env?.EXPO_TOKEN)).toEqual(callers)
     expect(deliver.env).not.toHaveProperty('EXPO_TOKEN')
   })
 

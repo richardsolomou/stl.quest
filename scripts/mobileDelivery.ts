@@ -4,25 +4,31 @@ import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { NATIVE_PLATFORMS, type NativePlatform } from '../src/contracts/nativeBridge.ts'
 
-/**
- * Everything that can change what the app ships or how CI builds, checks and uploads it: the shell, the shared source it
- * imports, the manifests and lockfiles, and the delivery tooling. A path ending in `/` covers its directory. PR validation
- * starts for each one, so `mobile-validation.yml` lists exactly these.
- */
-export const MOBILE_INPUTS = [
+/** Files that change how CI builds, checks, uploads or records the app without shipping in it. A path ending in `/` covers its directory. */
+export const DELIVERY_TOOLING = [
   '.github/actions/app-store-connect-key/',
+  '.github/actions/record-mobile-delivery/',
   '.github/workflows/mobile-validation.yml',
   '.github/workflows/mobile.yml',
   'Gemfile',
   'Gemfile.lock',
   'fastlane/',
-  'mobile/',
-  'package.json',
-  'pnpm-lock.yaml',
-  'pnpm-workspace.yaml',
+  'mobile/toolchain.json',
+  'scripts/mobileArchive.ts',
   'scripts/mobileDelivery.ts',
-  'src/contracts/',
+  'scripts/mobileDeliveryPlan.ts',
 ]
+
+/**
+ * Everything that can change what the app ships or how CI delivers it: the shell, the shared source it imports, the
+ * manifests and lockfiles, and the delivery tooling. PR validation starts for each one, so `mobile-validation.yml` lists
+ * exactly these, and the delivery planner fingerprints them.
+ */
+const SHIPPED_INPUTS = ['mobile/', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'src/contracts/']
+export const MOBILE_INPUTS = [
+  ...SHIPPED_INPUTS,
+  ...DELIVERY_TOOLING.filter((file) => !SHIPPED_INPUTS.some((input) => input.endsWith('/') && file.startsWith(input))),
+].sort()
 
 /** The GitHub secrets each platform's delivery needs. The owner adds them; until then that platform's delivery skips. */
 export const REQUIRED_SECRETS: Record<NativePlatform, string[]> = {

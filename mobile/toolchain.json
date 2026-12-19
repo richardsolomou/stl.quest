@@ -3,5 +3,6 @@
   "androidRunner": "ubuntu-latest",
   "expoSdk": 58,
   "easCli": "23.2.0",
+  "androidTargetSdk": 36,
   "fastlane": "2.241.2"
 }

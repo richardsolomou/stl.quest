@@ -6,11 +6,19 @@
   "build": {
     "canary": {
       "autoIncrement": true,
-      "environment": "preview"
+      "channel": "canary",
+      "environment": "preview",
+      "env": {
+        "MOBILE_UPDATE_CHANNEL": "canary"
+      }
     },
     "stable": {
       "autoIncrement": true,
-      "environment": "production"
+      "channel": "stable",
+      "environment": "production",
+      "env": {
+        "MOBILE_UPDATE_CHANNEL": "stable"
+      }
     }
   }
 }

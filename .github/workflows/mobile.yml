@@ -4,6 +4,15 @@ name: Mobile delivery
 # review. A platform whose store secrets or Expo project are missing skips; see docs/development/mobile-release.md.
 on:
   workflow_dispatch:
+    inputs:
+      revision:
+        description: Commit to deliver; a main delivery needs a commit in main history
+        type: string
+        default: ''
+      force_build:
+        description: Build new binaries even when the native runtime and app version are unchanged
+        type: boolean
+        default: true
 
 concurrency:
   group: mobile-delivery
@@ -11,6 +20,7 @@ concurrency:
 
 permissions:
   contents: read
+  deployments: write
 
 env:
   EAS_CLI: eas-cli@23.2.0
@@ -25,6 +35,8 @@ jobs:
       any: ${{ steps.matrix.outputs.any }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
       - uses: richardsolomou/ras-stack/actions/setup-js@v1
       - name: Check the store setup
         id: matrix
@@ -51,46 +63,63 @@ jobs:
     env:
       PLATFORM: ${{ matrix.platform }}
       CHANNEL: ${{ matrix.channel }}
+      MOBILE_UPDATE_CHANNEL: ${{ matrix.channel }}
+      EAS_ENVIRONMENT: ${{ matrix.channel == 'stable' && 'production' || 'preview' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          fetch-depth: 0
       - name: Name the archive
         env:
           EXTENSION: ${{ matrix.platform == 'ios' && 'ipa' || 'aab' }}
         run: echo "MOBILE_ARCHIVE=$RUNNER_TEMP/mobile-build/stlquest-$CHANNEL.$EXTENSION" >> "$GITHUB_ENV"
       - uses: richardsolomou/ras-stack/actions/setup-js@v1
+      # Runs with the EAS environment's variables, since its public ones ship in the update.
+      - name: Plan the delivery
+        id: plan
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          FORCE_MOBILE_BUILD: ${{ inputs.force_build }}
+        working-directory: mobile
+        run: pnpm dlx "$EAS_CLI" env:exec "$EAS_ENVIRONMENT" "pnpm --dir .. exec tsx scripts/mobileDeliveryPlan.ts plan $PLATFORM $CHANNEL" --non-interactive
       - uses: ./.github/actions/app-store-connect-key
-        if: matrix.platform == 'ios'
+        if: matrix.platform == 'ios' && steps.plan.outputs.build == 'true'
         with:
           key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           key-base64: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 }}
       - name: Check the iOS version is still open on the App Store
-        if: matrix.platform == 'ios'
+        if: matrix.platform == 'ios' && steps.plan.outputs.build == 'true'
         run: pnpm exec tsx scripts/mobileDelivery.ts check-ios-version
       - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        if: steps.plan.outputs.build == 'true'
         with:
           ruby-version: '3.4'
           bundler-cache: true
       # EAS local builds export the iOS archive through Fastlane.
       - name: Expose Fastlane to EAS local builds
-        if: matrix.platform == 'ios'
+        if: matrix.platform == 'ios' && steps.plan.outputs.build == 'true'
         env:
           BUNDLE_BIN: ${{ runner.temp }}/bundle-bin
         run: |
           bundle binstubs fastlane cocoapods
           echo "$BUNDLE_BIN" >> "$GITHUB_PATH"
       - uses: actions/setup-java@v6
-        if: matrix.platform == 'android'
+        if: matrix.platform == 'android' && steps.plan.outputs.build == 'true'
         with:
           distribution: temurin
           java-version: '17'
       # A local build otherwise spends minutes installing this plugin through npx.
       - name: Restore the EAS local build plugin
+        if: steps.plan.outputs.build == 'true'
         uses: actions/cache@v6
         with:
           path: ~/.npm/_npx
           key: eas-local-build-${{ runner.os }}-${{ env.EAS_CLI }}
       - name: Build the application
+        if: steps.plan.outputs.build == 'true'
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EAS_LOCAL_BUILD_SKIP_CLEANUP: '1'
@@ -99,10 +128,40 @@ jobs:
         run: |
           mkdir -p "$(dirname "$MOBILE_ARCHIVE")"
           pnpm dlx "$EAS_CLI" build --platform "$PLATFORM" --profile "$CHANNEL" --local --output "$MOBILE_ARCHIVE" --freeze-credentials --non-interactive
+      - name: Verify the built archive
+        if: steps.plan.outputs.build == 'true'
+        env:
+          MOBILE_RUNTIME_VERSION: ${{ steps.plan.outputs.runtimeVersion }}
+          MOBILE_APP_VERSION: ${{ steps.plan.outputs.appVersion }}
+        run: pnpm exec tsx scripts/mobileDeliveryPlan.ts verify "$PLATFORM" "$MOBILE_ARCHIVE"
       - name: Upload the application
+        if: steps.plan.outputs.build == 'true'
         env:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ matrix.platform == 'android' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}
         run: bundle exec fastlane "$PLATFORM" upload archive:"$MOBILE_ARCHIVE" channel:"$CHANNEL"
+      - name: Record the uploaded binary
+        if: github.ref == 'refs/heads/main' && steps.plan.outputs.build == 'true'
+        uses: ./.github/actions/record-mobile-delivery
+        with:
+          platform: ${{ matrix.platform }}
+          channel: ${{ matrix.channel }}
+          kind: binary
+          plan: ${{ toJSON(steps.plan.outputs) }}
+      - name: Publish the compatible update
+        if: steps.plan.outputs.update == 'true'
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        working-directory: mobile
+        run: pnpm dlx "$EAS_CLI" update --platform "$PLATFORM" --channel "$CHANNEL" --environment "$EAS_ENVIRONMENT" --message "$(git rev-parse HEAD)" --non-interactive
+      # Recorded as soon as EAS accepts the update, so a later failure cannot make a retry publish it again.
+      - name: Record the delivered update
+        if: steps.plan.outputs.update == 'true'
+        uses: ./.github/actions/record-mobile-delivery
+        with:
+          platform: ${{ matrix.platform }}
+          channel: ${{ matrix.channel }}
+          kind: update
+          plan: ${{ toJSON(steps.plan.outputs) }}
       - name: Store build diagnostics
         if: failure()
         uses: actions/upload-artifact@v7
