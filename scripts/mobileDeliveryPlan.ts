@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { verifyAndroidBundle, verifyIosArchive } from './mobileArchive.ts'
 import { NATIVE_PLATFORMS } from '../src/contracts/nativeBridge.ts'
-import { DELIVERY_TOOLING, SHIPPED_INPUTS, stepOutput } from './mobileDelivery.ts'
+import { DELIVERY_TOOLING, deliveryReadiness, reportSkippedPlatforms, SHIPPED_INPUTS, stepOutput } from './mobileDelivery.ts'
 
 const runtimeSchema = z.object({ runtimeVersion: z.string().min(1), appVersion: z.string().min(1) })
 const payloadSchema = runtimeSchema.extend({ inputFingerprint: z.string().min(1) })
@@ -109,6 +109,15 @@ export function planMobileDelivery(root: string, revision: string, current: Payl
   return { build, update }
 }
 
+/**
+ * Whether a release must dispatch delivery: some channel that is set up has no update receipt, or received its last one
+ * from other mobile inputs. The run's own plan then skips what each channel already has.
+ */
+export function releaseChangesMobile(root: string, revision: string, deliveredRevisions: (string | null)[]) {
+  const digest = mobileInputDigest(root, revision)
+  return deliveredRevisions.some((previous) => !previous || mobileInputDigest(root, previous) !== digest)
+}
+
 function github(...args: string[]) {
   return execFileSync('gh', ['api', ...args], { encoding: 'utf8' }).trim()
 }
@@ -152,6 +161,16 @@ function run([command, ...args]: string[]) {
         }),
       ),
     )
+    return
+  }
+  if (command === 'changed') {
+    const { include, missing } = deliveryReadiness(true)
+    reportSkippedPlatforms(missing)
+    const revisions = include.map(({ platform, channel }) => delivered(platform, channel, 'update')?.sha ?? null)
+    const changed = include.length > 0 && releaseChangesMobile(root, git(root, 'rev-parse', 'HEAD').trim(), revisions)
+    if (include.length && !changed)
+      console.error('Every channel that is set up already has these mobile inputs, so the release dispatches none.')
+    stepOutput({ changed })
     return
   }
   if (command === 'verify') {
@@ -224,7 +243,7 @@ function run([command, ...args]: string[]) {
     )
   } else {
     throw new Error(
-      'Usage: mobileDeliveryPlan.ts plan|record <ios|android> <canary|stable> [binary|update], verify <ios|android> <archive>, or validation-builds <base-root>',
+      'Usage: mobileDeliveryPlan.ts plan|record <ios|android> <canary|stable> [binary|update], verify <ios|android> <archive>, validation-builds <base-root>, or changed',
     )
   }
 }
