@@ -156,10 +156,15 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`)
 }
 
+/** Whether a trimmed address is shaped like one and fits; the server checks it fully on save. */
+export function plausibleEmailAddress(address: string) {
+  return address.length <= MAX_EMAIL_ADDRESS_LENGTH && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)
+}
+
 /** A reply-to address that can be stored: empty, or shaped like an address. The server checks it fully on save. */
 export function plausibleReplyTo(value: string) {
   const address = value.trim()
-  return address === '' || (address.length <= MAX_EMAIL_ADDRESS_LENGTH && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))
+  return address === '' || plausibleEmailAddress(address)
 }
 
 /** A sender name that can be stored: one line, within the length a From header allows here. */

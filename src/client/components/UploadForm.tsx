@@ -39,18 +39,29 @@ import {
   type LinkedRequestValues,
 } from '../linkedRequest'
 import { LinkedRequestForm } from './LinkedRequestForm'
+import {
+  emptyRequestContact,
+  RequestContactFields,
+  requestContactData,
+  requestContactDirty,
+  type RequestContactValues,
+} from './RequestContactFields'
 import { encodeCover, UnreadableCover } from '../coverImage'
+import type { Requester } from '../../core/requester'
 import { useI18n } from '../i18n'
 
 export function UploadForm({
   initialFiles,
   initialMode = 'upload',
   uploadsEnabled,
+  isAdmin,
   onClose,
 }: {
   initialFiles?: File[]
   initialMode?: 'upload' | 'link'
   uploadsEnabled: boolean
+  /** Admins may enter a request for someone without an account. */
+  isAdmin: boolean
   onClose: () => void
 }) {
   const { t } = useI18n()
@@ -62,6 +73,7 @@ export function UploadForm({
   const [mode, setMode] = useState<'upload' | 'link'>(initialFiles?.length ? 'upload' : uploadsEnabled ? initialMode : 'link')
   const [linkedValues, setLinkedValues] = useState<LinkedRequestValues>(() => linkedRequestValues(printTypes[0]))
   const [linkedValidation, setLinkedValidation] = useState('')
+  const [contact, setContact] = useState<RequestContactValues>(emptyRequestContact)
   const [entries, setEntries] = useState<Entry[]>([])
   const [failure, setFailure] = useState<{ count: number; total: number; reason: string; quota: boolean }>()
   const [validation, setValidation] = useState('')
@@ -76,8 +88,13 @@ export function UploadForm({
   const [splitFailure, setSplitFailure] = useState<string>()
   const [inspectingFiles, setInspectingFiles] = useState(0)
   const linkedMutation = useMutation({
-    mutationFn: async ({ data, cover }: { data: NonNullable<ReturnType<typeof linkedRequestData>>; cover?: File }) =>
-      callCreateLinkedRequest({ data: { ...data, cover: cover && (await encodeCover(cover)) } }),
+    mutationFn: async ({
+      data,
+      cover,
+    }: {
+      data: NonNullable<ReturnType<typeof linkedRequestData>> & { requester?: Requester }
+      cover?: File
+    }) => callCreateLinkedRequest({ data: { ...data, cover: cover && (await encodeCover(cover)) } }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['requests', workspaceSlug] })
       signalProductTourProgress('upload')
@@ -109,7 +126,7 @@ export function UploadForm({
     [],
   )
 
-  const dirty = entries.length > 0 || linkedRequestDirty(linkedValues)
+  const dirty = entries.length > 0 || linkedRequestDirty(linkedValues) || requestContactDirty(contact)
   // Closing without a submission is abandonment; capture it so it stops looking identical to a dialog still open.
   const dismiss = () => {
     inspectionGeneration.current++
@@ -191,8 +208,9 @@ export function UploadForm({
     event.preventDefault()
     if (busy) return
     const invalid = uploadValidationError(entries, t.requests)
-    if (invalid) {
-      setValidation(invalid)
+    const requester = requestContactData(contact)
+    if (invalid || requester === undefined) {
+      setValidation(invalid ?? t.tracking.contact.invalid)
       return
     }
     setUploading(true)
@@ -215,6 +233,7 @@ export function UploadForm({
           entry,
           (sent, total) => setProgress(index * share + (sent / total) * share),
           uploadController.signal,
+          requester ?? undefined,
         )
         await queryClient.invalidateQueries({ queryKey: ['requests'] })
         patchEntry(entry.key, { state: 'done' })
@@ -261,14 +280,27 @@ export function UploadForm({
 
   const submitLinked = (event: React.FormEvent) => {
     event.preventDefault()
-    const validationError = linkedRequestValidationError(linkedValues, t.requests)
+    const requester = requestContactData(contact)
+    const validationError =
+      linkedRequestValidationError(linkedValues, t.requests) ?? (requester === undefined ? t.tracking.contact.invalid : undefined)
     setLinkedValidation(validationError ?? '')
-    if (validationError) return
+    if (validationError || requester === undefined) return
     const data = linkedRequestData(workspaceSlug, linkedValues)
-    if (data) linkedMutation.mutate({ data, cover: linkedValues.cover })
+    if (data) linkedMutation.mutate({ data: { ...data, requester: requester ?? undefined }, cover: linkedValues.cover })
   }
 
   const remaining = entries.filter((entry) => entry.state !== 'done')
+  const requesterFields = isAdmin && (
+    <RequestContactFields
+      values={contact}
+      disabled={busy}
+      onChange={(values) => {
+        setValidation('')
+        setLinkedValidation('')
+        setContact(values)
+      }}
+    />
+  )
 
   return (
     <>
@@ -306,6 +338,7 @@ export function UploadForm({
             printTypes={printTypes}
             pending={linkedMutation.isPending}
             validation={linkedValidation}
+            requester={requesterFields}
             failure={
               linkedMutation.error instanceof UnreadableCover
                 ? t.requests.cover.unreadable
@@ -363,6 +396,7 @@ export function UploadForm({
               </div>
             )}
 
+            {requesterFields && <div className="mb-3 flex flex-col">{requesterFields}</div>}
             <FieldError>{validation}</FieldError>
             {skipped.length > 0 && <p className="text-sm text-muted-foreground">{t.requests.upload.skipped(skipped.join(', '))}</p>}
             <DialogProblem
