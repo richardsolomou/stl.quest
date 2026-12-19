@@ -85,6 +85,8 @@ jobs:
           workspace="$(echo mobile/ios/*.xcworkspace)"
           scheme="$(basename "$workspace" .xcworkspace)"
           xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/derived-data" CODE_SIGNING_ALLOWED=NO build
+      - name: Test the archive checks
+        run: pnpm exec vitest run scripts/mobileArchive.test.ts
       - name: Plan the canary build
         id: plan
         run: pnpm exec tsx scripts/mobileDeliveryPlan.ts plan ios canary

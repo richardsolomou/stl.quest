@@ -12,7 +12,11 @@ import { appStoreVersions, checkIosAppVersion, deliveryMatrix, MOBILE_INPUTS, RE
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
 type Step = { name?: string; uses?: string; run?: string; if?: string; env?: Record<string, string>; with?: Record<string, string> }
 type Job = { 'runs-on': string; if?: string; strategy?: Record<string, unknown>; env?: Record<string, string>; steps: Step[] }
-type Workflow = { on: { pull_request?: { paths: string[] } }; env?: Record<string, string>; jobs: Record<string, Job> }
+type Workflow = {
+  on: { pull_request?: { paths: string[] }; workflow_dispatch?: { inputs: Record<string, { default?: unknown }> } }
+  env?: Record<string, string>
+  jobs: Record<string, Job>
+}
 const workflow = (name: string) => parse(read(`.github/workflows/${name}`)) as Workflow
 
 const allSecrets = Object.fromEntries([...new Set(Object.values(REQUIRED_SECRETS).flat())].map((name) => [name, true]))
@@ -304,6 +308,15 @@ describe('delivery workflows', () => {
 
   it('runs one delivery at a time, since builds share remote build numbers and Play edits', () => {
     expect(workflow('mobile.yml').jobs.deliver!.strategy).toMatchObject({ 'max-parallel': 1 })
+  })
+
+  it('builds only what the receipts say changed unless the operator forces a build, so a retry repeats nothing', () => {
+    expect(workflow('mobile.yml').on.workflow_dispatch!.inputs.force_build!.default).toBe(false)
+  })
+
+  it('runs the iOS archive checks on macOS, where they can read a real build', () => {
+    const steps = workflow('mobile-validation.yml').jobs['ios-build']!.steps
+    expect(steps.some(({ run }) => /vitest run scripts\/mobileArchive\.test\.ts/.test(run ?? ''))).toBe(true)
   })
 
   it('checks the iOS marketing version before it builds anything', () => {

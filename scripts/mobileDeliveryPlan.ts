@@ -1,13 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { verifyAndroidBundle, verifyIosArchive } from './mobileArchive.ts'
 import { NATIVE_PLATFORMS } from '../src/contracts/nativeBridge.ts'
-import { DELIVERY_TOOLING, MOBILE_INPUTS } from './mobileDelivery.ts'
+import { DELIVERY_TOOLING, SHIPPED_INPUTS, stepOutput } from './mobileDelivery.ts'
 
 const runtimeSchema = z.object({ runtimeVersion: z.string().min(1), appVersion: z.string().min(1) })
 const payloadSchema = runtimeSchema.extend({ inputFingerprint: z.string().min(1) })
@@ -34,12 +34,12 @@ function isAncestor(root: string, older: string, newer: string) {
 }
 
 /**
- * A digest of every mobile input in the revision's tree. The root manifest counts only for its package manager and
+ * A digest of every input the app ships in the revision's tree; the delivery tooling ships nothing. The root manifest counts only for its package manager and
  * engines, so a web release's version bump leaves the app alone.
  */
 export function mobileInputDigest(root: string, revision: string) {
   const hash = createHash('sha256')
-  const entries = git(root, 'ls-tree', '-r', '-z', revision, '--', ...MOBILE_INPUTS)
+  const entries = git(root, 'ls-tree', '-r', '-z', revision, '--', ...SHIPPED_INPUTS)
     .split('\0')
     .filter(Boolean)
   for (const entry of entries) {
@@ -124,15 +124,6 @@ function delivered(platform: Platform, channel: string, kind: ReceiptKind) {
       ),
     )
   return records.length ? deploymentSchema.parse(records[0]) : null
-}
-
-/** Prints `key=value` lines and, inside a GitHub Actions step, records them as its outputs. */
-function stepOutput(values: Record<string, string | boolean>) {
-  const content = Object.entries(values)
-    .map(([key, value]) => `${key}=${value}\n`)
-    .join('')
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, content)
-  process.stdout.write(content)
 }
 
 /** Whether PR validation must build both apps although their runtimes match: the delivery tooling builds them differently. */

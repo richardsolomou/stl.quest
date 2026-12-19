@@ -1,7 +1,8 @@
 name: Mobile delivery
 
-# Builds signed binaries and uploads them to TestFlight and Google Play testing tracks. Nothing here submits for public
-# review. A platform whose store secrets or Expo project are missing skips; see docs/development/mobile-release.md.
+# Builds signed binaries for TestFlight and Google Play testing tracks, and publishes compatible JavaScript as OTA
+# updates. Binaries wait for a store promotion; a stable update reaches installed stable apps at once, like a web
+# release. A platform whose store secrets or Expo project are missing skips; see docs/development/mobile-release.md.
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +13,7 @@ on:
       force_build:
         description: Build new binaries even when the native runtime and app version are unchanged
         type: boolean
-        default: true
+        default: false
 
 concurrency:
   group: mobile-delivery

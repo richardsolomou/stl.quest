@@ -43,7 +43,6 @@ describe('mobileInputDigest', () => {
     ['the shared contract', { 'src/contracts/nativeBridge.ts': 'export const a = 2' }],
     ['the lockfile', { 'pnpm-lock.yaml': 'lockfileVersion: 9.0' }],
     ['the package manager', { 'package.json': JSON.stringify({ name: 'stl.quest', version: '2.0.0', packageManager: 'pnpm@13.0.0' }) }],
-    ['the delivery tooling', { 'fastlane/Fastfile': 'lane' }],
   ])('changes with %s', (_, files) => {
     expect(mobileInputDigest(root, commit(files))).not.toBe(mobileInputDigest(root, base))
   })
@@ -51,6 +50,7 @@ describe('mobileInputDigest', () => {
   it.each([
     ['a web page', { 'src/routes/index.tsx': 'export const page = 2' }],
     ['a web release version', { 'package.json': JSON.stringify({ name: 'stl.quest', version: '2.1.0', packageManager: 'pnpm@12.13.0' }) }],
+    ['the delivery tooling, which ships nothing to the app', { 'fastlane/Fastfile': 'lane' }],
   ])('ignores %s', (_, files) => {
     expect(mobileInputDigest(root, commit(files))).toBe(mobileInputDigest(root, base))
   })

@@ -24,7 +24,7 @@ export const DELIVERY_TOOLING = [
  * manifests and lockfiles, and the delivery tooling. PR validation starts for each one, so `mobile-validation.yml` lists
  * exactly these, and the delivery planner fingerprints them.
  */
-const SHIPPED_INPUTS = ['mobile/', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'src/contracts/']
+export const SHIPPED_INPUTS = ['mobile/', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'src/contracts/']
 export const MOBILE_INPUTS = [
   ...SHIPPED_INPUTS,
   ...DELIVERY_TOOLING.filter((file) => !SHIPPED_INPUTS.some((input) => input.endsWith('/') && file.startsWith(input))),
@@ -151,7 +151,7 @@ export async function appStoreVersions({
 }
 
 /** Prints `key=value` lines and, inside a GitHub Actions step, records them as its outputs. */
-function stepOutput(values: Record<string, string>) {
+export function stepOutput(values: Record<string, string | boolean>) {
   const content = Object.entries(values)
     .map(([key, value]) => `${key}=${value}\n`)
     .join('')
