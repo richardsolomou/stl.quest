@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import { ExternalLink, Plus, Store } from 'lucide-react'
@@ -24,10 +24,12 @@ import { useI18n } from '../../i18n'
 import { consumablesQuery, storeConnectionsQuery, type StoreConnectionsView } from '../../queries'
 import { invalidateQueries } from '../../queryState'
 import { REPOSITORY_URL } from '../../sourceCode'
+import { useAutosave } from '../../useAutosave'
 import { useWorkspaceSlug } from '../../workspace'
 import { ColourSwatch } from '../ColourSwatch'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { DialogProblem } from '../DialogProblem'
+import { AutosaveStatus } from '../AutosaveStatus'
 import { DialogShell } from '../DialogShell'
 import { QueryState } from '../QueryState'
 import { SettingRow } from '../SettingRow'
@@ -248,16 +250,19 @@ function Products({
   products: StoreProductView[]
   models: StoreModelView[]
 }) {
-  const copy = useI18n().t.settings.onlineStores.products
-  const materials = printMaterials(useQuery(consumablesQuery(workspaceSlug)).data?.consumables ?? [])
+  const t = useI18n().t.settings.onlineStores
+  const copy = t.products
+  const consumables = useQuery(consumablesQuery(workspaceSlug)).data?.consumables
+  const materials = consumables && printMaterials(consumables)
   const [editing, setEditing] = useState<StoreProductView>()
   const shops = new Map(connections.map((connection) => [connection.id, connection.shop]))
   const summary = (link?: StoreProductLink) => {
     if (!link) return copy.notLinked
     if (!link.printed) return copy.notPrinted
     const model = models.find(({ id }) => id === link.modelRequestId)
-    const material = materials.find(({ id }) => id === link.consumableId)
-    return [model?.fileName ?? copy.noModel, material?.name ?? copy.defaultMaterial].join(' · ')
+    const material = materials?.find(({ id }) => id === link.consumableId)
+    const materialName = link.consumableId ? (material?.name ?? (materials && t.productDialog.materialUnavailable)) : copy.defaultMaterial
+    return [model?.fileName ?? copy.noModel, materialName].filter(Boolean).join(' · ')
   }
   return (
     <SettingsSection title={copy.title} description={copy.description} layout="stacked">
@@ -314,69 +319,87 @@ function ProductDialog({
   workspaceSlug: string
   product: StoreProductView
   models: StoreModelView[]
-  materials: Material[]
+  materials?: Material[]
   onDone: () => void
 }) {
   const { t } = useI18n()
   const copy = t.settings.onlineStores.productDialog
   const anchor = useComboboxAnchor()
   const queryClient = useQueryClient()
-  const [printed, setPrinted] = useState(product.link?.printed ?? true)
-  const [model, setModel] = useState<StoreModelView | null>(models.find(({ id }) => id === product.link?.modelRequestId) ?? null)
-  const [materialId, setMaterialId] = useState(product.link?.consumableId ?? DEFAULT_MATERIAL)
+  // The draft keeps the model and material while printing is off, so turning it back on restores them.
+  const [draft, setDraft] = useState<StoreProductLink>(() => product.link ?? { productId: product.productId, printed: true })
+  const value = useMemo(() => storeLinkToSave(draft), [draft])
+  const [initial] = useState(value)
   const link = useMutation({
     mutationFn: useServerFn(linkStoreProduct),
-    onSuccess: async () => {
-      await invalidateQueries(queryClient, 'store-connections')
-      onDone()
-    },
+    onSuccess: () => invalidateQueries(queryClient, 'store-connections'),
   })
-  const material = materials.find(({ id }) => id === materialId)
+  const autosave = useAutosave({
+    value,
+    initial,
+    save: (next) => link.mutateAsync({ data: { workspaceSlug, connectionId: product.connectionId, link: next } }),
+  })
+  const close = async () => {
+    if (await autosave.flush()) onDone()
+  }
+  const model = models.find(({ id }) => id === draft.modelRequestId) ?? null
+  const material = materials?.find(({ id }) => id === draft.consumableId)
+  const materialLabel = material?.name ?? (draft.consumableId ? copy.materialUnavailable : copy.defaultMaterial)
   const materialOptions = [
     { value: DEFAULT_MATERIAL, label: copy.defaultMaterial, hex: undefined as string | undefined },
-    ...materials.map((item) => ({ value: item.id, label: item.name, hex: item.kind === 'filament' ? item.colour?.hex : undefined })),
+    ...(draft.consumableId && materials && !material
+      ? [{ value: draft.consumableId, label: copy.materialUnavailable, hex: undefined }]
+      : []),
+    ...(materials ?? []).map((item) => ({
+      value: item.id,
+      label: item.name,
+      hex: item.kind === 'filament' ? item.colour?.hex : undefined,
+    })),
   ]
-  const save = () =>
-    link.mutate({
-      data: {
-        workspaceSlug,
-        connectionId: product.connectionId,
-        link: printed
-          ? {
-              productId: product.productId,
-              printed: true,
-              ...(model && { modelRequestId: model.id }),
-              ...(material && { consumableId: material.id, printType: material.kind }),
-            }
-          : { productId: product.productId, printed: false },
-      },
+  const chooseMaterial = (id: string) =>
+    setDraft((current) => {
+      if (id === current.consumableId) return current
+      const { consumableId: _material, printType: _printType, ...rest } = current
+      const chosen = materials?.find((item) => item.id === id)
+      return chosen ? { ...rest, consumableId: chosen.id, printType: chosen.kind } : rest
     })
   return (
-    <DialogShell open title={copy.title(product.title)} className="sm:max-w-[560px]" onClose={onDone}>
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (!link.isPending) save()
-        }}
-      >
+    <DialogShell
+      open
+      title={copy.title(product.title)}
+      className="sm:max-w-[560px]"
+      status={<AutosaveStatus status={autosave.status} onRetry={() => void autosave.retry()} />}
+      onClose={() => void close()}
+      footer={
+        <Button type="button" onClick={() => void close()}>
+          {t.common.done}
+        </Button>
+      }
+    >
+      <div className="grid gap-4">
         <Field orientation="horizontal">
-          <Switch id="store-product-printed" checked={printed} onCheckedChange={setPrinted} />
+          <Switch
+            id="store-product-printed"
+            checked={draft.printed}
+            onCheckedChange={(printed) => setDraft((current) => ({ ...current, printed }))}
+          />
           <div className="grid gap-1">
             <FieldLabel htmlFor="store-product-printed">{copy.printed}</FieldLabel>
             <FieldDescription>{copy.printedHint}</FieldDescription>
           </div>
         </Field>
-        {printed && (
+        {draft.printed && (
           <>
             <Field>
               <FieldLabel htmlFor="store-product-model">{copy.model}</FieldLabel>
               <Combobox
                 items={models}
                 value={model}
-                onValueChange={setModel}
+                onValueChange={(next: StoreModelView | null) =>
+                  setDraft(({ modelRequestId: _id, ...rest }) => (next ? { ...rest, modelRequestId: next.id } : rest))
+                }
                 itemToStringLabel={(item: StoreModelView) => `${item.name} (${item.fileName})`}
-                isItemEqualToValue={(item: StoreModelView, value: StoreModelView) => item.id === value.id}
+                isItemEqualToValue={(item: StoreModelView, current: StoreModelView) => item.id === current.id}
               >
                 <div ref={anchor}>
                   <ComboboxInput id="store-product-model" placeholder={copy.modelSearch} showClear className="w-full min-w-0" />
@@ -399,11 +422,15 @@ function ProductDialog({
             </Field>
             <Field>
               <FieldLabel htmlFor="store-product-material">{copy.material}</FieldLabel>
-              <Select items={materialOptions} value={materialId} onValueChange={(value) => value && setMaterialId(value)}>
+              <Select
+                items={materialOptions}
+                value={draft.consumableId ?? DEFAULT_MATERIAL}
+                onValueChange={(next) => next && chooseMaterial(next)}
+              >
                 <SelectTrigger className="w-full" id="store-product-material">
                   <SelectValue>
                     {material?.kind === 'filament' && material.colour && <ColourSwatch hex={material.colour.hex} />}
-                    <span className="truncate">{material?.name ?? copy.defaultMaterial}</span>
+                    <span className="truncate">{materialLabel}</span>
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
@@ -418,17 +445,12 @@ function ProductDialog({
             </Field>
           </>
         )}
-        <DialogProblem title={copy.notSaved} hint={copy.notSavedHint} error={link.error?.message} />
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onDone}>
-            {t.common.cancel}
-          </Button>
-          <Button type="submit" disabled={link.isPending}>
-            {link.isPending && <Spinner />}
-            {link.isPending ? t.common.saving : t.common.save}
-          </Button>
-        </div>
-      </form>
+      </div>
     </DialogShell>
   )
+}
+
+/** What a product's link stores: a product that is not printed keeps no model or material. */
+function storeLinkToSave(draft: StoreProductLink): StoreProductLink {
+  return draft.printed ? draft : { productId: draft.productId, printed: false }
 }

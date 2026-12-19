@@ -991,8 +991,7 @@ export const settings = {
       archived: 'Archived',
       material: 'Material',
       defaultMaterial: 'Default material of its print type',
-      notSaved: 'Product not saved',
-      notSavedHint: 'Choose a request with a model file and a material that isn’t archived.',
+      materialUnavailable: 'Material no longer in use',
     },
   },
   email: {

@@ -41,10 +41,10 @@ Shopify only delivers webhooks to a public `https` address, so STL Quest must be
 
 ## Products
 
-The **Products** list shows each product that a paid order named, with how many orders named it. Choose a product to decide what it prints as:
+The **Products** list shows each product that a paid order named, with how many orders named it. Choose a product to decide what it prints as; each choice saves as you make it:
 
 - **Model**: a request whose model file this product prints. Archived requests count, so a finished print can be the model for every later order. Deleting that request clears the model.
-- **Material**: a filament or resin that is not archived, or the default material of the print type. Deleting the archived material clears it from every product first; its delete dialog counts them.
+- **Material**: a filament or resin that is not archived, or the default material of the print type. A material archived after you chose it shows as no longer in use until you choose another. Deleting the archived material clears it from every product first; its delete dialog counts them.
 - **Print this product**: turn it off for products you sell without printing them.
 
 ## How deliveries are checked

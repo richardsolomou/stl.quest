@@ -6625,14 +6625,16 @@ describe('STLQuestService crash recovery', () => {
 
     it('keeps only that a product is not printed', async () => {
       const id = await connected()
+      await service.receiveStoreOrder(id, 'shopify', order)
 
       await service.linkStoreProduct(id, { productId: 'dragon', printed: false, modelRequestId: 'ignored', consumableId: red.id }, admin)
 
-      expect(await repository.listStoreProductLinks(id)).toEqual([{ productId: 'dragon', printed: false }])
+      expect((await service.storeConnections(admin)).products[0]?.link).toEqual({ productId: 'dragon', printed: false })
     })
 
     it('refuses a model without a file, a material of another print type, and an archived material', async () => {
       const id = await connected()
+      await service.receiveStoreOrder(id, 'shopify', order)
       const unmodelled = await repository.createRequest({
         name: 'Link only',
         sourceUrl: 'https://example.com/dragon',
@@ -6652,12 +6654,13 @@ describe('STLQuestService crash recovery', () => {
       await expect(service.linkStoreProduct('missing', { productId: 'dragon', printed: false }, admin)).rejects.toMatchObject({
         status: 404,
       })
-      expect(await repository.listStoreProductLinks(id)).toEqual([])
+      expect((await service.storeConnections(admin)).products[0]?.link).toBeUndefined()
     })
 
     it('unlinks a deleted model and a deleted material, counting the material’s products first', async () => {
       const id = await connected()
       const model = await request()
+      await service.receiveStoreOrder(id, 'shopify', order)
       await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model, consumableId: red.id }, admin)
       await service.setInventoryItemArchived('consumables', red.id, true, admin)
 
@@ -6665,7 +6668,7 @@ describe('STLQuestService crash recovery', () => {
       await service.deleteInventoryItem('consumables', red.id, admin)
       await repository.deleteRequest(model)
 
-      expect(await repository.listStoreProductLinks(id)).toEqual([{ productId: 'dragon', printed: true }])
+      expect((await service.storeConnections(admin)).products[0]?.link).toEqual({ productId: 'dragon', printed: true })
     })
 
     it('keeps another workspace from seeing, linking, or disconnecting a store', async () => {

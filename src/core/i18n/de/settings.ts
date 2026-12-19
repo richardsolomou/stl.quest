@@ -1011,8 +1011,7 @@ export const settings: typeof en = {
       archived: 'Archiviert',
       material: 'Material',
       defaultMaterial: 'Standardmaterial seiner Druckart',
-      notSaved: 'Produkt nicht gespeichert',
-      notSavedHint: 'Wähle eine Anfrage mit Modelldatei und ein Material, das nicht archiviert ist.',
+      materialUnavailable: 'Material nicht mehr in Gebrauch',
     },
   },
   email: {

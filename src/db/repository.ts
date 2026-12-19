@@ -4317,15 +4317,6 @@ export class DrizzleRepository implements Repository {
     return deleted.changes > 0
   }
 
-  async listStoreProductLinks(connectionId: string): Promise<StoreProductLink[]> {
-    const rows = await this.database
-      .select()
-      .from(storeProductLinks)
-      .where(and(eq(storeProductLinks.workspaceId, await this.workspace()), eq(storeProductLinks.connectionId, connectionId)))
-      .all()
-    return rows.map(mapStoreProductLink)
-  }
-
   async setStoreProductLink(connectionId: string, link: StoreProductLink, now: number) {
     const values = {
       printed: link.printed,

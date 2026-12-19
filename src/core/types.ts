@@ -573,7 +573,6 @@ interface RepositoryShape {
   /** The connection with its encrypted credentials, for removing its webhook. */
   storeConnection(id: string): StoreConnectionRecord | undefined
   deleteStoreConnection(id: string): boolean
-  listStoreProductLinks(connectionId: string): StoreProductLink[]
   setStoreProductLink(connectionId: string, link: StoreProductLink, now: number): void
   /** The products that arrived in each connection's orders, newest title first. */
   listStoreProducts(): StoreProductView[]
