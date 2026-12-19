@@ -333,6 +333,18 @@ describe('native sign-in through the system browser', () => {
     expect(await native.repository.countUsers()).toBe(1)
   })
 
+  it('refuses a callback that arrives on another provider than the one it started', async () => {
+    const native = await open({ oidcAllowSignup: false })
+    await native.signUpWithPassword('first@example.com')
+    const authorization = await native.authorize('oidc', { requestSignUp: true })
+    native.signsIn({ sub: 'new', email: 'new@example.com' })
+
+    const response = await native.callback('google', authorization)
+
+    expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe('provider_refused')
+    expect(await native.repository.countUsers()).toBe(1)
+  })
+
   it('does not link a provider to an existing account by its email', async () => {
     const native = await open()
     await native.signUpWithPassword('member@example.com')

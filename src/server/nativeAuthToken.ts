@@ -203,6 +203,9 @@ async function answerStarted(context: GenericEndpointContext, started: Started) 
   const back = (answer: Parameters<typeof pageReturn>[2]) => pageReturn(context.context.baseURL, started, answer)
   const query = callbackQuery.parse(context.query)
   const provider = context.context.socialProviders.find((candidate) => candidate.id === started.provider)
+  // The path names the provider the site's own rules read, such as whether OpenID Connect may sign people up, so it must
+  // be the one this sign-in started with.
+  if (context.params?.id !== started.provider) return back({ error: 'provider_refused' })
   // A provider that sends back no code says why, such as `access_denied` when the person cancelled.
   if (!query.code) return back({ error: query.error && NATIVE_AUTH_ERROR_CODE.test(query.error) ? query.error : 'provider_refused' })
   if (!provider) return back({ error: 'provider_refused' })
