@@ -1,0 +1,265 @@
+import { nativeApplicationVersion } from 'expo-application'
+import { StatusBar } from 'expo-status-bar'
+import * as WebBrowser from 'expo-web-browser'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Alert, Animated, Easing, Image, Linking, Platform, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native'
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
+import { WebView, type WebViewProps } from 'react-native-webview'
+import appConfig from './app.json'
+import {
+  appShellRenderChanged,
+  confirmWebLoadSucceeded,
+  drainAppShell,
+  initialAppShellState,
+  navigationRequested,
+  webLoadFailed,
+  webLoadFinished,
+  webNavigationChanged,
+  webNavigationStarted,
+  webViewRemounted,
+  type AppShellCommand,
+  type AppShellState,
+} from './src/appShellState'
+import { applicationNavigationScript, classifyNavigation, externalOpenStrategies, isMainFrameHttpError } from './src/navigation'
+import { shellUserAgent } from './src/shell'
+
+/** The web application's `--background` in each theme, so the safe areas continue its header and the splash hands over to it. */
+const COLORS = {
+  light: { background: '#dcdfdd', foreground: '#17181a', muted: '#4a4f53', primary: '#cf3119', onPrimary: '#ffffff' },
+  dark: { background: '#131517', foreground: '#ecebe5', muted: '#a2a8ad', primary: '#ff6447', onPrimary: '#131517' },
+} as const
+
+type Colors = (typeof COLORS)[keyof typeof COLORS]
+
+const USER_AGENT = shellUserAgent(Platform.OS, nativeApplicationVersion ?? appConfig.expo.version)
+// Only iOS turns 'normal' into a number; Android's web view declares the prop numeric and crashes on launch given the word.
+const WEB_DECELERATION = Platform.OS === 'ios' ? 'normal' : undefined
+/** The splash image's width in `app.json`, so the opening screen holds it still as the splash hands over. */
+const SPLASH_MARK = 160
+const PROGRESS_WIDTH = 96
+
+async function systemCanOpen(url: string) {
+  try {
+    return await Linking.canOpenURL(url)
+  } catch {
+    return false
+  }
+}
+
+async function openExternal(url: string) {
+  for (const strategy of externalOpenStrategies(url, await systemCanOpen(url))) {
+    try {
+      if (strategy === 'system') await Linking.openURL(url)
+      else await WebBrowser.openBrowserAsync(url)
+      return
+    } catch {
+      // Try the next way to open it.
+    }
+  }
+  Alert.alert('Could not open link', 'No application on this device can open that link.')
+}
+
+function LoadingView({ colors }: { colors: Colors }) {
+  const insets = useSafeAreaInsets()
+  const [sweep] = useState(() => new Animated.Value(0))
+  useEffect(() => {
+    const animation = Animated.loop(
+      Animated.timing(sweep, { toValue: 1, duration: 1100, easing: Easing.bezier(0.45, 0, 0.55, 1), useNativeDriver: true }),
+    )
+    animation.start()
+    return () => animation.stop()
+  }, [sweep])
+  const translateX = sweep.interpolate({ inputRange: [0, 1], outputRange: [-PROGRESS_WIDTH / 3, PROGRESS_WIDTH] })
+
+  // Centre the mark on the whole screen, not the safe area, so it holds still as the splash screen hands over.
+  return (
+    <View
+      accessibilityLabel="Opening STL Quest"
+      accessibilityRole="progressbar"
+      style={[styles.state, { backgroundColor: colors.background, top: -insets.top, bottom: -insets.bottom }]}
+    >
+      <View>
+        <Image source={require('./assets/splash-icon.png')} style={styles.mark} />
+        <View style={styles.progressBlock}>
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressRunner, { backgroundColor: colors.muted }]} />
+            <Animated.View style={[styles.progressBar, { backgroundColor: colors.primary, transform: [{ translateX }] }]} />
+          </View>
+          <Text style={[styles.loading, { color: colors.muted }]}>Opening STL Quest</Text>
+        </View>
+      </View>
+    </View>
+  )
+}
+
+function ErrorView({ colors, retry }: { colors: Colors; retry: () => void }) {
+  return (
+    <View style={[styles.state, { backgroundColor: colors.background }]}>
+      <Text style={[styles.title, { color: colors.foreground }]}>STL Quest could not load</Text>
+      <Text style={[styles.explanation, { color: colors.muted }]}>Check your connection and try again.</Text>
+      <Pressable
+        accessibilityRole="button"
+        onPress={retry}
+        style={({ pressed }) => [styles.button, { backgroundColor: colors.primary }, pressed && styles.buttonPressed]}
+      >
+        <Text style={[styles.buttonText, { color: colors.onPrimary }]}>Try again</Text>
+      </Pressable>
+    </View>
+  )
+}
+
+function AppShell() {
+  const colors = COLORS[useColorScheme() === 'dark' ? 'dark' : 'light']
+  // react-native-webview 14 defaults its props generic to undefined, which types every prop as never (react-native-webview#3977).
+  const webView = useRef<WebView<object>>(null)
+  const shellRef = useRef(initialAppShellState())
+  const [rendered, setRendered] = useState(shellRef.current)
+  const mainFrameUrl = useRef<string | null>(null)
+  const loadGeneration = useRef(0)
+  const loadDrainTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const commit = useCallback((state: AppShellState) => {
+    const shouldRender = appShellRenderChanged(shellRef.current, state)
+    shellRef.current = state
+    if (shouldRender) setRendered(state)
+  }, [])
+
+  const deliver = useCallback((command: AppShellCommand) => {
+    const script = applicationNavigationScript(command.url)
+    if (script) webView.current?.injectJavaScript(script)
+  }, [])
+
+  const commitAndDrain = useCallback(
+    (state: AppShellState) => {
+      const drained = drainAppShell(state)
+      commit(drained.state)
+      if (drained.command) deliver(drained.command)
+    },
+    [commit, deliver],
+  )
+
+  const cancelScheduledDrain = useCallback(() => {
+    loadGeneration.current += 1
+    if (loadDrainTimer.current !== null) clearTimeout(loadDrainTimer.current)
+    loadDrainTimer.current = null
+  }, [])
+  useEffect(() => cancelScheduledDrain, [cancelScheduledDrain])
+
+  // A load finishes before the web view reports an error for the same document, so readiness waits one turn for it.
+  const finishWebLoad = (url: string) => {
+    cancelScheduledDrain()
+    commit(webLoadFinished(shellRef.current, url))
+    const generation = loadGeneration.current
+    loadDrainTimer.current = setTimeout(() => {
+      if (generation !== loadGeneration.current) return
+      loadDrainTimer.current = null
+      commitAndDrain(confirmWebLoadSucceeded(shellRef.current))
+    }, 0)
+  }
+
+  const failWebLoad = () => {
+    cancelScheduledDrain()
+    commit(webLoadFailed(shellRef.current))
+  }
+
+  const remount = () => {
+    cancelScheduledDrain()
+    commit(webViewRemounted(shellRef.current))
+  }
+
+  const openWindow = (url: string) => {
+    const decision = classifyNavigation(url)
+    // The application is one screen: a second window would stack a separate web context over the one already open.
+    if (decision.kind === 'internal') commitAndDrain(navigationRequested(shellRef.current, decision.url))
+    if (decision.kind === 'external') void openExternal(decision.url)
+  }
+
+  return (
+    <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
+      {/* oxlint-disable-next-line react/style-prop-object -- Expo's style prop selects a color scheme. */}
+      <StatusBar style="auto" />
+      <WebView<object>
+        key={rendered.renderKey}
+        ref={webView}
+        {...WEB_VIEW_PROPS}
+        source={{ uri: rendered.sourceUrl }}
+        style={[styles.webView, { backgroundColor: colors.background }]}
+        containerStyle={{ backgroundColor: colors.background }}
+        startInLoadingState
+        renderLoading={() => <LoadingView colors={colors} />}
+        renderError={() => <ErrorView colors={colors} retry={remount} />}
+        onLoadStart={({ nativeEvent }) => {
+          mainFrameUrl.current = nativeEvent.url
+          cancelScheduledDrain()
+          commit(webNavigationStarted(shellRef.current, Platform.OS, nativeEvent.loading))
+        }}
+        onLoad={({ nativeEvent }) => {
+          mainFrameUrl.current = nativeEvent.url
+          finishWebLoad(nativeEvent.url)
+        }}
+        onError={failWebLoad}
+        onHttpError={({ nativeEvent }) => {
+          if (isMainFrameHttpError(nativeEvent.url, nativeEvent.statusCode, mainFrameUrl.current)) failWebLoad()
+        }}
+        onContentProcessDidTerminate={remount}
+        onRenderProcessGone={remount}
+        onNavigationStateChange={({ url }) => commit(webNavigationChanged(shellRef.current, url))}
+        onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
+          // Frames inside the page load what the page asked for; the content security policy already limits them.
+          if (!isTopFrame) return true
+          const decision = classifyNavigation(url)
+          if (decision.kind === 'external') void openExternal(decision.url)
+          return decision.kind === 'internal'
+        }}
+        onOpenWindow={({ nativeEvent }) => openWindow(nativeEvent.targetUrl)}
+      />
+    </SafeAreaView>
+  )
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <AppShell />
+    </SafeAreaProvider>
+  )
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1 },
+  webView: { flex: 1 },
+  state: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    padding: 32,
+  },
+  title: { fontSize: 24, fontWeight: '700', textAlign: 'center' },
+  explanation: { fontSize: 15, lineHeight: 22, textAlign: 'center' },
+  mark: { width: SPLASH_MARK, height: SPLASH_MARK },
+  progressBlock: { position: 'absolute', top: SPLASH_MARK + 40, left: 0, right: 0, alignItems: 'center', gap: 14 },
+  progressTrack: { width: PROGRESS_WIDTH, height: 3, borderRadius: 1.5, overflow: 'hidden' },
+  progressRunner: { position: 'absolute', top: 1, left: 0, right: 0, height: 1, opacity: 0.4 },
+  progressBar: { width: PROGRESS_WIDTH / 3, height: 3, borderRadius: 1.5 },
+  loading: { fontSize: 14, fontWeight: '500' },
+  button: { minHeight: 44, justifyContent: 'center', marginTop: 8, paddingHorizontal: 20, borderRadius: 9 },
+  buttonPressed: { opacity: 0.8 },
+  buttonText: { fontSize: 15, fontWeight: '700' },
+})
+
+const WEB_VIEW_PROPS = {
+  originWhitelist: ['*'],
+  applicationNameForUserAgent: USER_AGENT,
+  sharedCookiesEnabled: true,
+  thirdPartyCookiesEnabled: false,
+  allowsLinkPreview: false,
+  decelerationRate: WEB_DECELERATION,
+  setBuiltInZoomControls: false,
+  setSupportMultipleWindows: true,
+  webviewDebuggingEnabled: __DEV__,
+} satisfies WebViewProps

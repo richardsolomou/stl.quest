@@ -1,3 +1,7 @@
+packages:
+  - .
+  - mobile
+
 allowBuilds:
   '@posthog/cli': true
   argon2: true
