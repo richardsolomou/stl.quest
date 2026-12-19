@@ -48,7 +48,7 @@ export function RequestMaterialField({
   const selected = value || DEFAULT
   const chosen = options.find((option) => option.value === selected)
   return (
-    <Field>
+    <Field className="sm:col-span-2">
       <FieldLabel htmlFor="request-material">{printTypeLabel(t, printType)}</FieldLabel>
       <Select items={options} value={selected} onValueChange={(next) => onChange(next && next !== DEFAULT ? next : '')}>
         <SelectTrigger id="request-material" className="w-full">
