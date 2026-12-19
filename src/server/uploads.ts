@@ -323,12 +323,15 @@ export type ModelRequestFields = {
  * creation-with-upload POST runs the same checks, quotas, staging, and finalisation. Answers the new request's ID; a
  * thrown Response is the refusal, with the service's own message where it gave one.
  */
-export async function createRequestFromModel(context: UploadContext, file: File, fields: ModelRequestFields) {
+export async function createRequestFromModel(
+  context: UploadContext,
+  file: { name: string; size: number; blob: Blob },
+  fields: ModelRequestFields,
+) {
   const refusal = await uploadRefusal(context)
   if (refusal) throw new Response(refusal.error, { status: refusal.status })
   const instance = await app()
-  const release = uploadRequests.enter(`${context.workspace.id}:${context.identity.id}`)
-  if (!release) throw new Response('too many concurrent upload requests', { status: 429 })
+  // The API limits its own model uploads, so it takes none of the browser's upload slots, which it could fill.
   const uploadId = crypto.randomUUID()
   const { requester, ...request } = fields
   const metadata = {
@@ -350,7 +353,7 @@ export async function createRequestFromModel(context: UploadContext, file: File,
         .join(','),
       'content-type': 'application/offset+octet-stream',
     },
-    body: file,
+    body: file.blob,
   })
   const scope: UploadScope = { context, uploadId }
   requestContexts.set(upload, scope)
@@ -358,12 +361,15 @@ export async function createRequestFromModel(context: UploadContext, file: File,
     const response = await serverFor(instance, context.workspace.id).handleWeb(upload)
     const requestId = response.headers.get('x-request-id')
     if (response.ok && requestId) return requestId
+    // Nothing of a refused upload stays behind, its staged copy included, unless a request was made from it after all.
+    // The API never resumes an upload, so nothing else would remove the copy before a restart.
+    if (!(await context.repository.getCompletedUpload(uploadId, context.identity.id).catch(() => undefined)))
+      await instance.staging.remove(instance.staging.uploadPart(uploadId)).catch(() => undefined)
     await context.repository.releaseUploadSession(uploadId, context.identity.id).catch(() => undefined)
     await instance.uploadDatastore.remove(uploadId).catch(() => undefined)
     if (scope.refusal instanceof Response) throw scope.refusal
     throw new Response((await response.text()) || 'upload rejected', { status: response.ok ? 500 : response.status })
   } finally {
     requestContexts.delete(upload)
-    release()
   }
 }

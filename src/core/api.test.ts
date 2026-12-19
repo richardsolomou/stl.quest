@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { apiErrorCode, apiRequest, apiRequestPage } from './api'
-import type { PublicPrintRequest } from './types'
+import { apiErrorCode, apiMaterials, apiPrinters, apiRequest, apiRequestPage } from './api'
+import type { Consumable } from './consumables'
+import type { PrinterProfile, PublicPrintRequest } from './types'
 
 function listed(fields: Partial<PublicPrintRequest> = {}): PublicPrintRequest {
   return {
@@ -57,6 +58,7 @@ describe('apiRequest', () => {
       listed({
         requesterId: 'contact:r1',
         contact: { name: 'Ada', email: 'ada@example.com' },
+        printType: 'filament',
         automaticEstimatedMaterial: 12,
         archivedAt: 5,
       }),
@@ -66,6 +68,37 @@ describe('apiRequest', () => {
       { kind: 'contact', name: 'Ada', email: 'ada@example.com' },
       null,
       '1970-01-01T00:00:00.005Z',
+    ])
+  })
+})
+
+describe('apiPrinters', () => {
+  it('lists the printers in use, with a build volume only when all three sides are known', () => {
+    const printers: PrinterProfile[] = [
+      { id: 'mk4', name: 'Prusa MK4', printType: 'filament', widthMm: 250, depthMm: 210, heightMm: 220 },
+      { id: 'mars', name: 'Mars', printType: 'resin', widthMm: 130 },
+      { id: 'old', name: 'Old', printType: 'filament', archived: true },
+    ]
+
+    expect(apiPrinters(printers)).toEqual([
+      { id: 'mk4', name: 'Prusa MK4', printType: 'filament', buildVolume: { widthMm: 250, depthMm: 210, heightMm: 220 } },
+      { id: 'mars', name: 'Mars', printType: 'resin' },
+    ])
+  })
+})
+
+describe('apiMaterials', () => {
+  it('lists filaments then resins, each in the workspace’s order, with a colour where one is set', () => {
+    const consumables: Consumable[] = [
+      { id: 'grey', kind: 'resin', name: 'Standard Grey', pricePerLitre: 30, densityGramsPerMl: 1.1 },
+      { id: 'black', kind: 'filament', name: 'PLA Black', pricePerKg: 20, colour: { name: 'Black', hex: '#000000' } },
+      { id: 'white', kind: 'filament', name: 'PLA White', pricePerKg: 20 },
+    ]
+
+    expect(apiMaterials(consumables)).toEqual([
+      { id: 'black', kind: 'filament', name: 'PLA Black', colour: { name: 'Black', hex: '#000000' } },
+      { id: 'white', kind: 'filament', name: 'PLA White' },
+      { id: 'grey', kind: 'resin', name: 'Standard Grey' },
     ])
   })
 })

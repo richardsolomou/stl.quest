@@ -267,6 +267,12 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect({ status: response.status, code: (await response.json()).error.code }).toEqual({ status: 415, code: 'unsupported_media_type' })
   })
 
+  it('refuses a JSON body over 64 KB before it parses it', async () => {
+    const created = await call(writeToken, 'POST', '/api/v1/requests', link({ notes: 'x'.repeat(65 * 1024) }))
+
+    expect({ status: created.status, code: created.body.error.code }).toEqual({ status: 413, code: 'payload_too_large' })
+  })
+
   it('refuses a move of more copies than the stage holds', async () => {
     const id = (await call(writeToken, 'POST', '/api/v1/requests', link())).body.id
 
@@ -314,21 +320,150 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(0)
   })
 
-  it('refuses a multipart body whose model is over the limit before it is all read', async () => {
-    const { apiModelUpload } = await import('./api')
+  it('refuses a model part that is missing or empty', async () => {
+    const withoutModel = new FormData()
+    withoutModel.set('request', JSON.stringify(link()))
+
+    const missing = await call(writeToken, 'POST', '/api/v1/requests', withoutModel)
+    const empty = await call(writeToken, 'POST', '/api/v1/requests', modelForm('request', link(), new File([], 'bracket.stl')))
+
+    expect([missing.status, empty.status, empty.body.error.message]).toEqual([400, 400, expect.stringContaining('part named file')])
+    expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(0)
+  })
+
+  it('refuses a model over the limit, whether its size is declared or found as it streams, before it reaches the handler', async () => {
+    const { withApiModelUpload } = await import('./api')
     const { apiModelRequestInputSchema } = await import('./apiSchemas')
-    // Encoded first, as a body arrives from the network: a FormData body's own encoder errors once it is cancelled.
     const encoded = new Response(modelForm('request', link(), new File([new Uint8Array(2 * 1024 * 1024)], 'big.stl')))
-    const request = new Request('http://localhost/api/v1/requests', {
+    const type = encoded.headers.get('content-type')!
+    const bytes = new Uint8Array(await encoded.arrayBuffer())
+    const declared = new Request('http://localhost/api/v1/requests', {
       method: 'POST',
-      headers: { 'content-type': encoded.headers.get('content-type')! },
-      body: await encoded.blob(),
+      headers: { 'content-type': type, 'content-length': String(bytes.length) },
+      body: bytes,
     })
+    // Sent in chunks with no length declared, as a chunked upload arrives.
+    const streamed = new Request('http://localhost/api/v1/requests', {
+      method: 'POST',
+      headers: { 'content-type': type },
+      body: new ReadableStream({
+        start(controller) {
+          for (let at = 0; at < bytes.length; at += 64 * 1024) controller.enqueue(bytes.subarray(at, at + 64 * 1024))
+          controller.close()
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit)
+    let handled = 0
+    const receive = (request: Request) =>
+      withApiModelUpload(request, 'request', apiModelRequestInputSchema, 1024 * 1024 + 1, async () => handled++).catch(
+        (error: unknown) => (error as Response).status,
+      )
 
-    const refusal = await apiModelUpload(request, 'request', apiModelRequestInputSchema, 1024).catch((error: unknown) => error)
+    expect([await receive(declared), await receive(streamed), handled]).toEqual([413, 413, 0])
+  })
 
-    expect(refusal).toBeInstanceOf(Response)
-    expect((refusal as Response).status).toBe(413)
+  it('refuses a body that stops arriving, and frees its upload slot', async () => {
+    await seeded(async (seed) =>
+      (await seed.scoped(workspaces.home)).setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS),
+    )
+    const { vi } = await import('vitest')
+    const { handlers } = await route('/api/v1/quotes')
+    const encoded = new Response(modelForm('quote', { printType: 'filament' }))
+    const prefix = new Uint8Array(await encoded.arrayBuffer()).subarray(0, 100)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const stalled = handlers.POST!({
+        request: new Request('http://localhost/api/v1/quotes', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${readToken}`, 'content-type': encoded.headers.get('content-type')! },
+          body: new ReadableStream({ start: (controller) => controller.enqueue(prefix) }),
+          duplex: 'half',
+        } as RequestInit),
+        params: {},
+      })
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0))
+      vi.advanceTimersByTime((await import('./api')).API_BODY_IDLE_MS)
+      const response = await stalled
+
+      expect({ status: response.status, message: (await response.json()).error.message }).toEqual({
+        status: 400,
+        message: expect.stringContaining('stopped arriving'),
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect((await call(readToken, 'POST', '/api/v1/quotes', modelForm('quote', { printType: 'filament' }))).status).toBe(200)
+  })
+
+  it('takes 2 models at once in a workspace, and answers a third with 429', async () => {
+    await seeded(async (seed) =>
+      (await seed.scoped(workspaces.home)).setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS),
+    )
+    const { handlers } = await route('/api/v1/quotes')
+    const encoded = new Response(modelForm('quote', { printType: 'filament' }))
+    const prefix = new Uint8Array(await encoded.arrayBuffer()).subarray(0, 100)
+    const senders: ReadableStreamDefaultController<Uint8Array>[] = []
+    const send = () =>
+      handlers.POST!({
+        request: new Request('http://localhost/api/v1/quotes', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${readToken}`, 'content-type': encoded.headers.get('content-type')! },
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              senders.push(controller)
+              controller.enqueue(prefix)
+            },
+          }),
+          duplex: 'half',
+        } as RequestInit),
+        params: {},
+      })
+    const arriving = [send(), send()]
+    const { vi } = await import('vitest')
+    await vi.waitFor(() => expect(senders).toHaveLength(2))
+
+    const third = await send()
+
+    expect({ status: third.status, code: (await third.json()).error.code }).toEqual({ status: 429, code: 'rate_limited' })
+    for (const sender of senders.slice(0, 2)) sender.error(new Error('the sender went away'))
+    expect((await Promise.all(arriving)).map((response) => response.status)).toEqual([400, 400])
+  })
+
+  it('leaves nothing behind when the service refuses a model it was sent, and answers with its reason', async () => {
+    const dataDirectory = process.env.DATA_DIR!
+
+    const refused = await call(writeToken, 'POST', '/api/v1/requests', modelForm('request', { ...link(), materialId: 'grey' }))
+
+    expect(refused).toMatchObject({
+      status: 400,
+      body: { error: { code: 'invalid_request', message: 'choose a resin or filament that matches this print’s type' } },
+    })
+    const left = async (directory: string) =>
+      (await fs.promises.readdir(path.join(dataDirectory, directory)).catch(() => [])).filter((name) => !name.startsWith('.'))
+    expect({ staged: await left('uploads'), tus: await left('tus') }).toEqual({ staged: [], tus: [] })
+    expect([...(await (await context()).repository.activeUploadIds(Date.now()))]).toEqual([])
+  })
+
+  it('makes a request with its model for a workspace member', async () => {
+    const created = await call(
+      writeToken,
+      'POST',
+      '/api/v1/requests',
+      modelForm('request', { ...link(), sourceUrl: undefined, requester: { kind: 'member', id: 'helper' } }),
+    )
+
+    expect(created).toMatchObject({ status: 201, body: { hasModel: true, requester: { kind: 'member', id: 'helper' } } })
+  })
+
+  it('refuses a model while a storage move pauses uploads', async () => {
+    const { STORAGE_MIGRATION_SETTING } = await import('./storageMigration')
+    // Set once the workspace is running, as a move starts, rather than resumed at startup.
+    await (await context()).repository.setSetting(STORAGE_MIGRATION_SETTING, { state: 'running' })
+
+    const created = await call(writeToken, 'POST', '/api/v1/requests', modelForm('request', link()))
+
+    expect({ status: created.status, code: created.body.error.code }).toEqual({ status: 503, code: 'unavailable' })
   })
 
   it('refuses a quote until the workspace saves its pricing', async () => {
@@ -369,6 +504,58 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect(priced).toMatchObject({ status: 200, body: { quantity: 3, printType: 'filament', printer: { id: 'mk4' } } })
     expect(model.body.printer).toEqual({ id: 'mk4' })
     expect(priced.body.total).toEqual(model.body.total)
+  })
+
+  it('prices a model in the material and print type asked for, and refuses a print type the workspace does not offer', async () => {
+    await seeded(async (seed) => {
+      const home = await seed.scoped(workspaces.home)
+      await home.setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS)
+      await home.changeInventory('consumables', (items) => [...items, { id: 'white', kind: 'filament', name: 'PLA White', pricePerKg: 60 }])
+    })
+
+    const white = await call(readToken, 'POST', '/api/v1/quotes', modelForm('quote', { printType: 'filament', materialId: 'white' }))
+    const black = await call(readToken, 'POST', '/api/v1/quotes', modelForm('quote', { printType: 'filament' }))
+    const resin = await call(readToken, 'POST', '/api/v1/quotes', modelForm('quote', { printType: 'resin' }))
+    const text = await call(
+      readToken,
+      'POST',
+      '/api/v1/quotes',
+      modelForm('quote', { printType: 'filament' }, new File(['not a model'], 'bracket.txt')),
+    )
+
+    expect([white.body.material, black.body.material]).toEqual([{ id: 'white' }, { id: 'black' }])
+    expect(white.body.total.cost).toBeGreaterThan(black.body.total.cost)
+    expect([resin.status, resin.body.error.code, text.status, text.body.error.code]).toEqual([
+      400,
+      'invalid_request',
+      415,
+      'unsupported_media_type',
+    ])
+  })
+
+  it('prices each request on the printer it has, when two printers share its print type', async () => {
+    await seeded(async (seed) => {
+      const home = await seed.scoped(workspaces.home)
+      await home.setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS)
+      await home.changeInventory('printers', (items) => [
+        ...items,
+        { id: 'mini', name: 'Prusa Mini', printType: 'filament', purchasePrice: 400, lifespanHours: 2000, powerWatts: 80 },
+      ])
+    })
+    const ids: string[] = []
+    for (const name of ['First', 'Second'])
+      ids.push(
+        (await call(writeToken, 'POST', '/api/v1/requests', modelForm('request', { ...link({ name }), sourceUrl: undefined }))).body.id,
+      )
+    await (await context()).assetQueue.idle()
+
+    const assigned = await Promise.all(ids.map(async (id) => (await call(readToken, 'GET', `/api/v1/requests/${id}`)).body.printer?.id))
+    const quoted = await Promise.all(
+      ids.map(async (requestId) => (await call(readToken, 'POST', '/api/v1/quotes', { requestId })).body.printer?.id),
+    )
+
+    expect(new Set(assigned)).toEqual(new Set(['mk4', 'mini']))
+    expect(quoted).toEqual(assigned)
   })
 
   it('refuses a model it cannot read', async () => {

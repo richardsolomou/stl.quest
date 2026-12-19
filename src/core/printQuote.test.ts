@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Consumable } from './consumables'
-import { DEFAULT_PRICE_CALCULATOR_SETTINGS, priceRequest, roundQuote } from './priceCalculator'
+import { DEFAULT_PRICE_CALCULATOR_SETTINGS } from './priceCalculator'
 import { quotePrint } from './printQuote'
 
 const rates = { ...DEFAULT_PRICE_CALCULATOR_SETTINGS, currency: 'EUR' as const, markupPercent: 25 }
@@ -11,19 +11,20 @@ const library: Consumable[] = [
 const estimate = { material: 40, materialUnit: 'g' as const, minutes: 120 }
 
 describe('quotePrint', () => {
-  it('prices a print as the request estimate does, rounded as the calculator shows it', () => {
+  it('prices each copy in its material with waste and failures, marked up, and rounded as the calculator shows it', () => {
     const quote = quotePrint({ rates, consumables: library }, { printType: 'filament', estimate, quantity: 3, materialId: 'silk' })
-    const estimated = roundQuote(
-      priceRequest({ rates, consumables: library }, { ...estimate, printType: 'filament', quantity: 3, materialId: 'silk' })!.result,
-      'EUR',
-    )
 
-    expect(quote).toMatchObject({
+    // 40 g with 25% supports and waste is 50 g of PLA Silk at 45 a kg: 2.25, and 2.475 with 10% for failures. A 25%
+    // markup makes it 3.09; the calculator shows a cost to the cent and a price to ten cents.
+    expect(quote).toEqual({
       currency: 'EUR',
+      printType: 'filament',
       quantity: 3,
+      printer: null,
       material: { id: 'silk' },
       estimate: { material: 40, materialUnit: 'g', printMinutes: 120 },
-      total: { cost: estimated.estimatedCost, price: estimated.suggestedPrice },
+      perCopy: { cost: 2.48, price: 3.1 },
+      total: { cost: 7.44, price: 9.3 },
     })
   })
 

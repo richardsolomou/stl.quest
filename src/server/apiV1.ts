@@ -3,7 +3,7 @@ import { modelFormat } from '../core/assetKeys'
 import { InvalidMeshError } from '../core/mesh/stl'
 import { MAX_UPLOAD_BYTES } from '../core/uploadLimits'
 import { appPath } from '../basePath'
-import { apiBodyKind, apiError, apiJson, apiModelUpload, apiParse, apiRoute, type ApiContext } from './api'
+import { apiBodyKind, apiError, apiJson, apiParse, apiRoute, withApiModelUpload, type ApiContext, type ApiModelFile } from './api'
 import {
   apiCopyMoveInputSchema,
   apiLinkRequestInputSchema,
@@ -66,16 +66,17 @@ async function createLinkedRequest({ service, identity }: ApiContext, request: R
 }
 
 async function createModelRequest(context: ApiContext, request: Request) {
-  return await withModelUploadSlot(context, async () => {
-    const { file, fields } = await apiModelUpload(request, 'request', apiModelRequestInputSchema, MAX_UPLOAD_BYTES)
-    if (!modelFormat(file.name)) throw new Response(serverMessages().server.publicUpload.unsupported, { status: 415 })
-    const { printType, requester, ...rest } = fields
-    return await createRequestFromModel(context, file, {
-      ...rest,
-      requestedPrintType: printType,
-      requester: serviceRequester(requester),
-    })
-  })
+  return await withModelUploadSlot(context, () =>
+    withApiModelUpload(request, 'request', apiModelRequestInputSchema, MAX_UPLOAD_BYTES, async ({ file, fields }) => {
+      if (!modelFormat(file.name)) throw new Response(serverMessages().server.publicUpload.unsupported, { status: 415 })
+      const { printType, requester, ...rest } = fields
+      return await createRequestFromModel(context, file, {
+        ...rest,
+        requestedPrintType: printType,
+        requester: serviceRequester(requester),
+      })
+    }),
+  )
 }
 
 function serviceRequester(requester: z.output<typeof apiRequesterInputSchema>) {
@@ -98,23 +99,24 @@ export const createQuote = apiRoute('POST /api/v1/quotes', 'read', async (contex
     const { requestId } = await apiJson(request, apiRequestQuoteInputSchema)
     return Response.json(await context.service.quote({ requestId }, context.identity))
   }
-  return await withModelUploadSlot(context, async () => {
-    const { file, fields } = await apiModelUpload(request, 'quote', apiModelQuoteInputSchema, MAX_UPLOAD_BYTES)
-    if (!modelFormat(file.name)) throw new Response(serverMessages().server.publicUpload.unsupported, { status: 415 })
-    const measured = await measureModel(context, file)
-    if (measured.modelVolumeMm3 === undefined) throw new Response(serverMessages().server.api.noEstimate, { status: 422 })
-    const { modelVolumeMm3, modelSurfaceAreaMm2, modelDimensions } = measured
-    return Response.json(
-      await context.service.quote({ ...fields, model: { modelVolumeMm3, modelSurfaceAreaMm2, modelDimensions } }, context.identity),
-    )
-  })
+  return await withModelUploadSlot(context, () =>
+    withApiModelUpload(request, 'quote', apiModelQuoteInputSchema, MAX_UPLOAD_BYTES, async ({ file, fields }) => {
+      if (!modelFormat(file.name)) throw new Response(serverMessages().server.publicUpload.unsupported, { status: 415 })
+      const measured = await measureModel(context, file)
+      if (measured.modelVolumeMm3 === undefined) throw new Response(serverMessages().server.api.noEstimate, { status: 422 })
+      const { modelVolumeMm3, modelSurfaceAreaMm2, modelDimensions } = measured
+      return Response.json(
+        await context.service.quote({ ...fields, model: { modelVolumeMm3, modelSurfaceAreaMm2, modelDimensions } }, context.identity),
+      )
+    }),
+  )
 })
 
 /** Measures a model in the asset worker, as a public form's upload is, without storing it anywhere. */
-async function measureModel({ assetQueue }: ApiContext, file: File) {
+async function measureModel({ assetQueue }: ApiContext, file: ApiModelFile) {
   const messages = serverMessages().server
   try {
-    return await assetQueue.measureModel(file.size, async () => new Uint8Array(await file.arrayBuffer()))
+    return await assetQueue.measureModel(file.size, async () => new Uint8Array(await file.blob.arrayBuffer()))
   } catch (error) {
     if (error instanceof SourceTooLargeError)
       throw new Response(messages.api.modelTooLarge(MAX_UPLOAD_BYTES / 1024 / 1024), { status: 413 })
