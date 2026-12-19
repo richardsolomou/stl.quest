@@ -26,7 +26,7 @@ import { appPath } from '../basePath'
 import { MAX_USER_NAME_LENGTH } from '../core/identity'
 import { requesterSchema } from './schemas'
 import { requesterNeedsAdmin } from '../core/requester'
-import { MAX_CONTACT_EMAIL_LENGTH } from '../core/tracking'
+import { MAX_EMAIL_ADDRESS_LENGTH } from '../core/email'
 
 const WORKSPACE_METADATA_KEY = 'stlQuestWorkspaceId'
 const uploadRequests = new UploadRequestLimiter()
@@ -56,7 +56,7 @@ const metadataSchema = z.object({
   attachToRequestId: z.preprocess((value) => (value === null ? undefined : value), z.string().uuid().optional()),
   // Both present when an admin makes the request for someone without an account.
   contactName: optionalMetadataString(MAX_USER_NAME_LENGTH),
-  contactEmail: optionalMetadataString(MAX_CONTACT_EMAIL_LENGTH),
+  contactEmail: optionalMetadataString(MAX_EMAIL_ADDRESS_LENGTH),
   requesterUserId: optionalMetadataString(100),
 })
 

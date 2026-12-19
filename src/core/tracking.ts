@@ -1,10 +1,9 @@
+import { plausibleEmailAddress } from './email'
 import { MAX_USER_NAME_LENGTH, normalizeEmail } from './identity'
 import { workflow, type StatusId } from './workflow'
 
 /** Someone without an account who asked for a print, such as a customer an operator entered a request for. */
 export type RequestContact = { name: string; email: string }
-
-export const MAX_CONTACT_EMAIL_LENGTH = 254
 
 /**
  * The contact a form names, trimmed and with its email normalized, or undefined when either field is missing or the email
@@ -14,7 +13,7 @@ export function requestContact(name: string, email: string): RequestContact | un
   const trimmedName = name.trim()
   const normalizedEmail = normalizeEmail(email)
   if (!trimmedName || trimmedName.length > MAX_USER_NAME_LENGTH) return undefined
-  if (normalizedEmail.length > MAX_CONTACT_EMAIL_LENGTH || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) return undefined
+  if (!plausibleEmailAddress(normalizedEmail)) return undefined
   return { name: trimmedName, email: normalizedEmail }
 }
 

@@ -206,7 +206,7 @@ export type PublicPrintRequest = Omit<
   | 'contact'
   | 'trackingToken'
 > & {
-  /** A member's user ID, or `contact:<request ID>` for a contact's request. */
+  /** A member's user ID, or `contact:<ID of the contact's first request>`, shared by all of one contact's requests. */
   requesterId: string
   /** Only admins see who a contact is beyond their name. */
   contact?: RequestContact

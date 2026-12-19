@@ -4,7 +4,8 @@ import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { MAX_USER_NAME_LENGTH } from '../../core/identity'
 import type { Requester } from '../../core/requester'
-import { MAX_CONTACT_EMAIL_LENGTH, requestContact } from '../../core/tracking'
+import { MAX_EMAIL_ADDRESS_LENGTH } from '../../core/email'
+import { requestContact } from '../../core/tracking'
 import { useI18n } from '../i18n'
 
 /** An admin's entry of the person without an account a request is for; closed means the request is the admin's own. */
@@ -82,7 +83,7 @@ export function RequestContactFields({
             inputMode="email"
             autoComplete="off"
             value={values.email}
-            maxLength={MAX_CONTACT_EMAIL_LENGTH}
+            maxLength={MAX_EMAIL_ADDRESS_LENGTH}
             onChange={(event) => onChange({ ...values, email: event.target.value })}
           />
         </Field>

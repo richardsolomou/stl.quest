@@ -33,7 +33,7 @@ import {
 } from '../core/printJobs'
 import { MAX_RESTOCK_SPOOLS, type SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import { workflow } from '../core/workflow'
-import { isTrackingToken, MAX_CONTACT_EMAIL_LENGTH } from '../core/tracking'
+import { isTrackingToken } from '../core/tracking'
 import { MAX_CONSUMABLES, SUPPLY_UNITS } from '../core/consumables'
 import { ORDER_VENDORS } from '../core/orders/orderEmail'
 import type { OrderRestockInput } from '../core/orders/orderRestock'
@@ -94,7 +94,7 @@ const coverImage = z
 /** Someone without an account a request is for; only admins enter one. */
 export const requestContactSchema = z.object({
   name: z.string().trim().min(1).max(MAX_USER_NAME_LENGTH),
-  email: z.email().max(MAX_CONTACT_EMAIL_LENGTH).transform(normalizeEmail),
+  email: z.email().max(MAX_EMAIL_ADDRESS_LENGTH).transform(normalizeEmail),
 })
 /** Who a new request is for, when not the person making it; see `Requester`. */
 export const requesterSchema = z.discriminatedUnion('kind', [
@@ -118,7 +118,7 @@ export const beginProviderInviteSchema = z.object({ token: inviteToken, provider
 export const acceptInviteSchema = z.object({
   token: inviteToken,
   name: z.string().trim().min(1).max(MAX_USER_NAME_LENGTH),
-  email: z.email().max(MAX_CONTACT_EMAIL_LENGTH).transform(normalizeEmail),
+  email: z.email().max(254).transform(normalizeEmail),
   password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
 })
 
@@ -354,7 +354,7 @@ export const shareFilamentPriceSchema = z.object({ consumableId: z.string().trim
 export const passwordAuthSettingsSchema = z.object({ enabled: z.boolean() })
 export const setOwnPasswordSchema = z.object({ password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH) })
 export const changeOwnEmailSchema = z.object({
-  email: z.email().max(MAX_CONTACT_EMAIL_LENGTH).transform(normalizeEmail),
+  email: z.email().max(254).transform(normalizeEmail),
   password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
 })
 export const unlinkOwnAccountSchema = z.object({ provider: z.enum(['credential', ...SOCIAL_AUTH_PROVIDERS]) })
