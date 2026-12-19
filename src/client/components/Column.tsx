@@ -534,15 +534,18 @@ export function Column({
                         <span className="px-0.5 text-xs font-semibold text-muted-foreground">{pass.nextForPrinter}</span>
                         <StationSuggestion
                           entry={station.next}
+                          queued={station.nextFrom === 'todo'}
                           onOpen={onOpenRequest}
                           onStart={
                             isAdmin && onStartRequest && station.printer
                               ? ({ request, count }) =>
                                   onStartRequest(
                                     request.id,
-                                    'up_next',
+                                    station.nextFrom ?? 'up_next',
                                     count,
-                                    request.groups.filter((group) => group.status === 'up_next').map((group) => group.id),
+                                    request.groups
+                                      .filter((group) => group.status === (station.nextFrom ?? 'up_next'))
+                                      .map((group) => group.id),
                                     station.printer!.id,
                                   )
                               : undefined
@@ -609,13 +612,18 @@ function Station({
   )
 }
 
-/** The up-next print waiting for an idle printer, offered where the operator is looking rather than as a second card. */
+/**
+ * The print waiting for an idle printer, offered where the operator is looking rather than as a second card. A print
+ * offered from the queue starts with an outline button, keeping thermal red for what up next has lined up.
+ */
 function StationSuggestion({
   entry,
+  queued,
   onOpen,
   onStart,
 }: {
   entry: BoardRequestEntry
+  queued: boolean
   onOpen: (requestId: string) => void
   onStart?: (entry: BoardRequestEntry) => void
 }) {
@@ -633,7 +641,7 @@ function StationSuggestion({
         </span>
       </button>
       {onStart && (
-        <Button type="button" size="sm" className="shrink-0" onClick={() => onStart(entry)}>
+        <Button type="button" size="sm" variant={queued ? 'outline' : 'default'} className="shrink-0" onClick={() => onStart(entry)}>
           {t.board.pass.advance.in_progress}
           <ArrowRight />
         </Button>

@@ -22,7 +22,7 @@ describe('boardStations', () => {
 
   it('collects copies with no active printer into a trailing unassigned station', () => {
     const stations = boardStations([mars], [entry('loose'), entry('gone', 'retired')], [])
-    expect(stations.at(-1)).toEqual({ printer: undefined, entries: [entry('loose'), entry('gone', 'retired')], next: undefined })
+    expect(stations.at(-1)).toEqual({ printer: undefined, entries: [entry('loose'), entry('gone', 'retired')] })
   })
 
   it('omits the unassigned station when every copy has a printer', () => {
@@ -39,9 +39,24 @@ describe('boardStations', () => {
     expect(station.next?.key).toBe('second')
   })
 
-  it('offers nothing when no up-next entry is assigned to the printer', () => {
-    const [station] = boardStations([mars], [], [entry('elsewhere', 'a1')])
+  it('offers nothing when no up-next or queued entry is assigned to the printer', () => {
+    const [station] = boardStations([mars], [], [entry('elsewhere', 'a1')], [entry('queued elsewhere', 'a1')])
     expect(station.next).toBeUndefined()
+  })
+
+  it('marks an up-next offer as coming from up next', () => {
+    const [station] = boardStations([mars], [], [entry('lead', 'mars'), entry('second', 'mars')], [entry('queued', 'mars')])
+    expect(station).toMatchObject({ next: { key: 'second' }, nextFrom: 'up_next' })
+  })
+
+  it('offers the first queued entry assigned to the printer when up next has none for it', () => {
+    const [, station] = boardStations([mars, a1], [], [], [entry('resin job', 'mars'), entry('first', 'a1'), entry('second', 'a1')])
+    expect(station).toMatchObject({ next: { key: 'first' }, nextFrom: 'todo' })
+  })
+
+  it('offers a queued entry even when the printer is the lead ticket only', () => {
+    const [station] = boardStations([mars], [], [entry('lead', 'mars')], [entry('queued', 'mars')])
+    expect(station).toMatchObject({ next: { key: 'queued' }, nextFrom: 'todo' })
   })
 })
 

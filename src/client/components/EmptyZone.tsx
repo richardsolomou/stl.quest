@@ -52,17 +52,18 @@ export function EmptyQueue({
 
 /**
  * An empty up next, with a pointer back to the queue when it has prints: in a narrow lane a ghost lead ticket on its
- * stretch of rail, and on a wide board a slot above the queue it points down to.
+ * stretch of rail, and on a wide board a muted line above the queue it points down to.
  */
 export function EmptyRail({ hint, nudge, stacked = false }: { hint: string; nudge?: string; stacked?: boolean }) {
+  // On the wide workbench an empty up next folds to its heading and a line, so the queue below keeps the column.
   if (stacked)
     return (
-      <div className="flex flex-col gap-2">
-        <p className={cn(slot, 'flex min-h-24 items-center px-3 py-3 text-pretty')}>{hint}</p>
+      <div className="flex flex-col gap-1 px-1 text-sm text-pretty text-muted-foreground">
+        <p>{hint}</p>
         {nudge && (
-          <p className="flex items-start gap-1.5 px-1 text-sm text-muted-foreground">
+          <p className="flex items-start gap-1.5">
             <ArrowDown aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span className="text-pretty">{nudge}</span>
+            <span>{nudge}</span>
           </p>
         )}
       </div>
@@ -110,7 +111,8 @@ export function AddPrintersLink({ label }: { label: string }) {
   )
 }
 
-/** An empty shelf: a slip-shaped slot holding the one line that says what lands there. */
-export function EmptyShelf({ hint }: { hint: string }) {
+/** An empty shelf: a slip-shaped slot holding the one line that says what lands there, or the line alone when folded. */
+export function EmptyShelf({ hint, folded = false }: { hint: string; folded?: boolean }) {
+  if (folded) return <p className="px-1 text-sm text-pretty text-muted-foreground">{hint}</p>
   return <p className={cn(slot, 'px-2.5 py-2 text-pretty')}>{hint}</p>
 }

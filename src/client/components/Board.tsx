@@ -655,7 +655,7 @@ export function Board({
 
   const entriesOf = (status: StatusId) => statusEntries.get(status)?.entries ?? []
   const totalOf = (status: StatusId) => statusEntries.get(status)?.total ?? 0
-  const stations = boardStations(printers, entriesOf('in_progress'), entriesOf('up_next'))
+  const stations = boardStations(printers, entriesOf('in_progress'), entriesOf('up_next'), entriesOf('todo'))
   const stationPlates = platesOnStations(plates ?? [], requests, countsOf)
   const idlePrinters = stations.filter((station) => station.printer && station.entries.length === 0).length
   const readyPeople = new Set(entriesOf('done').map(({ request }) => request.requesterId)).size
@@ -707,7 +707,7 @@ export function Board({
         action={isAdmin && stations.length === 0 ? <AddPrintersLink label={empty.addPrinters} /> : undefined}
       />
     ),
-    post_processing: <EmptyShelf hint={empty.finishing[printTypeCopy(printTypes)]} />,
+    post_processing: <EmptyShelf hint={empty.finishing[printTypeCopy(printTypes)]} folded={wide} />,
     done: <EmptyShelf hint={empty.ready[role]} />,
   }
 
