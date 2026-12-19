@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { monitorForElements, type ElementEventPayloadMap } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter'
 import { extractClosestEdge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge/extract-closest-edge'
 import { useNavigate } from '@tanstack/react-router'
@@ -7,7 +7,6 @@ import { usePostHog } from '@posthog/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { SearchX } from 'lucide-react'
-import { cn } from '@/lib/utils'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from '@/components/ui/empty'
 import { requestQueueOrder, type BoardSort, type PrintGroup, type PrinterProfile, type PublicPrintRequest } from '../../core/types'
 import { compareCompletedQueue, compareRequesterPriorityQueues, compareRoundRobinQueue } from '../../core/requestQueue'
@@ -62,7 +61,6 @@ import {
 } from '../boardSelection'
 import { Column, type ZoneLayout } from './Column'
 import { boardStations } from '../boardStations'
-import { StationStrip } from './StationStrip'
 import { AddPrintersLink, EmptyQueue, EmptyRail, EmptyShelf, EmptyStations } from './EmptyZone'
 import { SelectionBar, type AssignAction } from './SelectionBar'
 import { StageJumpBar } from './StageJumpBar'
@@ -222,6 +220,12 @@ export function Board({
   const [settlingCardKeys, setSettlingCardKeys] = useState<Set<string>>(new Set())
   const [stepMoves, setStepMoves] = useState<StepMove[]>([])
   const lanesRef = useRef<HTMLDivElement>(null)
+  const [lanes, setLanes] = useState<HTMLDivElement | null>(null)
+  const lanesCallback = useCallback((element: HTMLDivElement | null) => {
+    lanesRef.current = element
+    setLanes(element)
+  }, [])
+  const wide = useWideBoard(lanes)
   const priorityStatus = workflow.statuses[0].id
   const completedStatus = workflow.statuses.at(-1)?.id
   const usageTracking = useUsageTracking()
@@ -693,7 +697,9 @@ export function Board({
         invite={isAdmin ? empty.invite : undefined}
       />
     ),
-    up_next: <EmptyRail hint={empty.upNext[role]} nudge={isAdmin && entriesOf('todo').length > 0 ? empty.upNextNudge : undefined} />,
+    up_next: (
+      <EmptyRail hint={empty.upNext[role]} nudge={isAdmin && entriesOf('todo').length > 0 ? empty.upNextNudge : undefined} stacked={wide} />
+    ),
     in_progress: (
       <EmptyStations
         fleet={stations.length > 0}
@@ -705,7 +711,7 @@ export function Board({
     done: <EmptyShelf hint={empty.ready[role]} />,
   }
 
-  const zone = (status: StatusId, layout: ZoneLayout, detail?: string) => {
+  const zone = (status: StatusId, layout: ZoneLayout, detail?: string, className?: string) => {
     const definition = workflow.statuses.find((candidate) => candidate.id === status)
     if (!definition) return null
     return (
@@ -713,6 +719,7 @@ export function Board({
         status={status}
         layout={layout}
         detail={detail}
+        className={className}
         empty={emptyZones[status]}
         entries={entriesOf(status)}
         stations={layout === 'stations' || advanceTargets.get(status) === 'in_progress' ? stations : undefined}
@@ -874,15 +881,22 @@ export function Board({
         className="@min-[960px]:hidden"
         stages={workflow.statuses.map(({ id }) => ({ id, label: statusText(t, 'label', id), total: totalOf(id) }))}
       />
-      {/* The side columns keep their laptop width and widen only on large screens, so the centre column is never squeezed. */}
+      {/* The side columns keep their laptop width and widen only on large screens, so the printers in the centre are never squeezed. */}
       <div
-        ref={lanesRef}
-        className="grid min-h-0 flex-1 gap-4 p-3 @max-[959px]:snap-x @max-[959px]:snap-mandatory @max-[959px]:scroll-px-3 @max-[959px]:auto-cols-[min(86cqw,24rem)] @max-[959px]:grid-flow-col @max-[959px]:overflow-x-auto @min-[960px]:grid-cols-[minmax(14rem,clamp(17rem,22cqw,21rem))_minmax(22rem,1fr)_minmax(13rem,clamp(15rem,20cqw,19rem))]"
+        ref={lanesCallback}
+        className="grid min-h-0 flex-1 gap-4 p-3 @max-[959px]:snap-x @max-[959px]:snap-mandatory @max-[959px]:scroll-px-3 @max-[959px]:auto-cols-[min(86cqw,24rem)] @max-[959px]:grid-flow-col @max-[959px]:overflow-x-auto @min-[960px]:grid-cols-[minmax(15rem,clamp(17rem,22cqw,21rem))_minmax(22rem,1fr)_minmax(13rem,clamp(15rem,20cqw,19rem))]"
       >
-        {zone('todo', 'list', pass.queueDetail(new Set(entriesOf('todo').map(({ request }) => request.id)).size))}
+        {/* Up next sits above the queue it is drawn from, and each holds half the column; narrow lanes keep stage order. */}
+        <div className="grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-4 @max-[959px]:contents">
+          {zone(
+            'todo',
+            'list',
+            pass.queueDetail(new Set(entriesOf('todo').map(({ request }) => request.id)).size),
+            '@min-[960px]:row-start-2',
+          )}
+          {zone('up_next', wide ? 'next' : 'rail', pass.upNextDetail, '@min-[960px]:row-start-1')}
+        </div>
         <div className="app-scrollbar flex min-h-0 min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-y-contain @max-[959px]:contents">
-          <StationStrip stations={stations} className={cn('hidden @min-[960px]:flex', stations.length <= 4 && '@min-[1400px]:hidden')} />
-          {zone('up_next', 'rail', pass.upNextDetail)}
           {zone('in_progress', 'stations', pass.stationsDetail(stations.filter(({ printer }) => printer).length, idlePrinters))}
         </div>
         {/* Finishing and ready each hold half the column, so neither shelf's height depends on what the other holds. */}
@@ -1165,4 +1179,18 @@ function platesOnStations(
     byPrinter.set(plate.printerId, [...(byPrinter.get(plate.printerId) ?? []), plate])
   }
   return byPrinter
+}
+
+/** Whether the board is at least 960px wide, where up next becomes a list beside the printers rather than a lane of tickets. */
+function useWideBoard(lanes: HTMLElement | null) {
+  const [wide, setWide] = useState(false)
+  useLayoutEffect(() => {
+    // The board section is the container the layout's queries measure, so this reads the same width they do.
+    const board = lanes?.closest('.board')
+    if (!board) return
+    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 960))
+    observer.observe(board)
+    return () => observer.disconnect()
+  }, [lanes])
+  return wide
 }

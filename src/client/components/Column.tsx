@@ -33,10 +33,11 @@ import type { PlateView } from '../queries'
 import type { CardPlate } from '../boardPlates'
 
 /**
- * How a stage lays out its copies: the queue as a dense backlog `list`, up next as tickets on a `rail`, printing as
- * printer `stations`, and finishing and ready as a `shelf`.
+ * How a stage lays out its copies: the queue as a dense backlog `list`, up next as a `next` list led by the print that
+ * fires next on a wide board or as tickets on a `rail` in a narrow lane, printing as printer `stations`, and finishing
+ * and ready as a `shelf`.
  */
-export type ZoneLayout = 'list' | 'rail' | 'stations' | 'shelf'
+export type ZoneLayout = 'list' | 'next' | 'rail' | 'stations' | 'shelf'
 
 /**
  * Tickets the up-next rail hangs, then compact rows shown before the rest fold behind "Show all", so a farm's backlog
@@ -52,6 +53,7 @@ const shelfItemKey = (item: ShelfItem) => (item.type === 'entry' ? item.entry.ke
 export function Column({
   status,
   layout,
+  className,
   detail,
   empty,
   total,
@@ -98,6 +100,8 @@ export function Column({
 }: {
   status: StatusId
   layout: ZoneLayout
+  /** Placement on the board's grid. */
+  className?: string
   detail?: ReactNode
   /** What the stage shows while it holds nothing, saying what lands there; filtered boards show a plain line instead. */
   empty?: ReactNode
@@ -231,7 +235,7 @@ export function Column({
   const orderedIds = useMemo(() => entries.map((entry) => entry.request.id), [entries])
   const listItems = useMemo<ShelfItem[]>(
     () =>
-      layout !== 'list' && layout !== 'shelf'
+      layout !== 'list' && layout !== 'next' && layout !== 'shelf'
         ? []
         : groupShelfByRequester
           ? shelfByRequester(entries).flatMap((group) => [
@@ -246,7 +250,8 @@ export function Column({
     getScrollElement: () => bodyRef.current,
     // Measured heights follow the item, not its index, so a row leaving the list does not hand its height to the next one.
     getItemKey: (index) => shelfItemKey(listItems[index]),
-    estimateSize: (index) => (listItems[index]?.type === 'requester' ? 36 : layout === 'list' ? 68 : 52),
+    estimateSize: (index) =>
+      listItems[index]?.type === 'requester' ? 36 : layout === 'shelf' ? 52 : index === 0 && layout === 'next' ? 140 : 68,
     overscan: 12,
   })
 
@@ -352,6 +357,7 @@ export function Column({
       className={cn(
         'column-lane zone flex min-h-0 min-w-0 snap-start flex-col',
         (layout === 'rail' || layout === 'stations') && '@min-[960px]:flex-none',
+        className,
       )}
       data-status={status}
       data-stage={status}
@@ -389,7 +395,7 @@ export function Column({
         className={cn(
           // The gutter is always reserved: a scrollbar that took width when it appeared would rewrap the cards, change the shelf's height, and flicker on and off.
           'column-body app-scrollbar relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain [scrollbar-gutter:stable] rounded-lg transition-[background-color]',
-          (layout === 'list' || layout === 'shelf') && 'virtualized px-1',
+          layout !== 'rail' && layout !== 'stations' && 'virtualized px-1',
           layout === 'rail' &&
             'gap-3 px-1 pb-2 @min-[960px]:flex-row @min-[960px]:flex-wrap @min-[960px]:items-start @min-[960px]:gap-x-4 @min-[960px]:gap-y-8 @min-[960px]:px-3 @min-[960px]:pt-6 @min-[960px]:pb-4',
           layout === 'stations' && 'gap-3 p-0.5',
@@ -404,7 +410,7 @@ export function Column({
           </Empty>
         )}
         {isEmpty && !filtered && layout !== 'stations' && empty}
-        {(layout === 'list' || layout === 'shelf') && (
+        {layout !== 'rail' && layout !== 'stations' && (
           <div className="virtual-list relative w-full" style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((item) => {
               const listItem = listItems[item.index]
@@ -416,13 +422,19 @@ export function Column({
                   measureElement={virtualizer.measureElement}
                   className={cn(
                     'hover:z-1 focus-within:z-1 has-[.dragging]:z-2 has-[.dragging]:transition-none',
-                    layout === 'list' ? 'border-b border-border py-0.5' : 'pb-1.5',
+                    layout === 'shelf' ? 'pb-1.5' : 'border-b border-border py-0.5',
+                    // The print that fires next stands on its paper above the rows behind it.
+                    layout === 'next' && item.index === 0 && 'border-b-0 pt-0 pb-2',
                   )}
                 >
                   {listItem.type === 'requester' ? (
                     <ShelfRequester entries={listItem.entries} />
                   ) : (
-                    renderCard(listItem.entry, layout === 'list' ? 'row' : 'slip')
+                    renderCard(
+                      listItem.entry,
+                      layout === 'shelf' ? 'slip' : layout === 'next' && item.index === 0 ? 'next' : 'row',
+                      layout === 'next' ? item.index + 1 : undefined,
+                    )
                   )}
                 </VirtualRow>
               )

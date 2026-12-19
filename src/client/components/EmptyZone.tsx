@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, Plus, UserPlus } from 'lucide-react'
+import { ArrowDown, ArrowLeft, Plus, UserPlus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button, buttonVariants } from '@/components/ui/button'
 
@@ -50,8 +50,23 @@ export function EmptyQueue({
   )
 }
 
-/** An empty up-next rail: a ghost lead ticket on its stretch of rail, and a pointer back to the queue when it has prints. */
-export function EmptyRail({ hint, nudge }: { hint: string; nudge?: string }) {
+/**
+ * An empty up next, with a pointer back to the queue when it has prints: in a narrow lane a ghost lead ticket on its
+ * stretch of rail, and on a wide board a slot above the queue it points down to.
+ */
+export function EmptyRail({ hint, nudge, stacked = false }: { hint: string; nudge?: string; stacked?: boolean }) {
+  if (stacked)
+    return (
+      <div className="flex flex-col gap-2">
+        <p className={cn(slot, 'flex min-h-24 items-center px-3 py-3 text-pretty')}>{hint}</p>
+        {nudge && (
+          <p className="flex items-start gap-1.5 px-1 text-sm text-muted-foreground">
+            <ArrowDown aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span className="text-pretty">{nudge}</span>
+          </p>
+        )}
+      </div>
+    )
   return (
     <>
       <div className={cn(railStretch, '@min-[960px]:max-w-[16rem] @min-[960px]:flex-[1_1_13rem]')}>
