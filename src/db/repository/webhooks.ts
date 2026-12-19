@@ -1,4 +1,4 @@
-import { isWebhookEventType, type WebhookEndpoint, type WebhookEventType } from '../../core/webhooks'
+import { isWebhookEventType, type WebhookEndpoint, type WebhookEventType, type WebhookSentType } from '../../core/webhooks'
 import type { webhookEndpoints } from '../schema'
 
 /** A pending delivery whose attempt is due, with the event it sends; where it goes comes with its claim. */
@@ -6,7 +6,7 @@ export type DueWebhookDelivery = {
   id: string
   endpointId: string
   attempts: number
-  event: { id: string; type: WebhookEventType; createdAt: number; data: unknown }
+  event: { id: string; type: WebhookSentType; createdAt: number; data: unknown }
 }
 
 /** Where a claimed attempt goes, read when it is claimed so a switched-off or deleted endpoint gets nothing. */

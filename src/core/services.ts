@@ -120,6 +120,14 @@ import { activeItems, INVENTORY_LIMITS, type InventoryItems, type InventoryKind 
 import { dailyUse, USAGE_RATE_DAYS } from './shopping'
 import { landedConsumables, movedToStore, pricedStoreItems, type ShippingTakenOut, type Store } from './stores'
 import { canDeleteInventoryItem, deletedItemKind } from './inventoryDeletion'
+import {
+  MAX_WEBHOOK_ENDPOINTS,
+  WEBHOOK_DELIVERY_LOG_LIMIT,
+  webhookEventSelection,
+  webhookTestData,
+  type WebhookEndpoint,
+  type WebhookEventType,
+} from './webhooks'
 import { printerLifetimes } from './maintenance'
 import {
   DEFAULT_PRICE_CALCULATOR_SETTINGS,
@@ -1659,6 +1667,73 @@ export class STLQuestService {
     await this.repository.disconnectSpoolman()
     this.changed('settings.changed')
     this.capture(identity.id, 'spoolman_disconnected', {})
+  }
+
+  /** The workspace's webhook endpoints, without their secrets. */
+  async webhookEndpoints(identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.repository.listWebhookEndpoints()
+  }
+
+  /**
+   * Adds an endpoint the server has already checked and given an encrypted secret; the endpoint limit is checked under
+   * the workspace lock, so two admins saving at once cannot pass it.
+   */
+  async createWebhookEndpoint(
+    endpoint: { id: string; url: string; events: WebhookEventType[]; secretEncrypted: string },
+    identity: Identity,
+  ): Promise<WebhookEndpoint> {
+    this.requireAdmin(identity)
+    if (!(await this.repository.createWebhookEndpoint(endpoint, Date.now())))
+      throw new Response(this.text.webhooks.tooMany(MAX_WEBHOOK_ENDPOINTS), { status: 409 })
+    const created = (await this.repository.listWebhookEndpoints()).find(({ id }) => id === endpoint.id)
+    if (!created) throw new Response(this.text.webhooks.notFound, { status: 404 })
+    this.changed('settings.changed')
+    this.capture(identity.id, 'webhook_endpoint_created', { event_count: endpoint.events.length })
+    return created
+  }
+
+  /** Changes the events an endpoint wants or its switch; switching it on clears an automatic switch-off. */
+  async updateWebhookEndpoint(id: string, changes: { events?: unknown; enabled?: boolean }, identity: Identity) {
+    this.requireAdmin(identity)
+    const update: { events?: WebhookEventType[]; enabled?: boolean } = {}
+    if (changes.events !== undefined) {
+      const events = webhookEventSelection(changes.events)
+      if (!events) throw new Response(this.text.webhooks.noEvents, { status: 400 })
+      update.events = events
+    }
+    if (changes.enabled !== undefined) update.enabled = changes.enabled
+    if (!(await this.repository.updateWebhookEndpoint(id, update, Date.now())))
+      throw new Response(this.text.webhooks.notFound, { status: 404 })
+    this.changed('settings.changed')
+  }
+
+  /** Deletes an endpoint and its delivery log; deliveries still waiting are never sent. */
+  async deleteWebhookEndpoint(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.deleteWebhookEndpoint(id))) throw new Response(this.text.webhooks.notFound, { status: 404 })
+    this.changed('settings.changed')
+  }
+
+  /** An endpoint's delivery log: its newest deliveries, kept for 30 days. */
+  async webhookDeliveries(endpointId: string, identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.repository.listWebhookDeliveries(endpointId, WEBHOOK_DELIVERY_LOG_LIMIT)
+  }
+
+  /** Queues the test event for one endpoint; the delivery sweep sends it within seconds and the log shows how it went. */
+  async sendWebhookTestEvent(endpointId: string, identity: Identity) {
+    this.requireAdmin(identity)
+    const endpoint = (await this.repository.listWebhookEndpoints()).find(({ id }) => id === endpointId)
+    if (!endpoint) throw new Response(this.text.webhooks.notFound, { status: 404 })
+    if (!(await this.repository.queueWebhookTestEvent(endpointId, webhookTestData(endpointId), Date.now())))
+      throw new Response(this.text.webhooks.switchedOff, { status: 409 })
+  }
+
+  /** Sends a failed delivery again from its first attempt, with the same `id` so a receiver can still dedupe. */
+  async resendWebhookDelivery(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.resendWebhookDelivery(id, Date.now()))) throw new Response(this.text.webhooks.notFailed, { status: 409 })
   }
 
   /** Links a Spoolman filament to a library filament by its ID, to none with `none`, or back to matching with `auto`. */
