@@ -5,6 +5,8 @@ import {
   classifyNavigation,
   externalOpenStrategies,
   isServerFailure,
+  leftTheApp,
+  requestDecision,
   resolveApplicationUrl,
 } from './navigation'
 
@@ -55,6 +57,33 @@ describe('classifyNavigation', () => {
     'about:blank',
   ])('blocks %s', (url) => {
     expect(classifyNavigation(url)).toEqual({ kind: 'blocked' })
+  })
+})
+
+describe('requestDecision', () => {
+  it('lets a frame inside the page load what the page asked for', () => {
+    expect(requestDecision({ url: 'https://www.youtube.com/embed/x', isTopFrame: false })).toEqual({ kind: 'frame' })
+  })
+
+  it('classifies a top-level request', () => {
+    expect(requestDecision({ url: 'https://evil.example/', isTopFrame: true })).toEqual({ kind: 'external', url: 'https://evil.example/' })
+  })
+
+  it("treats Android's request without the flag as top level", () => {
+    expect([requestDecision({ url: 'https://evil.example/' }), requestDecision({ url: 'https://stl.quest/w/farm' })]).toEqual([
+      { kind: 'external', url: 'https://evil.example/' },
+      { kind: 'internal', url: 'https://stl.quest/w/farm' },
+    ])
+  })
+})
+
+describe('leftTheApp', () => {
+  it('catches a web page outside the app that started loading in the web view', () => {
+    expect(leftTheApp('https://accounts.example.com/oauth')).toBe(true)
+  })
+
+  it.each(['https://stl.quest/w/farm', 'about:blank', 'data:text/html,hi'])('leaves %s alone', (url) => {
+    expect(leftTheApp(url)).toBe(false)
   })
 })
 

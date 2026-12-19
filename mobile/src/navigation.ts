@@ -32,6 +32,26 @@ export function classifyNavigation(url: string, appUrl = APP_URL): NavigationDec
   return EXTERNAL_PROTOCOLS.has(parsed.protocol) ? { kind: 'external', url: parsed.href } : { kind: 'blocked' }
 }
 
+/**
+ * What to do with a request the web view is about to load. A frame inside the page loads what the page asked for, which
+ * the content security policy already limits. Android's blocking path sends no `isTopFrame`, so a request without the
+ * flag counts as top level.
+ */
+export function requestDecision(
+  { url, isTopFrame }: { url: string; isTopFrame?: boolean },
+  appUrl = APP_URL,
+): NavigationDecision | { kind: 'frame' } {
+  return isTopFrame === false ? { kind: 'frame' } : classifyNavigation(url, appUrl)
+}
+
+/**
+ * Whether the main document is a web page outside the app. Android loads a request anyway when the app takes longer than
+ * a quarter second to decide on it, so the shell checks every document that starts loading as well.
+ */
+export function leftTheApp(url: string, appUrl = APP_URL) {
+  return WEB_PROTOCOLS.has(URL.parse(url)?.protocol ?? '') && classifyNavigation(url, appUrl).kind !== 'internal'
+}
+
 type ExternalOpenStrategy = 'system' | 'in-app-browser'
 
 /**

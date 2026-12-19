@@ -21,7 +21,14 @@ import {
   type AppShellCommand,
   type AppShellState,
 } from './src/appShellState'
-import { applicationNavigationScript, classifyNavigation, externalOpenStrategies, isServerFailure } from './src/navigation'
+import {
+  applicationNavigationScript,
+  classifyNavigation,
+  externalOpenStrategies,
+  isServerFailure,
+  leftTheApp,
+  requestDecision,
+} from './src/navigation'
 import { shellUserAgent } from './src/shell'
 
 /** The web application's `--background` in each theme, so the safe areas continue its header and the splash hands over to it. */
@@ -183,6 +190,11 @@ function AppShell() {
         renderLoading={() => <LoadingView colors={colors} />}
         renderError={() => <ErrorView colors={colors} retry={remount} />}
         onLoadStart={({ nativeEvent }) => {
+          // A page outside the app that got past the request check is stopped, and the app reopens where it was.
+          if (leftTheApp(nativeEvent.url)) {
+            webView.current?.stopLoading()
+            return remount()
+          }
           const start = { platform: Platform.OS, loading: nativeEvent.loading, url: nativeEvent.url, previousUrl: mainFrameUrl.current }
           mainFrameUrl.current = nativeEvent.url
           // A history change has no load finish to wait for, so it must not cancel the one a loading page has scheduled.
@@ -204,12 +216,10 @@ function AppShell() {
           mainFrameUrl.current = url
           commit(webNavigationChanged(shellRef.current, url))
         }}
-        onShouldStartLoadWithRequest={({ url, isTopFrame }) => {
-          // Frames inside the page load what the page asked for; the content security policy already limits them.
-          if (!isTopFrame) return true
-          const decision = classifyNavigation(url)
+        onShouldStartLoadWithRequest={(request) => {
+          const decision = requestDecision(request)
           if (decision.kind === 'external') void openExternal(decision.url)
-          return decision.kind === 'internal'
+          return decision.kind === 'internal' || decision.kind === 'frame'
         }}
         onOpenWindow={({ nativeEvent }) => openWindow(nativeEvent.targetUrl)}
       />
