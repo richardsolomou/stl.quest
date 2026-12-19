@@ -104,8 +104,9 @@ function RootComponent() {
   )
   const observedContent = (
     <PostHogIntegration
-      // A tracking page's URL is its link's secret, so PostHog never starts there.
-      enabled={telemetryEnabled && !isTrackingPage(pathname)}
+      // A tracking page's URL is its link's secret, and the native sign-in page carries the shell's answer in its
+      // address, so PostHog never starts on either.
+      enabled={telemetryEnabled && !isTrackingPage(pathname) && pathname !== '/native-auth'}
       fallback={
         <main className="mx-auto mt-[15vh] p-6 text-center">
           <h1>{t.common.somethingWentWrong}</h1>
