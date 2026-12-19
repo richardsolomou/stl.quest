@@ -1,10 +1,11 @@
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAssetKey } from '../core/assetKeys'
-import { member, organization, subscription, user } from '../db/schema'
+import { member, organization, subscription, user, webhookDeliveries, webhookOutbox } from '../db/schema'
 import type { WorkLocker } from './workLock'
 
 async function signUp(instance: Awaited<ReturnType<typeof import('./app').app>>, email: string, name: string) {
@@ -365,6 +366,67 @@ describe('app initialization', () => {
       await expect(fs.promises.stat(path.join(process.env.PRINTS_DIR, 'farm'))).rejects.toMatchObject({ code: 'ENOENT' })
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('delivers due webhooks and prunes old deliveries in workspaces nobody opened since the restart, until it closes', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-webhooks-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const received: string[] = []
+    const server = http.createServer((request, response) => {
+      received.push(String(request.headers['stlquest-event-id']))
+      request.resume().on('end', () => response.writeHead(204).end())
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as { port: number }
+    const { DrizzleRepository } = await import('../db/repository')
+    const { createWebhookEndpoint } = await import('./webhooks')
+    const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    await seed.database.insert(organization).values({ id: 'farm', name: 'Farm', slug: 'farm', createdAt: new Date() }).run()
+    const { endpoint } = await createWebhookEndpoint(
+      await seed.scoped('farm'),
+      { url: `http://127.0.0.1:${port}/hooks`, events: ['request.created'] },
+      { publicOnly: false },
+    )
+    const queue = async (database: typeof seed.database, id: string, createdAt: number) => {
+      await database.insert(webhookOutbox).values({ workspaceId: 'farm', id, type: 'request.created', payloadJson: '{}', createdAt }).run()
+      await database
+        .insert(webhookDeliveries)
+        .values({
+          workspaceId: 'farm',
+          id: `delivery-${id}`,
+          endpointId: endpoint.id,
+          eventId: id,
+          status: 'pending',
+          nextAttemptAt: createdAt,
+          createdAt,
+        })
+        .run()
+    }
+    await queue(seed.database, 'due', Date.now())
+    // Older than the delivery log keeps, so the first prune removes it before any sweep can send it.
+    await queue(seed.database, 'expired', 0)
+    await seed.close()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const { app } = await import('./app')
+      const instance = await app()
+      const deliveries = async () =>
+        (await instance.repository.database.select().from(webhookDeliveries).all()).map(({ eventId, status }) => [eventId, status])
+
+      await vi.waitFor(async () => expect(await deliveries()).toEqual([['due', 'succeeded']]))
+      expect(received).toEqual(['due'])
+      await queue(instance.repository.database, 'later', Date.now())
+      await vi.advanceTimersByTimeAsync(5_000)
+      await vi.waitFor(() => expect(received).toEqual(['due', 'later']))
+
+      await instance.close()
+      // Every sweep stopped with the app, so none is left to run on its closed database.
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      await new Promise((resolve) => server.close(resolve))
     }
   })
 
