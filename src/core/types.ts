@@ -663,6 +663,11 @@ interface RepositoryShape {
   countOwnedWorkspaces(userId: string): number
   getUserOnboarding(userId: string, workspaceId?: string): OnboardingProgress
   saveUserOnboarding(userId: string, progress: OnboardingProgress, workspaceId?: string): void
+  /** Binds a phone to the account and session signed in on it, taking it over from any other account. */
+  registerPushDevice(device: { token: string; userId: string; sessionId: string }, now: number): void
+  /** Only the account a phone is bound to can remove it. */
+  unregisterPushDevice(userId: string, token: string): void
+  pushTokens(userId: string): string[]
   /** Undefined when the user is not a member of the workspace. */
   notificationPreferences(userId: string): NotificationPreferences | undefined
   setNotificationPreference(userId: string, kind: NotificationKind, enabled: boolean): void

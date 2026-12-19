@@ -78,6 +78,7 @@ import {
 } from './integrations'
 import { userImage } from './avatar'
 import { readEmailBranding, readWorkspaceSmtp, sendInviteEmail, workspaceEmailConfigured, workspaceMailer } from './notifications'
+import { registerPushDeviceRequest, unregisterPushDeviceRequest } from './pushDevices'
 import {
   acceptInviteSchema,
   addAdminWorkspaceMemberSchema,
@@ -149,6 +150,7 @@ import {
   priceCalculatorSettingsSchema,
   onboardingUpdateSchema,
   notificationPreferenceSchema,
+  pushDeviceSchema,
   unlinkOwnAccountSchema,
   updateRequestSchema,
   slicerLinkSchema,
@@ -1173,6 +1175,14 @@ export const updateNotificationPreference = createServerFn({ method: 'POST' })
       context.service.setNotificationPreference(data.kind, data.enabled, context.identity),
     ),
   )
+
+export const registerPushDevice = createServerFn({ method: 'POST' })
+  .validator(pushDeviceSchema)
+  .handler(async ({ data }) => registerPushDeviceRequest(getRequest(), data.token))
+
+export const unregisterPushDevice = createServerFn({ method: 'POST' })
+  .validator(pushDeviceSchema)
+  .handler(async ({ data }) => unregisterPushDeviceRequest(getRequest(), data.token))
 
 export const updateTelemetrySettings = createServerFn({ method: 'POST' })
   .validator(telemetrySettingsSchema)

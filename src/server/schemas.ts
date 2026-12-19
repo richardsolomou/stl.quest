@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { isSlicerFor, SLICER_IDS } from '../core/slicers'
 import { notificationKinds, type NotificationKind } from '../core/notifications'
 import { onboardingTaskIds } from '../core/onboarding'
+import { EXPO_PUSH_TOKEN, MAX_PUSH_TOKEN_LENGTH } from '../core/pushDevices'
 import { isPastPurchaseDate } from '../core/maintenance'
 import { MAX_AUTO_ARCHIVE_DAYS } from '../core/autoArchive'
 import { MAX_COVER_BYTES } from '../core/coverImage'
@@ -244,6 +245,7 @@ export const notificationPreferenceSchema = z.object({
   kind: z.enum(notificationKinds.map((kind) => kind.id) as [NotificationKind, ...NotificationKind[]]),
   enabled: z.boolean(),
 })
+export const pushDeviceSchema = z.object({ token: z.string().max(MAX_PUSH_TOKEN_LENGTH).regex(EXPO_PUSH_TOKEN) })
 const onboardingTaskSchema = z.enum(onboardingTaskIds)
 export const onboardingUpdateSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('complete'), task: onboardingTaskSchema }),
