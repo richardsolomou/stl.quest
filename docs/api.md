@@ -6,8 +6,8 @@ STL Quest has a token-authenticated HTTP API for one workspace, so your website,
 
 1. Open **Settings → API** as a workspace owner or admin and select **New token**.
 2. Name it after what will use it, and choose its access:
-   - **Read only** can call every `GET` endpoint.
-   - **Read and write** can also call the endpoints that change things.
+   - **Read only** can call every `GET` endpoint and ask for quotes, which change nothing.
+   - **Read and write** can also create requests and move their copies.
 3. Copy the token. It starts with `stlq_api_` and is shown once; STL Quest keeps only a hash of it.
 
 Send the token as a Bearer token on every request:
@@ -24,6 +24,8 @@ A token belongs to one workspace and acts as the admin who created it. Revoking 
 
 Each token can make 120 requests a minute. A request past the limit gets `429` with a `Retry-After` header that gives the seconds until the next minute starts. Each replica of a distributed install counts its own requests.
 
+A model sent through the API can be up to 1024 MB. A workspace takes up to 2 models at once through the API, and an install up to 4. A model past that gets `429` without a `Retry-After` header; send it again shortly.
+
 ## Errors
 
 Every error has the same shape. Branch on `code`, which is stable; `message` is for people and can change.
@@ -32,19 +34,144 @@ Every error has the same shape. Branch on `code`, which is stable; `message` is 
 { "error": { "code": "unauthorized", "message": "send a valid STL Quest API token as a Bearer token" } }
 ```
 
-| Status | `code`               | Meaning                                                                            |
-| ------ | -------------------- | ---------------------------------------------------------------------------------- |
-| 400    | `invalid_request`    | The request is malformed or a field is invalid.                                    |
-| 401    | `unauthorized`       | The token is missing, unknown, or revoked, or its creator is no longer an admin.   |
-| 403    | `forbidden`          | A read-only token called an endpoint that changes things.                          |
-| 404    | `not_found`          | The endpoint, or what it names, does not exist in the token's workspace.           |
-| 405    | `method_not_allowed` | The endpoint does not take that method; the `Allow` header lists the ones it does. |
-| 429    | `rate_limited`       | The token made too many requests this minute.                                      |
-| 500    | `internal`           | Something went wrong in STL Quest. The response's `x-request-id` header names it.  |
+| Status | `code`                   | Meaning                                                                            |
+| ------ | ------------------------ | ---------------------------------------------------------------------------------- |
+| 400    | `invalid_request`        | The request is malformed or a field is invalid.                                    |
+| 401    | `unauthorized`           | The token is missing, unknown, or revoked, or its creator is no longer an admin.   |
+| 403    | `forbidden`              | A read-only token called an endpoint that changes things.                          |
+| 404    | `not_found`              | The endpoint, or what it names, does not exist in the token's workspace.           |
+| 405    | `method_not_allowed`     | The endpoint does not take that method; the `Allow` header lists the ones it does. |
+| 409    | `conflict`               | The workspace is not set up for this yet, such as a quote before pricing is saved. |
+| 413    | `payload_too_large`      | The model is larger than the API takes.                                            |
+| 415    | `unsupported_media_type` | The body is not JSON or multipart/form-data, or the model is not STL, 3MF, or OBJ. |
+| 422    | `unprocessable`          | STL Quest could not read the model, or the print has no estimate to price.         |
+| 429    | `rate_limited`           | The token made too many requests this minute, or too many models arrived at once.  |
+| 500    | `internal`               | Something went wrong in STL Quest. The response's `x-request-id` header names it.  |
+| 503    | `unavailable`            | Model storage is not ready, or a storage move has paused new models.               |
+
+## OpenAPI
+
+`GET /api/v1/openapi.json` answers with an OpenAPI 3.1 document that describes every endpoint, its fields, and its errors. It needs no token, so a client generator or an agent can read it first.
 
 ## Endpoints
 
-Lists answer as `{ "data": [...] }`.
+Lists answer as `{ "data": [...] }`. Endpoints that take a body take JSON, and the two that take a model take multipart/form-data with the model in a `file` part and the other fields as JSON in a second part.
+
+The board's stages, in order, are `todo` (Queue), `up_next` (Up next), `in_progress` (Printing), `post_processing` (Finishing), and `done` (Ready).
+
+### `GET /api/v1/requests`
+
+The workspace's requests, newest first, `limit` at a time (50 unless you ask, up to 100). Pass `offset` to skip that many; `total` counts every match. `stage` keeps only requests with at least one copy in that stage, and `archived=true` lists archived requests instead of the others.
+
+```sh
+curl -H "Authorization: Bearer stlq_api_…" "https://stl.quest/api/v1/requests?stage=todo&limit=20"
+```
+
+```json
+{
+  "data": [
+    {
+      "id": "6f0c…",
+      "number": 42,
+      "tag": "SQ-42",
+      "name": "Bracket",
+      "quantity": 3,
+      "sourceUrl": "https://example.com/models/bracket",
+      "hasModel": true,
+      "printType": "filament",
+      "printer": { "id": "mk4", "name": "Prusa MK4" },
+      "material": { "id": "black" },
+      "requester": { "kind": "contact", "name": "Ada", "email": "ada@example.com" },
+      "stages": { "todo": 2, "up_next": 0, "in_progress": 1, "post_processing": 0, "done": 0 },
+      "estimate": { "material": 18.4, "materialUnit": "g", "printMinutes": 95 },
+      "archivedAt": null,
+      "createdAt": "2026-12-19T10:00:00.000Z",
+      "updatedAt": "2026-12-19T11:30:00.000Z"
+    }
+  ],
+  "total": 1
+}
+```
+
+A request leaves out `notes`, `sourceUrl`, and `printType` when it has none. `material` is `null` when the request uses the first material of its print type. `estimate` is one copy's material and print time, the admin's adjustments included, and is `null` until STL Quest has measured the model. A member requester shows as `{ "kind": "member", "id": "…", "name": "…" }`. `stages` counts the copies in every stage and `tag` is the name the request goes by outside STL Quest, as in a webhook's request; `archivedAt` is `null` while the request is on the board.
+
+### `GET /api/v1/requests/{id}`
+
+One request, in the same shape as the list.
+
+### `POST /api/v1/requests`
+
+Creates a request in the queue and answers `201` with it and a `Location` header. `requester` says who the print is for: a member as `{ "kind": "member", "id": "<user ID>" }`, or someone without an account as `{ "kind": "contact", "name": "…", "email": "…" }`. `materialId` is optional and must be a material of the print type from `GET /api/v1/materials`.
+
+Send a link as JSON:
+
+```sh
+curl -X POST https://stl.quest/api/v1/requests \
+  -H "Authorization: Bearer stlq_api_…" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Bracket",
+    "quantity": 3,
+    "printType": "filament",
+    "materialId": "black",
+    "sourceUrl": "https://example.com/models/bracket",
+    "requester": { "kind": "contact", "name": "Ada", "email": "ada@example.com" }
+  }'
+```
+
+Or send the model with its fields in a `request` part, where `sourceUrl` is optional. STL Quest measures the model after it answers, so `estimate` fills in a moment later.
+
+```sh
+curl -X POST https://stl.quest/api/v1/requests \
+  -H "Authorization: Bearer stlq_api_…" \
+  -F "file=@bracket.stl" \
+  -F 'request={"name":"Bracket","quantity":3,"printType":"filament","requester":{"kind":"member","id":"<user ID>"}};type=application/json'
+```
+
+### `POST /api/v1/requests/{id}/copies:move`
+
+Moves `count` of the request's copies from one stage to another, as dragging them on the board does, and answers with the request. It refuses, changing nothing, when `from` holds fewer copies than `count`.
+
+```sh
+curl -X POST https://stl.quest/api/v1/requests/6f0c…/copies:move \
+  -H "Authorization: Bearer stlq_api_…" \
+  -H "Content-Type: application/json" \
+  -d '{ "from": "todo", "to": "in_progress", "count": 1 }'
+```
+
+### `POST /api/v1/quotes`
+
+Prices a print with the workspace's pricing, without creating anything. It answers `409` until **Settings → Pricing** is saved. `cost` is what a print costs to make and `price` is the suggested price, both in `currency`, for one copy (`perCopy`) and for every copy (`total`).
+
+Price an existing request, with its printer, material, quantity, and estimate, as JSON. A request without an estimate answers `422`.
+
+```sh
+curl -X POST https://stl.quest/api/v1/quotes \
+  -H "Authorization: Bearer stlq_api_…" \
+  -H "Content-Type: application/json" \
+  -d '{ "requestId": "6f0c…" }'
+```
+
+Or price a model with a `quote` part naming the `printType`, and optionally `materialId` and `quantity` (1 unless you ask). The model is measured and then discarded.
+
+```sh
+curl -X POST https://stl.quest/api/v1/quotes \
+  -H "Authorization: Bearer stlq_api_…" \
+  -F "file=@bracket.stl" \
+  -F 'quote={"printType":"filament","quantity":3};type=application/json'
+```
+
+```json
+{
+  "currency": "EUR",
+  "printType": "filament",
+  "quantity": 3,
+  "material": { "id": "black" },
+  "estimate": { "material": 18.4, "materialUnit": "g", "printMinutes": 95 },
+  "perCopy": { "cost": 1.2, "price": 4.5 },
+  "total": { "cost": 3.6, "price": 13.5 }
+}
+```
 
 ### `GET /api/v1/printers`
 

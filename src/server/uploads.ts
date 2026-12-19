@@ -30,8 +30,14 @@ import { MAX_EMAIL_ADDRESS_LENGTH } from '../core/email'
 
 const WORKSPACE_METADATA_KEY = 'stlQuestWorkspaceId'
 const uploadRequests = new UploadRequestLimiter()
-type UploadContext = Awaited<ReturnType<Awaited<ReturnType<typeof app>>['workspace']>>
-const requestContexts = new WeakMap<object, { context: UploadContext; cancelId?: string }>()
+// Only the workspace's ID is read, so an API call's context, which names less of the workspace, uploads too.
+type UploadContext = Omit<Awaited<ReturnType<Awaited<ReturnType<typeof app>>['workspace']>>, 'workspace'> & { workspace: { id: string } }
+/**
+ * What an upload request runs as. An API call names its upload's ID up front, so a refused upload can be cleaned up,
+ * and keeps the service's refusal, whose message tus would otherwise drop.
+ */
+type UploadScope = { context: UploadContext; cancelId?: string; uploadId?: string; refusal?: unknown }
+const requestContexts = new WeakMap<object, UploadScope>()
 type AppInstance = Awaited<ReturnType<typeof app>>
 const servers = new WeakMap<object, Map<string, Server>>()
 
@@ -58,6 +64,7 @@ const metadataSchema = z.object({
   contactName: optionalMetadataString(MAX_USER_NAME_LENGTH),
   contactEmail: optionalMetadataString(MAX_EMAIL_ADDRESS_LENGTH),
   requesterUserId: optionalMetadataString(100),
+  materialId: optionalMetadataString(100),
 })
 
 function tusError(error: unknown): Error & { status_code: number; body: string } {
@@ -91,6 +98,13 @@ export function uploadFailure(_request: Request, error: Error | { status_code: n
   return { status_code: status, body: 'upload failed' }
 }
 
+/** Keeps the first refusal of an upload request for the API, which answers with its message, and wraps it for tus. */
+function refused(request: object, error: unknown) {
+  const scope = requestContexts.get(request)
+  if (scope && scope.refusal === undefined) scope.refusal = error
+  return tusError(error)
+}
+
 function contextFor(request: object) {
   const context = requestContexts.get(request)
   if (!context) throw tusError(new Response('unauthenticated', { status: 401, statusText: 'unauthenticated' }))
@@ -113,6 +127,7 @@ async function finalizeUpload(
     notes: parsed.notes || undefined,
     sourceUrl: parsed.sourceUrl || undefined,
     requestedPrintType: parsed.requestedPrintType,
+    materialId: parsed.materialId || undefined,
     requester: uploadRequester(parsed),
   }
   const instance = await app()
@@ -154,7 +169,7 @@ function serverFor(instance: AppInstance, workspaceId: string) {
     locker: instance.uploadLocker,
     maxSize: MAX_UPLOAD_BYTES,
     relativeLocation: true,
-    namingFunction: () => crypto.randomUUID(),
+    namingFunction: (request) => requestContexts.get(request)?.uploadId ?? crypto.randomUUID(),
     onResponseError: uploadFailure,
     onIncomingRequest: async (request, uploadId) => {
       try {
@@ -181,7 +196,7 @@ function serverFor(instance: AppInstance, workspaceId: string) {
           }
         }
       } catch (error) {
-        throw tusError(error)
+        throw refused(request, error)
       }
     },
     onUploadCreate: async (request, upload) => {
@@ -215,7 +230,7 @@ function serverFor(instance: AppInstance, workspaceId: string) {
         }
         return { metadata: { ...upload.metadata, [WORKSPACE_METADATA_KEY]: context.workspace.id } }
       } catch (error) {
-        throw tusError(error)
+        throw refused(request, error)
       }
     },
     onUploadFinish: async (request, upload) => {
@@ -228,7 +243,7 @@ function serverFor(instance: AppInstance, workspaceId: string) {
         const requestId = await finalizeUpload(upload.id, upload.metadata, upload.storage.path, context)
         return { headers: { 'X-Request-Id': requestId } }
       } catch (error) {
-        throw tusError(error)
+        throw refused(request, error)
       }
     },
   })
@@ -240,18 +255,24 @@ function uploadWorkspaceId(metadata: Record<string, string | null> | undefined) 
   return metadata?.[WORKSPACE_METADATA_KEY]
 }
 
+/** Why the workspace takes no upload right now, or undefined when it does. */
+async function uploadRefusal(context: UploadContext) {
+  if (hostedStorageRequiresRemote(context.storage)) return { status: 503, error: serverMessages().server.upload.remoteStorageRequired }
+  if (!context.storageReady) return { status: 503, error: serverMessages().server.upload.storageNotReady }
+  if (await context.storageMigration.active())
+    return { status: 423, error: 'storage migration is in progress — uploads are temporarily paused' }
+  return undefined
+}
+
 export async function handleUpload(request: Request) {
   if (!validSameOrigin(request)) return Response.json({ error: serverMessages().server.upload.crossOrigin }, { status: 403 })
   const instance = await app()
   const context = await instance.workspace(request.headers)
-  if (hostedStorageRequiresRemote(context.storage))
-    return Response.json({ error: serverMessages().server.upload.remoteStorageRequired }, { status: 503 })
-  if (!context.storageReady) return Response.json({ error: serverMessages().server.upload.storageNotReady }, { status: 503 })
-  if (await context.storageMigration.active())
-    return Response.json({ error: 'storage migration is in progress — uploads are temporarily paused' }, { status: 423 })
+  const refusal = await uploadRefusal(context)
+  if (refusal) return Response.json({ error: refusal.error }, { status: refusal.status })
   const release = uploadRequests.enter(`${context.workspace.id}:${context.identity.id}`)
   if (!release) return Response.json({ error: 'too many concurrent upload requests' }, { status: 429 })
-  const scope: { context: UploadContext; cancelId?: string } = { context }
+  const scope: UploadScope = { context }
   requestContexts.set(request, scope)
   try {
     const response = await serverFor(instance, context.workspace.id).handleWeb(request)
@@ -284,4 +305,65 @@ function uploadRequester(metadata: { contactName?: string; contactEmail?: string
   if (metadata.requesterUserId) return requesterSchema.parse({ kind: 'member', userId: metadata.requesterUserId })
   if (!metadata.contactName && !metadata.contactEmail) return undefined
   return requesterSchema.parse({ kind: 'contact', name: metadata.contactName, email: metadata.contactEmail })
+}
+
+/** What a request made from a whole model takes besides the file, as a browser upload sends it in its metadata. */
+export type ModelRequestFields = {
+  name: string
+  quantity: number
+  notes?: string
+  sourceUrl?: string
+  requestedPrintType: string
+  materialId?: string
+  requester: { kind: 'member'; userId: string } | { kind: 'contact'; name: string; email: string }
+}
+
+/**
+ * Makes a request from a model sent whole, as the API receives it, through the browser upload's own tus server: one
+ * creation-with-upload POST runs the same checks, quotas, staging, and finalisation. Answers the new request's ID; a
+ * thrown Response is the refusal, with the service's own message where it gave one.
+ */
+export async function createRequestFromModel(context: UploadContext, file: File, fields: ModelRequestFields) {
+  const refusal = await uploadRefusal(context)
+  if (refusal) throw new Response(refusal.error, { status: refusal.status })
+  const instance = await app()
+  const release = uploadRequests.enter(`${context.workspace.id}:${context.identity.id}`)
+  if (!release) throw new Response('too many concurrent upload requests', { status: 429 })
+  const uploadId = crypto.randomUUID()
+  const { requester, ...request } = fields
+  const metadata = {
+    filename: file.name,
+    ...request,
+    quantity: String(request.quantity),
+    ...(requester.kind === 'member'
+      ? { requesterUserId: requester.userId }
+      : { contactName: requester.name, contactEmail: requester.email }),
+  }
+  const upload = new Request(new URL(appPath('/api/upload'), 'http://localhost'), {
+    method: 'POST',
+    headers: {
+      'tus-resumable': '1.0.0',
+      'upload-length': String(file.size),
+      'upload-metadata': Object.entries(metadata)
+        .filter(([, value]) => value !== undefined && value !== '')
+        .map(([key, value]) => `${key} ${Buffer.from(value).toString('base64')}`)
+        .join(','),
+      'content-type': 'application/offset+octet-stream',
+    },
+    body: file,
+  })
+  const scope: UploadScope = { context, uploadId }
+  requestContexts.set(upload, scope)
+  try {
+    const response = await serverFor(instance, context.workspace.id).handleWeb(upload)
+    const requestId = response.headers.get('x-request-id')
+    if (response.ok && requestId) return requestId
+    await context.repository.releaseUploadSession(uploadId, context.identity.id).catch(() => undefined)
+    await instance.uploadDatastore.remove(uploadId).catch(() => undefined)
+    if (scope.refusal instanceof Response) throw scope.refusal
+    throw new Response((await response.text()) || 'upload rejected', { status: response.ok ? 500 : response.status })
+  } finally {
+    requestContexts.delete(upload)
+    release()
+  }
 }

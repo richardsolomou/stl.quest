@@ -167,6 +167,12 @@ export const server: typeof en = {
     rateLimited: 'zu viele Anfragen mit diesem Token; warten Sie eine Minute und versuchen Sie es erneut',
     notFound: 'diesen Endpunkt gibt es nicht',
     methodNotAllowed: 'dieser Endpunkt nimmt diese Methode nicht an',
+    unsupportedMediaType: 'sende JSON oder multipart/form-data mit dem Modell in einem Teil namens file',
+    invalidBody: (detail: string) => `ungültige Anfrage: ${detail}`,
+    modelTooLarge: (megabytes: number) => `über die API gesendete Modelle dürfen bis zu ${megabytes} MB groß sein`,
+    pricingNotSet: 'speichere die Preise des Arbeitsbereichs unter Einstellungen → Preise, bevor du ein Angebot anforderst',
+    noEstimate: 'für diesen Druck gibt es noch keine Schätzung: Er braucht eine Druckart und ein von STL Quest vermessenes Modell',
+    uploadsBusy: 'in diesem Arbeitsbereich kommen gerade zu viele Modelle gleichzeitig an; versuche es gleich erneut',
   },
   spoolman: {
     notConnected: 'dieses Spoolman-Token ist mit keinem Arbeitsbereich verbunden',
