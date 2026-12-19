@@ -151,11 +151,13 @@ describe('WooCommerce adapter', () => {
   })
 
   it('stops reading a site that answers with more than a webhook reply', async () => {
+    let sent = 0
     const endless = https.createServer(tls, (_request, response) => {
       response.writeHead(201, { 'content-type': 'application/json' })
       const chunk = Buffer.alloc(64 * 1024, ' ')
       const write = () => {
-        while (response.write(chunk));
+        do sent += chunk.length
+        while (response.write(chunk))
         response.once('drain', write)
       }
       write()
@@ -165,6 +167,8 @@ describe('WooCommerce adapter', () => {
     await expect(adapter.register(address, keys, delivery, trusted)).rejects.toThrow(
       new StoreRequestError('the site answered with more than 256 KB'),
     )
+    // It hangs up near the limit, not once the site has sent many times more.
+    expect(sent).toBeLessThan(16 * 1024 * 1024)
     endless.closeAllConnections()
     await new Promise((resolve) => endless.close(resolve))
   })
