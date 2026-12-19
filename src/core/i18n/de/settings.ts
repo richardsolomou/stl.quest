@@ -1357,6 +1357,8 @@ export const settings: typeof en = {
     countFailed: 'Die Verwendung konnte nicht geprüft werden.',
     used: 'Das Löschen ändert außerdem:',
     requests: (count: number) => (count === 1 ? `${count} Druck verliert seinen Drucker` : `${count} Drucke verlieren ihren Drucker`),
+    materials: (count: number) =>
+      count === 1 ? `${count} Druck nutzt wieder das Standardmaterial` : `${count} Drucke nutzen wieder das Standardmaterial`,
     plates: (count: number) => (count === 1 ? `${count} Platte verliert ihren Drucker` : `${count} Platten verlieren ihren Drucker`),
     usage: (count: number) =>
       count === 1

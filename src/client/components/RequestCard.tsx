@@ -43,6 +43,7 @@ import { TagDotCluster } from './TagBadge'
 import type { AssignAction } from './SelectionBar'
 import { UserAvatar } from './UserAvatar'
 import { PrintEstimateBadges } from './PrintEstimate'
+import { ColourSwatch } from './ColourSwatch'
 import { RequestThumb } from './RequestThumb'
 import { CopyCells } from './CopyCells'
 import { AgeStamp } from './AgeStamp'
@@ -80,6 +81,7 @@ export function RequestCard({
   settling,
   showPrintType = false,
   showPrinter = false,
+  material,
   showRequester = false,
   tagPaths,
   tagCopyCounts,
@@ -121,6 +123,8 @@ export function RequestCard({
   settling: boolean
   showPrintType?: boolean
   showPrinter?: boolean
+  /** The material the print names, which its meta line marks with a swatch of its colour. */
+  material?: { name: string; hex?: string }
   showRequester?: boolean
   /** Full paths keyed by tag id. Supplying it is what makes the card show its tags. */
   tagPaths?: Map<string, string>
@@ -282,6 +286,12 @@ export function RequestCard({
     showPrintType && request.printType ? printTypeLabel(t, request.printType) : undefined,
     showPrinter && variant !== 'job' ? request.printer?.name : undefined,
   ].filter(Boolean)
+  const swatch = material?.hex && (
+    <span className="mr-1.5 inline-flex align-[-1px]" title={t.requests.material.madeIn(material.name)}>
+      <ColourSwatch hex={material.hex} className="size-2.5" />
+      <span className="sr-only">{t.requests.material.madeIn(material.name)}, </span>
+    </span>
+  )
   const countLabel = count === request.quantity ? `×${count}` : t.requests.card.partialCount(count, request.quantity)
   const age = since !== undefined && sinceLabel && <AgeStamp since={since} label={sinceLabel} />
   const avatar = showRequester && (
@@ -415,6 +425,7 @@ export function RequestCard({
           {plateBadge && <span className="mt-2 flex text-ticket-muted">{plateBadge}</span>}
           <span className="mt-2 flex items-start gap-2 border-t border-dashed border-ticket-foreground/20 pt-2 font-mono text-[11px] leading-tight text-ticket-muted uppercase">
             <span className="min-w-0 flex-1 break-words" title={showPrinter ? request.printer?.name : undefined}>
+              {swatch}
               {meta.join(' · ')}
             </span>
             <span className="shrink-0 text-ticket-foreground">{countLabel}</span>
@@ -477,8 +488,9 @@ export function RequestCard({
                   )}
                 >
                   {plateBadge}
-                  {meta.length > 0 && (
+                  {(meta.length > 0 || swatch) && (
                     <span className="min-w-0 flex-1 truncate" title={showPrinter ? request.printer?.name : undefined}>
+                      {swatch}
                       {meta.join(' · ')}
                     </span>
                   )}
