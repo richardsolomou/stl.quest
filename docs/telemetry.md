@@ -74,6 +74,7 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 | `print_spools_received`           | `spool_count`, `builtin_count`, `matched_count`, `recorded`                                                                                                                      |
 | `print_sliced_file_received`      | `outcome`, `object_count`, `matched_count`, `cut`, `recorded`                                                                                                                    |
 | `print_attached`                  | `target` (`plate` or `request`), `outcome`                                                                                                                                       |
+| `public_quote_shown`              | `print_type`, `quantity`, `minimum_applied`                                                                                                                                      |
 | `print_marked_personal`           | `personal`                                                                                                                                                                       |
 | `print_charge_recorded`           | `has_amount`                                                                                                                                                                     |
 | `equipment_saved`                 | `equipment_count`, `catalogue_count`, `with_supplies_count`                                                                                                                      |
@@ -136,6 +137,8 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 `api_request_completed` records each call to a documented endpoint that a valid API token made within its rate limit, with the route as documented rather than the requested path, so no request or other ID is sent; calls without a valid token, calls the rate limit refuses, and methods an endpoint does not take send nothing.
 
 `interface_language_changed.locale` is `en` or `fr` for a chosen language, or `browser` when the account goes back to following the browser's languages.
+
+`public_quote_shown` records that the public request form showed a visitor an estimate. It uses the fixed ID `server` because the visitor is signed out, and carries the chosen `print_type`, the `quantity` of copies, and whether the workspace's minimum order set the total (`minimum_applied`). It never sends the model, its measurements, or the price.
 
 `price_calculator_settings_saved.currency` is the ISO 4217 code of the calculator's display currency, such as `EUR` or `CAD`.
 

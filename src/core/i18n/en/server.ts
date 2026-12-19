@@ -81,6 +81,15 @@ export const server = {
     remoteStorageRequired: 'an admin must configure cloud or S3-compatible storage before uploads are allowed',
     storageNotReady: 'storage is not ready — an admin needs to fix Settings → Storage first',
   },
+  publicUpload: {
+    formTokenRequired: 'open the request form again to upload a model',
+    tooLarge: (megabytes: number) => `models sent through the request form can be up to ${megabytes} MB`,
+    unsupported: 'only .stl, .3mf, and .obj files are accepted',
+    workspaceBusy: 'this request form has too many models in progress; try again later',
+    tooMany: 'too many uploads from this address; try again later',
+    expired: 'this model is no longer available; choose it again',
+    unreadable: 'this model could not be read or measured',
+  },
   request: {
     coverTooLarge: (megabytes: number) => `the cover image is larger than ${megabytes} MB`,
     coverNotImage: 'the cover must be a PNG, JPEG, GIF, WebP, or AVIF image',

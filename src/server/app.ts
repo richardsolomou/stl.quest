@@ -80,6 +80,8 @@ import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from '
 import { cancelStripeSubscriptionNow } from './billing'
 import { basePath } from '../basePath'
 import { signSlicerLink, verifySlicerLink, type SlicerLinkClaims } from './slicerLinks'
+import { guestClientKey, signPublicFormToken, verifyPublicFormToken } from './publicRequestForm'
+import { quotingRequestForm } from '../core/requestForm'
 import { normalizeBasePath } from '../core/basePath'
 
 const workflowVersion = workflow.statuses.map((status) => status.id).join(':')
@@ -93,6 +95,7 @@ const LEGACY_DISTRIBUTED_RUNTIME_SETTING = 'distributed-runtime-enabled'
 const NOTIFICATION_SHUTDOWN_TIMEOUT_MS = 5_000
 const AUTO_ARCHIVE_INTERVAL_MS = 60 * 60_000
 const PENDING_ORDER_PRUNE_INTERVAL_MS = 60 * 60_000
+const GUEST_UPLOAD_EXPIRY_INTERVAL_MS = 10 * 60_000
 const STORAGE_FAILURE_RECOVERY_INTERVAL_MS = 10 * 60_000
 const STORAGE_FAILURE_RECOVERY_BATCH = 25
 export async function resolveStorageConfig(repository: Repository): Promise<StorageConfig> {
@@ -521,6 +524,13 @@ async function createApp() {
       }
     }
 
+    /** The workspace whose public form page issued `token`, or undefined once the token no longer verifies or the workspace is gone. */
+    const publicFormWorkspace = async (token: string) => {
+      const workspaceId = verifyPublicFormToken(authSecret, token)
+      const found = workspaceId ? await repository!.workspaceById(workspaceId) : undefined
+      return found ? { ...(await runtime(found)), workspace: found } : undefined
+    }
+
     realtimeViewer = async (request) => {
       let context: Awaited<ReturnType<typeof workspace>>
       try {
@@ -714,6 +724,16 @@ async function createApp() {
       return runtime(found)
     }
 
+    /**
+     * The workspace at `slug` while its public form quotes visitors, else undefined. It checks the form before building
+     * the workspace's runtime, so a guessed slug, or a workspace whose form is closed, builds nothing.
+     */
+    const publicFormBySlug = async (slug: string) => {
+      const found = await repository!.workspaceBySlug(slug)
+      if (!found || !(await quotingRequestForm(await repository!.scoped(found.id)))) return undefined
+      return { ...(await runtime(found)), workspace: found }
+    }
+
     const spoolmanWorkspace = async (tokenHash: string) => {
       const found = await repository!.workspaceForSpoolmanToken(tokenHash)
       if (!found) throw new Response(serverMessages().server.spoolman.notConnected, { status: 401 })
@@ -747,12 +767,14 @@ async function createApp() {
     }
     let closed = false
     let pendingOrderPrune: ReturnType<typeof startLeasedSweep> | undefined
+    let guestUploadExpiry: ReturnType<typeof startLeasedSweep> | undefined
     const close = async () => {
       if (closed) return
       closed = true
       logger.info({ event: 'application_stopping', active_workspaces: runtimeRegistry.size }, 'application stopping')
       try {
         await pendingOrderPrune?.stop()
+        await guestUploadExpiry?.stop()
         await runtimeRegistry.close()
       } finally {
         if (!(await notificationDeliveries.drain(NOTIFICATION_SHUTDOWN_TIMEOUT_MS))) {
@@ -783,6 +805,19 @@ async function createApp() {
       intervalMs: PENDING_ORDER_PRUNE_INTERVAL_MS,
       workLocker: distributedRuntime?.workLocker,
       onError: (error) => logger.warn({ err: error, event: 'pending_order_prune_failed' }, 'pruning expired orders failed'),
+    })
+    // Visitors abandon most public form uploads, so their rows and files go once they expire, in every workspace.
+    guestUploadExpiry = startLeasedSweep({
+      lockId: 'guest-upload-expiry',
+      sweep: async () => {
+        for (const { id } of await repository!.listWorkspaces()) {
+          const expired = await (await repository!.scoped(id)).expireGuestUploads(Date.now())
+          for (const uploadId of expired) await uploadDatastore.remove(uploadId).catch(() => undefined)
+        }
+      },
+      intervalMs: GUEST_UPLOAD_EXPIRY_INTERVAL_MS,
+      workLocker: distributedRuntime?.workLocker,
+      onError: (error) => logger.warn({ err: error, event: 'guest_upload_expiry_failed' }, 'removing expired guest uploads failed'),
     })
 
     return {
@@ -816,6 +851,10 @@ async function createApp() {
       signSlicerLink: (claims: SlicerLinkClaims) => signSlicerLink(authSecret, claims),
       slicerLinkWorkspace,
       publicWorkspace,
+      signPublicFormToken: (workspaceId: string) => signPublicFormToken(authSecret, workspaceId),
+      guestClientKey: (address: string) => guestClientKey(authSecret, address),
+      publicFormWorkspace,
+      publicFormBySlug,
       spoolmanWorkspace,
       apiWorkspace,
       defaultWorkspaceRuntime,
