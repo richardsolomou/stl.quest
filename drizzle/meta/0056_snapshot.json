@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "ab414ad4-6a93-4cfb-8aa3-d4d7295471a9",
+  "id": "b1207d9b-f202-48cb-a368-2f316bbcb8f6",
   "prevId": "94b5ba8c-4eec-4521-bc9b-e3681a889713",
   "tables": {
     "asset_generation_jobs": {
@@ -3836,27 +3836,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "contact_name": {
-          "name": "contact_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "contact_email": {
-          "name": "contact_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "tracking_token": {
-          "name": "tracking_token",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "notes": {
           "name": "notes",
           "type": "text",
@@ -4072,13 +4051,6 @@
             "owner_user_id"
           ],
           "isUnique": false
-        },
-        "requests_tracking_token_unique": {
-          "name": "requests_tracking_token_unique",
-          "columns": [
-            "tracking_token"
-          ],
-          "isUnique": true
         }
       },
       "foreignKeys": {
@@ -4554,6 +4526,117 @@
           "value": "\"usage_events\".\"deleted_item_kind\" IN ('printer', 'equipment', 'resin', 'filament', 'part', 'supply') OR \"usage_events\".\"deleted_item_kind\" IS NULL"
         }
       }
+    },
+    "api_tokens": {
+      "name": "api_tokens",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "last_used_at": {
+          "name": "last_used_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "api_tokens_token_hash_unique": {
+          "name": "api_tokens_token_hash_unique",
+          "columns": [
+            "token_hash"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "api_tokens_workspace_id_organization_id_fk": {
+          "name": "api_tokens_workspace_id_organization_id_fk",
+          "tableFrom": "api_tokens",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "api_tokens_workspace_member_fk": {
+          "name": "api_tokens_workspace_member_fk",
+          "tableFrom": "api_tokens",
+          "tableTo": "member",
+          "columnsFrom": [
+            "workspace_id",
+            "created_by"
+          ],
+          "columnsTo": [
+            "organizationId",
+            "userId"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "api_tokens_workspace_id_id_pk": {
+          "columns": [
+            "workspace_id",
+            "id"
+          ],
+          "name": "api_tokens_workspace_id_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "asset_migrations": {
       "name": "asset_migrations",

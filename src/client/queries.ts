@@ -31,6 +31,7 @@ import {
   sessionInfo,
   listUsage,
   getStockLevels,
+  getApiTokens,
   getSpoolman,
   getPendingOrders,
   getPrinterLifetimes,
@@ -188,6 +189,9 @@ export const printerLifetimesQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['printer-lifetimes', workspaceSlug], queryFn: () => getPrinterLifetimes({ data: { workspaceSlug } }) })
 export const pendingOrdersQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['pending-orders', workspaceSlug], queryFn: () => getPendingOrders({ data: { workspaceSlug } }) })
+export const apiTokensQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['apiTokens', workspaceSlug], queryFn: () => getApiTokens({ data: { workspaceSlug } }) })
+export type ApiTokensView = Awaited<ReturnType<typeof getApiTokens>>
 export const spoolmanQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['spoolman', workspaceSlug], queryFn: () => getSpoolman({ data: { workspaceSlug } }) })
 export type SpoolmanView = Awaited<ReturnType<typeof getSpoolman>>
@@ -291,6 +295,8 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
       ]
     case 'spoolman':
       return [prefetch(spoolmanQuery(workspaceSlug)), prefetch(consumablesQuery(workspaceSlug))]
+    case 'api':
+      return [prefetch(apiTokensQuery(workspaceSlug))]
     case 'bambuddy':
       return [
         prefetch(spoolmanQuery(workspaceSlug)),
