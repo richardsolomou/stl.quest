@@ -18,7 +18,7 @@ describe('SQLiteBackend', () => {
 
   it('keeps every Shopify store, its orders and its products when WooCommerce joins the store providers', async () => {
     const backend = new SQLiteBackend(createDatabase(':memory:'))
-    await backend.migrateSchema('request_contacts')
+    await backend.migrateSchema('webhook_resend_attempts')
     // Raw SQL, as the release before WooCommerce stored them.
     await backend.database.run(sql`INSERT INTO organization (id, name, slug, "createdAt") VALUES ('farm', 'Farm', 'farm', '2026-12-01')`)
     await backend.database.run(sql`
