@@ -560,6 +560,13 @@ export const restockFromOrderSchema = z
 /** Confirming an order that arrived by email: which one, and what someone chose to restock from it. */
 export const confirmPendingOrderSchema = z.object({ id, restock: restockFromOrderSchema })
 export const undoUsageSchema = z.object({ transactionId: id })
+/** The longest period the production report reads, so one request cannot load a whole farm's history at once. */
+export const MAX_REPORT_DAYS = 400
+
+export const reportPeriodSchema = z
+  .object({ from: z.number().int().nonnegative(), to: z.number().int().nonnegative() })
+  .refine(({ from, to }) => to > from && to - from <= MAX_REPORT_DAYS * 86_400_000, 'invalid report period')
+
 export const usageFiltersSchema = z.object({
   requestId: id.optional(),
   consumableId: settingsItemId.optional(),

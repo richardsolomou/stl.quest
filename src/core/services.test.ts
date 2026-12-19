@@ -5838,6 +5838,42 @@ describe('STLQuestService crash recovery', () => {
         })
       })
     })
+
+    describe('the production report', () => {
+      const day = () => {
+        const now = new Date()
+        return { from: new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(), to: now.getTime() + 60_000 }
+      }
+
+      it('counts what came in and finished today, valued at its charge, against the day before', async () => {
+        const requestId = await request()
+        await service.setRequestCharge(requestId, 30, admin)
+        await service.moveCopies({ id: requestId, from: 'todo', to: 'done', count: 1 }, admin)
+
+        const report = await service.productionReport(admin, day())
+
+        expect(report.currency).toBe('EUR')
+        expect(report.current.throughput).toMatchObject({ requests: 1, copies: 1 })
+        expect(report.current.value).toMatchObject({ finished: 30, quoted: 30 })
+        expect(report.current.leadTime.firstReady?.count).toBe(1)
+        expect(report.previous.throughput.requests).toBe(0)
+        expect(report.previous.period.to).toBe(report.current.period.from)
+      })
+
+      it('has no copies before the first stage change was logged, and no printer time while usage is not recorded', async () => {
+        await repository.setSetting(USAGE_TRACKING_SETTING, false)
+        await request()
+
+        const report = await service.productionReport(admin, day())
+
+        expect(report.current.throughput).toEqual({ requests: 1 })
+        expect(report.current.value.cost).toBeUndefined()
+      })
+
+      it('shows it only to admins', async () => {
+        await expect(service.productionReport(requester, day())).rejects.toMatchObject({ status: 403 })
+      })
+    })
   })
 
   describe('Spoolman', () => {

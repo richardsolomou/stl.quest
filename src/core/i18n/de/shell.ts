@@ -10,6 +10,7 @@ export const shell: typeof en = {
     board: 'Board',
     archive: 'Archiv',
     calculator: 'Rechner',
+    report: 'Bericht',
     settings: 'Einstellungen',
     storageAvailable: (size) => `${size} Speicher verfügbar`,
     includedStorage: 'Inklusiver Speicher',

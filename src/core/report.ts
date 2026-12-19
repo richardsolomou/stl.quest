@@ -1,5 +1,9 @@
 import type { Consumable } from './consumables'
-import type { PriceCalculatorCurrency } from './priceCalculator'
+import type { EquipmentItem } from './equipment'
+import { priceRequest, type PriceCalculatorCurrency, type PriceCalculatorSettings } from './priceCalculator'
+import { automaticEstimateFields, requestPrintEstimate } from './printEstimates'
+import type { PrinterRunCount } from './printJobs'
+import type { PrinterProfile, PrintRequest } from './types'
 import { inCurrency, isSpend, spendCategory, spendPeriod, type CurrencyTotal, type SpendPeriod } from './spend'
 import { usageCost, type UsageEvent } from './usage'
 import { initialStatus, isReadyStatus, workflow, type StatusId } from './workflow'
@@ -36,6 +40,35 @@ export type ReportRequest = {
   /** Copies in each stage now. */
   counts: Record<StatusId, number>
   value?: CopyValue
+}
+
+/** How the workspace prices finished work it has no charge for; absent while its calculator was never set up. */
+export type ValuePricing = {
+  rates: PriceCalculatorSettings
+  printers: PrinterProfile[]
+  /** The library priced as usage prices it. */
+  consumables: Consumable[]
+  equipment: EquipmentItem[]
+  printerRuns: PrinterRunCount[]
+}
+
+/**
+ * What one copy of a request is worth: its charge spread over its copies, in the currency it was recorded in, else the
+ * calculator's suggested price for its estimate on its printer, spread the same way. Undefined when neither can be had.
+ */
+export function copyValue(request: PrintRequest, currency: PriceCalculatorCurrency, pricing?: ValuePricing): CopyValue | undefined {
+  if (request.quantity < 1) return undefined
+  if (request.charged) return { amount: request.charged.amount / request.quantity, currency: request.charged.currency, basis: 'quoted' }
+  if (!pricing) return undefined
+  const printer = pricing.printers.find((profile) => profile.id === request.printerId)
+  const printType = printer?.printType ?? request.requestedPrintType
+  const estimate = requestPrintEstimate({ ...request, printType, ...automaticEstimateFields(request, printType, pricing.rates) })
+  if (!printType || !estimate) return undefined
+  const quote = priceRequest(
+    { rates: pricing.rates, consumables: pricing.consumables, printer, equipment: pricing.equipment, printerRuns: pricing.printerRuns },
+    { ...estimate, printType, quantity: request.quantity },
+  )
+  return quote ? { amount: quote.result.suggestedPrice / request.quantity, currency, basis: 'estimated' } : undefined
 }
 
 export type ReportPrinter = { id: string; name: string; archived: boolean }
