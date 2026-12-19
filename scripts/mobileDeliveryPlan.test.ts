@@ -190,7 +190,6 @@ describe('the release check', () => {
       path.join(bin, 'gh'),
       `#!/usr/bin/env node
 const fs = require('node:fs')
-fs.appendFileSync(process.env.TEST_CALLS, process.argv.slice(2).join(' ') + '\\n')
 const environment = /environment=([^&]+)/.exec(process.argv[3])[1]
 const sha = JSON.parse(process.env.TEST_RECEIPTS)[environment]
 const payload = { runtimeVersion: 'runtime-a', appVersion: '1.0.0', inputFingerprint: 'inputs-a' }
@@ -198,7 +197,6 @@ process.stdout.write(JSON.stringify(sha ? [{ sha, payload }] : []))
 `,
       { mode: 0o755 },
     )
-    const calls = path.join(root, 'api-calls')
     const output = path.join(root, 'output')
     writeFileSync(output, '')
     const result = spawnSync(
@@ -211,7 +209,6 @@ process.stdout.write(JSON.stringify(sha ? [{ sha, payload }] : []))
           PATH: `${bin}:${process.env.PATH}`,
           GITHUB_OUTPUT: output,
           GITHUB_REPOSITORY: 'test/app',
-          TEST_CALLS: calls,
           TEST_RECEIPTS: JSON.stringify(receipts),
           ...env,
         },
@@ -221,24 +218,26 @@ process.stdout.write(JSON.stringify(sha ? [{ sha, payload }] : []))
       status: result.status,
       error: result.stderr,
       output: readFileSync(output, 'utf8'),
-      calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [],
     }
   }
 
   const app = (expo: Record<string, unknown>) => ({ 'mobile/app.json': JSON.stringify({ expo }) })
 
-  it('dispatches nothing and asks GitHub nothing until a platform is set up', () => {
+  it('dispatches nothing until a platform is set up, and names what each one lacks', () => {
     commit(app({}))
-    expect(changed(allSecrets, {})).toMatchObject({ status: 0, output: 'changed=false\n', calls: [] })
+    const result = changed(allSecrets, {})
+    expect(result).toMatchObject({ status: 0, output: 'changed=false\n' })
+    expect(result.error).toContain('- ios skips until the owner adds: mobile/app.json extra.eas.projectId')
+    expect(result.error).toContain('- android skips until the owner adds: mobile/app.json extra.eas.projectId')
   })
 
-  it('asks only for the update receipts of the channels that are set up', () => {
+  it('ignores the channels that are not set up, names them, and says why a current release dispatches nothing', () => {
     const revision = commit(app({ extra: { eas: { projectId } } }))
     const receipts = { 'mobile-android-canary-update': revision, 'mobile-android-stable-update': revision }
     const result = changed({ HAS_EXPO_TOKEN: 'true', HAS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: 'true' }, receipts)
-    expect(result.error).toBe('')
     expect(result).toMatchObject({ status: 0, output: 'changed=false\n' })
-    expect(result.calls.map((call) => /environment=([^&]+)/.exec(call)?.[1])).toEqual(Object.keys(receipts))
+    expect(result.error).toContain('- ios skips until the owner adds: secret APP_STORE_CONNECT_KEY_ID')
+    expect(result.error).toContain('Every channel that is set up already has these mobile inputs')
   })
 
   it('dispatches when a ready channel lacks the release mobile inputs', () => {

@@ -36,11 +36,11 @@ The store version is `mobile/package.json`'s, which Expo reads when `mobile/app.
 ## Recovery
 
 - **A failed delivery:** run `mobile.yml` again from `main` with the same `revision` and `force_build` off. The receipts carry what already landed, so a run that uploaded its binary and then failed only publishes the update, and a recorded update is never published twice. The failed job's `<platform>-<channel>-diagnostics` artifact holds the EAS, Xcode and Gradle logs for 7 days.
-- **A release that dispatched nothing:** the `mobile-delivery` job's log names the platforms that are not set up. Once they are, dispatch `mobile.yml` from `main`.
+- **A release that dispatched nothing:** the `mobile-delivery` job's log names each platform that is not set up and what it lacks, or says every channel that is set up already has the release's mobile inputs. Once a platform is set up, dispatch `mobile.yml` from `main`.
 - **"does not contain delivered revision":** the revision's history lacks a commit a channel already received, such as a commit from a rewritten branch. Deliver a `main` commit that contains it.
 - **A queued run that did nothing:** a newer delivery already reached the channel, so the older run skipped instead of rolling it back. Nothing to do.
 - **"iOS X cannot ship":** App Store Connect already approved that version or a later one. Add a `@stl.quest/mobile` changeset that raises the version, merge it, and let its release deliver.
 - **"Built <platform> <field> is …; the delivery plan expects …":** the built IPA or AAB names another application ID, version, runtime, channel or target SDK than the plan. Fix the config the message names; nothing was uploaded.
 - **A bad OTA update:** from `mobile/`, run `pnpm dlx eas-cli@23.2.0 update:republish --group <last good group> --destination-channel <channel>` to serve the last good update again, or `pnpm dlx eas-cli@23.2.0 update:roll-back-to-embedded --channel <channel> --runtime-version <runtime>` to send installs back to their binary's own bundle. Then fix forward on `main`: the next delivery publishes over it.
 - **A bad binary:** stop its rollout in Play Console, or expire the build in TestFlight, then deliver a fixed version. Store versions only move forward, so a rollback is always a new build.
-- **Starting over on a channel:** set `force_build`, which builds and records a new binary and update whatever the receipts say.
+- **Starting over on a channel:** dispatch the newest `main` commit with `force_build` set, which builds and records a new binary and update whatever the receipts hold. An older revision still delivers nothing, and deliveries wait in line, so none replaces another.

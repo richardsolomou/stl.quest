@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { verifyAndroidBundle, verifyIosArchive } from './mobileArchive.ts'
 import { NATIVE_PLATFORMS } from '../src/contracts/nativeBridge.ts'
-import { DELIVERY_TOOLING, deliveryReadiness, SHIPPED_INPUTS, stepOutput } from './mobileDelivery.ts'
+import { DELIVERY_TOOLING, deliveryReadiness, reportSkippedPlatforms, SHIPPED_INPUTS, stepOutput } from './mobileDelivery.ts'
 
 const runtimeSchema = z.object({ runtimeVersion: z.string().min(1), appVersion: z.string().min(1) })
 const payloadSchema = runtimeSchema.extend({ inputFingerprint: z.string().min(1) })
@@ -164,10 +164,13 @@ function run([command, ...args]: string[]) {
     return
   }
   if (command === 'changed') {
-    const { include } = deliveryReadiness(true)
-    if (!include.length) console.error('No mobile platform is set up for delivery, so the release dispatches none.')
+    const { include, missing } = deliveryReadiness(true)
+    reportSkippedPlatforms(missing)
     const revisions = include.map(({ platform, channel }) => delivered(platform, channel, 'update')?.sha ?? null)
-    stepOutput({ changed: include.length > 0 && releaseChangesMobile(root, git(root, 'rev-parse', 'HEAD').trim(), revisions) })
+    const changed = include.length > 0 && releaseChangesMobile(root, git(root, 'rev-parse', 'HEAD').trim(), revisions)
+    if (include.length && !changed)
+      console.error('Every channel that is set up already has these mobile inputs, so the release dispatches none.')
+    stepOutput({ changed })
     return
   }
   if (command === 'verify') {

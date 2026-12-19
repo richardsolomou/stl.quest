@@ -177,14 +177,19 @@ export function deliveryReadiness(main: boolean, env: NodeJS.ProcessEnv = proces
   return deliveryMatrix({ main, secrets, projectId })
 }
 
+/** Names each platform that is not set up and what the owner must add, in the log and the run summary. */
+export function reportSkippedPlatforms(missing: Record<NativePlatform, string[]>) {
+  const skipped = NATIVE_PLATFORMS.filter((platform) => missing[platform].length).map(
+    (platform) => `- ${platform} skips until the owner adds: ${missing[platform].join(', ')}`,
+  )
+  if (skipped.length && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${skipped.join('\n')}\n`)
+  for (const line of skipped) console.error(line)
+}
+
 async function run(command: string | undefined) {
   if (command === 'matrix') {
     const { include, missing } = deliveryReadiness(process.env.GITHUB_REF === 'refs/heads/main')
-    const skipped = NATIVE_PLATFORMS.filter((platform) => missing[platform].length).map(
-      (platform) => `- ${platform} skips until the owner adds: ${missing[platform].join(', ')}`,
-    )
-    if (skipped.length && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${skipped.join('\n')}\n`)
-    for (const line of skipped) console.error(line)
+    reportSkippedPlatforms(missing)
     stepOutput({ matrix: JSON.stringify({ include }), any: String(include.length > 0) })
   } else if (command === 'check-ios-version') {
     // Expo takes the store version from the package, which a @stl.quest/mobile changeset bumps.

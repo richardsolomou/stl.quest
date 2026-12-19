@@ -306,6 +306,14 @@ describe('delivery workflows', () => {
     expect(deliver.env).not.toHaveProperty('EXPO_TOKEN')
   })
 
+  it('queues every dispatched delivery, so a branch canary cannot cancel a release waiting its turn', () => {
+    expect(parse(read('.github/workflows/mobile.yml')).concurrency).toEqual({
+      group: 'mobile-delivery',
+      'cancel-in-progress': false,
+      queue: 'max',
+    })
+  })
+
   it('runs one delivery at a time, since builds share remote build numbers and Play edits', () => {
     expect(workflow('mobile.yml').jobs.deliver!.strategy).toMatchObject({ 'max-parallel': 1 })
   })
