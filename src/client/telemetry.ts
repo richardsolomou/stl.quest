@@ -4,6 +4,7 @@ import { stripBasePath } from '../core/basePath'
 import { isTrackingPage } from '../core/tracking'
 import type { PublicPrintRequest } from '../core/types'
 import { basePath } from '../basePath'
+import { appPlatform } from './nativeBridge'
 
 function exceptionList(event: CaptureResult | null) {
   if (event?.event !== '$exception') return undefined
@@ -55,6 +56,10 @@ export const dropOpaqueScriptError = (event: Parameters<BeforeSendFn>[0] | null)
   })
   return opaque ? null : event
 }
+
+/** Tags every browser event with where the page runs (`web`, `ios`, or `android`), so app and browser usage compare. */
+export const tagAppPlatform: BeforeSendFn = (event) =>
+  event && { ...event, properties: { ...event.properties, app_platform: appPlatform() } }
 
 export function requestViewedProperties(request: Pick<PublicPrintRequest, 'printType' | 'mine' | 'counts'> | undefined, isAdmin: boolean) {
   const activeStatuses = request
