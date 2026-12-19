@@ -26,6 +26,10 @@ export type RequestFormSettings = {
   priceRoundingStep: number
   /** The workspace's own line under the estimate; empty for the default wording. */
   priceNote: string
+  /** The form's buttons and highlights as `#rrggbb`, in both themes; empty keeps the application's own. */
+  accentColor: string
+  /** The sites that may show the form in a frame, as origins such as `https://shop.example`; none keeps it unframeable. */
+  embedOrigins: string[]
 }
 
 export const DEFAULT_REQUEST_FORM_SETTINGS: RequestFormSettings = {
@@ -34,12 +38,16 @@ export const DEFAULT_REQUEST_FORM_SETTINGS: RequestFormSettings = {
   minimumOrderPrice: 0,
   priceRoundingStep: 0,
   priceNote: '',
+  accentColor: '',
+  embedOrigins: [],
 }
 
 export const REQUEST_FORM_LIMITS = {
   minimumOrderPrice: { min: 0, max: 100_000 },
   priceRoundingStep: { min: 0, max: 10_000 },
   priceNoteLength: 200,
+  embedOrigins: 20,
+  embedOriginLength: 200,
 } as const
 
 /** Whether every amount is within its limits and the note fits, as storing the settings requires. */
@@ -48,8 +56,80 @@ export function validRequestFormSettings(settings: RequestFormSettings) {
   return (
     within(settings.minimumOrderPrice, REQUEST_FORM_LIMITS.minimumOrderPrice) &&
     within(settings.priceRoundingStep, REQUEST_FORM_LIMITS.priceRoundingStep) &&
-    settings.priceNote.trim().length <= REQUEST_FORM_LIMITS.priceNoteLength
+    settings.priceNote.trim().length <= REQUEST_FORM_LIMITS.priceNoteLength &&
+    validAccentColor(settings.accentColor) &&
+    validEmbedOrigins(settings.embedOrigins)
   )
+}
+
+/** Whether `value` can be stored as the form's accent: `#rrggbb`, or empty for the application's own. */
+export function validAccentColor(value: string) {
+  return value === '' || /^#[0-9a-f]{6}$/i.test(value)
+}
+
+/** Whether `origins` can be stored as the sites that may frame the form: few enough, distinct, and each already an origin. */
+export function validEmbedOrigins(origins: string[]) {
+  return (
+    origins.length <= REQUEST_FORM_LIMITS.embedOrigins &&
+    new Set(origins).size === origins.length &&
+    origins.every((origin) => embedOrigin(origin) === origin)
+  )
+}
+
+// A host the framing policy can name: letters, digits and hyphens between dots, as a URL writes it after punycode. This
+// refuses what URL hosts allow but a policy reads as syntax, such as `*`, `;` and `,`, and bracketed IPv6.
+const POLICY_HOST = /^[a-z\d-]+(\.[a-z\d-]+)*$/
+
+/**
+ * The origin a site shows the form from, as the framing policy names it, from what an operator typed: a whole URL or a
+ * bare host. Undefined for anything a browser could not frame from, such as a path-only value or a non-web scheme.
+ */
+export function embedOrigin(value: string): string | undefined {
+  const typed = value.trim()
+  if (!typed || typed.length > REQUEST_FORM_LIMITS.embedOriginLength || typed.startsWith('/')) return undefined
+  const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`
+  if (!URL.canParse(withScheme)) return undefined
+  const url = new URL(withScheme)
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || !POLICY_HOST.test(url.hostname))
+    return undefined
+  return url.origin
+}
+
+/** The text colour that reads on `accentColor`: near-black on a light accent, white on a dark one. */
+export function accentForeground(accentColor: string) {
+  const [red, green, blue] = [1, 3, 5].map((start) => {
+    const channel = Number.parseInt(accentColor.slice(start, start + 2), 16) / 255
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  })
+  const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+  // The luminance where white and #17181a contrast equally with the accent.
+  return luminance > 0.2 ? '#17181a' : '#ffffff'
+}
+
+/** The message the framed form posts to its host page each time its height changes. */
+export const EMBED_HEIGHT_MESSAGE = 'stlquest:request-form-height'
+
+/**
+ * `value` as a JavaScript string literal that stays inside an inline `<script>`: JSON, with `<`, `>` and `/` escaped so no
+ * `</script>` can end the element, and the two line separators older parsers end a string at.
+ */
+export function scriptLiteral(value: string) {
+  return JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+/**
+ * The HTML an operator pastes into their own site: a frame of the form and a script that sizes it to the form's height,
+ * trusting only messages from the form's own origin and frame.
+ */
+export function embedSnippet(formUrl: string, title: string) {
+  const { origin } = new URL(formUrl)
+  // `?embed=1` makes the page fit the frame and report its height (`src/routes/r.$slug.tsx`).
+  const src = `${formUrl}?embed=1`
+  const attribute = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
+  return [
+    `<iframe src="${attribute(src)}" title="${attribute(title)}" loading="lazy" style="display:block;width:100%;max-width:560px;height:640px;border:0"></iframe>`,
+    `<script>addEventListener("message",function(e){if(e.origin!==${scriptLiteral(origin)}||!e.data||e.data.type!==${scriptLiteral(EMBED_HEIGHT_MESSAGE)})return;for(var f of document.querySelectorAll("iframe"))if(f.contentWindow===e.source)f.style.height=Math.ceil(e.data.height)+"px"})</script>`,
+  ].join('\n')
 }
 
 /** The settings a workspace stored, over the defaults, so a setting added later starts at its default. */

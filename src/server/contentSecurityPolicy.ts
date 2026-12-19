@@ -15,5 +15,6 @@ export const contentSecurityPolicy: Record<string, string[]> = {
   'object-src': ["'none'"],
   'base-uri': ["'self'"],
   'form-action': ["'self'"],
+  // Nothing may frame a page, except a public request form, which `middleware.ts` opens to its workspace's listed sites.
   'frame-ancestors': ["'none'"],
 }
