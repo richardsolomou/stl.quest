@@ -4,7 +4,7 @@ import type { Readable } from 'node:stream'
 import { Server, type DataStore, type Upload } from '@tus/server'
 import { z } from 'zod'
 import { app } from './app'
-import { SourceTooLargeError, TessellationBusyError } from './assets/queue'
+import { AssetMemoryBusyError, SourceTooLargeError, TessellationBusyError } from './assets/queue'
 import { PUBLIC_FORM_TOKEN_HEADER, PUBLIC_UPLOAD_LIMITS, PUBLIC_UPLOAD_PATH } from '../core/requestForm'
 import { InvalidMeshError } from '../core/mesh/stl'
 import { appPath } from '../basePath'
@@ -94,6 +94,7 @@ async function measure(store: DataStore, upload: Upload, context: FormContext) {
     if (error instanceof GuestUploadError) throw error
     if (error instanceof InvalidMeshError) throw new GuestUploadError(422, messages.unreadable)
     if (error instanceof TessellationBusyError) throw new GuestUploadError(429, messages.conversionsBusy)
+    if (error instanceof AssetMemoryBusyError) throw new GuestUploadError(429, messages.processingBusy)
     if (error instanceof SourceTooLargeError)
       throw new GuestUploadError(
         413,
