@@ -24,16 +24,29 @@ end
 platform :android do
   # Canary builds reach internal testers at once; stable builds go to closed testing, from which Play Console promotes them.
   lane :upload do |options|
-    upload_to_play_store(
-      package_name: ENV.fetch('MOBILE_APPLICATION_ID'),
-      aab: options.fetch(:archive),
-      track: options.fetch(:channel) == 'stable' ? 'alpha' : 'internal',
-      json_key_data: ENV.fetch('GOOGLE_PLAY_SERVICE_ACCOUNT_JSON'),
-      skip_upload_apk: true,
-      skip_upload_metadata: true,
-      skip_upload_changelogs: true,
-      skip_upload_images: true,
-      skip_upload_screenshots: true
-    )
+    upload = lambda do |release_status|
+      upload_to_play_store(
+        package_name: ENV.fetch('MOBILE_APPLICATION_ID'),
+        aab: options.fetch(:archive),
+        track: options.fetch(:channel) == 'stable' ? 'alpha' : 'internal',
+        release_status: release_status,
+        json_key_data: ENV.fetch('GOOGLE_PLAY_SERVICE_ACCOUNT_JSON'),
+        skip_upload_apk: true,
+        skip_upload_metadata: true,
+        skip_upload_changelogs: true,
+        skip_upload_images: true,
+        skip_upload_screenshots: true
+      )
+    end
+
+    begin
+      upload.call('completed')
+    rescue StandardError => e
+      # Play takes only draft closed releases until the app passes its first review, and keeps nothing of the refused edit.
+      raise unless e.message.include?('Only releases with status draft may be created on draft app')
+
+      UI.important('Google Play still treats the app as a draft, so this release lands as a draft. Send it for review in Play Console.')
+      upload.call('draft')
+    end
   end
 end

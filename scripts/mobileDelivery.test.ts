@@ -390,3 +390,61 @@ describe('delivery workflows', () => {
     expect(checked).toBeLessThan(built)
   })
 })
+
+describe('the Android upload lane', () => {
+  const draftApp = 'Google Api Error: Invalid request - Only releases with status draft may be created on draft app.'
+
+  /** Runs the Fastfile's Android lane with a Play upload that refuses each listed error in turn, and returns the uploads it tried. */
+  function upload(channel: string, refusals: string[]) {
+    const harness = `
+      require 'json'
+      $refusals = JSON.parse(ARGV[1])
+      module UI; def self.important(_message); end; end
+      def opt_out_usage; end
+      def platform(name); yield if name == :android; end
+      def lane(_name, &block); $lane = block; end
+      def upload_to_play_store(**options)
+        puts JSON.generate(options.slice(:track, :release_status))
+        refusal = $refusals.shift
+        raise refusal if refusal
+      end
+      load ARGV[0]
+      $lane.call({ archive: 'app.aab', channel: ARGV[2] })
+    `
+    const fastfile = path.resolve(import.meta.dirname, '../fastlane/Fastfile')
+    const result = spawnSync('ruby', ['-e', harness, fastfile, JSON.stringify(refusals), channel], {
+      encoding: 'utf8',
+      env: { ...process.env, MOBILE_APPLICATION_ID: 'quest.stl', GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: '{}' },
+    })
+    const uploads = result.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, string>)
+    return { status: result.status, uploads }
+  }
+
+  it('releases to closed testing at once when Play accepts it', () => {
+    expect(upload('stable', [])).toEqual({ status: 0, uploads: [{ track: 'alpha', release_status: 'completed' }] })
+  })
+
+  it('leaves the release as a draft while Play treats the app as a draft', () => {
+    expect(upload('stable', [draftApp])).toEqual({
+      status: 0,
+      uploads: [
+        { track: 'alpha', release_status: 'completed' },
+        { track: 'alpha', release_status: 'draft' },
+      ],
+    })
+  })
+
+  it('fails without a retry on any other Play error, so no receipt records it', () => {
+    expect(upload('stable', ['Google Api Error: forbidden'])).toEqual({
+      status: 1,
+      uploads: [{ track: 'alpha', release_status: 'completed' }],
+    })
+  })
+
+  it('fails when Play refuses the draft too', () => {
+    expect(upload('stable', [draftApp, draftApp]).status).toBe(1)
+  })
+})

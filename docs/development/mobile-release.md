@@ -13,8 +13,8 @@ Until these exist, `mobile.yml` delivers nothing: its first job names each missi
 3. From `mobile/`, create the managed signing credentials with `pnpm dlx eas-cli@23.2.0 credentials`: an iOS distribution certificate and App Store profile, and an Android upload keystore. Delivery builds with `--freeze-credentials`, so it only reuses them. The profile must carry every entitlement `mobile/app.config.ts` declares: turn on App Attest and Associated Domains for the `quest.stl` App ID in the Apple Developer portal first, and make the profile again after turning on a capability later, or the iOS build fails to sign.
 4. Create an App Store Connect team API key with App Manager access, and a Google Cloud service account invited to Play Console with release access to the testing tracks.
 5. In EAS, keep the `preview` (canary) and `production` (stable) environments: their `EXPO_PUBLIC_*` variables ship in each OTA update.
-6. Add the GitHub Actions secrets: `EXPO_TOKEN` (an Expo robot token for the project), `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_KEY_BASE64` (the `.p8` file, base64-encoded) and `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`. Never commit a credential.
-7. Google Play accepts API uploads only after an app's first bundle. Upload the first one by hand in Play Console.
+6. Add the GitHub Actions secrets: `EXPO_TOKEN` (an Expo robot token for the project), `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_KEY_BASE64` (the `.p8` file, base64-encoded) and `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`. Store that JSON on one line (`jq -c . <key file> | gh secret set GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`), since GitHub masks every line of a secret, even a lone brace, wherever it appears in logs and job outputs. Never commit a credential.
+7. Google Play accepts API uploads only after an app's first bundle. Upload the first one by hand in Play Console. Until the app passes its first review, Play accepts only draft releases on the closed track, so delivery leaves the stable build there as a draft: choose the track's countries and testers, then send it for review from Publishing overview.
 
 ## Delivery
 
