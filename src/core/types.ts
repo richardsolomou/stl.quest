@@ -10,7 +10,7 @@ import type { StockTotal, UsageEvent, UsageFilters } from './usage'
 import type { InventoryItems, InventoryKind } from './inventory'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
-import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from './requestForm'
+import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation, PublicAdmission, StoredQuote } from './requestForm'
 import type { RequestContact } from './tracking'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
 import type { EstimateTimeSource, RecordedPlateItem } from './estimateCalibration'
@@ -143,6 +143,8 @@ export type PrintRequest = {
   sourceImagePath?: string
   thumbnailPath?: string
   previewPath?: string
+  /** The STL tessellated from a CAD model, which stands in for it wherever a mesh is needed. */
+  meshPath?: string
   hasThumbnail: boolean
   requestedPrintType?: PrintType
   printerId?: string
@@ -156,9 +158,18 @@ export type PrintRequest = {
   estimatedPrintMinutesOverride?: number
   /** What the customer was charged, recorded by an admin; only admins see it. */
   charged?: PrintCharge
+  /** How it came in from outside the workspace; undefined for a member's request. */
+  intake?: RequestIntake
+  /** The estimate the public form showed its requester, when it showed one. */
+  quote?: StoredQuote
+  /** For a public request: whether its contact confirmed their email with this request's own link. */
+  contactConfirmed?: boolean
   createdAt: number
   updatedAt: number
 }
+
+/** How a request came in from outside the workspace: through its public request form. */
+export type RequestIntake = 'public_form'
 
 export type PrintCharge = { amount: number; currency: PriceCalculatorCurrency }
 
@@ -211,6 +222,7 @@ export type PublicPrintRequest = Omit<
   | 'sourceImagePath'
   | 'thumbnailPath'
   | 'previewPath'
+  | 'meshPath'
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'
   | 'modelDimensions'
@@ -239,6 +251,7 @@ export type PublicPrintRequest = Omit<
   modelFormat?: ModelFormat
   hasSourceImage: boolean
   hasPreview: boolean
+  hasMesh: boolean
   printType?: PrintType
   requestedPrintType?: PrintType
   printer?: PrinterSummary
@@ -251,12 +264,16 @@ export type PublicPrintRequest = Omit<
   automaticEstimateTimeSource?: EstimateTimeSource
   estimatedMaterialUnit?: 'g' | 'ml'
   estimateGeometryStatus?: AssetGenerationJob['status']
+  estimateGeometryFailure?: AssetGenerationFailureKind
   groups: { id: string; name: string; color: PrintGroupColor; parentId?: string; status: string; count: number }[]
 }
 
 export type AssetGenerationStage = 'geometry' | 'thumbnail' | 'preview'
-/** `storage` failures are requeued when the workspace runtime next starts; `permanent` ones stay terminal. */
-export type AssetGenerationFailureKind = 'permanent' | 'storage'
+/**
+ * `storage` failures are requeued when the workspace runtime next starts; `permanent` ones stay terminal, and so do
+ * `too_large` ones, whose source is bigger than the generation memory budget lets its format convert.
+ */
+export type AssetGenerationFailureKind = 'permanent' | 'storage' | 'too_large'
 export type AssetGenerationOutcome =
   | { status: 'ready' | 'skipped'; path?: string; error?: string }
   | { status: 'failed'; error: string; failureKind: AssetGenerationFailureKind }
@@ -358,11 +375,18 @@ export type NewPrintRequest = Pick<
   | 'sourceImagePath'
   | 'thumbnailPath'
   | 'previewPath'
+  | 'meshPath'
   | 'printerId'
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'
   | 'materialId'
-> & { contact?: RequestContact | null }
+> & { contact?: RequestContact | null; publicIntake?: PublicIntake }
+
+/**
+ * What a request taken through the public form stores beyond any other: its quote, and a hash of the token in the
+ * confirmation link its contact is emailed, kept until the link is used.
+ */
+export type PublicIntake = { quote?: StoredQuote; confirmationTokenHash?: string }
 
 /** A store connection as stored: `credentialsJson` is encrypted and only the server reads it. */
 export type StoreConnectionRecord = {
@@ -435,7 +459,27 @@ export type CopyModelOperation = {
   fileName: string
 }
 
-export type OperationPayload = MoveOperation | DeleteOperation | UploadOperation | AttachOperation | RepeatOperation | CopyModelOperation
+/**
+ * Puts a visitor's measured upload to the public form on the request they submitted with it. The guest upload is claimed
+ * when the operation begins, so the expiry sweep leaves its file alone, and the request is stored once the model is in place.
+ */
+export type GuestUploadOperation = {
+  kind: 'guestUpload'
+  uploadId: string
+  requestId: string
+  partPath: string
+  destinationPath: string
+  request: Omit<NewPrintRequest, 'filePath' | 'previewPath' | 'thumbnailPath'> & { fileName: string; publicIntake: PublicIntake }
+}
+
+export type OperationPayload =
+  | MoveOperation
+  | DeleteOperation
+  | UploadOperation
+  | AttachOperation
+  | RepeatOperation
+  | CopyModelOperation
+  | GuestUploadOperation
 export type PendingOperation = { id: string; state: 'prepared' | 'assets_moved' | 'committed'; payload: OperationPayload }
 
 export type NewPlate = {
@@ -527,6 +571,33 @@ interface RepositoryShape {
   removeGuestUpload(id: string): void
   /** Deletes the workspace's expired guest uploads and returns their ids, so their files can be removed. */
   expireGuestUploads(now: number): string[]
+  /**
+   * Whether a public submission from `email` may be stored now, as `beginGuestUploadOperation` and `createPublicRequest`
+   * decide it; read without the workspace lock, so only a hint that spares work a submission would be refused for.
+   */
+  publicAdmission(email: string, now: number, dailyLimit: number): PublicAdmission
+  /** Stores a public request with a link for its model, under the workspace lock, unless `publicAdmission` refuses it. */
+  createPublicRequest(
+    request: NewPrintRequest & { publicIntake: PublicIntake; contact: RequestContact },
+    now: number,
+    dailyLimit: number,
+  ): { status: 'created'; id: string } | Exclude<PublicAdmission, { status: 'admitted' }>
+  /**
+   * Claims a measured, unexpired guest upload for a public request and journals the operation that stores it, under the
+   * workspace lock, unless `publicAdmission` refuses it; `expired` once the upload is gone or was never measured.
+   */
+  beginGuestUploadOperation(
+    id: string,
+    payload: GuestUploadOperation,
+    now: number,
+    dailyLimit: number,
+  ): { status: 'begun' } | { status: 'expired' } | Exclude<PublicAdmission, { status: 'admitted' }>
+  /** Stores the journaled public request; `forgetConfirmation` stores it without its token hash, since no email went out. */
+  completeGuestUploadOperation(id: string, options?: { forgetConfirmation?: boolean }): string
+  /** Marks a public request's contact confirmed and forgets its token, answering its id; undefined when no unconfirmed request holds that hash. */
+  confirmPublicRequest(tokenHash: string, now: number): string | undefined
+  /** Forgets a public request's token hash once its confirmation email could not go out, so it holds its address no longer. */
+  forgetPublicConfirmation(requestId: string): void
   activeUploadIds(now: number): Set<string>
   hasActiveUploads(now: number): boolean
   incompleteUploadStats(now: number): { count: number; bytes: number }
@@ -918,6 +989,11 @@ export interface UploadStagingArea {
   uploadPart(uploadId: string): string
   adoptUpload(sourceRef: string, uploadId: string): Promise<void>
   finalizeUpload(uploadId: string, stagedPath: string, destinationPath: string, assets: AssetStore): Promise<void>
+  /**
+   * Writes a staged file no upload session reserved space for, such as a visitor's model, through `assets`, which meters
+   * it like any other write, then removes it. A replay after the file moved finds the destination and does nothing.
+   */
+  publishUpload(stagedPath: string, destinationPath: string, assets: AssetStore): Promise<void>
   size(filePath: string): Promise<number>
   remove(filePath: string): Promise<void>
   writable(): Promise<void>

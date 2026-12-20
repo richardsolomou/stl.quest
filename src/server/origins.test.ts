@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { acceptedOrigins, isSameOriginRequest, publicOrigin, publicUrl, requireSameOrigin, trustedOrigins } from './origins'
+import { acceptedOrigins, configuredUrl, isSameOriginRequest, publicOrigin, publicUrl, requireSameOrigin, trustedOrigins } from './origins'
 
 beforeEach(() => {
   vi.stubEnv('BETTER_AUTH_URL', undefined)
@@ -122,5 +122,18 @@ describe('public URL', () => {
   it('serves under the base path', () => {
     vi.stubEnv('BASE_PATH', '/stlquest')
     expect(publicUrl(proxied, '/invite/token')).toBe('https://app.example/stlquest/invite/token')
+  })
+})
+
+describe('configured links', () => {
+  it('links to the configured public origin under the base path', () => {
+    vi.stubEnv('BETTER_AUTH_URL', 'https://app.example/ignored')
+    expect(configuredUrl('/confirm/token')).toBe('https://app.example/confirm/token')
+  })
+
+  it('makes no link without a configured origin, whatever the request says', () => {
+    expect(configuredUrl('/confirm/token')).toBeUndefined()
+    vi.stubEnv('BETTER_AUTH_URL', 'not a url')
+    expect(configuredUrl('/confirm/token')).toBeUndefined()
   })
 })

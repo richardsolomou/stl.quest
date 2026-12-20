@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.41.0
+
+### Minor Changes
+
+- 812c1f7: Accept STEP and STP models wherever models upload, so that a CAD part gets a thumbnail, an interactive preview, a volume estimate, and an STL that slicers and plates use, while its original stays downloadable.
+
+## 2.40.0
+
+### Minor Changes
+
+- 3786208: Let visitors send a request through a workspace's public request form, with their model, contact, and the estimate they saw, so that people without an account can order a print and the request lands in the queue ready to price.
+
+## 2.39.5
+
+### Patch Changes
+
+- 8262b95: Show only the server's reason when it refuses a save on purpose, and keep the "check your connection" hint for network or server faults, so that a refused print edit no longer suggests a connection problem.
+
 ## 2.39.4
 
 ### Patch Changes

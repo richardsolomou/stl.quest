@@ -1,6 +1,7 @@
 import type { OrderLine, OrderVendor } from '../../core/orders/orderEmail'
 import type { PendingOrder } from '../../core/orders/pendingOrders'
 import type { PriceCalculatorCurrency } from '../../core/priceCalculator'
+import type { StoredQuote } from '../../core/requestForm'
 import type { AssetGenerationJob, Invite, OperationPayload, PrintRequest } from '../../core/types'
 import type { Plate } from '../../core/plates'
 import type { PrintJob, PrintSkips, PrintSpoolUsage } from '../../core/printJobs'
@@ -189,6 +190,7 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
     sourceImagePath: row.sourceImagePath ?? undefined,
     thumbnailPath: row.thumbnailPath ?? undefined,
     previewPath: row.previewPath ?? undefined,
+    meshPath: row.meshPath ?? undefined,
     requestedPrintType: row.printType ?? undefined,
     printerId: row.printerId ?? undefined,
     automaticPrinterAssignment: row.automaticPrinterAssignment,
@@ -208,6 +210,11 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
       row.chargedCurrency !== null && {
         charged: { amount: row.chargedAmount, currency: row.chargedCurrency as PriceCalculatorCurrency },
       }),
+    ...(row.intake === 'public_form' && {
+      intake: row.intake,
+      contactConfirmed: row.contactConfirmedAt !== null,
+      ...(row.quoteJson !== null && { quote: JSON.parse(row.quoteJson) as StoredQuote }),
+    }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     counts: Object.fromEntries(states.map((state) => [state.statusId, state.quantity])),

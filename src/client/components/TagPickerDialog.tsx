@@ -38,7 +38,7 @@ export function TagPickerDialog({
 }: {
   tags: PrintGroup[]
   pending: boolean
-  error?: string
+  error?: Error | string
   selectedTagIds: Set<string>
   /** Tags on some but not all of the copies being tagged; picking one adds it to the rest. */
   partialTagIds: Set<string>

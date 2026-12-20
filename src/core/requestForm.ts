@@ -9,6 +9,8 @@ import {
   type PriceCalculatorSettings,
 } from './priceCalculator'
 import { automaticPrintEstimate } from './printEstimates'
+import { MAX_REQUEST_NAME_LENGTH } from './request'
+import type { RequestContact } from './tracking'
 import type { ModelDimensions, PrintType } from './types'
 
 export const REQUEST_FORM_SETTING = 'request-form'
@@ -30,6 +32,8 @@ export type RequestFormSettings = {
   accentColor: string
   /** The sites that may show the form in a frame, as origins such as `https://shop.example`; none keeps it unframeable. */
   embedOrigins: string[]
+  /** Requests the form takes in any 24 hours, from everyone together, before it asks visitors to come back later. */
+  dailySubmissionLimit: number
 }
 
 export const DEFAULT_REQUEST_FORM_SETTINGS: RequestFormSettings = {
@@ -40,6 +44,7 @@ export const DEFAULT_REQUEST_FORM_SETTINGS: RequestFormSettings = {
   priceNote: '',
   accentColor: '',
   embedOrigins: [],
+  dailySubmissionLimit: 50,
 }
 
 export const REQUEST_FORM_LIMITS = {
@@ -48,6 +53,7 @@ export const REQUEST_FORM_LIMITS = {
   priceNoteLength: 200,
   embedOrigins: 20,
   embedOriginLength: 200,
+  dailySubmissionLimit: { min: 1, max: 1000 },
 } as const
 
 /** Whether every amount is within its limits and the note fits, as storing the settings requires. */
@@ -56,6 +62,8 @@ export function validRequestFormSettings(settings: RequestFormSettings) {
   return (
     within(settings.minimumOrderPrice, REQUEST_FORM_LIMITS.minimumOrderPrice) &&
     within(settings.priceRoundingStep, REQUEST_FORM_LIMITS.priceRoundingStep) &&
+    Number.isInteger(settings.dailySubmissionLimit) &&
+    within(settings.dailySubmissionLimit, REQUEST_FORM_LIMITS.dailySubmissionLimit) &&
     settings.priceNote.trim().length <= REQUEST_FORM_LIMITS.priceNoteLength &&
     validAccentColor(settings.accentColor) &&
     validEmbedOrigins(settings.embedOrigins)
@@ -137,15 +145,17 @@ export function storedRequestFormSettings(stored: Partial<RequestFormSettings> |
   return { ...DEFAULT_REQUEST_FORM_SETTINGS, ...stored }
 }
 
+type SettingsReader = { getSetting<T>(key: string): Promise<T | undefined> }
+
 /**
- * The workspace's request form while it quotes visitors, or undefined: closed, prices hidden, or rates never saved, since
- * the defaults would quote work nobody priced. Every public form path answers a workspace without one as one that does
- * not exist.
+ * The workspace's request form while it is open to visitors, with whether it quotes them, or undefined while it is closed.
+ * Every public form path answers a workspace without one as one that does not exist. It quotes only with prices shown and
+ * rates saved, since the defaults would quote work nobody priced.
  */
-export async function quotingRequestForm(settings: { getSetting<T>(key: string): Promise<T | undefined> }) {
+export async function openRequestForm(settings: SettingsReader) {
   const form = storedRequestFormSettings(await settings.getSetting<Partial<RequestFormSettings>>(REQUEST_FORM_SETTING))
-  if (!form.enabled || !form.showPrices) return undefined
-  return (await settings.getSetting(PRICE_CALCULATOR_SETTING)) === undefined ? undefined : form
+  if (!form.enabled) return undefined
+  return { ...form, quotes: form.showPrices && (await settings.getSetting(PRICE_CALCULATOR_SETTING)) !== undefined }
 }
 
 /** Where a workspace's public request form lives. */
@@ -273,4 +283,71 @@ function roundUpToStep(price: number, step: number, currency: PriceCalculatorCur
   if (!(step > 0)) return price
   // Drops floating-point noise first, so 3 × 0.1 counts as 0.3 rather than rounding up to the next step.
   return roundToCurrency(Math.ceil(Math.round((price / step) * 1e6) / 1e6) * step, currency)
+}
+
+/** The estimate a public request was submitted with, kept on it so the operator sees what the requester was shown. */
+export type StoredQuote = PublicQuote & { quantity: number }
+
+/** A public request's model: a visitor's measured upload to the form, or a link to one somewhere else. */
+export type PublicRequestModel = { uploadId: string } | { sourceUrl: string }
+
+/** What a visitor submits through a workspace's public form. */
+export type PublicSubmission = {
+  model: PublicRequestModel
+  printType: PrintType
+  materialId?: string
+  quantity: number
+  notes?: string
+  contact: RequestContact
+}
+
+/** How long the form's daily submission limit counts back. */
+export const PUBLIC_SUBMISSION_WINDOW_MS = 24 * 60 * 60_000
+
+/**
+ * Whether a public submission may be stored: refused once the workspace took its day's requests, or while the contact's
+ * email has an open request waiting on its confirmation link, even when the address confirmed a request before.
+ */
+export type PublicAdmission = { status: 'admitted' } | { status: 'dailyLimit' } | { status: 'unconfirmed' }
+
+/**
+ * A guest upload's file where staging finishes uploads from. `copy` says the part is staging's own copy, which a refused
+ * submission removes; distributed staging stages the visitor's upload itself, which stays for them to send again.
+ */
+export type StagedGuestUpload = { partPath: string; copy: boolean }
+
+/**
+ * The name a public request takes: the model's file name without its extension, or a link's last path segment, else its
+ * host. Visitors aren't asked for one, since the operator names prints their own way.
+ */
+export function publicRequestName(model: { fileName: string } | { sourceUrl: string }) {
+  const name = 'fileName' in model ? model.fileName.replace(/\.[^.]+$/, '') : linkName(model.sourceUrl)
+  return (
+    name.trim().slice(0, MAX_REQUEST_NAME_LENGTH) ||
+    ('fileName' in model ? model.fileName : model.sourceUrl).slice(0, MAX_REQUEST_NAME_LENGTH)
+  )
+}
+
+function linkName(sourceUrl: string) {
+  const url = new URL(sourceUrl)
+  const segment = url.pathname.split('/').findLast(Boolean)
+  if (!segment) return url.hostname
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
+/** Where a visitor's widget loads Turnstile from when the workspace's form asks for a captcha. */
+export const TURNSTILE_SCRIPT_URL = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+
+/** Whether `value` is shaped like a Turnstile site or secret key, as the settings store them. */
+export function validCaptchaKey(value: string) {
+  return /^[\w-]{1,200}$/.test(value)
+}
+
+/** The page where a public request's contact confirms their email, below the application's base path. */
+export function confirmationPath(token: string) {
+  return `/confirm/${encodeURIComponent(token)}`
 }

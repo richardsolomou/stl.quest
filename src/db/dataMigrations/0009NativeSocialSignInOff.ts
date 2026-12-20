@@ -17,7 +17,7 @@ const NATIVE_SOCIAL_SIGN_IN = 'native-social-sign-in'
  * would then serve that unchecked sign-in. Turning it on again is a choice made in this release, with the check in place.
  */
 export const nativeSocialSignInOffMigration: DataMigration = {
-  id: '0008_native_social_sign_in_off',
+  id: '0009_native_social_sign_in_off',
   after: 'native_app_keys',
   async run(database, log) {
     const stored = await database

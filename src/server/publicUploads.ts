@@ -80,7 +80,8 @@ async function measure(store: DataStore, upload: Upload, context: FormContext) {
   try {
     if (!(await context.service.receivedGuestUpload(upload.id))) throw new GuestUploadError(410, messages.expired)
     const size = upload.size ?? PUBLIC_UPLOAD_LIMITS.maxBytes
-    const measured = await context.assetQueue.measureModel(size, async () => await readUpload(store, upload, size))
+    const { filename } = metadataSchema.parse(upload.metadata ?? {})
+    const measured = await context.assetQueue.measureModel(filename, size, async () => await readUpload(store, upload, size))
     const recorded = await context.service.measureGuestUpload(upload.id, {
       dimensions: measured.modelDimensions,
       volumeMm3: measured.modelVolumeMm3,
@@ -93,7 +94,10 @@ async function measure(store: DataStore, upload: Upload, context: FormContext) {
     if (error instanceof GuestUploadError) throw error
     if (error instanceof InvalidMeshError) throw new GuestUploadError(422, messages.unreadable)
     if (error instanceof SourceTooLargeError)
-      throw new GuestUploadError(413, messages.tooLarge(PUBLIC_UPLOAD_LIMITS.maxBytes / 1024 / 1024))
+      throw new GuestUploadError(
+        413,
+        messages.tooLarge(Math.floor(Math.min(error.maxSourceBytes, PUBLIC_UPLOAD_LIMITS.maxBytes) / 1024 / 1024)),
+      )
     // A worker timeout or crash fails the same way on every try, so the visitor gets a final answer and the log the cause.
     logger.error({ err: error, event: 'guest_upload_failed', outcome: 'error', status: 422 }, 'guest upload could not be measured')
     throw new GuestUploadError(422, messages.unreadable)

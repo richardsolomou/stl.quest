@@ -3,6 +3,28 @@ import { generateVisualAssets } from './pipeline'
 import { decodePreviewMesh } from '../../core/mesh/previewMesh'
 import { exportBinaryStl, InvalidMeshError, parseStl } from '../../core/mesh/stl'
 import { zipSync, strToU8 } from 'fflate'
+import fs from 'node:fs'
+
+// Written with Open CASCADE: a 20 mm cube with an 8 mm through hole (the same cube again in a file whose unit is the
+// metre), and an assembly of a 40 × 40 × 5 mm plate with one 8 × 10 mm peg part placed twice on top.
+const stepFixture = (name: string) => new Uint8Array(fs.readFileSync(new URL(`../../../e2e/fixtures/step/${name}`, import.meta.url)))
+const HOLED_CUBE_MM3 = 20 ** 3 - Math.PI * 4 ** 2 * 20
+const ASSEMBLY_MM3 = 40 * 40 * 5 + 2 * Math.PI * 4 ** 2 * 10
+
+function meshVolume(positions: Float32Array) {
+  let six = 0
+  for (let index = 0; index < positions.length; index += 9) {
+    const [ax, ay, az, bx, by, bz, cx, cy, cz] = positions.subarray(index, index + 9)
+    six += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)
+  }
+  return Math.abs(six) / 6
+}
+
+const roundedDimensions = ({ widthMm, depthMm, heightMm }: { widthMm: number; depthMm: number; heightMm: number }) => ({
+  widthMm: Math.round(widthMm * 1000) / 1000,
+  depthMm: Math.round(depthMm * 1000) / 1000,
+  heightMm: Math.round(heightMm * 1000) / 1000,
+})
 
 function sphereStl(rings: number, segments: number, radius = 20): Uint8Array {
   const verts: number[] = []
@@ -30,7 +52,7 @@ describe('server asset pipeline', () => {
   it('parses OBJ meshes and renders their thumbnail', async () => {
     const file = new TextEncoder().encode('o plate\nv 0 0 0\nv 10 0 0\nv 10 20 0\nv 0 20 0\nf 1 2 3 4\n')
     let thumbnail: Uint8Array | undefined
-    const generated = await generateVisualAssets(file, { thumbnail: true, preview: false }, (value) => {
+    const generated = await generateVisualAssets(file, { thumbnail: true, preview: false, tessellate: false }, (value) => {
       thumbnail = value
     })
     expect(generated.modelDimensions).toEqual({ widthMm: 10, depthMm: 20, heightMm: 0 })
@@ -49,7 +71,7 @@ describe('server asset pipeline', () => {
 </model>`
     const file = zipSync({ '[Content_Types].xml': strToU8('<Types/>'), '3D/3dmodel.model': strToU8(model) })
     let thumbnail: Uint8Array | undefined
-    const generated = await generateVisualAssets(file, { thumbnail: true, preview: false }, (value) => {
+    const generated = await generateVisualAssets(file, { thumbnail: true, preview: false, tessellate: false }, (value) => {
       thumbnail = value
     })
     expect(generated.modelDimensions).toEqual({ widthMm: 30, depthMm: 20, heightMm: 0 })
@@ -64,13 +86,13 @@ describe('server asset pipeline', () => {
 <resources><object id="1" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="20" z="0"/></vertices>
 <triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>`
     const file = zipSync({ '3D/3dmodel.model': strToU8(main), '3D/Objects/part.model': strToU8(part) })
-    const generated = await generateVisualAssets(file, { thumbnail: false, preview: false })
+    const generated = await generateVisualAssets(file, { thumbnail: false, preview: false, tessellate: false })
     expect(generated.modelDimensions).toEqual({ widthMm: 10, depthMm: 20, heightMm: 0 })
   })
 
   it('parses binary STL and renders a non-empty transparent-background thumbnail', async () => {
     let thumbnailPng: Uint8Array | undefined
-    const generated = await generateVisualAssets(sphereStl(24, 32), { thumbnail: true, preview: false }, (thumbnail) => {
+    const generated = await generateVisualAssets(sphereStl(24, 32), { thumbnail: true, preview: false, tessellate: false }, (thumbnail) => {
       thumbnailPng = thumbnail
     })
     expect(thumbnailPng!.subarray(0, 4)).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
@@ -90,7 +112,7 @@ describe('server asset pipeline', () => {
 
     const render = async (file: Uint8Array) => {
       let thumbnail: Uint8Array | undefined
-      await generateVisualAssets(file, { thumbnail: true, preview: false }, (generated) => {
+      await generateVisualAssets(file, { thumbnail: true, preview: false, tessellate: false }, (generated) => {
         thumbnail = generated
       })
       return thumbnail
@@ -127,15 +149,74 @@ endsolid probe`)
   })
 
   it('skips previews for small meshes and decimates heavy ones under the byte cap', async () => {
-    const small = await generateVisualAssets(sphereStl(24, 32), { thumbnail: false, preview: true })
+    const small = await generateVisualAssets(sphereStl(24, 32), { thumbnail: false, preview: true, tessellate: false })
     expect(small.previewStl).toBeUndefined()
 
     const heavy = sphereStl(420, 500) // 420k triangles ≈ 21 MB, over both thresholds
-    const { previewStl } = await generateVisualAssets(heavy, { thumbnail: false, preview: true })
+    const { previewStl } = await generateVisualAssets(heavy, { thumbnail: false, preview: true, tessellate: false })
     expect(previewStl).toBeDefined()
     expect(previewStl!.length).toBeLessThanOrEqual(Math.min(5_000_000, heavy.length * 0.45))
     const previewPositions = (await decodePreviewMesh(previewStl!))!
     expect(previewPositions.length).toBeGreaterThan(0)
     expect(previewPositions.length / 9).toBe(new DataView(heavy.buffer, heavy.byteOffset, heavy.byteLength).getUint32(80, true))
   }, 60_000)
+
+  describe('STEP models', () => {
+    it('tessellates a STEP part into a thumbnail, a mesh STL, and a volume within 1 % of the solid', async () => {
+      let thumbnail: Uint8Array | undefined
+      const generated = await generateVisualAssets(
+        stepFixture('cube-with-hole.step'),
+        { thumbnail: true, preview: true, tessellate: true },
+        (value) => {
+          thumbnail = value
+        },
+      )
+      expect(roundedDimensions(generated.modelDimensions)).toEqual({ widthMm: 20, depthMm: 20, heightMm: 20 })
+      expect(Math.abs(generated.modelVolumeMm3! / HOLED_CUBE_MM3 - 1)).toBeLessThan(0.01)
+      expect(thumbnail?.subarray(0, 4)).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+      expect(Math.abs(meshVolume(parseStl(generated.meshStl!)) / HOLED_CUBE_MM3 - 1)).toBeLessThan(0.01)
+      // A light mesh needs no separate preview: the viewer opens the mesh itself.
+      expect(generated.previewStl).toBeUndefined()
+    })
+
+    it('reads a STEP file in its own unit and measures it in millimetres', async () => {
+      const generated = await generateVisualAssets(stepFixture('cube-with-hole-metres.step'), {
+        thumbnail: false,
+        preview: false,
+        tessellate: true,
+      })
+      expect(roundedDimensions(generated.modelDimensions)).toEqual({ widthMm: 20, depthMm: 20, heightMm: 20 })
+      expect(Math.abs(generated.modelVolumeMm3! / HOLED_CUBE_MM3 - 1)).toBeLessThan(0.01)
+    })
+
+    it('joins every body of a STEP assembly into one mesh', async () => {
+      const generated = await generateVisualAssets(stepFixture('assembly.step'), { thumbnail: false, preview: false, tessellate: true })
+      expect(roundedDimensions(generated.modelDimensions)).toEqual({ widthMm: 40, depthMm: 40, heightMm: 15 })
+      expect(Math.abs(generated.modelVolumeMm3! / ASSEMBLY_MM3 - 1)).toBeLessThan(0.01)
+      expect(Math.abs(meshVolume(parseStl(generated.meshStl!)) / ASSEMBLY_MM3 - 1)).toBeLessThan(0.01)
+    })
+
+    it('rejects a corrupt STEP file with a controlled error', async () => {
+      const truncated = stepFixture('cube-with-hole.step').slice(0, 9000)
+      await expect(generateVisualAssets(truncated, { thumbnail: true, preview: true, tessellate: true })).rejects.toThrow(InvalidMeshError)
+    })
+
+    it('rejects a STEP file that holds no shapes', async () => {
+      const empty = new TextEncoder().encode(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n",
+      )
+      await expect(generateVisualAssets(empty, { thumbnail: false, preview: false, tessellate: true })).rejects.toThrow(InvalidMeshError)
+    })
+
+    it('goes by the extension, so a file whose content does not match it fails instead of skipping its mesh', async () => {
+      // A mesh named .step would otherwise be read as a mesh and leave the request waiting for an STL forever.
+      await expect(generateVisualAssets(sphereStl(12, 8), { thumbnail: false, preview: false, tessellate: true })).rejects.toThrow(
+        InvalidMeshError,
+      )
+      // A STEP file named .stl would otherwise have its STEP text served to the viewer and slicers as its mesh.
+      await expect(
+        generateVisualAssets(stepFixture('cube-with-hole.step'), { thumbnail: false, preview: false, tessellate: false }),
+      ).rejects.toThrow(InvalidMeshError)
+    })
+  })
 })

@@ -18,7 +18,7 @@ import { dataMigrations, runMigrations } from '.'
 import { inventoryTablesMigration } from './0002InventoryTables'
 import { detachRebalancedPrintsMigration } from './0005DetachRebalancedPrints'
 import { storeConnectionDuplicatesMigration } from './0007StoreConnectionDuplicates'
-import { nativeSocialSignInOffMigration } from './0008NativeSocialSignInOff'
+import { nativeSocialSignInOffMigration } from './0009NativeSocialSignInOff'
 import type { DataMigration, MigrationLog } from './types'
 
 const silent = (): MigrationLog => ({ info: vi.fn(), warn: vi.fn() })
@@ -322,7 +322,8 @@ describe.each(backends)('upgrading stored inventory (%s)', (dialect) => {
         '0005_detach_rebalanced_prints',
         '0006_request_tracking_tokens',
         '0007_store_connection_duplicates',
-        '0008_native_social_sign_in_off',
+        '0008_closed_request_forms',
+        '0009_native_social_sign_in_off',
       ],
       printers: [resin],
     })
@@ -390,6 +391,21 @@ describe.each(backends)('upgrading stored inventory (%s)', (dialect) => {
 
     expect(tokens.every((token) => /^[\w-]{43}$/.test(token))).toBe(true)
     expect(new Set(tokens).size).toBe(2)
+  })
+
+  it.each([
+    ['without prices shown', { enabled: true, showPrices: false }, true, false],
+    ['with prices shown but no rates saved', { enabled: true, showPrices: true }, false, false],
+    ['already live with prices and rates', { enabled: true, showPrices: true }, true, true],
+    ['switched off', { enabled: false, showPrices: true }, true, false],
+  ])('keeps a request form %s from opening on upgrade unless it was live', async (_, form, rates, open) => {
+    const workspace = await released()
+    await workspace.setSetting('request-form', { ...form, title: 'Prints' })
+    if (rates) await workspace.setSetting('price_calculator', { currency: 'GBP' })
+
+    const upgraded = await upgrade()
+
+    expect(await upgraded.getSetting('request-form')).toEqual({ ...form, title: 'Prints', enabled: open })
   })
 
   it('creates no printers for a workspace whose v1.52 costing never saved any', async () => {

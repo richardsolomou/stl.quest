@@ -56,7 +56,7 @@ function modelUpload(field: string, input: Component) {
           file: {
             type: 'string',
             contentMediaType: 'application/octet-stream',
-            description: `An .stl, .3mf, or .obj model of up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`,
+            description: `An .stl, .3mf, .obj, .step, or .stp model of up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`,
           },
           [field]: ref(input),
         },
@@ -76,7 +76,7 @@ const ERROR_MEANINGS: Record<ApiErrorCode, string> = {
   conflict: 'The request cannot be done as things stand: a quote before pricing is saved, or a move of more copies than a stage holds.',
   payload_too_large:
     'The model is over the upload limit, the workspace’s storage or the server’s free disk space, or a JSON body is over 64 KB.',
-  unsupported_media_type: 'The body is not JSON or multipart/form-data, or the model is not .stl, .3mf, or .obj.',
+  unsupported_media_type: 'The body is not JSON or multipart/form-data, or the model is not .stl, .3mf, .obj, .step, or .stp.',
   unprocessable: 'The model cannot be read, or the print has no estimate to price.',
   rate_limited: 'The token made too many requests this minute, or too many models arrive at once.',
   internal: 'Something went wrong in STL Quest.',

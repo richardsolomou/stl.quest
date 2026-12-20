@@ -24,6 +24,23 @@ describe('S3 upload staging', () => {
     expect(calls).toEqual(['write', 'remove'])
   })
 
+  it("publishes a visitor's upload from the tus upload itself, through the store, then removes it", async () => {
+    const calls: string[] = []
+    const datastore = {
+      getUpload: vi.fn(async () => ({ size: 3, offset: 3 })),
+      read: vi.fn(async (id: string) => (calls.push(`read ${id}`), Readable.from([Buffer.from('stl')]))),
+      remove: vi.fn(async (id: string) => calls.push(`remove ${id}`)),
+    }
+    const assets = {
+      stat: vi.fn(async () => undefined),
+      writeStream: vi.fn(async (path: string, _stream: ReadableStream, size: number) => calls.push(`write ${path} ${size}`)),
+    }
+
+    await stagingWith(datastore).publishUpload('upload-id', 'todo/model.stl', assets as never)
+
+    expect(calls).toEqual(['read upload-id', 'write todo/model.stl 3', 'remove upload-id'])
+  })
+
   it('treats an existing destination as a completed crash-recovery replay', async () => {
     const assets = { stat: vi.fn(async () => ({ size: 3 })) }
 

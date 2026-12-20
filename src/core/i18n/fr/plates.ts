@@ -33,7 +33,7 @@ export const plates: typeof en = {
     opensPlate:
       'Le plateau s’ouvre comme un projet à part, chaque exemplaire étant un objet nommé par l’étiquette SQ de sa demande. Le slicer demande d’abord si un plateau est déjà chargé.',
     skipped: (count: number) =>
-      `${count} ${count === 1 ? 'impression n’a' : 'impressions n’ont'} pas de fichier de modèle, ${count === 1 ? 'elle n’y est donc pas' : 'elles n’y sont donc pas'}.`,
+      `${count} ${count === 1 ? 'impression n’a' : 'impressions n’ont'} pas de fichier de modèle ou pas encore de STL, ${count === 1 ? 'elle n’y est donc pas' : 'elles n’y sont donc pas'}.`,
   },
   plan: {
     description: (prints, copies) =>

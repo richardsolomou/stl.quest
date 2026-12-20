@@ -27,7 +27,7 @@ import { RequestStoreProducts } from './RequestStoreProducts'
 import { MoveDialog } from './MoveDialog'
 import { AddOptionalFieldButton, RemovableField } from './OptionalFieldControls'
 import { printTypeLabel, requestPrintTypeChoices } from '../fleet'
-import { errorMessage, isReportableMutationError } from '../../core/error'
+import { errorMessage, isReportableMutationError, shownFailure } from '../../core/error'
 import { removeRequestFromQueries, restoreRequestQueries } from '../queries'
 import {
   requestChangedFields,
@@ -99,7 +99,7 @@ export function RequestModal({
   const [notesOpen, setNotesOpen] = useState(Boolean(request.notes))
   const [sourceOpen, setSourceOpen] = useState(Boolean(request.sourceUrl))
   const [error, setError] = useState('')
-  const [saveFailure, setSaveFailure] = useState('')
+  const [saveFailure, setSaveFailure] = useState<Error | string>()
   const [confirmation, setConfirmation] = useState<'discard' | 'cancel' | 'delete' | null>(null)
   const [moveOpen, setMoveOpen] = useState(false)
   const printTypes = requestPrintTypeChoices(useWorkspacePrintTypes(), request.printType)
@@ -159,7 +159,7 @@ export function RequestModal({
     setValues(requestEditorValues(request))
     attachment.reset()
     setError('')
-    setSaveFailure('')
+    setSaveFailure(undefined)
     setEditing(false)
   }
   const requestCancel = () => {
@@ -172,7 +172,7 @@ export function RequestModal({
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
     setError('')
-    setSaveFailure('')
+    setSaveFailure(undefined)
     if (attachment.incomplete) {
       setError(t.requests.validation.replacementMissing)
       return
@@ -186,7 +186,7 @@ export function RequestModal({
       try {
         await updateMutation.mutateAsync({ data })
       } catch (failure) {
-        setSaveFailure(errorMessage(failure, t.requests.modal.saveRejected))
+        setSaveFailure(shownFailure(failure, t.requests.modal.saveRejected))
         return
       }
     }
@@ -451,7 +451,7 @@ export function RequestModal({
               </div>
             )}
             <FieldError>{error}</FieldError>
-            <DialogProblem title={t.requests.modal.saveFailedTitle} hint={t.requests.modal.saveFailedHint} error={saveFailure} />
+            <DialogProblem title={t.requests.modal.saveFailedTitle} faultHint={t.requests.modal.saveFailedHint} error={saveFailure} />
           </form>
         )}
       </DialogShell>

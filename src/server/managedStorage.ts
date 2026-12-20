@@ -202,6 +202,10 @@ export class QuotaUploadStaging implements UploadStagingArea {
   remove = (filePath: string) => this.staging.remove(filePath)
   writable = () => this.staging.writable()
 
+  // No upload session reserved this file, so it goes through the metered store, which reserves its bytes as it writes.
+  publishUpload = (stagedPath: string, destinationPath: string, assets: AssetStore) =>
+    this.staging.publishUpload(stagedPath, destinationPath, assets)
+
   finalizeUpload(uploadId: string, stagedPath: string, destinationPath: string) {
     return this.assets.finalizeUploadFrom(uploadId, destinationPath, (store) =>
       this.staging.finalizeUpload(uploadId, stagedPath, destinationPath, store),

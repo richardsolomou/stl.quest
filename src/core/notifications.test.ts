@@ -9,6 +9,7 @@ import {
   printReadyDestination,
   printReadyPush,
   readyPrintsByRequester,
+  requestConfirmationEmail,
   stageEmailMessage,
 } from './notifications'
 import { stageEmails } from './stageEmails'
@@ -131,6 +132,16 @@ describe('invite email', () => {
 
   it('includes the single-use link in the plain-text body', () => {
     expect(inviteEmail({ t, workspaceName: 'Lab', url: 'https://print.example/invite/t' }).text).toContain('https://print.example/invite/t')
+  })
+})
+
+describe('request confirmation email', () => {
+  it('names the workspace, with the link to confirm the request', () => {
+    const message = requestConfirmationEmail({ t, workspaceName: 'Lab', url: 'https://print.example/confirm/token' })
+    expect(message.subject).toBe('Confirm your print request to Lab')
+    expect(message.text).toContain('Confirm your email so Lab can take your print request.')
+    expect(message.text).toContain('https://print.example/confirm/token')
+    expect(message.html).toContain('href="https://print.example/confirm/token"')
   })
 })
 

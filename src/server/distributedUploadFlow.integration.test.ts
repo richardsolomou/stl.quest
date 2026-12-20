@@ -58,7 +58,13 @@ describeDistributed('distributed upload application flow', () => {
       S3_FORCE_PATH_STYLE: 'true',
       BETTER_AUTH_URL: 'http://print.test',
     })
-  })
+    // Pay the one-time costs here, not in the first test: loading the app's module graph and migrating the empty
+    // schema take 3-5 s on a CI runner, which left the first test at the edge of its 5 s limit. Each test still
+    // starts its replicas from a reset app.
+    const { app, resetApp } = await import('./app')
+    await app()
+    await resetApp()
+  }, 30_000)
 
   afterAll(async () => {
     const { resetApp } = await import('./app')

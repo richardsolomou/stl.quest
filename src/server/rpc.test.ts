@@ -29,6 +29,27 @@ describe('rpc', () => {
     await expect(rpc(() => Promise.reject(new Response('not found', { status: 404 })))).rejects.toThrow('not found')
   })
 
+  it('marks a client error response as a refusal carrying its status', async () => {
+    ambient.request = new Request('https://app.example/_serverFn/abc', { method: 'POST', headers: { 'x-stlquest-refusals': '1' } })
+    const refusal = await rpc(() => Promise.reject(new Response('quantity below started copies', { status: 409 }))).catch(
+      (error: unknown) => error,
+    )
+    expect(refusal).toMatchObject({ name: 'RequestRefusal', message: 'quantity below started copies', status: 409 })
+  })
+
+  it('sends a refusal as a plain error to a tab that cannot decode one', async () => {
+    ambient.request = new Request('https://app.example/_serverFn/abc', { method: 'POST' })
+    const refusal = await rpc(() => Promise.reject(new Response('quantity below started copies', { status: 409 }))).catch(
+      (error: unknown) => error,
+    )
+    expect(refusal).toMatchObject({ name: 'Error', message: 'quantity below started copies' })
+  })
+
+  it('leaves a server error response a plain error', async () => {
+    const failure = await rpc(() => Promise.reject(new Response('upstream unavailable', { status: 502 }))).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ name: 'Error', message: 'upstream unavailable' })
+  })
+
   it('leaves a client error response unreported', async () => {
     await expect(rpc(() => Promise.reject(new Response('sign in first', { status: 401 })))).rejects.toThrow('sign in first')
     expect(logged).not.toHaveBeenCalled()

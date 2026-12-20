@@ -10,6 +10,8 @@ import { DialogProblem } from './DialogProblem'
 import type { ModelAttachment } from '../modelAttachment'
 import type { RequestCover } from '../requestCover'
 import type { PublicPrintRequest } from '../../core/types'
+import { MODEL_FILE_EXTENSIONS } from '../../core/assetKeys'
+import { requestMeshState } from '../../core/request'
 import { useI18n } from '../i18n'
 
 /**
@@ -43,7 +45,8 @@ export function RequestModelField({
     />
   )
 
-  if (!editing && request.hasFile) return <LazyStlViewer request={request} hasPreview={request.hasPreview} />
+  if (!editing && request.hasFile)
+    return <LazyStlViewer request={request} hasPreview={request.hasPreview} meshState={requestMeshState(request)} />
   if (!editing && !cover) return coverImage
   if (!editing && cover) {
     const prompt = <CoverPrompt prompt={t.requests.cover.prompt} hint={t.requests.cover.hint} />
@@ -88,7 +91,7 @@ export function RequestModelField({
       <input
         ref={input}
         type="file"
-        accept=".stl,.3mf,.obj"
+        accept={MODEL_FILE_EXTENSIONS.join(',')}
         className="sr-only"
         onChange={(event) => {
           const file = event.target.files?.[0]
@@ -108,7 +111,11 @@ export function RequestModelField({
         </button>
       ) : (
         <div className="relative [&>*]:mb-0">
-          {staged ? <LazyStlViewer file={staged} /> : <LazyStlViewer request={request} hasPreview={request.hasPreview} />}
+          {staged ? (
+            <LazyStlViewer file={staged} />
+          ) : (
+            <LazyStlViewer request={request} hasPreview={request.hasPreview} meshState={requestMeshState(request)} />
+          )}
           <Button
             type="button"
             variant="secondary"
