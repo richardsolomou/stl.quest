@@ -5,6 +5,7 @@ import {
   dropExpectedStorageProblems,
   dropOpaqueScriptError,
   dropTrackingPages,
+  reportViewedProperties,
   requestViewedProperties,
 } from './telemetry'
 
@@ -146,6 +147,13 @@ describe('requestViewedProperties', () => {
 
   it('reports no stages when the print is not loaded', () => {
     expect(requestViewedProperties(undefined, false).active_statuses).toEqual([])
+  })
+})
+
+describe('reportViewedProperties', () => {
+  it('sends the period preset and nothing else', () => {
+    expect(reportViewedProperties('30-days')).toEqual({ period: '30-days' })
+    expect(reportViewedProperties('custom')).toEqual({ period: 'custom' })
   })
 })
 

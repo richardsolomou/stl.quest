@@ -50,6 +50,7 @@ import {
   getUsagePrefills,
   getUsageBackfillPreview,
   getChargedPrints,
+  getProductionReport,
   getPlates,
   trackedRequest,
 } from '../server/fns'
@@ -234,6 +235,12 @@ export const printJobsQuery = (workspaceSlug: string) =>
 export type PrintJobView = Awaited<ReturnType<typeof getPrintJobs>>['jobs'][number]
 export const chargedPrintsQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['usage', workspaceSlug, 'charged'], queryFn: () => getChargedPrints({ data: { workspaceSlug } }) })
+export const productionReportQuery = (workspaceSlug: string, period: { from: number; to: number }) =>
+  queryOptions({
+    queryKey: ['production-report', workspaceSlug, period],
+    queryFn: () => getProductionReport({ data: { workspaceSlug, ...period } }),
+    placeholderData: (previousData, previousQuery) => (previousQuery?.queryKey[1] === workspaceSlug ? previousData : undefined),
+  })
 export const usageBackfillQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['usage-backfill', workspaceSlug], queryFn: () => getUsageBackfillPreview({ data: { workspaceSlug } }) })
 

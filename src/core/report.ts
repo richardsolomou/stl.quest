@@ -1,5 +1,12 @@
 import type { Consumable } from './consumables'
-import type { PriceCalculatorCurrency } from './priceCalculator'
+import type { EquipmentItem } from './equipment'
+import { priceRequest, type PriceCalculatorCurrency, type PriceCalculatorSettings } from './priceCalculator'
+import { automaticEstimateFields, type EstimateCalibration } from './estimateCalibration'
+import { filamentDensity } from './filamentDensity'
+import { requestPrintEstimate } from './printEstimates'
+import type { PrinterRunCount } from './printJobs'
+import { requestMaterial } from './requestMaterial'
+import type { PrinterProfile, PrintRequest } from './types'
 import { inCurrency, isSpend, spendCategory, spendPeriod, type CurrencyTotal, type SpendPeriod } from './spend'
 import { usageCost, type UsageEvent } from './usage'
 import { initialStatus, isReadyStatus, workflow, type StatusId } from './workflow'
@@ -38,9 +45,59 @@ export type ReportRequest = {
   value?: CopyValue
 }
 
+/** How the workspace prices finished work it has no charge for; absent while its calculator was never set up. */
+export type ValuePricing = {
+  rates: PriceCalculatorSettings
+  printers: PrinterProfile[]
+  /** The library priced as usage prices it. */
+  consumables: Consumable[]
+  equipment: EquipmentItem[]
+  printerRuns: PrinterRunCount[]
+  /** What the workspace's recorded plates measured, which every automatic estimate reads. */
+  calibration: EstimateCalibration
+}
+
+/**
+ * What one copy of a request is worth: its charge spread over its copies, in the currency it was recorded in, else the
+ * calculator's suggested price for its estimate on its printer, spread the same way. Undefined when neither can be had.
+ */
+export function copyValue(request: PrintRequest, currency: PriceCalculatorCurrency, pricing?: ValuePricing): CopyValue | undefined {
+  if (request.quantity < 1) return undefined
+  if (request.charged) return { amount: request.charged.amount / request.quantity, currency: request.charged.currency, basis: 'quoted' }
+  if (!pricing) return undefined
+  const printer = pricing.printers.find((profile) => profile.id === request.printerId)
+  const printType = printer?.printType ?? request.requestedPrintType
+  if (!printType) return undefined
+  const material = requestMaterial(pricing.consumables, printType, request.materialId)
+  const estimate = requestPrintEstimate({
+    ...request,
+    printType,
+    ...automaticEstimateFields(
+      { ...request, densityGramsPerCm3: filamentDensity(material) },
+      printType,
+      pricing.rates,
+      pricing.calibration,
+    ),
+  })
+  if (!estimate) return undefined
+  const quote = priceRequest(
+    {
+      rates: pricing.rates,
+      consumables: pricing.consumables,
+      printer,
+      material,
+      equipment: pricing.equipment,
+      printerRuns: pricing.printerRuns,
+    },
+    { ...estimate, printType, quantity: request.quantity },
+  )
+  return quote ? { amount: quote.result.suggestedPrice / request.quantity, currency, basis: 'estimated' } : undefined
+}
+
 export type ReportPrinter = { id: string; name: string; archived: boolean }
 
 export type ReportInput = {
+  /** Every live request with a change in `changes`, archived ones included: a change of an unlisted request counts as a deleted print's. */
   requests: ReportRequest[]
   /** Every logged change of each request, in the order they happened. */
   changes: CopyStageChange[]
@@ -114,11 +171,23 @@ export type ReportPeriodPreset = (typeof REPORT_PERIODS)[number]
 const DAY = 86_400_000
 const HOUR = 3_600_000
 
-/** Every preset runs to the end of today; a custom range covers both of its days, in either order. */
+/** The longest period the report reads, so one request cannot load a whole farm's history at once. */
+export const MAX_REPORT_DAYS = 400
+
+/**
+ * Every preset runs to the end of today; a custom range covers both of its days, in either order, and at most
+ * `MAX_REPORT_DAYS` days back from its last one. A range before 1970 falls back to the last 30 days.
+ */
 export function reportPeriod(preset: ReportPeriodPreset, now: number, custom?: { from?: string; to?: string }): SpendPeriod {
-  if (preset !== '7-days') return spendPeriod(preset, now, custom)
-  const today = new Date(now)
-  return { from: new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6).getTime(), to: spendPeriod('30-days', now).to }
+  if (preset === '7-days') {
+    const today = new Date(now)
+    return { from: new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6).getTime(), to: spendPeriod('30-days', now).to }
+  }
+  const period = spendPeriod(preset, now, custom)
+  const end = new Date(period.to)
+  const earliest = new Date(end.getFullYear(), end.getMonth(), end.getDate() - MAX_REPORT_DAYS).getTime()
+  const from = Math.max(period.from, earliest)
+  return from < 0 ? spendPeriod('30-days', now) : { from, to: period.to }
 }
 
 /** The period of the same length just before. */

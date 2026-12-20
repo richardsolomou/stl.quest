@@ -3,6 +3,7 @@ import { isExpectedStorageProblem } from '../core/storageProblems'
 import { stripBasePath } from '../core/basePath'
 import { isSecretLinkPage } from '../core/tracking'
 import type { PublicPrintRequest } from '../core/types'
+import type { ReportPeriodPreset } from '../core/report'
 import { basePath } from '../basePath'
 import { appPlatform } from './nativeBridge'
 
@@ -73,6 +74,11 @@ export function requestViewedProperties(request: Pick<PublicPrintRequest, 'print
     active_statuses: activeStatuses,
     has_started: activeStatuses.some((status) => status !== 'todo'),
   }
+}
+
+/** The report's period preset and nothing else: custom dates could narrow down who looked. */
+export function reportViewedProperties(period: ReportPeriodPreset) {
+  return { period }
 }
 
 /**

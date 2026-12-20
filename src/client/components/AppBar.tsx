@@ -1,7 +1,7 @@
 import { type ComponentProps, type ReactNode, useState } from 'react'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Archive, Calculator, HardDrive, LayoutDashboard, Settings } from 'lucide-react'
+import { Archive, Calculator, ChartColumn, HardDrive, LayoutDashboard, Settings } from 'lucide-react'
 import { buttonVariants } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
@@ -15,13 +15,13 @@ import { formatBytes } from '../../core/format'
 import { nextStoragePlan, storageUsageLevel } from '../../core/plans'
 import { useReleaseUpdate } from './ReleaseUpdateNotice'
 
-export type AppView = 'board' | 'archive' | 'calculator' | 'settings'
+export type AppView = 'board' | 'archive' | 'calculator' | 'report' | 'settings'
 
 type Destination = {
   view: AppView
   label: string
   icon: ReactNode
-  to: '/' | '/archive' | '/calculator' | '/settings/$section' | '/account'
+  to: '/' | '/archive' | '/calculator' | '/report' | '/settings/$section' | '/account'
 }
 
 // Settings is one hub for everyone: admins land on their workspace, everyone else on their own account.
@@ -31,7 +31,12 @@ function useDestinations(identity: Identity): Destination[] {
   return [
     { view: 'board', label: t.shell.rail.board, icon: <LayoutDashboard />, to: '/' },
     { view: 'archive', label: t.shell.rail.archive, icon: <Archive />, to: '/archive' },
-    ...(isAdmin ? [{ view: 'calculator', label: t.shell.rail.calculator, icon: <Calculator />, to: '/calculator' } as const] : []),
+    ...(isAdmin
+      ? ([
+          { view: 'calculator', label: t.shell.rail.calculator, icon: <Calculator />, to: '/calculator' },
+          { view: 'report', label: t.shell.rail.report, icon: <ChartColumn />, to: '/report' },
+        ] as const)
+      : []),
     { view: 'settings', label: t.shell.rail.settings, icon: <Settings />, to: isAdmin ? '/settings/$section' : '/account' },
   ]
 }
