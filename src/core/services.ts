@@ -1593,15 +1593,16 @@ export class STLQuestService {
         fileName: model.fileName,
       }
       const id = crypto.randomUUID()
+      const at = Date.now()
       try {
-        await this.repository.beginOperation(id, payload)
+        await this.repository.beginOperation(id, payload, at)
       } catch (error) {
         // Another change to the request began meanwhile, such as the same copy from a second save, and settles the model;
         // or the request was deleted since the list, and needs none.
         if (error instanceof Response && (error.status === 409 || error.status === 404)) continue
         throw error
       }
-      copies.push({ id, state: 'prepared', payload })
+      copies.push({ id, state: 'prepared', payload, updatedAt: at })
     }
     return copies
   }
@@ -1614,6 +1615,9 @@ export class STLQuestService {
     const copied: string[] = []
     for (const copy of copies) {
       try {
+        // A copy another run took since this list was read, such as the sweep taking one a long batch had not reached
+        // yet, is that run's to finish.
+        if (copy.updatedAt !== undefined && !(await this.repository.claimOperation(copy.id, copy.updatedAt, Date.now()))) continue
         const requestId = await this.resumeOperation(copy)
         if (requestId) copied.push(requestId)
       } catch (error) {

@@ -517,10 +517,7 @@ export const setInventoryItemArchived = createServerFn({ method: 'POST' })
     }),
   )
 
-/**
- * What deleting whole requests unlinks, which the confirmation before deleting them states. A POST, as a bulk delete
- * can name hundreds of requests, more than a GET's URL carries.
- */
+/** The store order a request came from, for its details; null for a request no store order made. */
 export const getRequestStoreOrder = createServerFn({ method: 'GET' })
   .validator(inWorkspace(idSchema))
   .handler(async ({ data: { workspaceSlug, id } }) =>
@@ -534,6 +531,10 @@ export const getRequestStoreOrder = createServerFn({ method: 'GET' })
     }),
   )
 
+/**
+ * What deleting whole requests unlinks, which the confirmation before deleting them states. A POST, as a bulk delete
+ * can name hundreds of requests, more than a GET's URL carries.
+ */
 export const getRequestReferences = createServerFn({ method: 'POST' })
   .validator(inWorkspace(requestReferencesSchema))
   .handler(async ({ data: { workspaceSlug, ids } }) =>

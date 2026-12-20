@@ -5503,9 +5503,9 @@ export class DrizzleRepository implements Repository {
       .run()
   }
 
-  async beginOperation(id: string, payload: OperationPayload) {
+  async beginOperation(id: string, payload: OperationPayload, at?: number) {
     if (payload.kind === 'upload') return await this.beginUploadOperation(id, payload)
-    const now = Date.now()
+    const now = at ?? Date.now()
     const workspaceId = await this.workspace()
     const request = await this.database
       .select({ id: requests.id })
@@ -5567,6 +5567,16 @@ export class DrizzleRepository implements Repository {
         .onConflictDoNothing()
         .run()
     })
+  }
+
+  async claimOperation(id: string, updatedAt: number, now: number) {
+    const claimed = await this.database
+      .update(operations)
+      // Always a new value, even within the millisecond it was read, so a second claim of the same read fails.
+      .set({ updatedAt: Math.max(now, updatedAt + 1) })
+      .where(and(eq(operations.workspaceId, await this.workspace()), eq(operations.id, id), eq(operations.updatedAt, updatedAt)))
+      .run()
+    return claimed.changes > 0
   }
 
   async markOperationAssetsMoved(id: string) {
@@ -5786,7 +5796,7 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     return (
       await this.database
-        .select({ id: operations.id, state: operations.state, payloadJson: operations.payloadJson })
+        .select({ id: operations.id, state: operations.state, payloadJson: operations.payloadJson, updatedAt: operations.updatedAt })
         .from(operations)
         .where(
           updatedBefore === undefined
@@ -5799,6 +5809,7 @@ export class DrizzleRepository implements Repository {
       id: row.id,
       state: row.state,
       payload: parseOperationPayload(row.payloadJson),
+      updatedAt: row.updatedAt,
     }))
   }
 

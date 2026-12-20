@@ -444,7 +444,13 @@ export type CopyModelOperation = {
 }
 
 export type OperationPayload = MoveOperation | DeleteOperation | UploadOperation | AttachOperation | RepeatOperation | CopyModelOperation
-export type PendingOperation = { id: string; state: 'prepared' | 'assets_moved' | 'committed'; payload: OperationPayload }
+export type PendingOperation = {
+  id: string
+  state: 'prepared' | 'assets_moved' | 'committed'
+  payload: OperationPayload
+  /** When the journal row last changed, as it was read; a run claims the row by changing it from this value. */
+  updatedAt?: number
+}
 
 export type NewPlate = {
   id: string
@@ -835,7 +841,13 @@ interface RepositoryShape {
   }
   maintain(): { integrity: string; checkedAt: number }
   backup(destination: string): Promise<{ totalPages: number }>
-  beginOperation(id: string, payload: OperationPayload): void
+  /** Journals an operation at `at`, or now. */
+  beginOperation(id: string, payload: OperationPayload, at?: number): void
+  /**
+   * Takes a journaled operation for one run: true when its row still changed last at `updatedAt`, which it moves on,
+   * so a second run that read the same row gets false.
+   */
+  claimOperation(id: string, updatedAt: number, now: number): boolean
   beginUploadOperation(id: string, payload: UploadOperation | AttachOperation): void
   markOperationAssetsMoved(id: string): void
   completeMoveOperation(

@@ -117,7 +117,7 @@ export function RequestDetails({
 function RequestSource({ request, sourceUrl }: { request: PublicPrintRequest; sourceUrl: string }) {
   const { t } = useI18n()
   const workspaceSlug = useWorkspaceSlug()
-  const order = useQuery(requestStoreOrderQuery(workspaceSlug, request.id)).data
+  const { data: order, isPending } = useQuery(requestStoreOrderQuery(workspaceSlug, request.id))
   return (
     <DetailRow label={t.requests.fields.source}>
       <a
@@ -134,7 +134,8 @@ function RequestSource({ request, sourceUrl }: { request: PublicPrintRequest; so
         {order ? t.requests.details.storeOrder(STORE_PROVIDER_NAMES[order.provider], order.orderNumber) : sourceLabel(sourceUrl)}
         <ExternalLink className="size-3.5 shrink-0" />
       </a>
-      {!request.hasFile && (
+      {/* Until the order is known, neither hint shows, so a store request never flashes as link only. */}
+      {!request.hasFile && !isPending && (
         <p className="mt-0.5 text-xs text-muted-foreground">
           {order ? t.requests.details.waitingForStoreModel : t.requests.details.linkOnly}
         </p>

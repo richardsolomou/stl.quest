@@ -7311,6 +7311,40 @@ describe('STLQuestService crash recovery', () => {
       expect(await repository.listOperations()).toEqual([])
     })
 
+    it('runs each copy of a long batch once when the sweep comes while the batch still runs', async () => {
+      const exception = vi.spyOn(telemetry, 'exception')
+      const id = await connected()
+      const model = await request()
+      await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      await service.receiveStoreOrder(id, 'shopify', { ...order, id: 'order-2', number: '#1002', buyer })
+      const journaled = Date.now()
+      const copies = await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [first, second] = copies.map(({ payload }) => (payload as CopyModelOperation).requestId)
+      // The batch reaches its copies past the window from when it journaled them all, and the sweep comes meanwhile.
+      const later = journaled + STALE_MODEL_COPY_MS + 60_000
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
+      const write = assets.writeStream.bind(assets)
+      let swept: string[] = []
+      const writes = vi.spyOn(assets, 'writeStream').mockImplementation(async (key, stream, size) => {
+        if (writes.mock.calls.length === 1) swept = await service.recoverStoreModelCopies(later)
+        return await write(key, stream, size)
+      })
+
+      const batch = await service.copyStoreModels(copies)
+      const [written, reported] = [writes.mock.calls.length, exception.mock.calls]
+      clock.mockRestore()
+      writes.mockRestore()
+      exception.mockRestore()
+
+      expect(batch).toEqual([first])
+      expect(swept).toEqual([second])
+      expect(written).toBe(2)
+      expect(reported).toEqual([])
+      expect(await repository.listOperations()).toEqual([])
+      expect(await repository.getRequest(first!)).toMatchObject({ fileName: 'model.stl' })
+      expect(await repository.getRequest(second!)).toMatchObject({ fileName: 'model.stl' })
+    })
+
     it('keeps the model attached when a second run of the same copy, as the sweep takes over, finishes after the first', async () => {
       const id = await connected()
       const model = await request()
@@ -7318,9 +7352,10 @@ describe('STLQuestService crash recovery', () => {
       const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
       const { requestId, destinationPath } = copy!.payload as CopyModelOperation
       const finish = repository.finishOperation.bind(repository)
-      // The second run has written the same file and reaches its commit after the first committed, before it finished.
+      // The second run, which took the copy before (as the sweep does one still running past the window), has written
+      // the same file and reaches its commit after the first committed, before it finished.
       vi.spyOn(repository, 'finishOperation').mockImplementationOnce(async (operation) => {
-        expect(await service.copyStoreModels([{ ...copy!, state: 'assets_moved' }])).toEqual([])
+        expect(await service.copyStoreModels([{ ...copy!, state: 'assets_moved', updatedAt: undefined }])).toEqual([])
         return await finish(operation)
       })
 
