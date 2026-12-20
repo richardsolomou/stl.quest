@@ -1440,7 +1440,29 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect(await repository.completeCopyModelOperation('copy', copy)).toBe(false)
 
       expect(await repository.getRequest(own)).toMatchObject({ fileName: 'dragon.stl', filePath: 'todo/dragon.stl' })
-      expect(await repository.listOperations()).toEqual([{ id: 'copy', state: 'committed', payload: copy }])
+      expect(await repository.listOperations()).toEqual([{ id: 'copy', state: 'committed', payload: copy, updatedAt: expect.any(Number) }])
+    })
+
+    it('lets one run claim a journaled copy from the time it read, and lists only copies unchanged since a moment', async () => {
+      await repository.createStoreConnection(shop, 1)
+      const own = await model()
+      const copy = {
+        kind: 'copyModel' as const,
+        requestId: own,
+        sourceRequestId: own,
+        sourcePath: 'todo/dragon.stl',
+        destinationPath: `todo/${own}/copy.stl`,
+        fileName: 'copy.stl',
+      }
+      await repository.beginOperation('copy', copy, 1_000)
+      expect(await repository.listOperations(1_000)).toEqual([])
+      expect(await repository.listOperations(1_001)).toEqual([{ id: 'copy', state: 'prepared', payload: copy, updatedAt: 1_000 }])
+
+      // A claim within the millisecond it read still moves the row, so a second run that read the same time loses.
+      expect(await repository.claimOperation('copy', 1_000, 1_000)).toBe(true)
+      expect(await repository.claimOperation('copy', 1_000, 5_000)).toBe(false)
+      expect(await repository.listOperations()).toMatchObject([{ id: 'copy', updatedAt: 1_001 }])
+      expect(await repository.claimOperation('missing', 1_000, 5_000)).toBe(false)
     })
 
     it('keeps a WooCommerce site beside a Shopify store, and finds it by its webhook URL with its webhook ID', async () => {
