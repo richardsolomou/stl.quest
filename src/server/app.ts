@@ -245,8 +245,9 @@ export function deploymentSettings(repository: DrizzleRepository) {
   }
 }
 
-function identityRole(role: WorkspaceSummary['role']): Identity['role'] {
-  return role === 'member' ? 'requester' : 'admin'
+/** Only owners and admins administer a workspace; a member, or a role this release does not know, only requests. */
+export function identityRole(role: WorkspaceSummary['role']): Identity['role'] {
+  return role === 'owner' || role === 'admin' ? 'admin' : 'requester'
 }
 
 async function resolveAuthSecret(repository: DrizzleRepository) {

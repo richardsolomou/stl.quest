@@ -444,6 +444,16 @@ describe('app initialization', () => {
     expect(() => resolveAuthUrl()).toThrow('BASE_PATH')
   })
 
+  it('gives owners and admins admin rights, members requester rights, and any other workspace role no admin rights', async () => {
+    const { identityRole } = await import('./app')
+
+    expect(identityRole('owner')).toBe('admin')
+    expect(identityRole('admin')).toBe('admin')
+    expect(identityRole('member')).toBe('requester')
+    expect(identityRole('auditor' as 'member')).toBe('requester')
+    expect(identityRole('' as 'member')).toBe('requester')
+  })
+
   it('does not initialize workspace storage until the workspace is accessed', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-lazy-'))
     process.env.DATA_DIR = path.join(temporary, 'data')
