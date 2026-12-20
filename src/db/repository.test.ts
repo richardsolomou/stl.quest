@@ -779,6 +779,30 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect((await repository.getRequest(id))?.meshPath).toBeUndefined()
   })
 
+  it('records a pass’s model dimensions only until one of its stages is back to pending', async () => {
+    const id = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'bracket.step',
+      filePath: 'todo/bracket.step',
+      quantity: 1,
+      ownerUserId: 'maker',
+    })
+    await repository.startAssetGeneration(id, ['geometry', 'thumbnail', 'preview'])
+    await repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' })
+    await repository.setModelDimensions(id, { widthMm: 20, depthMm: 20, heightMm: 20 }, 7000, 2400, ['geometry', 'thumbnail', 'preview'])
+    expect(await repository.getRequest(id)).toMatchObject({
+      modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 },
+      modelVolumeMm3: 7000,
+    })
+
+    await repository.requeueAssetGeneration(id, ['geometry'])
+    await repository.setModelDimensions(id, { widthMm: 40, depthMm: 40, heightMm: 15 }, 9000, 3000, ['geometry', 'thumbnail', 'preview'])
+    expect(await repository.getRequest(id)).toMatchObject({
+      modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 },
+      modelVolumeMm3: 7000,
+    })
+  })
+
   it('requeues failed stages by failure kind, not by their error text', async () => {
     const id = await repository.createRequest({
       name: 'Failures',

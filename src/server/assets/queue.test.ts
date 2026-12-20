@@ -492,6 +492,40 @@ describe('asset generation queue', () => {
     read.mockRestore()
   }, 30_000)
 
+  it('keeps no dimensions from the old model when the model replaced while its pass ran fails to convert', async () => {
+    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'bracket.step')
+    const originalRead = assets.read.bind(assets)
+    let replaced!: () => void
+    const replacing = new Promise<void>((resolve) => (replaced = resolve))
+    let reading!: () => void
+    const passReading = new Promise<void>((resolve) => (reading = resolve))
+    const read = vi.spyOn(assets, 'read').mockImplementationOnce(async (key) => {
+      const asset = await originalRead(key)
+      reading()
+      await replacing
+      return asset
+    })
+
+    await queue.enqueue(id)
+    await passReading
+    await replaceModel(id, stepFixture('cube-with-hole.step').slice(0, 9_000), 'broken.step')
+    await queue.enqueue(id)
+    replaced()
+    await vi.waitFor(
+      async () =>
+        expect(await repository.assetGenerationJobs(id)).toContainEqual(expect.objectContaining({ stage: 'geometry', status: 'failed' })),
+      { timeout: 30_000 },
+    )
+    await queue.idle()
+
+    // The old pass finished converting the old model after the replacement, but the request describes only the new one.
+    const request = (await repository.getRequest(id))!
+    expect(request.fileName).toBe('broken.step')
+    expect(request.modelDimensions).toBeUndefined()
+    expect(request.modelVolumeMm3).toBeUndefined()
+    read.mockRestore()
+  }, 30_000)
+
   it('converts a model replaced while its pass ran under another replica’s work lock too', async () => {
     const locker = { newLock: () => ({ lock: vi.fn(), tryLock: vi.fn(async () => true), unlock: vi.fn() }) }
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workLocker: locker })

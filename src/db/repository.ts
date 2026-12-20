@@ -2422,8 +2422,15 @@ export class DrizzleRepository implements Repository {
       .run()
   }
 
-  async setModelDimensions(id: string, dimensions: ModelDimensions, volumeMm3?: number, surfaceAreaMm2?: number) {
-    await this.database
+  async setModelDimensions(
+    id: string,
+    dimensions: ModelDimensions,
+    volumeMm3?: number,
+    surfaceAreaMm2?: number,
+    pass?: AssetGenerationStage[],
+  ) {
+    const workspaceId = await this.workspace()
+    const written = await this.database
       .update(requests)
       .set({
         modelWidthMm: dimensions.widthMm,
@@ -2433,8 +2440,28 @@ export class DrizzleRepository implements Repository {
         modelSurfaceAreaMm2: surfaceAreaMm2 ?? null,
         updatedAt: Date.now(),
       })
-      .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
+      .where(
+        and(
+          eq(requests.workspaceId, workspaceId),
+          eq(requests.id, id),
+          pass &&
+            notExists(
+              this.database
+                .select({ stage: assetGenerationJobs.stage })
+                .from(assetGenerationJobs)
+                .where(
+                  and(
+                    eq(assetGenerationJobs.workspaceId, workspaceId),
+                    eq(assetGenerationJobs.requestId, id),
+                    inArray(assetGenerationJobs.stage, pass),
+                    eq(assetGenerationJobs.status, 'pending'),
+                  ),
+                ),
+            ),
+        ),
+      )
       .run()
+    if (written.changes === 0) return
     await this.backfillAutomaticPrinterAssignments([id])
   }
 

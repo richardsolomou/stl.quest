@@ -471,6 +471,7 @@ export class AssetGenerationQueue {
         generated.modelDimensions,
         generated.modelVolumeMm3,
         generated.modelSurfaceAreaMm2,
+        stages,
       )
       if (wants.geometry) {
         const meshPath = generated.meshStl ? meshKey(filePath) : undefined

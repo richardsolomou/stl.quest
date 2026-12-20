@@ -681,7 +681,17 @@ interface RepositoryShape {
   storageFailedAssetGenerationRequests(limit: number): string[]
   /** Requeues storage-failed stages for the given requests, or for every request when none are given. */
   requeueStorageFailedAssetGeneration(requestIds?: string[]): void
-  setModelDimensions(id: string, dimensions: ModelDimensions, volumeMm3?: number, surfaceAreaMm2?: number): void
+  /**
+   * Records a model's measurements. Given the stages a generation pass started, it writes nothing once any of them is back
+   * to pending, as a model replaced mid-pass leaves them, so a pass over the old model can't describe the new one.
+   */
+  setModelDimensions(
+    id: string,
+    dimensions: ModelDimensions,
+    volumeMm3?: number,
+    surfaceAreaMm2?: number,
+    pass?: AssetGenerationStage[],
+  ): void
   completeAssetGeneration(id: string, generated: { thumbnailPath?: string; previewPath?: string }): void
   recordSourceImagePath(id: string, path: string | null): void
   listPeople(): Person[]
