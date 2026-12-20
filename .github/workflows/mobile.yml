@@ -34,8 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
-      any: ${{ steps.matrix.outputs.any }}
+      platforms: ${{ steps.matrix.outputs.platforms }}
+      channels: ${{ steps.matrix.outputs.channels }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,12 +55,14 @@ jobs:
   deliver:
     name: Deliver ${{ matrix.platform }} ${{ matrix.channel }}
     needs: [readiness]
-    if: needs.readiness.outputs.any == 'true'
+    if: needs.readiness.outputs.platforms != '[]'
     strategy:
       fail-fast: false
       # Builds of one platform share its remote build number and Play edits, so they take turns.
       max-parallel: 1
-      matrix: ${{ fromJSON(needs.readiness.outputs.matrix) }}
+      matrix:
+        platform: ${{ fromJSON(needs.readiness.outputs.platforms) }}
+        channel: ${{ fromJSON(needs.readiness.outputs.channels) }}
     runs-on: ${{ matrix.platform == 'ios' && 'xcode-27' || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.platform == 'ios' && 180 || 90 }}
     env:
