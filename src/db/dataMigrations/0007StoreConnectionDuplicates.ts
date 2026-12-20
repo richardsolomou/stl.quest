@@ -12,11 +12,22 @@ const storeConnections = sqliteTable('store_connections', {
   createdAt: integer('created_at').notNull(),
 })
 
+const storeProductLinks = sqliteTable('store_product_links', {
+  workspaceId: text('workspace_id').notNull(),
+  connectionId: text('connection_id').notNull(),
+  productId: text('product_id').notNull(),
+  printed: integer('printed').notNull(),
+  modelRequestId: text('model_request_id'),
+  consumableId: text('consumable_id'),
+  updatedAt: integer('updated_at').notNull(),
+})
+
 /**
  * Keeps one connection per store in each workspace before a unique index holds it to that. Two connects racing for the
  * same store could both be kept, and each then recorded every order. The oldest stays; each later one is deleted and
- * logged, and its product links and order lines go with it through their cascading foreign keys. The requests its lines
- * made stay, as deleting a connection leaves them.
+ * logged, and its order lines go with it through their cascading foreign keys. A product it linked that the kept one has
+ * not keeps that link on the kept connection, so an admin's setup survives; its other links go with it. The requests its
+ * lines made stay, as deleting a connection leaves them.
  */
 export const storeConnectionDuplicatesMigration: DataMigration = {
   id: '0007_store_connection_duplicates',
@@ -32,14 +43,26 @@ export const storeConnectionDuplicatesMigration: DataMigration = {
       .from(storeConnections)
       .orderBy(asc(storeConnections.createdAt), asc(storeConnections.id))
       .all()
-    const kept = new Set<string>()
+    const kept = new Map<string, string>()
     for (const connection of connections) {
       const store = JSON.stringify([connection.workspaceId, connection.provider, connection.shop])
-      if (!kept.has(store)) {
-        kept.add(store)
+      const keptId = kept.get(store)
+      if (keptId === undefined) {
+        kept.set(store, connection.id)
         continue
       }
       const { workspaceId, id } = connection
+      const links = await database
+        .select()
+        .from(storeProductLinks)
+        .where(and(eq(storeProductLinks.workspaceId, workspaceId), eq(storeProductLinks.connectionId, id)))
+        .all()
+      for (const link of links)
+        await database
+          .insert(storeProductLinks)
+          .values({ ...link, connectionId: keptId })
+          .onConflictDoNothing()
+          .run()
       await database
         .delete(storeConnections)
         .where(and(eq(storeConnections.workspaceId, workspaceId), eq(storeConnections.id, id)))

@@ -550,18 +550,18 @@ describe.each(backends)('keeping one connection per store (%s)', (dialect) => {
     `)
   }
 
-  async function ordered(connectionId: string, productId: string) {
+  async function ordered(connectionId: string, productId: string, printed = 0) {
     await backend.database.run(sql`
       INSERT INTO store_order_lines (workspace_id, connection_id, order_id, line_id, order_number, product_id, title, quantity, received_at)
-      VALUES ('farm', ${connectionId}, 'order-1', 'line-1', '#1001', ${productId}, ${productId}, 1, 0)
+      VALUES ('farm', ${connectionId}, ${`order-${productId}`}, 'line-1', '#1001', ${productId}, ${productId}, 1, 0)
     `)
     await backend.database.run(sql`
       INSERT INTO store_product_links (workspace_id, connection_id, product_id, printed, updated_at)
-      VALUES ('farm', ${connectionId}, ${productId}, 0, 0)
+      VALUES ('farm', ${connectionId}, ${productId}, ${printed}, 0)
     `)
   }
 
-  it('keeps the oldest connection to each store in a workspace, and removes each later one with its lines and links, logging it', async () => {
+  it('keeps the oldest connection to each store in a workspace, and removes each later one with its lines, logging it, keeping its links the oldest lacks', async () => {
     await released()
     await connection('farm', 'later', 'shopify', 'a.myshopify.com', 2)
     await connection('farm', 'oldest', 'shopify', 'a.myshopify.com', 1)
@@ -569,6 +569,7 @@ describe.each(backends)('keeping one connection per store (%s)', (dialect) => {
     await connection('barn', 'barn-shop', 'shopify', 'a.myshopify.com', 4)
     await ordered('oldest', 'dragon')
     await ordered('later', 'knight')
+    await ordered('later', 'dragon', 1)
     const log = silent()
 
     await backend.initialize(log)
@@ -596,6 +597,13 @@ describe.each(backends)('keeping one connection per store (%s)', (dialect) => {
         )?.count,
       )
     expect({ lines: await left('store_order_lines'), links: await left('store_product_links') }).toEqual({ lines: 0, links: 0 })
+    const keptLinks = await backend.database.all<{ product_id: string; printed: number | boolean }>(
+      sql`SELECT product_id, printed FROM store_product_links WHERE connection_id = 'oldest' ORDER BY product_id`,
+    )
+    expect(keptLinks.map(({ product_id, printed }) => ({ product_id, printed: Boolean(printed) }))).toEqual([
+      { product_id: 'dragon', printed: false },
+      { product_id: 'knight', printed: false },
+    ])
     expect(log.warn).toHaveBeenCalledWith(
       { event: 'store_connection_duplicate_removed', workspace_id: 'farm', connection_id: 'later', provider: 'shopify' },
       expect.any(String),
