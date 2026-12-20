@@ -45,7 +45,7 @@ export function ManageTagsDialog({
 }: {
   tags: PrintGroup[]
   pending: boolean
-  error?: Error | string
+  error?: string
   onSave: (id: string, fields: { name: string; color: PrintGroupColor; parentId: string | null }) => Promise<boolean>
   onCreate: (name: string, parentId?: string) => Promise<string | undefined>
   onDelete: (tag: PrintGroup) => void
@@ -131,7 +131,7 @@ export function ManageTagsDialog({
                 ))}
               </ItemGroup>
             )}
-            <DialogProblem title={m.problemTitle} faultHint={m.problemHint} error={error} />
+            <DialogProblem title={m.problemTitle} hint={m.problemHint} error={error} />
             {rows.length > 0 && (
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" disabled={pending} onClick={() => setView({ mode: 'create' })}>
@@ -318,7 +318,7 @@ function TagForm({
   tag?: PrintGroup
   rows: PrintGroupRow[]
   pending: boolean
-  error?: Error | string
+  error?: string
   submitLabel: string
   onSubmit: (fields: { name: string; color: PrintGroupColor; parentId: string }) => void | Promise<void>
   onBack: () => void
@@ -395,7 +395,7 @@ function TagForm({
           </Select>
         </Field>
       )}
-      <DialogProblem title={m.saveProblemTitle} faultHint={m.problemHint} error={error} />
+      <DialogProblem title={m.saveProblemTitle} hint={m.problemHint} error={error} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" disabled={pending} onClick={onBack}>
           <ArrowLeft />

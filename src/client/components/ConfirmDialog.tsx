@@ -41,7 +41,7 @@ export function ConfirmDialog({
   pending?: boolean
   confirmDisabled?: boolean
   // A failed confirmation keeps the dialog open and says so here, rather than closing and leaving a toast to explain.
-  problem?: { title: string; hint: string; error?: Error | string }
+  problem?: { title: string; hint?: string; faultHint?: string; error?: Error | string }
   onConfirm: () => void
   onCancel: () => void
 }) {
@@ -59,7 +59,14 @@ export function ConfirmDialog({
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         {details}
-        {problem && <DialogProblem title={problem.title} hint={problem.hint} error={problem.error ?? t.shell.confirm.noDetail} />}
+        {problem && (
+          <DialogProblem
+            title={problem.title}
+            hint={problem.hint}
+            faultHint={problem.faultHint}
+            error={problem.error ?? t.shell.confirm.noDetail}
+          />
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>{cancelLabel ?? t.common.cancel}</AlertDialogCancel>
           <AlertDialogAction disabled={pending || confirmDisabled} variant={destructive ? 'destructive' : 'default'} onClick={onConfirm}>

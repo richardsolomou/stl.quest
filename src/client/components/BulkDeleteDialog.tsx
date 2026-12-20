@@ -34,7 +34,7 @@ export function BulkDeleteDialog({
       destructive
       size="lg"
       pending={pending}
-      problem={error ? { title: d.problemTitle, hint: d.problemHint, error } : undefined}
+      problem={error ? { title: d.problemTitle, faultHint: d.problemHint, error } : undefined}
       onConfirm={onConfirm}
       onCancel={onCancel}
       details={
