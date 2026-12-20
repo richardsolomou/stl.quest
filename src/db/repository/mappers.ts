@@ -181,6 +181,7 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
     ownerEmail: row.ownerEmail ?? row.contactEmail ?? '',
     ownerName: row.ownerName ?? row.contactName ?? '',
     contact: row.contactName !== null && row.contactEmail !== null ? { name: row.contactName, email: row.contactEmail } : null,
+    contactUnsubscribedAt: row.contactUnsubscribedAt ?? undefined,
     // Every row has one from `0006_request_tracking_tokens` on, and the repository gives each new request one.
     trackingToken: row.trackingToken,
     notes: row.notes ?? undefined,

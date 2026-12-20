@@ -349,6 +349,7 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
       return [prefetch(requestFormSettingsQuery(workspaceSlug)), prefetch(requestFormCaptchaQuery(workspaceSlug))]
     case 'users':
       return [prefetch(usersQuery(workspaceSlug)), prefetch(invitesQuery(workspaceSlug))]
+    case 'notifications':
     case 'email':
       return [prefetch(emailBrandingQuery(workspaceSlug))]
     case 'storage':

@@ -156,7 +156,7 @@ export const account = {
     loadFailed: 'Could not load notification settings',
     saveFailedTitle: 'That preference was not saved',
     saveFailedHint: 'Your notifications are still set the way they were before. Try again in a moment.',
-    // Shown only inside the STL Quest app on a phone; it uses each workspace's Prints ready choice above.
+    // Shown only inside the STL Quest app on a phone; it uses each workspace's My requests choice above.
     push: {
       name: 'Notify this phone',
       description: 'Also show a notification on this phone when copies of my requests reach Ready.',
@@ -168,7 +168,10 @@ export const account = {
     },
     // Keyed by notification kind id from src/core/notifications.ts.
     kinds: {
-      'print-ready': { name: 'Prints ready', description: 'Email me when copies of my requests reach Ready.' },
+      'print-ready': {
+        name: 'My requests',
+        description: 'Email me as my requests move along, at the stages this workspace emails about.',
+      },
     },
   },
   deletion: {

@@ -2,11 +2,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { EmailMessage } from '../adapters/email'
 import { LocalAssetStore } from '../adapters/filesystem'
 import { UploadStaging } from '../adapters/staging'
 import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
 import { user } from '../db/schema'
+import { deliveryTracker, emailNotifier } from '../server/notifications'
 import type { Consumable } from './consumables'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, PRICE_CALCULATOR_SETTING } from './priceCalculator'
 import { PRINT_TYPE_SETTING } from './printTypes'
@@ -167,6 +169,44 @@ describe('requests sent through the public form', () => {
       print_type: 'filament',
       quote_shown: false,
     })
+  })
+
+  it('emails the contact the received email, like every new request, with a tracking link that opens it', async () => {
+    const emails: EmailMessage[] = []
+    const deliveries = deliveryTracker()
+    const notified = new STLQuestService(
+      repository,
+      assets,
+      staging,
+      { publish },
+      { capture, exception: async () => undefined },
+      { remove: removeUpload },
+      async () => undefined,
+      emailNotifier({
+        mailer: async () => ({
+          delivery: { send: async (message) => void emails.push(message), verify: async () => undefined },
+          relayed: false,
+          ownServer: false,
+        }),
+        telemetry: { capture, exception: async () => undefined },
+        workspaceId: 'workspace',
+        workspaceName: async () => 'Print lab',
+        branding: async () => ({}),
+        appUrl: () => 'https://print.example',
+        deliveries,
+        recipientLocale: async () => undefined,
+        unsubscribeToken: () => 'signed',
+      }),
+    )
+
+    const result = await notified.submitPublicRequest(linked(), 'hash', stage, 2)
+    expect(await deliveries.drain(5_000)).toBe(true)
+
+    expect(emails.map(({ to, subject }) => ({ to, subject }))).toEqual([
+      { to: 'ada@example.com', subject: 'Print lab received your request for wall hook' },
+    ])
+    const tracking = /https:\/\/print\.example\/track\/([\w-]+)/.exec(emails[0]!.text)
+    expect((await repository.requestForTrackingToken(tracking![1]!))?.requestId).toBe((result as { requestId: string }).requestId)
   })
 
   it('shows whether the contact confirmed their address to admins only', async () => {

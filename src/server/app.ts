@@ -27,6 +27,7 @@ import { AssetGenerationQueue, resolveAssetQueueLimits } from './assets/queue'
 import { PlateFiles, sweepPlateDirectories } from './plateFile'
 import { APIError } from 'better-auth/api'
 import { createAuth } from './auth'
+import { signUnsubscribeToken, unsubscribeAddress, verifyUnsubscribeToken } from './stageEmailUnsubscribe'
 import type { AppleAccountEvent } from './appleAuth'
 import { deliveryTracker, emailNotifier, readEmailBranding, workspaceMailer, type DeliveryTracker } from './notifications'
 import { everyChannel, pushNotifier } from './pushNotifications'
@@ -429,7 +430,13 @@ async function createApp() {
           workLocker: distributedRuntime?.workLocker,
           publish: realtime.publish,
           replicaEvents: distributedRuntime?.events,
-          notifications: { email, push, appUrl: () => appUrl(authUrl ?? currentRequestOrigin()), deliveries: notificationDeliveries },
+          notifications: {
+            email,
+            push,
+            appUrl: () => appUrl(authUrl ?? currentRequestOrigin()),
+            deliveries: notificationDeliveries,
+            unsubscribeToken: (requestId, address) => signUnsubscribeToken(authSecret, workspace.id, requestId, address),
+          },
           invalidate: async () => await runtimeRegistry.invalidate(workspace.id),
         }),
       current: async (runtime) => await storageRuntimeIsCurrent(runtime.repository, runtime.storageRevision),
@@ -531,6 +538,18 @@ async function createApp() {
         link: claims,
         identity: { id: claims.userId, role: identityRole(membership.role) },
       }
+    }
+
+    /**
+     * Stops a contact's stage emails from the link in one of them. False for a link that does not verify, a request or
+     * workspace that is gone, or a contact whose address changed since the email was sent.
+     */
+    const unsubscribeContact = async (token: string) => {
+      const claims = verifyUnsubscribeToken(authSecret, token)
+      const found = claims && (await repository!.workspaceById(claims.workspaceId))
+      if (!claims || !found) return false
+      const { service } = await runtime(found)
+      return await service.unsubscribeContact(claims.requestId, (address) => unsubscribeAddress(authSecret, address) === claims.address)
     }
 
     /** The workspace whose public form page issued `token`, or undefined once the token no longer verifies or the workspace is gone. */
@@ -967,6 +986,7 @@ async function createApp() {
       slicerLinkWorkspace,
       publicWorkspace,
       trackingWorkspace,
+      unsubscribeContact,
       signPublicFormToken: (workspaceId: string) => signPublicFormToken(authSecret, workspaceId),
       guestClientKey: (address: string) => guestClientKey(authSecret, address),
       publicFormWorkspace,
@@ -1013,7 +1033,13 @@ type WorkspaceRuntimeOptions = {
   workLocker?: WorkLocker
   publish?: RealtimePublish
   replicaEvents?: import('../adapters/replicaEvents').ReplicaStorageEvents
-  notifications?: { email?: EmailDelivery; push?: PushSender; appUrl: () => string | undefined; deliveries: DeliveryTracker }
+  notifications?: {
+    email?: EmailDelivery
+    push?: PushSender
+    appUrl: () => string | undefined
+    deliveries: DeliveryTracker
+    unsubscribeToken: (requestId: string, email: string) => string
+  }
 }
 
 /** A workspace's print reports one at a time, in this process and, with a work locker, across replicas. */
@@ -1072,6 +1098,7 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
         workspaceName: async () => (await rootRepository.workspaceById(workspace.id))?.name ?? workspace.name,
         branding: () => readEmailBranding(repository),
         recipientLocale: (userId) => repository.userLocale(userId),
+        unsubscribeToken: notifications.unsubscribeToken,
       }),
       ...(notifications.push
         ? [

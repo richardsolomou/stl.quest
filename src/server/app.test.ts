@@ -1912,6 +1912,20 @@ describe('Sign in with Apple accounts', () => {
     ])
   })
 
+  it('keeps the account when its other sign-in method is switched off here, since an admin can switch it back on', async () => {
+    const { instance, maker, appleLink } = await appleMember()
+    await instance.repository.database
+      .update(accountTable)
+      .set({ providerId: 'google', accountId: 'google-subject' })
+      .where(and(eq(accountTable.userId, maker.id), eq(accountTable.providerId, 'credential')))
+      .run()
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' })
+
+    expect(await appleLink()).toBeUndefined()
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.id }))
+  })
+
   it('keeps the Apple link for Apple’s next notice when a deletion check can only refuse for now', async () => {
     const { instance, makerHeaders, maker, appleLink } = await appleMember()
     await instance.repository.database

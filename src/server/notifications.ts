@@ -13,8 +13,10 @@ import {
   type EmailTemplates,
 } from '../core/email'
 import { messagesFor, type Locale } from '../core/i18n'
-import { inviteEmail, printReadyEmail, requestConfirmationEmail, webhookSwitchedOffEmail } from '../core/notifications'
-import type { Notifier, Repository, Telemetry } from '../core/types'
+import { inviteEmail, requestConfirmationEmail, stageEmailMessage, webhookSwitchedOffEmail } from '../core/notifications'
+import { stageEmailTemplate } from '../core/stageEmails'
+import { trackingPath, unsubscribeApiPath, unsubscribePath } from '../core/tracking'
+import type { Notifier, Repository, StageEmailDelivery, Telemetry } from '../core/types'
 import { decryptSetting, type EncryptedSetting } from './integrations'
 import { serverMessages } from './locale'
 import { logger } from './logger'
@@ -171,40 +173,68 @@ export function emailNotifier(options: {
   branding: () => Promise<EmailBranding>
   appUrl: () => string | undefined
   deliveries: DeliveryTracker
-  /** The recipient's chosen language; undefined sends English. */
+  /** A member's chosen language; undefined sends English. */
   recipientLocale: (userId: string) => Promise<Locale | undefined>
+  /** The token of the link that stops a contact's emails about one request, signed for the address it was sent to. */
+  unsubscribeToken: (requestId: string, email: string) => string
 }): Notifier {
-  const deliver: Notifier['printsReady'] = async (recipient, prints) => {
-    const url = options.appUrl()
+  const deliver = async ({ stage, request, count, recipient, actorId }: StageEmailDelivery, url: string | undefined) => {
     try {
       const mailer = await options.mailer()
-      if (!mailer) return
+      if (!url || !mailer) return
       const branding = await options.branding()
       const { logoSrc, ...parts } = brandedEmailParts(branding, mailer.relayed)
-      const template = mailerTemplate(mailer, branding, 'print-ready')
-      const email = printReadyEmail({
-        t: messagesFor(await options.recipientLocale(recipient.id)).email,
+      const origin = url.replace(/\/+$/, '')
+      const trackingUrl = `${origin}${trackingPath(request.trackingToken)}`
+      const unsubscribeToken = recipient.kind === 'contact' ? options.unsubscribeToken(request.id, recipient.email) : undefined
+      const unsubscribeUrl = unsubscribeToken ? `${origin}${unsubscribePath(unsubscribeToken)}` : undefined
+      const localeUser = recipient.kind === 'member' ? recipient.userId : actorId
+      const email = stageEmailMessage({
+        t: messagesFor(localeUser ? await options.recipientLocale(localeUser) : undefined).email,
+        stage,
         workspaceName: await options.workspaceName(),
         logoSrc,
         name: recipient.name,
-        prints,
-        url,
-        template,
+        request,
+        count,
+        trackingUrl,
+        link: recipient.kind === 'member' ? url : trackingUrl,
+        unsubscribeUrl,
+        template: mailerTemplate(mailer, branding, stageEmailTemplate(stage)),
       })
-      await mailer.delivery.send({ to: recipient.email, ...brandedMessage(email, parts) })
-      options.telemetry.capture(recipient.id, 'print_ready_email_sent', {
-        request_count: prints.length,
-        copy_count: prints.reduce((sum, print) => sum + print.count, 0),
+      await mailer.delivery.send({
+        to: recipient.email,
+        ...brandedMessage(email, parts),
+        // RFC 8058: a mail client's own unsubscribe button posts to the same link, without opening it.
+        headers: unsubscribeToken
+          ? {
+              'List-Unsubscribe': `<${origin}${unsubscribeApiPath(unsubscribeToken)}>`,
+              'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+            }
+          : undefined,
       })
+      options.telemetry.capture(actorId ?? 'server', 'stage_email_sent', { stage })
     } catch (error) {
-      logger.warn(
-        { err: error, event: 'print_ready_email_failed', workspace_id: options.workspaceId },
-        'could not send a print-ready email',
-      )
+      logger.warn({ err: error, event: 'stage_email_failed', workspace_id: options.workspaceId, stage }, 'could not send a stage email')
+      options.telemetry.exception(error, { event: 'stage_email_failed', stage })
     }
   }
+  // A bulk move emails many requesters at once, and mail servers refuse past a few connections, so they go one at a time.
+  let sending = Promise.resolve()
   return {
-    canSend: async () => (await options.mailer()) !== undefined,
-    printsReady: (recipient, prints) => options.deliveries.track(deliver(recipient, prints)),
+    canSend: async () => false,
+    printsReady: async () => undefined,
+    canEmail: async () => {
+      if ((await options.mailer()) === undefined) return false
+      if (options.appUrl() !== undefined) return true
+      // Outside a request, such as the automatic archive, only BETTER_AUTH_URL gives the links their address.
+      logger.warn({ event: 'stage_email_without_url', workspace_id: options.workspaceId }, 'stage emails need BETTER_AUTH_URL here')
+      return false
+    },
+    stageEmail: (email) => {
+      const url = options.appUrl()
+      sending = sending.then(() => deliver(email, url))
+      return options.deliveries.track(sending)
+    },
   }
 }

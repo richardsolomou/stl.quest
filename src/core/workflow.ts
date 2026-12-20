@@ -39,3 +39,8 @@ export function requestStarted(counts: Record<StatusId, number>) {
 export function isReadyStatus(id: string) {
   return id === workflow.statuses.at(-1)?.id
 }
+
+/** How many of a request's copies are in Ready. */
+export function readyCopyCount(counts: Record<string, number>) {
+  return Object.entries(counts).reduce((total, [status, count]) => (isReadyStatus(status) ? total + count : total), 0)
+}

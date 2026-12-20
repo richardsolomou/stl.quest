@@ -19,6 +19,7 @@ import { AgeStamp } from './AgeStamp'
 import { useUsageTracking } from '../workspace'
 import { RequestTrackingLink } from './RequestTrackingLink'
 import { formatMoney } from './priceCalculator/format'
+import { RequestContact } from './RequestContact'
 
 export function RequestDetails({
   request,
@@ -76,9 +77,12 @@ export function RequestDetails({
               <AgeStamp since={request.createdAt} label={t.requests.details.submittedAgo} className="text-xs" />
             </span>
             {request.contact && (
-              <p className="ph-no-capture mt-0.5 text-xs break-all text-muted-foreground">
-                {t.tracking.link.noAccount} · {request.contact.email}
-              </p>
+              <RequestContact
+                requestId={request.id}
+                contact={request.contact}
+                unsubscribed={request.contactUnsubscribedAt !== undefined}
+                canEdit={isAdmin}
+              />
             )}
             {request.intake === 'public_form' && (
               <p className="mt-0.5 text-xs text-muted-foreground">

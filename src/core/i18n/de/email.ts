@@ -10,8 +10,7 @@ export const email: typeof en = {
         ? `Eine Kopie Ihrer Anfragen liegt in ${workspaceName} zur Abholung bereit:`
         : `${copies} Kopien Ihrer Anfragen liegen in ${workspaceName} zur Abholung bereit:`,
     item: (name, copies) => `${name} (${copies} ${copies === 1 ? 'Kopie' : 'Kopien'})`,
-    more: (requests) => `und ${requests} ${requests === 1 ? 'weitere Anfrage' : 'weitere Anfragen'}`,
-    action: 'Ihre Anfragen ansehen',
+    partialItem: (name, copies, quantity) => `${name} (${copies} von ${quantity} Kopien)`,
     note: 'Sie können diese E-Mails in den Kontoeinstellungen von STL Quest abschalten.',
     templateSubject: (workspaceName) => `Ihre Drucke sind in ${workspaceName} fertig`,
     templateIntro: (name, workspaceName) => `Hallo ${name}, Ihre Drucke liegen in ${workspaceName} zur Abholung bereit:`,
@@ -21,6 +20,37 @@ export const email: typeof en = {
     intro: (workspaceName) => `Bestätigen Sie Ihre E-Mail-Adresse, damit ${workspaceName} Ihre Druckanfrage annehmen kann.`,
     action: 'Anfrage bestätigen',
     note: 'Wenn Sie diesen Druck nicht angefragt haben, können Sie diese E-Mail ignorieren.',
+  },
+  stage: {
+    names: { received: 'Eingegangen', printing: 'Im Druck', finishing: 'In Nachbearbeitung', ready: 'Fertig', archived: 'Archiviert' },
+    received: {
+      subject: (request, workspaceName) => `${workspaceName} hat Ihre Anfrage für ${request} erhalten`,
+      intro: (request, workspaceName) => `${workspaceName} hat Ihre Anfrage für ${request} erhalten und in die Warteschlange aufgenommen.`,
+      templateSubject: (workspaceName) => `${workspaceName} hat Ihre Anfrage erhalten`,
+      templateIntro: (name, workspaceName) =>
+        `Hallo ${name}, ${workspaceName} hat Ihre Anfrage erhalten und in die Warteschlange aufgenommen:`,
+    },
+    printing: {
+      subject: (request) => `${request} wird gedruckt`,
+      intro: (request, workspaceName) => `${workspaceName} hat mit dem Druck von ${request} begonnen.`,
+      templateSubject: (workspaceName) => `Ihre Anfrage wird bei ${workspaceName} gedruckt`,
+      templateIntro: (name, workspaceName) => `Hallo ${name}, ${workspaceName} hat mit dem Druck Ihrer Anfrage begonnen:`,
+    },
+    finishing: {
+      subject: (request) => `${request} wird nachbearbeitet`,
+      intro: (request, workspaceName) => `${workspaceName} hat ${request} gedruckt und bearbeitet es nach, es ist also bald fertig.`,
+      templateSubject: (workspaceName) => `Ihre Anfrage wird bei ${workspaceName} nachbearbeitet`,
+      templateIntro: (name, workspaceName) => `Hallo ${name}, ${workspaceName} bearbeitet Ihre Anfrage nach:`,
+    },
+    archived: {
+      subject: (request) => `${request} ist abgeschlossen`,
+      intro: (request, workspaceName) => `${workspaceName} hat Ihre Anfrage für ${request} abgeschlossen.`,
+      templateSubject: (workspaceName) => `Ihre Anfrage bei ${workspaceName} ist abgeschlossen`,
+      templateIntro: (name, workspaceName) => `Hallo ${name}, ${workspaceName} hat Ihre Anfrage abgeschlossen:`,
+    },
+    action: 'Anfrage verfolgen',
+    contactNote: (workspaceName) => `Sie erhalten diese E-Mails, weil ${workspaceName} eine Druckanfrage von Ihnen angenommen hat.`,
+    unsubscribe: 'Keine E-Mails mehr zu dieser Anfrage',
   },
   invite: {
     subject: (workspaceName) => `Sie sind zu ${workspaceName} auf STL Quest eingeladen`,
@@ -38,7 +68,7 @@ export const email: typeof en = {
   mailServerTest: {
     subject: (workspaceName) => `${workspaceName} kann E-Mails über Ihren Mailserver senden`,
     intro: (workspaceName) =>
-      `STL Quest hat sich bei Ihrem Mailserver angemeldet und diese Nachricht gesendet. Einladungen und Benachrichtigungen über fertige Drucke von ${workspaceName} werden ab jetzt darüber verschickt.`,
+      `STL Quest hat sich bei Ihrem Mailserver angemeldet und diese Nachricht gesendet. Einladungen und E-Mails an Anfragende von ${workspaceName} werden ab jetzt darüber verschickt.`,
     note: 'Sie können den Mailserver in den E-Mail-Einstellungen von STL Quest ändern oder entfernen.',
   },
   auth: {

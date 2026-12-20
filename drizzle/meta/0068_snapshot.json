@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "fbef117e-9d30-4dc1-991a-203857f8ccc2",
+  "id": "ea0bc09f-4a19-4a6a-88a5-4ebd5b4b3ba4",
   "prevId": "0bfc2eea-b2a4-40a3-b13d-a5d216b926de",
   "tables": {
     "asset_generation_jobs": {
@@ -3134,7 +3134,7 @@
       "checkConstraints": {
         "operations_kind_check": {
           "name": "operations_kind_check",
-          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat', 'guestUpload')"
+          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat')"
         },
         "operations_state_check": {
           "name": "operations_state_check",
@@ -3900,6 +3900,82 @@
         }
       }
     },
+    "request_stage_emails": {
+      "name": "request_stage_emails",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "request_stage_emails_workspace_id_organization_id_fk": {
+          "name": "request_stage_emails_workspace_id_organization_id_fk",
+          "tableFrom": "request_stage_emails",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "request_stage_emails_workspace_request_fk": {
+          "name": "request_stage_emails_workspace_request_fk",
+          "tableFrom": "request_stage_emails",
+          "tableTo": "requests",
+          "columnsFrom": [
+            "workspace_id",
+            "request_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "request_stage_emails_workspace_id_request_id_stage_pk": {
+          "columns": [
+            "workspace_id",
+            "request_id",
+            "stage"
+          ],
+          "name": "request_stage_emails_workspace_id_request_id_stage_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "request_statuses": {
       "name": "request_statuses",
       "columns": {
@@ -4059,6 +4135,13 @@
         "contact_email": {
           "name": "contact_email",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "contact_unsubscribed_at": {
+          "name": "contact_unsubscribed_at",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
@@ -4238,34 +4321,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "intake": {
-          "name": "intake",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "quote_json": {
-          "name": "quote_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "confirmation_token_hash": {
-          "name": "confirmation_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "contact_confirmed_at": {
-          "name": "contact_confirmed_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
@@ -4327,21 +4382,6 @@
             "tracking_token"
           ],
           "isUnique": true
-        },
-        "requests_confirmation_token_hash_unique": {
-          "name": "requests_confirmation_token_hash_unique",
-          "columns": [
-            "confirmation_token_hash"
-          ],
-          "isUnique": true
-        },
-        "requests_workspace_contact_email": {
-          "name": "requests_workspace_contact_email",
-          "columns": [
-            "workspace_id",
-            "contact_email"
-          ],
-          "isUnique": false
         },
         "requests_material": {
           "name": "requests_material",

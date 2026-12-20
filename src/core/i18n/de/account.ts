@@ -178,8 +178,8 @@ export const account: typeof en = {
     },
     kinds: {
       'print-ready': {
-        name: 'Drucke fertig',
-        description: 'Mir eine E-Mail senden, wenn Kopien meiner Anfragen Fertig erreichen.',
+        name: 'Meine Anfragen',
+        description: 'Mir E-Mails senden, wenn meine Anfragen vorankommen, zu den Phasen, über die dieser Arbeitsbereich informiert.',
       },
     },
   },

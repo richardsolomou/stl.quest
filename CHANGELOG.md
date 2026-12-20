@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.35.1
+
+### Patch Changes
+
+- 465fbf6: Refuse an app sign-in answer posted with no sign of where it came from, so that a page in an older browser cannot sign its visitor in to someone else's account.
+- 8c7600b: Match each answer about notifications from the app to the question it answers, so that a slow answer to an earlier try can no longer switch notifications off on the phone.
+
+## 2.35.0
+
+### Minor Changes
+
+- ae92bb1: Connect a WooCommerce store under Settings → Online stores, so that its paid orders name their products alongside a Shopify store's.
+
 ## 2.34.0
 
 ### Minor Changes

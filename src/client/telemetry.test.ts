@@ -160,6 +160,10 @@ describe('dropTrackingPages', () => {
     expect(dropTrackingPages(pageview('https://print.example/confirm/abc'))).toBeNull()
   })
 
+  it("drops anything captured on an unsubscribe page, whose URL can stop a contact's emails", () => {
+    expect(dropTrackingPages(pageview('https://print.example/unsubscribe/abc.def'))).toBeNull()
+  })
+
   it('keeps events from the rest of the app', () => {
     const event = pageview('https://print.example/requests/track')
     expect(dropTrackingPages(event)).toBe(event)

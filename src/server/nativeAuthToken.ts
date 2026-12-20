@@ -30,8 +30,9 @@ const ANSWER_WAIT_MS = 5000
 const MARKER_SECONDS = 30
 const ANSWER_POLL_MS = 250
 /**
- * The two endpoints a shell's WebView posts its answer to. Its form navigation may carry no origin at all, so these alone
- * accept a missing one; any origin a request does name must still be this application's.
+ * The two endpoints a shell's WebView posts its answer to. Its form navigation may carry a `null` origin, so these alone
+ * accept one without a named origin when the browser otherwise vouches for this application; any origin a request does
+ * name must still be this application's.
  */
 const PROOF_ENDPOINTS = new Set(['/native-auth-token/exchange', '/native-auth-token/consume'])
 
@@ -359,9 +360,9 @@ async function exchangeRecord(context: GenericEndpointContext, identifier: strin
 }
 
 /**
- * The request a proof endpoint answers, or the refusal of one another site sent. A WebView may post its form without an
- * origin, which is filled in here so Better Auth's own check passes; a browser still says when a form came from somewhere
- * else, and such a form would sign its visitor in to whichever account the sender holds an answer for.
+ * The request a proof endpoint answers, or the refusal of one another site sent. A WebView may post its form with a
+ * `null` origin, which is filled in here so Better Auth's own check passes; the request must still show it came from this
+ * application, since a form from anywhere else would sign its visitor in to whichever account the sender holds an answer for.
  */
 function nativeAuthProofRequest(request: Request, baseURL: string) {
   if (request.method !== 'POST') return request
@@ -371,11 +372,15 @@ function nativeAuthProofRequest(request: Request, baseURL: string) {
   const origin = request.headers.get('origin')
   const site = request.headers.get('sec-fetch-site')
   const named = Boolean(origin && origin !== 'null')
-  // The shell's own HTTP client names no origin. A page the WebView loads itself may say `null`, but a sandboxed frame
-  // on another site says the same, so `null` passes only with the browser's word that no other site started it.
-  // A browser that sends neither, such as Firefox before 70, may still name the page that posted the form.
-  const referred = request.headers.has('referer') && !isSameOriginRequest(request, { allowReferer: true })
-  const foreign = named ? !isSameOriginRequest(request) : site ? site !== 'same-origin' && site !== 'none' : origin === 'null' || referred
+  // A page the WebView loads itself may say `null`, but a sandboxed frame on another site says the same, so `null` passes
+  // only with the browser's word that no other site started it. A browser that sends neither, such as Firefox before 70,
+  // must name this application as the page that posted the form: one that names nothing may come from a page that asked
+  // for no referrer, so it is refused.
+  const foreign = named
+    ? !isSameOriginRequest(request)
+    : site
+      ? site !== 'same-origin' && site !== 'none'
+      : origin === 'null' || !isSameOriginRequest(request, { allowReferer: true })
   if (foreign) return new Response('cross-site request rejected', { status: 403 })
   if (named) return request
   const headers = new Headers(request.headers)

@@ -174,8 +174,8 @@ export const account: typeof en = {
     },
     kinds: {
       'print-ready': {
-        name: 'Impressions prêtes',
-        description: 'M’envoyer un e-mail quand des copies de mes demandes passent à Prêt.',
+        name: 'Mes demandes',
+        description: 'M’envoyer un e-mail quand mes demandes avancent, aux étapes que cet espace de travail annonce.',
       },
     },
   },
