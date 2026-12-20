@@ -1662,9 +1662,16 @@ export class STLQuestService {
   /**
    * Finishes the store model copies a failure left journaled, such as a database error once the file was written, so
    * their requests are not locked until the next start. Only copies idle for `STALE_MODEL_COPY_MS` are taken, so one
-   * still running is left alone. Returns the requests that got their model.
+   * still running is left alone, and while a storage migration pauses assets every copy waits for a later sweep rather
+   * than fail and drop. Returns the requests that got their model.
    */
   async recoverStoreModelCopies(now: number) {
+    try {
+      await this.assertAssetsMutable()
+    } catch (error) {
+      if (error instanceof Response) return []
+      throw error
+    }
     const stale = await this.repository.listOperations(now - STALE_MODEL_COPY_MS)
     return await this.copyStoreModels(stale.filter((operation) => operation.payload.kind === 'copyModel'))
   }
