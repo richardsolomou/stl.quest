@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.41.5
+
+### Patch Changes
+
+- 80a932d: Claim stalled store model copies when an instance starts, so a copy another instance is still making is not made twice.
+
 ## 2.41.4
 
 ### Patch Changes
