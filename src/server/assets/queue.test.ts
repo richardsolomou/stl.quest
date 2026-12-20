@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BroadcastChannel } from 'node:worker_threads'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { LocalAssetStore } from '../../adapters/filesystem'
 import { assetMissingError } from '../../adapters/missingFile'
 import { createDatabase } from '../../db'
@@ -762,112 +763,166 @@ describe('asset generation queue', () => {
   })
 
   /**
-   * A worker that logs each STEP conversion it runs and holds it long enough that two conversions running together
-   * overlap, then does the real work. `atOnce` reads the log as the most STEP conversions that ran at the same time.
+   * A worker that stands in for the asset worker in the STEP slot tests, so they decide when each conversion ends instead
+   * of timing it. It refuses a file that isn't STEP, as the real worker does. Each STEP conversion posts the label of its
+   * file (see `labeledStep`) on a broadcast channel and waits there until the test releases it, then answers with a fixed
+   * 20 mm cube. `next` waits for the next conversion to start and checks that no other is running. `reachedSlot` waits
+   * until that many passes have asked for the slot, converting or waiting.
    */
-  async function timedWorker() {
-    const log = path.join(root, 'tessellations.log')
-    const script = path.join(root, 'timed-worker.mjs')
-    const real = new URL('./worker.ts', import.meta.url).href
+  async function gatedWorker() {
+    const name = `stlquest-step-slot-${crypto.randomUUID()}`
+    const script = path.join(root, 'gated-worker.mjs')
+    const stl = Buffer.from(triangleStl(20, 20, 20)).toString('base64')
     await fs.promises.writeFile(
       script,
       [
-        "import fs from 'node:fs'",
-        "import { workerData } from 'node:worker_threads'",
-        `const log = ${JSON.stringify(log)}`,
-        'const step = workerData.wants?.tessellate',
-        "if (step) fs.appendFileSync(log, 'start\\n')",
-        'await new Promise((resolve) => setTimeout(resolve, 300))',
-        "if (step) fs.appendFileSync(log, 'end\\n')",
-        `await import(${JSON.stringify(real)})`,
+        "import { parentPort, workerData } from 'node:worker_threads'",
+        'const { file, wants } = workerData',
+        'const source = new TextDecoder().decode(file)',
+        'if (wants.tessellate) {',
+        "  if (!source.startsWith('ISO-10303-21;')) {",
+        "    parentPort.postMessage({ ok: false, message: 'not a STEP file', invalidMesh: true })",
+        '    process.exit(0)',
+        '  }',
+        `  const channel = new BroadcastChannel(${JSON.stringify(name)})`,
+        '  const id = crypto.randomUUID()',
+        '  const released = new Promise((resolve) => (channel.onmessage = (event) => event.data === id && resolve()))',
+        "  channel.postMessage({ id, file: source.split('\\n')[1].slice(3, -3) })",
+        '  await released',
+        '  channel.close()',
+        '}',
+        `const stl = () => new Uint8Array(Buffer.from('${stl}', 'base64'))`,
+        "if (wants.thumbnail) parentPort.postMessage({ ok: true, stage: 'thumbnail', thumbnailPng: new Uint8Array([137, 80, 78, 71]) })",
+        'parentPort.postMessage({',
+        "  ok: true, stage: 'complete', meshStl: wants.tessellate ? stl() : undefined, previewStl: wants.preview ? stl() : undefined,",
+        '  modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 }, modelVolumeMm3: 8000, modelSurfaceAreaMm2: 2400,',
+        '})',
       ].join('\n'),
     )
+    const channel = new BroadcastChannel(name)
+    channel.unref()
+    const started: { id: string; file: string }[] = []
+    const running = new Set<string>()
+    let open = false
+    let most = 0
+    channel.onmessage = (event) => {
+      const conversion = (event as MessageEvent<{ id: string; file: string }>).data
+      if (open) return channel.postMessage(conversion.id)
+      started.push(conversion)
+      running.add(conversion.id)
+      most = Math.max(most, running.size)
+    }
+    const pipeline = vi.spyOn(AssetGenerationQueue.prototype as unknown as { runPipeline: () => unknown }, 'runPipeline')
+    onTestFinished(() => {
+      // The slot is the process's, so a test that fails holding a conversion would hold up every test after it.
+      open = true
+      for (const id of running) channel.postMessage(id)
+      pipeline.mockRestore()
+    })
+    let taken = 0
     return {
-      workerConfig: { path: script, execArgv: ['--import', 'tsx'] },
-      async atOnce() {
-        const lines = (await fs.promises.readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean)
-        let running = 0
-        let most = 0
-        for (const line of lines) most = Math.max(most, (running += line === 'start' ? 1 : -1))
-        return { conversions: lines.length / 2, most }
+      workerConfig: { path: script },
+      async next() {
+        await vi.waitFor(() => expect(started.length).toBeGreaterThan(taken), { timeout: 4_000 })
+        const { id, file } = started[taken++]
+        expect([...running]).toEqual([id])
+        return {
+          file,
+          release() {
+            running.delete(id)
+            channel.postMessage(id)
+          },
+        }
       },
+      async reachedSlot(passes: number) {
+        await vi.waitFor(() => expect(pipeline).toHaveBeenCalledTimes(passes), { timeout: 4_000 })
+      },
+      conversions: () => ({ conversions: started.length, most }),
     }
   }
 
   const roomForAll = { concurrency: 4, sourceByteBudget: 64 * 1024 * 1024 * 1024 }
+  /** A real STEP file whose comment names it, so the gated worker can say which model is converting. */
+  const labeledStep = (label: string) =>
+    new Uint8Array([...new TextEncoder().encode(`ISO-10303-21;\n/* ${label} */`), ...stepFixture('cube-with-hole.step').slice(13)])
 
   async function geometryStatus(id: string) {
     return (await repository.assetGenerationJobs(id)).find((job) => job.stage === 'geometry')?.status
   }
 
-  /** Waits until each print's pass has started and is converting or waiting for the STEP slot. */
-  async function waitingForSlot(...ids: string[]) {
-    await vi.waitFor(async () => {
-      for (const id of ids) expect(await geometryStatus(id)).toBe('running')
-    })
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-
   it('converts one STEP model at a time across workspace queues', async () => {
-    const step = stepFixture('cube-with-hole.step')
-    const worker = await timedWorker()
-    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: worker.workerConfig })
-    const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: worker.workerConfig })
-    const first = await requestWithFile(step, 'first.step')
-    const second = await requestWithFile(step, 'second.step')
+    const gate = await gatedWorker()
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
+    const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
+    const first = await requestWithFile(labeledStep('first'), 'first.step')
+    const second = await requestWithFile(labeledStep('second'), 'second.step')
 
     await queue.enqueue(first)
     await other.enqueue(second)
+    // Each queue's budget fits both, but the process converts one STEP model at a time. Without the slot, the second
+    // conversion shows here only if its worker starts before the first is released; the turn tests below catch that every time.
+    await gate.reachedSlot(2)
+    ;(await gate.next()).release()
+    ;(await gate.next()).release()
     await Promise.all([queue.idle(), other.idle()])
 
-    // Each queue's budget fits both, but the process converts one STEP model at a time.
-    expect(await worker.atOnce()).toEqual({ conversions: 2, most: 1 })
+    expect(gate.conversions()).toEqual({ conversions: 2, most: 1 })
     expect((await repository.getRequest(first))!.meshPath).toMatch(/^meshes\//)
     expect((await repository.getRequest(second))!.meshPath).toMatch(/^meshes\//)
   })
 
   it('measures a STEP model for another workspace’s public form or quote after one conversion, not after this queue’s backlog', async () => {
-    const step = stepFixture('cube-with-hole.step')
-    const worker = await timedWorker()
-    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: worker.workerConfig })
-    const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: worker.workerConfig })
-    const backlog = [await requestWithFile(step, 'one.step'), await requestWithFile(step, 'two.step')]
+    const gate = await gatedWorker()
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
+    const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
+    const backlog = [await requestWithFile(labeledStep('one'), 'one.step'), await requestWithFile(labeledStep('two'), 'two.step')]
     for (const id of backlog) await queue.enqueue(id)
-    await waitingForSlot(...backlog)
+    await gate.reachedSlot(2)
+    const converting = await gate.next()
 
-    const measured = await other.measureModel('Bracket.step', step.byteLength, async () => step.slice())
+    const bracketFile = labeledStep('bracket')
+    const measuring = other.measureModel('Bracket.step', bracketFile.byteLength, async () => bracketFile.slice())
+    await gate.reachedSlot(3)
+    converting.release()
 
-    // The visitor waited for the conversion already running, not for the print queued behind it.
-    expect(measured).toMatchObject({ modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 } })
-    // The two backlog prints race to the slot, so either may be the one that converted.
-    const statuses = await Promise.all(backlog.map(geometryStatus))
-    expect(statuses.filter((status) => status === 'ready')).toHaveLength(1)
-    expect(statuses.filter((status) => status === 'running')).toHaveLength(1)
+    // The visitor waits for the conversion already running, not for the print queued behind it.
+    const bracket = await gate.next()
+    expect(bracket.file).toBe('bracket')
+    bracket.release()
+    expect(await measuring).toMatchObject({ modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 } })
+    ;(await gate.next()).release()
     await queue.idle()
-    expect(await worker.atOnce()).toEqual({ conversions: 3, most: 1 })
+    expect(gate.conversions()).toEqual({ conversions: 3, most: 1 })
+    expect(await Promise.all(backlog.map(geometryStatus))).toEqual(['ready', 'ready'])
   })
 
   it('takes turns between workspaces, so one workspace’s backlog does not hold another’s STEP model behind all of it', async () => {
-    const step = stepFixture('cube-with-hole.step')
-    const worker = await timedWorker()
-    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: worker.workerConfig })
-    const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: worker.workerConfig })
+    const gate = await gatedWorker()
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
+    const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
     const backlog = [
-      await requestWithFile(step, 'one.step'),
-      await requestWithFile(step, 'two.step'),
-      await requestWithFile(step, 'three.step'),
+      await requestWithFile(labeledStep('one'), 'one.step'),
+      await requestWithFile(labeledStep('two'), 'two.step'),
+      await requestWithFile(labeledStep('three'), 'three.step'),
     ]
-    const theirs = await requestWithFile(step, 'theirs.step')
+    const theirs = await requestWithFile(labeledStep('theirs'), 'theirs.step')
     for (const id of backlog) await queue.enqueue(id)
-    await waitingForSlot(...backlog)
+    await gate.reachedSlot(3)
+    const converting = await gate.next()
 
     await other.enqueue(theirs)
-    await vi.waitFor(async () => expect(await geometryStatus(theirs)).toBe('ready'), { timeout: 30_000 })
+    await gate.reachedSlot(4)
+    converting.release()
 
-    // The other workspace converts next, ahead of the backlog's prints still waiting.
-    expect((await Promise.all(backlog.map(geometryStatus))).filter((status) => status === 'ready')).toHaveLength(1)
-    await queue.idle()
-    expect(await worker.atOnce()).toEqual({ conversions: 4, most: 1 })
+    // The other workspace converts next, ahead of the backlog's prints that asked for the slot before it.
+    const next = await gate.next()
+    expect(next.file).toBe('theirs')
+    next.release()
+    ;(await gate.next()).release()
+    ;(await gate.next()).release()
+    await Promise.all([queue.idle(), other.idle()])
+    expect(gate.conversions()).toEqual({ conversions: 4, most: 1 })
+    expect(await Promise.all([...backlog, theirs].map(geometryStatus))).toEqual(['ready', 'ready', 'ready', 'ready'])
   })
 
   it('frees the STEP slot when a conversion fails, so the next STEP model still converts', async () => {
@@ -888,8 +943,8 @@ describe('asset generation queue', () => {
     await staging.initialize()
     const service = new STLQuestService(repository, assets, staging, events, telemetry, { remove: async () => undefined })
     const admin = { id: 'owner', email: 'owner@example.com', name: 'Owner', role: 'admin' as const }
-    const worker = await timedWorker()
-    const budget = { concurrency: 2, sourceByteBudget: 64 * 1024 * 1024 * 1024, workerConfig: worker.workerConfig }
+    const gate = await gatedWorker()
+    const budget = { concurrency: 2, sourceByteBudget: 64 * 1024 * 1024 * 1024, workerConfig: gate.workerConfig }
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, budget)
     const other = new AssetGenerationQueue(repository, assets, events, telemetry, budget)
     const first = await requestWithFile(stepFixture('cube-with-hole.step'), 'first.step')
@@ -913,9 +968,13 @@ describe('asset generation queue', () => {
     finishRead(triangleStl())
     await holding
     await queue.enqueue(first)
+    // The hold's pass and both STEP models have asked for the slot.
+    await gate.reachedSlot(3)
+    ;(await gate.next()).release()
+    ;(await gate.next()).release()
     await Promise.all([queue.idle(), other.idle()])
 
-    expect(await worker.atOnce()).toEqual({ conversions: 2, most: 1 })
+    expect(gate.conversions()).toEqual({ conversions: 2, most: 1 })
     expect((await repository.getRequest(swapped))!.meshPath).toMatch(/^meshes\//)
   })
 
