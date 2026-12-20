@@ -45,7 +45,13 @@ describe('mobile application configuration', () => {
   })
 
   it('names no update service or channel outside a delivery build without an Expo project', () => {
-    expect(resolved.updates).toEqual({})
+    const withoutProject = resolveConfig({
+      config: { ...appConfig.expo, extra: undefined } as ExpoConfig,
+      projectRoot: '',
+      staticConfigPath: null,
+      packageJsonPath: null,
+    })
+    expect(withoutProject.updates).toEqual({})
   })
 
   it('takes its store version from the package, which a @stl.quest/mobile changeset bumps', () => {
