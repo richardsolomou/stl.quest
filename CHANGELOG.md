@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.41.3
+
+### Patch Changes
+
+- f4730b4: Leave stalled store model copies waiting while a storage migration runs, so their requests still get their model once it ends.
+
 ## 2.41.2
 
 ### Patch Changes
