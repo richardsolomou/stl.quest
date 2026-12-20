@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { errorMessage, isReportableMutationError, stlLoadErrorReason } from './error'
+import { RequestRefusal, errorMessage, isReportableMutationError, shownFailure, stlLoadErrorReason } from './error'
 import { InvalidMeshError } from './mesh/stl'
 
 describe('errorMessage', () => {
@@ -20,9 +20,22 @@ describe('errorMessage', () => {
   })
 })
 
+describe('shownFailure', () => {
+  it('keeps an error that carries a message, so a refusal stays recognisable', () => {
+    const refusal = new RequestRefusal('Name taken', 409)
+    expect(shownFailure(refusal, 'Not saved.')).toBe(refusal)
+  })
+
+  it('falls back when the failure carries no message', () => {
+    expect(shownFailure(new Error(' '), 'Not saved.')).toBe('Not saved.')
+    expect(shownFailure('boom', undefined)).toBeUndefined()
+  })
+})
+
 describe('isReportableMutationError', () => {
-  it('swallows a server-delivered rejection (the boundary collapses status/name/cause to a bare Error)', () => {
-    // What every thrown Response arrives as on the client once shallow error serialization runs.
+  it('swallows a server-delivered rejection', () => {
+    // A thrown 4xx Response arrives as a RequestRefusal; anything else collapses to a bare Error once shallow error serialization runs.
+    expect(isReportableMutationError(new RequestRefusal('cannot reduce below started copies', 409))).toBe(false)
     expect(isReportableMutationError(new Error('cannot reduce below started copies'))).toBe(false)
     expect(isReportableMutationError(new Error('another operation is already running for this request'))).toBe(false)
   })

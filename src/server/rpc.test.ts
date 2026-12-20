@@ -29,6 +29,18 @@ describe('rpc', () => {
     await expect(rpc(() => Promise.reject(new Response('not found', { status: 404 })))).rejects.toThrow('not found')
   })
 
+  it('marks a client error response as a refusal carrying its status', async () => {
+    const refusal = await rpc(() => Promise.reject(new Response('quantity below started copies', { status: 409 }))).catch(
+      (error: unknown) => error,
+    )
+    expect(refusal).toMatchObject({ name: 'RequestRefusal', message: 'quantity below started copies', status: 409 })
+  })
+
+  it('leaves a server error response a plain error', async () => {
+    const failure = await rpc(() => Promise.reject(new Response('upstream unavailable', { status: 502 }))).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ name: 'Error', message: 'upstream unavailable' })
+  })
+
   it('leaves a client error response unreported', async () => {
     await expect(rpc(() => Promise.reject(new Response('sign in first', { status: 401 })))).rejects.toThrow('sign in first')
     expect(logged).not.toHaveBeenCalled()

@@ -17,7 +17,7 @@ export function BulkDeleteDialog({
   pending?: boolean
   title?: string
   confirmLabel?: string
-  error?: string
+  error?: Error | string
   onConfirm: () => void
   onCancel: () => void
 }) {

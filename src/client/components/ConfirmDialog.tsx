@@ -41,7 +41,7 @@ export function ConfirmDialog({
   pending?: boolean
   confirmDisabled?: boolean
   // A failed confirmation keeps the dialog open and says so here, rather than closing and leaving a toast to explain.
-  problem?: { title: string; hint: string; error?: string }
+  problem?: { title: string; hint: string; error?: Error | string }
   onConfirm: () => void
   onCancel: () => void
 }) {

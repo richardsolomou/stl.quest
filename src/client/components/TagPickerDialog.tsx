@@ -38,7 +38,7 @@ export function TagPickerDialog({
 }: {
   tags: PrintGroup[]
   pending: boolean
-  error?: string
+  error?: Error | string
   selectedTagIds: Set<string>
   /** Tags on some but not all of the copies being tagged; picking one adds it to the rest. */
   partialTagIds: Set<string>
@@ -173,7 +173,7 @@ export function TagPickerDialog({
             </ComboboxContent>
           </Combobox>
         </Field>
-        <DialogProblem title={t.board.manageTags.problemTitle} hint={t.board.manageTags.problemHint} error={error} />
+        <DialogProblem title={t.board.manageTags.problemTitle} faultHint={t.board.manageTags.problemHint} error={error} />
         <div className="flex justify-end">
           <Button type="button" disabled={pending} onClick={onCancel}>
             {pending && <Spinner />}
