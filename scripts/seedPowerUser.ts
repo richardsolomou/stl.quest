@@ -502,7 +502,7 @@ function record(drafts: UsageDraft[], createdAt: number) {
       id: crypto.randomUUID(),
       transactionId,
       userId: owner.id,
-      createdAt,
+      createdAt: Math.round(createdAt),
       ...(draft.unitPrice !== undefined && { currency: calculator.currency }),
     })
   }
@@ -618,8 +618,9 @@ for (const [index, spec] of specs.entries()) {
           ? NOW - between(3 * 24, 42 * 24) * HOUR
           : undefined
   const finishedAt = printedAt === undefined ? undefined : printedAt + (minutes * Math.min(quantity, 4) + between(30, 360)) * 60_000
-  const createdAt =
-    (printedAt ?? NOW) - (spec.status === 'todo' ? random() * 16 * DAY : between(2, spec.status === 'up_next' ? 9 * 24 : 72) * HOUR)
+  const createdAt = Math.round(
+    (printedAt ?? NOW) - (spec.status === 'todo' ? random() * 16 * DAY : between(2, spec.status === 'up_next' ? 9 * 24 : 72) * HOUR),
+  )
   // Part of a big order often runs ahead of the rest, so many prints have copies in two stages.
   const moved = spec.status === 'todo' ? 0 : quantity > 3 && random() < 0.5 ? Math.ceil(quantity / 2) : quantity
   const movedAt = spec.status === 'in_progress' ? printedAt : spec.status === 'up_next' ? NOW - between(1, 48) * HOUR : finishedAt

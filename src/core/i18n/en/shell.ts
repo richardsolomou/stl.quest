@@ -11,6 +11,7 @@ export const shell = {
     board: 'Board',
     archive: 'Archive',
     calculator: 'Calculator',
+    report: 'Report',
     settings: 'Settings',
     storageAvailable: (size: string) => `${size} storage available`,
     includedStorage: 'Included storage',

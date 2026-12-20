@@ -70,6 +70,19 @@ describe('autosave', () => {
     expect(saves).toHaveLength(0)
   })
 
+  it('saves a cleared value entered after an invalid one', () => {
+    const saves: (string | undefined)[] = []
+    const saver = createAutosaver<string | undefined>({
+      initial: '160',
+      save: async (value) => void saves.push(value),
+      onState: () => undefined,
+    })
+    saver.change(undefined, false)
+    saver.change(undefined)
+    vi.advanceTimersByTime(AUTOSAVE_DELAY_MS)
+    expect(saves).toEqual([undefined])
+  })
+
   it('saves at once when flushed', () => {
     const { saver, saves } = setup()
     saver.change('b')

@@ -6212,6 +6212,87 @@ describe('STLQuestService crash recovery', () => {
         })
       })
     })
+
+    describe('the production report', () => {
+      // The last hour, so a run that crosses midnight still holds what it just made.
+      const day = () => {
+        const now = Date.now()
+        return { from: now - 3_600_000, to: now + 60_000 }
+      }
+
+      it('counts what came in and finished in the period, valued at its charge, against the period before', async () => {
+        const requestId = await request()
+        await service.setRequestCharge(requestId, 30, admin)
+        await service.moveCopies({ id: requestId, from: 'todo', to: 'done', count: 1 }, admin)
+
+        const report = await service.productionReport(admin, day())
+
+        expect(report.currency).toBe('EUR')
+        expect(report.current.throughput).toMatchObject({ requests: 1, copies: 1 })
+        expect(report.current.value).toMatchObject({ finished: 30, quoted: 30 })
+        expect(report.current.leadTime.firstReady?.count).toBe(1)
+        expect(report.previous.throughput.requests).toBe(0)
+        expect(report.previous.period.to).toBe(report.current.period.from)
+      })
+
+      it('keeps valuing a finished print at its charge after it is archived', async () => {
+        const requestId = await request()
+        await service.setRequestCharge(requestId, 30, admin)
+        await service.moveCopies({ id: requestId, from: 'todo', to: 'done', count: 1 }, admin)
+        await service.archiveRequests([requestId], admin)
+
+        const report = await service.productionReport(admin, day())
+
+        expect(report.current.value).toMatchObject({ finished: 30, quoted: 30, unpricedCopies: 0 })
+      })
+
+      it('values an uncharged print at the suggested price for its estimate, in the material it names', async () => {
+        const clear: Consumable = { id: 'clear', kind: 'resin', name: 'Clear', pricePerLitre: 200, densityGramsPerMl: 1.1 }
+        await stock('consumables', [clear])
+        await repository.setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS)
+        const id = await service.createLinkedRequest(
+          { name: 'Bracket', quantity: 1, sourceUrl: 'https://example.com/bracket', requestedPrintType: 'resin', materialId: clear.id },
+          requester,
+        )
+        await service.update(id, { estimatedMaterialOverride: 50, estimatedPrintMinutesOverride: 60 }, admin)
+        await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+        const quote = (material: Consumable) =>
+          priceRequest(
+            {
+              rates: DEFAULT_PRICE_CALCULATOR_SETTINGS,
+              consumables: [resin, filament, ipa, clear],
+              printer: slaPrinter,
+              equipment: [wash],
+            },
+            { material: 50, materialUnit: 'ml', minutes: 60, printType: 'resin', quantity: 1, materialId: material.id },
+          )!.result.suggestedPrice
+
+        const report = await service.productionReport(admin, day())
+
+        expect(quote(clear)).not.toBeCloseTo(quote(resin))
+        expect(report.current.value.estimated).toBeCloseTo(quote(clear))
+      })
+
+      it('has no copies before the first stage change was logged', async () => {
+        await request()
+
+        const report = await service.productionReport(admin, day())
+
+        expect(report.current.throughput).toEqual({ requests: 1 })
+      })
+
+      it('has no printing cost while usage is not recorded', async () => {
+        await repository.setSetting(USAGE_TRACKING_SETTING, false)
+
+        const report = await service.productionReport(admin, day())
+
+        expect(report.current.value.cost).toBeUndefined()
+      })
+
+      it('shows it only to admins', async () => {
+        await expect(service.productionReport(requester, day())).rejects.toMatchObject({ status: 403 })
+      })
+    })
   })
 
   describe('Spoolman', () => {

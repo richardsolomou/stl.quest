@@ -416,6 +416,14 @@ describe('report periods', () => {
     expect(reportPeriod('7-days', now)).toEqual({ from: new Date(2026, 11, 13).getTime(), to: new Date(2026, 11, 20).getTime() })
   })
 
+  it('reads at most the last 400 days of a longer custom period, and the last 30 days for one before 1970', () => {
+    const now = new Date(2026, 11, 19, 15, 30).getTime()
+    const to = new Date(2026, 11, 20).getTime()
+
+    expect(reportPeriod('custom', now, { from: '2020-01-01', to: '2026-12-19' })).toEqual({ from: new Date(2025, 10, 15).getTime(), to })
+    expect(reportPeriod('custom', now, { from: '0202-01-01', to: '0202-01-05' })).toEqual(reportPeriod('30-days', now))
+  })
+
   it('compares a period with the one of the same length before it', () => {
     expect(previousPeriod(second)).toEqual(first)
   })

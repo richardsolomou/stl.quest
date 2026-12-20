@@ -174,6 +174,8 @@ import {
   type UsageFilters,
 } from './usage'
 import { printGroupCohortKey, printGroupNameTaken, validPrintGroupName } from './printGroups'
+import { copyValue, previousPeriod, productionReport, type ReportInput, type ValuePricing } from './report'
+import type { SpendPeriod } from './spend'
 import { autoArchiveDue } from './autoArchive'
 import { normalizeBoardConfig, withMemberRequestVisibility } from './visibility'
 import { messagesFor, type Messages } from './i18n'
@@ -2322,6 +2324,61 @@ export class STLQuestService {
   async chargedPrints(identity: Identity) {
     await this.requireUsageTracking(identity)
     return await this.repository.chargedPrints((await this.rates()).currency)
+  }
+
+  /**
+   * The production report for a period and for the one of the same length before it, read from every print created or
+   * moved since the earlier one began (see core/report). Usage tracking off leaves its printers idle and its spend nil.
+   */
+  async productionReport(identity: Identity, period: SpendPeriod) {
+    this.requireAdmin(identity)
+    const previous = previousPeriod(period)
+    const rates = await this.rates()
+    const changes = await this.repository.copyStageHistory(previous.from)
+    const moved = new Set(changes.map((change) => change.requestId))
+    const requests = (await this.repository.listRequests()).filter((request) => moved.has(request.id) || request.createdAt >= previous.from)
+    const printers = await this.repository.listInventory('printers')
+    const pricing: ValuePricing | undefined =
+      (await this.repository.getSetting(PRICE_CALCULATOR_SETTING)) === undefined
+        ? undefined
+        : {
+            rates,
+            printers,
+            consumables: await this.pricedConsumables(),
+            equipment: await this.repository.listInventory('equipment'),
+            printerRuns: printerRunCounts(await this.repository.listPrintJobs()),
+            calibration: await this.calibration(rates, await this.consumables()),
+          }
+    const input: ReportInput = {
+      requests: requests.map((request) => ({
+        id: request.id,
+        createdAt: request.createdAt,
+        source: 'board',
+        counts: request.counts,
+        value: copyValue(request, rates.currency, pricing),
+      })),
+      changes,
+      usage: await this.usageBetween(previous.from, period.to),
+      printers: printers.map(({ id, name, archived }) => ({ id, name, archived: Boolean(archived) })),
+      consumables: await this.consumables(),
+      currency: rates.currency,
+      logStartedAt: await this.repository.copyStageLogStart(),
+      usageTracked: await storedUsageTracking(this.repository),
+    }
+    return { currency: rates.currency, current: productionReport(input, period), previous: productionReport(input, previous) }
+  }
+
+  /** Every live usage event from `from` until `to`, read a capped page at a time, newest first. */
+  private async usageBetween(from: number, to: number) {
+    const events = new Map<string, UsageEvent>()
+    for (let before = to; ;) {
+      const page = await this.repository.listUsage({ from, to: before })
+      const known = events.size
+      for (const event of page) events.set(event.id, event)
+      const oldest = page.at(-1)
+      if (page.length < MAX_USAGE_LIST || !oldest || events.size === known) return [...events.values()]
+      before = oldest.createdAt + 1
+    }
   }
 
   /** What filling in past prints would record, so the spend overview can offer it. */
