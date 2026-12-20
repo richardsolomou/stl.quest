@@ -55,7 +55,6 @@ function printMaterials(consumables: Consumable[]) {
   return consumables.filter((item): item is Material => !item.archived && (item.kind === 'filament' || item.kind === 'resin'))
 }
 
-/** The stores whose paid orders arrive here, and what each product those orders named prints as. */
 /**
  * What the material select reads for a chosen material it cannot show: one no longer in use once the materials load,
  * else that they are loading, or that they did not load.
@@ -69,6 +68,7 @@ export function chosenMaterialFallback(
   return failed ? copy.materialNotLoaded : copy.materialsLoading
 }
 
+/** The stores whose paid orders arrive here, and what each product those orders named prints as. */
 export function OnlineStoresPane() {
   const workspaceSlug = useWorkspaceSlug()
   const copy = useI18n().t.settings.onlineStores

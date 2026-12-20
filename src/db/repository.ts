@@ -52,6 +52,7 @@ import type {
 } from '../core/types'
 import { initialStatus, workflow } from '../core/workflow'
 import { normalizeEmail } from '../core/identity'
+import { chunks } from '../core/chunks'
 import { printGroupCohortTakes, printGroupCohorts, printGroupNameTaken } from '../core/printGroups'
 import {
   MAX_WORKSPACE_NAME_LENGTH,
@@ -4975,21 +4976,12 @@ export class DrizzleRepository implements Repository {
 
   async recordStoreOrder(connectionId: string, order: StoreOrder, lineRequests: ReadonlyMap<string, NewPrintRequest>, now: number) {
     const workspaceId = await this.workspace()
-    // An order that names a line twice records its first, as a replayed delivery would.
-    const named = new Set<string>()
-    const lines = order.lines.filter(({ id }) => !named.has(id) && Boolean(named.add(id)))
-    const lineKey = (lineId: string) =>
-      and(
-        eq(storeOrderLines.workspaceId, workspaceId),
-        eq(storeOrderLines.connectionId, connectionId),
-        eq(storeOrderLines.orderId, order.id),
-        eq(storeOrderLines.lineId, lineId),
-      )
     return await this.database.transaction(async (tx) => {
-      // A line recorded before, by an earlier delivery or by the same one arriving at once, is skipped by its key, so it
-      // makes nothing twice; any other failure fails the whole order. A few statements cover even a large order.
-      const fresh = new Set<string>()
-      for (const chunk of chunks(lines, STORE_LINES_PER_STATEMENT)) {
+      // A line recorded before, by an earlier delivery, the same one arriving at once, or the order naming it twice, is
+      // skipped by its key, so it makes nothing twice; any other failure fails the whole order. A few statements cover
+      // even a large order.
+      const recorded: { lineId: string; requestId?: string }[] = []
+      for (const chunk of chunks(order.lines, STORE_LINES_PER_STATEMENT)) {
         const inserted = await tx
           .insert(storeOrderLines)
           .values(
@@ -5008,20 +5000,25 @@ export class DrizzleRepository implements Repository {
           .onConflictDoNothing()
           .returning({ lineId: storeOrderLines.lineId })
           .all()
-        for (const { lineId } of inserted) fresh.add(lineId)
+        recorded.push(...inserted)
       }
-      const recorded: { lineId: string; requestId?: string }[] = []
-      for (const line of lines) {
-        if (!fresh.has(line.id)) continue
-        const request = lineRequests.get(line.id)
-        if (!request) {
-          recorded.push({ lineId: line.id })
-          continue
-        }
-        const requestId = crypto.randomUUID()
-        await this.insertRequest(tx, requestId, request)
-        await tx.update(storeOrderLines).set({ requestId }).where(lineKey(line.id)).run()
-        recorded.push({ lineId: line.id, requestId })
+      for (const line of recorded) {
+        const request = lineRequests.get(line.lineId)
+        if (!request) continue
+        line.requestId = crypto.randomUUID()
+        await this.insertRequest(tx, line.requestId, request)
+        await tx
+          .update(storeOrderLines)
+          .set({ requestId: line.requestId })
+          .where(
+            and(
+              eq(storeOrderLines.workspaceId, workspaceId),
+              eq(storeOrderLines.connectionId, connectionId),
+              eq(storeOrderLines.orderId, order.id),
+              eq(storeOrderLines.lineId, line.lineId),
+            ),
+          )
+          .run()
       }
       await tx
         .update(storeConnections)
@@ -6194,13 +6191,6 @@ export class DrizzleRepository implements Repository {
 
 function copyCount(inputs: { count: number }[]) {
   return inputs.reduce((sum, input) => sum + input.count, 0)
-}
-
-/** `items` in consecutive runs of at most `size`. */
-function chunks<T>(items: T[], size: number) {
-  const runs: T[][] = []
-  for (let start = 0; start < items.length; start += size) runs.push(items.slice(start, start + size))
-  return runs
 }
 
 function uniqueBy<T>(items: T[], key: (item: T) => string) {

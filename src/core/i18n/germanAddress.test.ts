@@ -12,7 +12,8 @@ function strings(value: unknown): string[] {
 describe('German store strings', () => {
   it('address the reader as “Sie”, like the rest of the German locale', () => {
     const de = messagesFor('de')
-    const informal = /\b(du|dich|dir|dein\w*)\b/i
+    // Its pronouns, and the informal imperatives these strings used, such as „wähle“ where „wählen Sie“ belongs.
+    const informal = /\b(du|dich|dir|dein\w*|wähle|gib|sende|warte|verbinde|lege|prüfe|schalte|erstelle|installiere|kopiere|lass)\b/i
 
     expect(
       [...strings(de.settings.onlineStores), ...strings(de.server.stores), de.requests.modal.deleteStoreProducts(2)].filter((text) =>
