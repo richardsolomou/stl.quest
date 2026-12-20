@@ -16,6 +16,8 @@ import { STLQuestService } from './services'
 import type { Identity } from './types'
 
 const admin: Identity = { id: 'admin', email: 'admin@example.com', name: 'Ada Admin', role: 'admin' }
+/** The identity a slicer worker's token acts with, as `apiWorkspace` builds it for the admin who made the token. */
+const worker: Identity = { ...admin, role: 'requester', estimateWorker: true }
 const profiles = { machine: '{"printer_model":"MK4"}', process: '{"layer_height":"0.2"}', filament: '{"filament_type":["PLA"]}' }
 const preset = (extra: Partial<QuotingPreset> = {}): QuotingPreset => ({
   id: 'pla',
@@ -120,25 +122,42 @@ describe('slicer estimates', () => {
     expect([await refused('sla'), await refused('gone')]).toEqual([409, 409])
   })
 
+  it('keeps the estimate methods to a slicer worker, and every other method from one', async () => {
+    const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+    await request('models/a.stl')
+    const claimed = await service.claimEstimate(worker)
+
+    const refusals = await Promise.all([
+      refusal(service.claimEstimate(admin)),
+      refusal(service.estimateModel(claimed!.job.id, admin)),
+      refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), admin)),
+      refusal(service.failEstimate(claimed!.job.id, { code: 'timeout' }, admin)),
+      refusal(service.listRequests(worker)),
+      refusal(service.createInventoryItem('quotingPresets', preset({ id: 'other' }), worker)),
+    ])
+
+    expect(refusals).toEqual([403, 403, 403, 403, 403, 403])
+  })
+
   it('claims a request, takes its estimate, and has nothing more to claim', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
 
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
     expect(claimed).toMatchObject({
       job: { requestId, presetId: 'pla', presetDigest: stored.digest, modelPath: 'models/a.stl', status: 'claimed', attempts: 1 },
       preset: { id: 'pla', profiles },
     })
     expect(claimed?.job.leaseExpiresAt).toBe(Date.now() + ESTIMATE_LEASE_MS)
-    expect(await service.claimEstimate(admin)).toBeUndefined()
+    expect(await service.claimEstimate(worker)).toBeUndefined()
 
     publish.mockClear()
-    await service.completeEstimate(claimed!.job.id, result(stored.digest), admin)
+    await service.completeEstimate(claimed!.job.id, result(stored.digest), worker)
 
     expect(await status(requestId)).toMatchObject({ status: 'done', seconds: 2430, grams: 24.9, engineVersion: '2.5.4' })
     expect(publish).toHaveBeenCalledWith('estimate.changed')
     expect(capture).toHaveBeenCalledWith(admin.id, 'slicer_estimate_completed', { engine: 'orcaslicer', attempt_count: 1 })
-    expect(await service.claimEstimate(admin)).toBeUndefined()
+    expect(await service.claimEstimate(worker)).toBeUndefined()
   })
 
   it('claims only filament requests with an STL, an OBJ, or a tessellated CAD model, newest first', async () => {
@@ -149,25 +168,25 @@ describe('slicer estimates', () => {
     await request('models/e.stl', { printerId: 'sla' })
     await request('models/f.stl', { requestedPrintType: 'resin' })
 
-    expect((await service.claimEstimate(admin))?.job.requestId).toBe(obj)
-    expect(await service.claimEstimate(admin)).toBeUndefined()
+    expect((await service.claimEstimate(worker))?.job.requestId).toBe(obj)
+    expect(await service.claimEstimate(worker)).toBeUndefined()
   })
 
   it('estimates nothing without an active preset', async () => {
     await request('models/a.stl')
-    expect(await service.claimEstimate(admin)).toBeUndefined()
+    expect(await service.claimEstimate(worker)).toBeUndefined()
 
     await service.createInventoryItem('quotingPresets', preset(), admin)
     await service.setInventoryItemArchived('quotingPresets', 'pla', true, admin)
-    expect(await service.claimEstimate(admin)).toBeUndefined()
+    expect(await service.claimEstimate(worker)).toBeUndefined()
   })
 
   it('refuses a result sliced with other profiles than the claim’s, and keeps the claim', async () => {
     await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
 
-    const refused = await service.completeEstimate(claimed!.job.id, result('other'), admin).catch((error: Response) => error.status)
+    const refused = await service.completeEstimate(claimed!.job.id, result('other'), worker).catch((error: Response) => error.status)
 
     expect(refused).toBe(409)
     expect((await status(requestId))?.status).toBe('claimed')
@@ -176,36 +195,36 @@ describe('slicer estimates', () => {
   it('refuses a result once the preset changed since the claim, and claims the request again', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
     const [changed] = await service.updateInventoryItem('quotingPresets', { ...stored, profiles: { ...profiles, process: '{}' } }, admin)
 
-    const refused = await service.completeEstimate(claimed!.job.id, result(stored.digest), admin).catch((error: Response) => error.status)
+    const refused = await service.completeEstimate(claimed!.job.id, result(stored.digest), worker).catch((error: Response) => error.status)
 
     expect(refused).toBe(409)
-    expect((await service.claimEstimate(admin))?.job).toMatchObject({ requestId, presetDigest: changed.digest, attempts: 1 })
+    expect((await service.claimEstimate(worker))?.job).toMatchObject({ requestId, presetDigest: changed.digest, attempts: 1 })
   })
 
   it('refuses a result for a request archived since the claim', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
     await repository.setRequestsArchived([requestId], Date.now())
 
-    const refused = await service.completeEstimate(claimed!.job.id, result(stored.digest), admin).catch((error: Response) => error.status)
+    const refused = await service.completeEstimate(claimed!.job.id, result(stored.digest), worker).catch((error: Response) => error.status)
 
     expect(refused).toBe(409)
-    expect(await service.claimEstimate(admin)).toBeUndefined()
+    expect(await service.claimEstimate(worker)).toBeUndefined()
   })
 
   it('refuses a result for a claim a newer one replaced after its lease ran out', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
-    const first = await service.claimEstimate(admin)
+    const first = await service.claimEstimate(worker)
     vi.setSystemTime(Date.now() + ESTIMATE_LEASE_MS)
-    const second = await service.claimEstimate(admin)
+    const second = await service.claimEstimate(worker)
 
-    const refused = await service.completeEstimate(first!.job.id, result(stored.digest), admin).catch((error: Response) => error.status)
-    const model = await service.estimateModel(first!.job.id, admin).catch((error: Response) => error.status)
+    const refused = await service.completeEstimate(first!.job.id, result(stored.digest), worker).catch((error: Response) => error.status)
+    const model = await service.estimateModel(first!.job.id, worker).catch((error: Response) => error.status)
 
     expect([refused, model, second?.job.attempts]).toEqual([404, 404, 2])
     expect((await status(requestId))?.id).toBe(second?.job.id)
@@ -214,12 +233,12 @@ describe('slicer estimates', () => {
   it('refuses a result or a failure once the lease ran out, before another claim takes the request', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
     vi.setSystemTime(claimed!.job.leaseExpiresAt)
 
     const late = [
-      await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), admin)),
-      await refusal(service.failEstimate(claimed!.job.id, { code: 'timeout' }, admin)),
+      await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), worker)),
+      await refusal(service.failEstimate(claimed!.job.id, { code: 'timeout' }, worker)),
     ]
 
     expect(late).toEqual([409, 409])
@@ -230,29 +249,29 @@ describe('slicer estimates', () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     await service.createInventoryItem('quotingPresets', preset({ id: 'x1-pla', name: 'X1 PLA', printerId: 'x1' }), admin)
     const requestId = await request('models/a.stl', { printerId: 'mk4' })
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
     expect(claimed?.job.presetId).toBe('pla')
     await repository.updateRequest(requestId, { printerId: 'x1' })
 
     const refused = [
-      await refusal(service.estimateModel(claimed!.job.id, admin)),
-      await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), admin)),
+      await refusal(service.estimateModel(claimed!.job.id, worker)),
+      await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), worker)),
     ]
 
     expect(refused).toEqual([409, 409])
-    expect((await service.claimEstimate(admin))?.job).toMatchObject({ requestId, presetId: 'x1-pla', attempts: 1 })
+    expect((await service.claimEstimate(worker))?.job).toMatchObject({ requestId, presetId: 'x1-pla', attempts: 1 })
   })
 
   it('refuses a claim once its request moves to a resin printer', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl', { printerId: 'mk4' })
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
     await repository.updateRequest(requestId, { printerId: 'sla' })
 
     const refused = [
-      await refusal(service.estimateModel(claimed!.job.id, admin)),
-      await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), admin)),
-      await refusal(service.failEstimate(claimed!.job.id, { code: 'engine_error' }, admin)),
+      await refusal(service.estimateModel(claimed!.job.id, worker)),
+      await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), worker)),
+      await refusal(service.failEstimate(claimed!.job.id, { code: 'engine_error' }, worker)),
     ]
 
     expect(refused).toEqual([409, 409, 409])
@@ -266,23 +285,23 @@ describe('slicer estimates', () => {
       admin,
     )
     await attach(requestId, 'bracket.stl', 'solid first')
-    const first = await service.claimEstimate(admin)
-    await service.completeEstimate(first!.job.id, result(stored.digest), admin)
-    expect(await service.claimEstimate(admin)).toBeUndefined()
+    const first = await service.claimEstimate(worker)
+    await service.completeEstimate(first!.job.id, result(stored.digest), worker)
+    expect(await service.claimEstimate(worker)).toBeUndefined()
 
     await attach(requestId, 'bracket.stl', 'solid second')
-    const second = await service.claimEstimate(admin)
+    const second = await service.claimEstimate(worker)
     expect(second?.job).toMatchObject({ requestId, modelPath: first!.job.modelPath, attempts: 1 })
     await attach(requestId, 'bracket.stl', 'solid third')
 
-    expect(await refusal(service.completeEstimate(second!.job.id, result(stored.digest), admin))).toBe(404)
-    expect((await service.claimEstimate(admin))?.job.requestId).toBe(requestId)
+    expect(await refusal(service.completeEstimate(second!.job.id, result(stored.digest), worker))).toBe(404)
+    expect((await service.claimEstimate(worker))?.job.requestId).toBe(requestId)
   })
 
   it('answers 404 for a claim another transaction deleted after the check, as a replacement does on PostgreSQL', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
     const settle = repository.finishEstimateJob.bind(repository)
     // SQLite serializes writers, so the delete is run inside the check to stand for one that commits in between.
     vi.spyOn(repository, 'finishEstimateJob').mockImplementation(
@@ -294,7 +313,7 @@ describe('slicer estimates', () => {
         }),
     )
 
-    expect(await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), admin))).toBe(404)
+    expect(await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), worker))).toBe(404)
   })
 
   it('archives a preset whose printer has since become a resin printer', async () => {
@@ -314,20 +333,20 @@ describe('slicer estimates', () => {
     // The lock is a write, so an idle worker's polls would otherwise each write a row and hold off every other writer.
     const lock = vi.spyOn(repository as unknown as { lockWorkspace: () => Promise<void> }, 'lockWorkspace')
 
-    expect(await service.claimEstimate(admin)).toBeUndefined()
+    expect(await service.claimEstimate(worker)).toBeUndefined()
     expect(lock).not.toHaveBeenCalled()
     await request('models/b.stl')
-    expect(await service.claimEstimate(admin)).toBeDefined()
+    expect(await service.claimEstimate(worker)).toBeDefined()
     expect(lock).toHaveBeenCalledTimes(1)
   })
 
   it('serves no model for a claim already finished', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     await request('models/a.stl')
-    const claimed = await service.claimEstimate(admin)
-    await service.completeEstimate(claimed!.job.id, result(stored.digest), admin)
+    const claimed = await service.claimEstimate(worker)
+    await service.completeEstimate(claimed!.job.id, result(stored.digest), worker)
 
-    expect(await service.estimateModel(claimed!.job.id, admin).catch((error: Response) => error.status)).toBe(409)
+    expect(await service.estimateModel(claimed!.job.id, worker).catch((error: Response) => error.status)).toBe(409)
   })
 
   it('reaches an older request past a full page of newer ones with nothing to estimate', async () => {
@@ -338,44 +357,44 @@ describe('slicer estimates', () => {
       await request(`models/new-${index}.3mf`)
     }
 
-    expect((await service.claimEstimate(admin))?.job.requestId).toBe(oldest)
+    expect((await service.claimEstimate(worker))?.job.requestId).toBe(oldest)
   })
 
   it('serves a claim’s model only while its lease holds', async () => {
     await service.createInventoryItem('quotingPresets', preset(), admin)
     await request('models/a.stl')
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
 
-    expect(await service.estimateModel(claimed!.job.id, admin)).toBe('models/a.stl')
+    expect(await service.estimateModel(claimed!.job.id, worker)).toBe('models/a.stl')
     vi.setSystemTime(claimed!.job.leaseExpiresAt)
-    expect(await service.estimateModel(claimed!.job.id, admin).catch((error: Response) => error.status)).toBe(409)
+    expect(await service.estimateModel(claimed!.job.id, worker).catch((error: Response) => error.status)).toBe(409)
   })
 
   it('keeps a failure final until the model or preset changes', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
 
-    await service.failEstimate(claimed!.job.id, { code: 'timeout', detail: 'slicing took over 120 s' }, admin)
+    await service.failEstimate(claimed!.job.id, { code: 'timeout', detail: 'slicing took over 120 s' }, worker)
 
     expect(await status(requestId)).toMatchObject({ status: 'failed', failureCode: 'timeout', failureDetail: 'slicing took over 120 s' })
-    expect(await service.claimEstimate(admin)).toBeUndefined()
-    const again = await service.failEstimate(claimed!.job.id, { code: 'engine_error' }, admin).catch((error: Response) => error.status)
+    expect(await service.claimEstimate(worker)).toBeUndefined()
+    const again = await service.failEstimate(claimed!.job.id, { code: 'engine_error' }, worker).catch((error: Response) => error.status)
     expect(again).toBe(409)
     await service.updateInventoryItem('quotingPresets', { ...stored, profiles: { ...profiles, filament: '{}' } }, admin)
-    expect((await service.claimEstimate(admin))?.job.requestId).toBe(requestId)
+    expect((await service.claimEstimate(worker))?.job.requestId).toBe(requestId)
   })
 
   it('gives a request up as abandoned once its claims run out too often', async () => {
     await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
     for (let attempt = 1; attempt <= MAX_ESTIMATE_ATTEMPTS; attempt++) {
-      expect((await service.claimEstimate(admin))?.job.attempts).toBe(attempt)
+      expect((await service.claimEstimate(worker))?.job.attempts).toBe(attempt)
       vi.setSystemTime(Date.now() + ESTIMATE_LEASE_MS)
     }
     publish.mockClear()
 
-    expect(await service.claimEstimate(admin)).toBeUndefined()
+    expect(await service.claimEstimate(worker)).toBeUndefined()
     expect(await status(requestId)).toMatchObject({ status: 'failed', failureCode: 'abandoned' })
     expect(publish).toHaveBeenCalledWith('estimate.changed')
   })
@@ -383,7 +402,7 @@ describe('slicer estimates', () => {
   it('deletes a request’s estimate with the request', async () => {
     await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
-    await service.claimEstimate(admin)
+    await service.claimEstimate(worker)
 
     await repository.deleteRequest(requestId)
 
@@ -393,7 +412,7 @@ describe('slicer estimates', () => {
   it('deletes a preset’s estimates with the preset, counting them first', async () => {
     await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
-    await service.claimEstimate(admin)
+    await service.claimEstimate(worker)
     await service.setInventoryItemArchived('quotingPresets', 'pla', true, admin)
 
     expect((await service.inventoryReferences('quotingPresets', 'pla', admin)).estimates).toBe(1)
@@ -421,15 +440,15 @@ describe('slicer estimates', () => {
   it('keeps each workspace’s claims to itself', async () => {
     await service.createInventoryItem('quotingPresets', preset(), admin)
     await request('models/a.stl')
-    const claimed = await service.claimEstimate(admin)
+    const claimed = await service.claimEstimate(worker)
     const other = await database.createWorkspace({ id: admin.id }, 'Other')
     const otherService = serviceFor(await database.scoped(other.id))
     await otherService.createInventoryItem('quotingPresets', preset(), admin)
 
-    expect(await otherService.claimEstimate(admin)).toBeUndefined()
-    expect(await otherService.estimateModel(claimed!.job.id, admin).catch((error: Response) => error.status)).toBe(404)
+    expect(await otherService.claimEstimate(worker)).toBeUndefined()
+    expect(await otherService.estimateModel(claimed!.job.id, worker).catch((error: Response) => error.status)).toBe(404)
     const refused = await otherService
-      .completeEstimate(claimed!.job.id, result(claimed!.job.presetDigest), admin)
+      .completeEstimate(claimed!.job.id, result(claimed!.job.presetDigest), worker)
       .catch((error: Response) => error.status)
     expect(refused).toBe(404)
   })
