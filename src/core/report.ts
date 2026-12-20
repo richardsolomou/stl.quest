@@ -1,8 +1,11 @@
 import type { Consumable } from './consumables'
 import type { EquipmentItem } from './equipment'
 import { priceRequest, type PriceCalculatorCurrency, type PriceCalculatorSettings } from './priceCalculator'
-import { automaticEstimateFields, requestPrintEstimate } from './printEstimates'
+import { automaticEstimateFields, type EstimateCalibration } from './estimateCalibration'
+import { filamentDensity } from './filamentDensity'
+import { requestPrintEstimate } from './printEstimates'
 import type { PrinterRunCount } from './printJobs'
+import { requestMaterial } from './requestMaterial'
 import type { PrinterProfile, PrintRequest } from './types'
 import { inCurrency, isSpend, spendCategory, spendPeriod, type CurrencyTotal, type SpendPeriod } from './spend'
 import { usageCost, type UsageEvent } from './usage'
@@ -50,6 +53,8 @@ export type ValuePricing = {
   consumables: Consumable[]
   equipment: EquipmentItem[]
   printerRuns: PrinterRunCount[]
+  /** What the workspace's recorded plates measured, which every automatic estimate reads. */
+  calibration: EstimateCalibration
 }
 
 /**
@@ -62,10 +67,28 @@ export function copyValue(request: PrintRequest, currency: PriceCalculatorCurren
   if (!pricing) return undefined
   const printer = pricing.printers.find((profile) => profile.id === request.printerId)
   const printType = printer?.printType ?? request.requestedPrintType
-  const estimate = requestPrintEstimate({ ...request, printType, ...automaticEstimateFields(request, printType, pricing.rates) })
-  if (!printType || !estimate) return undefined
+  if (!printType) return undefined
+  const material = requestMaterial(pricing.consumables, printType, request.materialId)
+  const estimate = requestPrintEstimate({
+    ...request,
+    printType,
+    ...automaticEstimateFields(
+      { ...request, densityGramsPerCm3: filamentDensity(material) },
+      printType,
+      pricing.rates,
+      pricing.calibration,
+    ),
+  })
+  if (!estimate) return undefined
   const quote = priceRequest(
-    { rates: pricing.rates, consumables: pricing.consumables, printer, equipment: pricing.equipment, printerRuns: pricing.printerRuns },
+    {
+      rates: pricing.rates,
+      consumables: pricing.consumables,
+      printer,
+      material,
+      equipment: pricing.equipment,
+      printerRuns: pricing.printerRuns,
+    },
     { ...estimate, printType, quantity: request.quantity },
   )
   return quote ? { amount: quote.result.suggestedPrice / request.quantity, currency, basis: 'estimated' } : undefined

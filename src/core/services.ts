@@ -2179,6 +2179,7 @@ export class STLQuestService {
             consumables: await this.pricedConsumables(),
             equipment: await this.repository.listInventory('equipment'),
             printerRuns: printerRunCounts(await this.repository.listPrintJobs()),
+            calibration: await this.calibration(rates, await this.consumables()),
           }
     const input: ReportInput = {
       requests: requests.map((request) => ({

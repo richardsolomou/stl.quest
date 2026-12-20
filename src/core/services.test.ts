@@ -6170,6 +6170,33 @@ describe('STLQuestService crash recovery', () => {
         expect(report.current.value).toMatchObject({ finished: 30, quoted: 30, unpricedCopies: 0 })
       })
 
+      it('values an uncharged print at the suggested price for its estimate, in the material it names', async () => {
+        const clear: Consumable = { id: 'clear', kind: 'resin', name: 'Clear', pricePerLitre: 200, densityGramsPerMl: 1.1 }
+        await stock('consumables', [clear])
+        await repository.setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS)
+        const id = await service.createLinkedRequest(
+          { name: 'Bracket', quantity: 1, sourceUrl: 'https://example.com/bracket', requestedPrintType: 'resin', materialId: clear.id },
+          requester,
+        )
+        await service.update(id, { estimatedMaterialOverride: 50, estimatedPrintMinutesOverride: 60 }, admin)
+        await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+        const quote = (material: Consumable) =>
+          priceRequest(
+            {
+              rates: DEFAULT_PRICE_CALCULATOR_SETTINGS,
+              consumables: [resin, filament, ipa, clear],
+              printer: slaPrinter,
+              equipment: [wash],
+            },
+            { material: 50, materialUnit: 'ml', minutes: 60, printType: 'resin', quantity: 1, materialId: material.id },
+          )!.result.suggestedPrice
+
+        const report = await service.productionReport(admin, day())
+
+        expect(quote(clear)).not.toBeCloseTo(quote(resin))
+        expect(report.current.value.estimated).toBeCloseTo(quote(clear))
+      })
+
       it('has no copies before the first stage change was logged', async () => {
         await request()
 
