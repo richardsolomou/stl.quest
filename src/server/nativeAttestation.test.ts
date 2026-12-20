@@ -18,7 +18,7 @@ const android = {
   STLQUEST_HOSTED_ANDROID_CERT_FINGERPRINTS: fingerprint,
 }
 const SETTINGS = [...Object.keys(hosted), ...Object.keys(ios), ...Object.keys(android)]
-/** A token in the shape every integrity token has: a compact JWE. */
+/** A token in the compact JWE shape of a Classic request's token. */
 const integrityToken = 'eyJhbGciOiJBMjU2S1cifQ.a2V5.aXY.Y2lwaGVy.dGFn'
 
 function configure(environment: Record<string, string>) {
@@ -115,16 +115,22 @@ describe('Play Integrity start proofs', () => {
     ]).toEqual([true, false, false, false, { cloudProjectNumber: '123456789' }, {}])
   })
 
-  it.each(['token', 'a.b.c', 'a.b.c.d.e.f', 'a.b.c.d.e f', ''])(
-    'refuses %j, which is no integrity token, before asking Play',
-    async (token) => {
-      configure({ ...hosted, ...android })
-      const decode = vi.fn(async () => verdict('the start'))
-      const binding = nativeAppBinding({ decodePlayToken: decode })
-      expect(await binding.verifyStart(noKeys, 'android', { integrityToken: token }, 'the start')).toBe(false)
-      expect(decode).not.toHaveBeenCalled()
-    },
-  )
+  // Google documents no shape for a Standard request's token, so Play alone decides what one is.
+  it.each(['opaque-standard-token', 'a.b.c'])('lets Play decide whether %j is an integrity token', async (token) => {
+    configure({ ...hosted, ...android })
+    const decode = vi.fn(async () => verdict('the start'))
+    const binding = nativeAppBinding({ decodePlayToken: decode })
+    expect(await binding.verifyStart(noKeys, 'android', { integrityToken: token }, 'the start')).toBe(true)
+    expect(decode).toHaveBeenCalledWith(token)
+  })
+
+  it('refuses an empty token before asking Play', async () => {
+    configure({ ...hosted, ...android })
+    const decode = vi.fn(async () => verdict('the start'))
+    const binding = nativeAppBinding({ decodePlayToken: decode })
+    expect(await binding.verifyStart(noKeys, 'android', { integrityToken: '' }, 'the start')).toBe(false)
+    expect(decode).not.toHaveBeenCalled()
+  })
 
   it('refuses a start when Play cannot be asked, and says why', async () => {
     configure({ ...hosted, ...android })

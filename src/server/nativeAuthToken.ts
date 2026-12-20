@@ -445,8 +445,7 @@ function nativeAuthProofRequest(request: Request, baseURL: string) {
 type AppKeyRow = { keyId: string; publicKey: string; counter: number }
 
 /** The App Attest keys, in the table this plugin declares, read and written through Better Auth's own adapter. */
-function appAttestKeys(context: GenericEndpointContext): AppAttestKeys {
-  const adapter = context.context.adapter
+export function appAttestKeys(adapter: Pick<AuthContext['adapter'], 'findOne' | 'create' | 'delete' | 'updateMany'>): AppAttestKeys {
   const model = 'nativeAppKey'
   return {
     find: async (keyId, environment) => {
@@ -542,7 +541,7 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
         const { nonce, keyId, attestation } = context.body
         if (!(await spendNonce(context, nonce, 'ios'))) throw context.error('FORBIDDEN', { message: APP_NOT_PROVEN })
         const challenge = nativeAuthKeyClientData({ origin: new URL(context.context.baseURL).origin, nonce, keyId })
-        if (!(await binding.registerKey(appAttestKeys(context), { keyId, attestation, challenge })))
+        if (!(await binding.registerKey(appAttestKeys(context.context.adapter), { keyId, attestation, challenge })))
           throw context.error('FORBIDDEN', { message: APP_NOT_PROVEN })
         return context.json({ ok: true })
       }),
@@ -551,7 +550,9 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
         if (!(await bound(platform))) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
         if (!(await spendNonce(context, nonce, platform))) throw context.error('FORBIDDEN', { message: APP_NOT_PROVEN })
         const clientData = nativeAuthStartClientData({ platform, origin: new URL(context.context.baseURL).origin, nonce, ...request })
-        if (!(await binding.verifyStart(appAttestKeys(context), platform, { keyId, assertion, integrityToken }, clientData)))
+        if (
+          !(await binding.verifyStart(appAttestKeys(context.context.adapter), platform, { keyId, assertion, integrityToken }, clientData))
+        )
           throw context.error('FORBIDDEN', { message: APP_NOT_PROVEN })
         const provider = context.context.socialProviders.find((candidate) => candidate.id === request.provider)
         if (!provider) throw context.error('BAD_REQUEST', { message: 'Provider is not available' })

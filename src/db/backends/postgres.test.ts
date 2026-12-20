@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { DrizzleRepository } from '../repository'
 import { requests, user } from '../schema'
 import { createAuth } from '../../server/auth'
+import { appAttestKeys } from '../../server/nativeAuthToken'
 import { isTrackingToken } from '../../core/tracking'
 
 describe.skipIf(!process.env.POSTGRES_TEST_URL)('PostgreSQLBackend', () => {
@@ -152,5 +153,22 @@ describe.skipIf(!process.env.POSTGRES_TEST_URL)('PostgreSQLBackend', () => {
     } finally {
       await client.end()
     }
+  })
+
+  it("moves an App Attest key's counter only from the value it read", async () => {
+    const repository = await openEmptyRepository()
+    const auth = createAuth(repository.database, 'test-secret-0123456789abcdef0123456789abcdef')
+    const keys = appAttestKeys((await auth.$context).adapter)
+    await keys.save({ keyId: 'key-1', publicKey: 'public-key', counter: 0 }, 'production')
+
+    const moved = await keys.advance('key-1', 0, 1)
+    const stale = await keys.advance('key-1', 0, 2)
+
+    expect({
+      moved,
+      stale,
+      kept: await keys.find('key-1', 'production'),
+      otherService: await keys.find('key-1', 'development'),
+    }).toEqual({ moved: true, stale: false, kept: { keyId: 'key-1', publicKey: 'public-key', counter: 1 }, otherService: null })
   })
 })

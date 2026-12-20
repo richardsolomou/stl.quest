@@ -7,7 +7,7 @@ import { PostgreSQLBackend } from '../backends/postgres'
 import { SQLiteBackend } from '../backends/sqlite'
 import { createDatabase } from '../connection'
 import { DrizzleRepository } from '../repository'
-import { dataMigrations as applied, organization, settings, user } from '../schema'
+import { dataMigrations as applied, deploymentSettings, organization, settings, user } from '../schema'
 import type { DatabaseBackend } from '../backend'
 import type { STLQuestDatabase } from '../connection'
 import type { Consumable } from '../../core/consumables'
@@ -18,6 +18,7 @@ import { dataMigrations, runMigrations } from '.'
 import { inventoryTablesMigration } from './0002InventoryTables'
 import { detachRebalancedPrintsMigration } from './0005DetachRebalancedPrints'
 import { storeConnectionDuplicatesMigration } from './0007StoreConnectionDuplicates'
+import { nativeSocialSignInOffMigration } from './0008NativeSocialSignInOff'
 import type { DataMigration, MigrationLog } from './types'
 
 const silent = (): MigrationLog => ({ info: vi.fn(), warn: vi.fn() })
@@ -321,6 +322,7 @@ describe.each(backends)('upgrading stored inventory (%s)', (dialect) => {
         '0005_detach_rebalanced_prints',
         '0006_request_tracking_tokens',
         '0007_store_connection_duplicates',
+        '0008_native_social_sign_in_off',
       ],
       printers: [resin],
     })
@@ -611,5 +613,54 @@ describe.each(backends)('keeping one connection per store (%s)', (dialect) => {
     expect(await farm.createStoreConnection({ id: 'again', provider: 'shopify', shop: 'a.myshopify.com', credentialsJson: '{}' }, 5)).toBe(
       false,
     )
+  })
+})
+
+describe.each(backends)('turning provider sign-in in the app off until the app can prove itself (%s)', (dialect) => {
+  let backend: DatabaseBackend<STLQuestDatabase>
+
+  afterEach(async () => await backend?.close())
+
+  /** A database as the release before App Attest keys left it, with every earlier data migration run. */
+  async function released(nativeSocialSignIn: unknown) {
+    if (dialect === 'postgres') {
+      const client = postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined })
+      await client`DROP SCHEMA public CASCADE`
+      await client`DROP SCHEMA IF EXISTS drizzle CASCADE`
+      await client`CREATE SCHEMA public`
+      await client.end()
+    }
+    backend =
+      dialect === 'postgres' ? PostgreSQLBackend.open(process.env.POSTGRES_TEST_URL!) : new SQLiteBackend(createDatabase(':memory:'))
+    await backend.migrateSchema('store_connection_shop')
+    const earlier = dataMigrations.slice(0, dataMigrations.indexOf(nativeSocialSignInOffMigration))
+    for (const { id } of earlier) await backend.database.insert(applied).values({ id, appliedAt: 0 }).run()
+    for (const [key, value] of [
+      ['native-social-sign-in', nativeSocialSignIn],
+      ['telemetry', { enabled: false }],
+    ] as const)
+      await backend.database
+        .insert(deploymentSettings)
+        .values({ key, valueJson: JSON.stringify(value), updatedAt: 0 })
+        .run()
+  }
+
+  it('drops a switch a super admin turned on while any app could take the sign-in over, and logs it', async () => {
+    await released({ enabled: true })
+    const log = silent()
+
+    await backend.initialize(log)
+
+    expect(await backend.database.select({ key: deploymentSettings.key }).from(deploymentSettings).all()).toEqual([{ key: 'telemetry' }])
+    expect(log.warn).toHaveBeenCalledWith({ event: 'native_social_sign_in_reset' }, expect.any(String))
+  })
+
+  it('leaves a switch that was off, logging nothing', async () => {
+    await released({ enabled: false })
+    const log = silent()
+
+    await backend.initialize(log)
+
+    expect(log.warn).not.toHaveBeenCalled()
   })
 })

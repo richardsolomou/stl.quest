@@ -9,8 +9,6 @@ import { acceptsPlayVerdict, playIntegrityDecoder, playServiceAccount, type Play
 const APP_ATTEST_ENVIRONMENT = 'STLQUEST_HOSTED_APP_ATTEST_ENVIRONMENT'
 const PLAY_INTEGRITY_PROJECT = 'STLQUEST_HOSTED_PLAY_INTEGRITY_PROJECT_NUMBER'
 const PLAY_INTEGRITY_SERVICE_ACCOUNT = 'STLQUEST_HOSTED_PLAY_INTEGRITY_SERVICE_ACCOUNT'
-/** A compact JWE: five base64url parts, of which only the encrypted key may be empty. */
-const COMPACT_JWE = /^[\w-]+\.[\w-]*\.[\w-]+\.[\w-]+\.[\w-]+$/
 
 /** What a shell sends to prove a start came from it: an App Attest assertion, or a Play Integrity token. */
 export type NativeStartProof = { keyId?: string; assertion?: string; integrityToken?: string }
@@ -120,8 +118,9 @@ function playIntegrity(log: Log, decode?: (token: string) => Promise<PlayVerdict
   return {
     project,
     verify: async (proof: NativeStartProof, clientData: string) => {
-      // Each decode spends Play's daily quota, so only a compact JWE, the shape of every integrity token, is sent to it.
-      if (!proof.integrityToken || !COMPACT_JWE.test(proof.integrityToken)) return false
+      // Google documents no shape for a Standard request's token, so only Play decides what one is. The spent nonce,
+      // the rate limit and the body's length cap keep each decode, which spends Play's daily quota, to one real start.
+      if (!proof.integrityToken) return false
       const requestHash = createHash('sha256').update(clientData, 'utf8').digest('hex')
       try {
         return acceptsPlayVerdict(await verdictOf(proof.integrityToken), { packageName: mobileAppId, requestHash, certificates })

@@ -8,6 +8,7 @@ import { requestNumbersMigration } from './0004RequestNumbers'
 import { detachRebalancedPrintsMigration } from './0005DetachRebalancedPrints'
 import { requestTrackingTokensMigration } from './0006RequestTrackingTokens'
 import { storeConnectionDuplicatesMigration } from './0007StoreConnectionDuplicates'
+import { nativeSocialSignInOffMigration } from './0008NativeSocialSignInOff'
 import type { DataMigration, MigrationLog, SchemaMigrator } from './types'
 
 export const dataMigrations: readonly DataMigration[] = [
@@ -18,6 +19,7 @@ export const dataMigrations: readonly DataMigration[] = [
   detachRebalancedPrintsMigration,
   requestTrackingTokensMigration,
   storeConnectionDuplicatesMigration,
+  nativeSocialSignInOffMigration,
 ]
 
 /**
