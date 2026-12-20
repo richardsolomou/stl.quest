@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { generateVisualAssets } from './pipeline'
 import { decodePreviewMesh } from '../../core/mesh/previewMesh'
 import { exportBinaryStl, InvalidMeshError, parseStl } from '../../core/mesh/stl'
@@ -183,7 +183,7 @@ endsolid probe`)
     'simplifies %s under the byte cap, keeping the whole model',
     async (_, mesh) => {
       const file = mesh(640, 800)
-      const { previewStl, meshMemory } = await generateVisualAssets(file, { thumbnail: false, preview: true, tessellate: false })
+      const { previewStl } = await generateVisualAssets(file, { thumbnail: false, preview: true, tessellate: false })
       expect(previewStl).toBeDefined()
       expect(previewStl!.length).toBeLessThanOrEqual(Math.min(5_000_000, file.length * 0.45))
       const previewPositions = (await decodePreviewMesh(previewStl!))!
@@ -192,25 +192,12 @@ endsolid probe`)
       const heights = previewPositions.filter((_height, index) => index % 3 === 2)
       expect(heights.reduce((lowest, height) => Math.min(lowest, height))).toBeLessThan(-19)
       expect(heights.reduce((highest, height) => Math.max(highest, height))).toBeGreaterThan(19)
-      expect(meshMemory).toEqual({ triangles: 640 * 800 * 2, peakBytes: expect.any(Number) })
-      expect(meshMemory!.peakBytes).toBeGreaterThan(file.length)
     },
     60_000,
   )
 
-  it('reads a mesh pass’s peak as unknown when memory live before it is freed during it, never as nothing', async () => {
-    const file = sphereStl(24, 32)
-    const memoryUsage = process.memoryUsage.bind(process)
-    let readings = 0
-    // The pass's base reads 64 MiB the next readings no longer hold, as another in-process pass frees its own.
-    const spy = vi.spyOn(process, 'memoryUsage').mockImplementation(() => {
-      const usage = memoryUsage()
-      return readings++ === 0 ? { ...usage, heapUsed: usage.heapUsed + 64 * 1024 * 1024 } : usage
-    })
-    onTestFinished(() => spy.mockRestore())
-
-    const { meshMemory } = await generateVisualAssets(file, { thumbnail: false, preview: false, tessellate: false })
-
+  it('leaves a mesh pass’s peak unknown on the main thread, which it shares with requests and other passes', async () => {
+    const { meshMemory } = await generateVisualAssets(sphereStl(24, 32), { thumbnail: true, preview: false, tessellate: false })
     expect(meshMemory).toStrictEqual({ triangles: 24 * 32 * 2, peakBytes: undefined })
   })
 

@@ -896,7 +896,7 @@ describe('asset generation queue', () => {
     )
   })
 
-  it('logs the memory a mesh pass held beside what it reserved, without a warning for a small model', async () => {
+  it('logs what a mesh pass reserved, with its peak unknown when it ran on the main thread, and no warning', async () => {
     const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined)
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
     onTestFinished(() => {
@@ -913,7 +913,7 @@ describe('asset generation queue', () => {
       expect.objectContaining({
         event: 'asset_mesh_memory',
         triangles: 1,
-        peak_bytes: expect.any(Number),
+        peak_bytes: null,
         reserved_bytes: assetGenerationReservation('part.stl', file.byteLength),
       }),
       'mesh asset pass memory',
@@ -955,36 +955,6 @@ describe('asset generation queue', () => {
       }),
       'mesh asset pass held more memory than it reserved',
     )
-  })
-
-  it('logs a mesh pass’s unknown peak as null, without a warning', async () => {
-    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined)
-    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
-    onTestFinished(() => {
-      info.mockRestore()
-      warn.mockRestore()
-    })
-    const file = triangleStl()
-    const worker = path.join(root, 'unknown-peak-worker.mjs')
-    await fs.promises.writeFile(
-      worker,
-      `import { parentPort } from 'node:worker_threads'
-      parentPort.postMessage({ ok: true, stage: 'complete', modelDimensions: { widthMm: 1, depthMm: 1, heightMm: 1 }, meshMemory: { triangles: 1 } })`,
-    )
-    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: { path: worker } })
-
-    await queue.measureModel('part.stl', file.byteLength, async () => file.slice())
-
-    expect(info).toHaveBeenCalledWith(
-      {
-        event: 'asset_mesh_memory',
-        triangles: 1,
-        peak_bytes: null,
-        reserved_bytes: assetGenerationReservation('part.stl', file.byteLength, false),
-      },
-      'mesh asset pass memory',
-    )
-    expect(warn).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'asset_mesh_memory_over_reservation' }), expect.anything())
   })
 
   /**

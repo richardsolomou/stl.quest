@@ -1,3 +1,4 @@
+import { isMainThread } from 'node:worker_threads'
 import { MeshoptSimplifier } from 'meshoptimizer'
 import { decodePreviewMesh, encodePreviewMesh, MAX_PREVIEW_TRIANGLES } from '../../core/mesh/previewMesh'
 import { parseModelPositions } from '../../core/mesh/model'
@@ -28,8 +29,8 @@ export type GeneratedAssets = {
 }
 
 /**
- * The most a mesh file's pass was seen holding over what its thread held live before it, its file included, sampled
- * after each large allocation as a STEP conversion's peak is. Unknown when the reading cannot be right.
+ * The most a mesh file's pass was seen holding over what its worker held live before it, its file included, sampled
+ * after each large allocation as a STEP conversion's peak is. Unknown when the pass ran on the main thread.
  */
 export type MeshMemory = { triangles: number; peakBytes?: number }
 
@@ -48,8 +49,10 @@ export async function generateVisualAssets(
   thumbnailReady?: (thumbnail: Uint8Array) => void | Promise<void>,
 ): Promise<GeneratedAssets> {
   const step = wants.tessellate
-  // What the thread held live before this pass, its file aside, so a mesh pass's peak counts only what the pass holds.
-  const base = liveBytes() - file.byteLength
+  // What a mesh pass's worker held live before it, so its peak counts only what the pass holds, its file included. On the
+  // main thread a pass shares the heap with requests and other passes, so no reading is its own, and a collection
+  // there would stall every request: its peak is unknown.
+  const live = step || isMainThread ? undefined : liveBytes()
   const { positions, memory } = step ? await tessellateStep(file) : await meshPositions(file)
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)
@@ -67,17 +70,15 @@ export async function generateVisualAssets(
     modelDimensions: geometry.dimensions,
     modelVolumeMm3: geometry.volumeMm3,
     modelSurfaceAreaMm2: geometry.surfaceAreaMm2,
-    ...(step ? { tessellation: memory as TessellationMemory } : { meshMemory: meshPassMemory(memory, base, file.byteLength) }),
+    ...(step
+      ? { tessellation: memory as TessellationMemory }
+      : {
+          meshMemory: {
+            triangles: memory.triangles,
+            peakBytes: live === undefined ? undefined : memory.peakBytes - live + file.byteLength,
+          },
+        }),
   }
-}
-
-/**
- * A mesh pass's peak over its base, unknown when it reads less than the file the pass held throughout: memory live
- * before the pass was freed during it, as another pass sharing the thread's heap in-process frees its own.
- */
-function meshPassMemory({ triangles, peakBytes }: PassPeak, base: number, fileBytes: number): MeshMemory {
-  const passBytes = peakBytes - base
-  return { triangles, peakBytes: passBytes >= fileBytes ? passBytes : undefined }
 }
 
 async function meshPositions(file: Uint8Array): Promise<{ positions: Float32Array; memory: PassPeak }> {
