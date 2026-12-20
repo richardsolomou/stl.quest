@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { assetContentType } from '../../core/assetKeys'
 import { plateFileName } from '../../core/plates'
-import { taggedFileName } from '../../core/request'
+import { requestMeshFileName, requestMeshPath, taggedFileName } from '../../core/request'
 import { app } from '../../server/app'
 import { assetResponse, attachmentDisposition } from '../../server/assetDownloads'
 import { authorizedRequestAsset, requestPrintType } from '../../server/requestAssetAccess'
@@ -61,10 +61,13 @@ export const Route = createFileRoute('/api/slicer/$payload/$signature')({
             if (!context) return new Response('not found', { status: 404 })
             if ('plateId' in context.link) return await plateFile(instance, context, context.link.plateId)
             const printRequest = await authorizedRequestAsset(context, context.link.requestId)
-            if (!printRequest?.filePath || !printRequest.fileName) return new Response('not found', { status: 404 })
+            // Slicers open meshes, so a CAD model goes out as the STL tessellated from it.
+            const meshPath = printRequest && requestMeshPath(printRequest)
+            if (!meshPath || !printRequest.fileName) return new Response('not found', { status: 404 })
+            const fileName = meshPath === printRequest.filePath ? printRequest.fileName : requestMeshFileName(printRequest.fileName)
             let asset: { stream: ReadableStream; size: number }
             try {
-              asset = await context.assets.read(printRequest.filePath)
+              asset = await context.assets.read(meshPath)
             } catch {
               return new Response('file missing in storage', { status: 404 })
             }
@@ -72,8 +75,8 @@ export const Route = createFileRoute('/api/slicer/$payload/$signature')({
               print_type: await requestPrintType(context.repository, printRequest),
             })
             const headers = new Headers({
-              'Content-Type': assetContentType(printRequest.filePath),
-              'Content-Disposition': attachmentDisposition(taggedFileName(printRequest.number, printRequest.fileName)),
+              'Content-Type': assetContentType(meshPath),
+              'Content-Disposition': attachmentDisposition(taggedFileName(printRequest.number, fileName)),
               'Cache-Control': 'private, no-store',
             })
             return assetResponse(request, asset, headers)

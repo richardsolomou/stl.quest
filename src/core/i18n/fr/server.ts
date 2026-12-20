@@ -123,6 +123,7 @@ export const server: typeof en = {
     invalidUpdate: 'modification invalide',
     sourceUrlRequired: 'les demandes liées nécessitent une URL source',
     invalidArchive: 'archivage invalide',
+    meshNotReady: 'le STL converti à partir de ce modèle n’est pas encore prêt',
     sourceModelNotFound: 'STL source introuvable',
     printerOrPrintType: 'choisissez une imprimante ou un type d’impression, pas les deux',
     printTypeNotOffered: 'cet espace de travail n’imprime pas ce type',
@@ -209,7 +210,7 @@ export const server: typeof en = {
     invalidCharge: 'saisissez le montant facturé, zéro ou plus',
     printerNeeded: 'choisissez l’imprimante sur laquelle ce plateau tourne',
     onRunningPlate: (number: number) => `ces exemplaires sont sur le plateau n° ${number} ; déplacez plutôt le plateau`,
-    noModels: 'aucune impression de ce plateau n’a de fichier de modèle',
+    noModels: 'aucune impression de ce plateau n’a de fichier de modèle ou déjà un STL',
     unconvertible: (name: string) => `${name} ne peut pas être converti pour le fichier du plateau ; ouvrez-le plutôt seul`,
     tooLarge: (limit: string) =>
       `les modèles de ce plateau dépassent ${limit} au total, le maximum d’un fichier de plateau ; téléchargez-les plutôt un par un`,

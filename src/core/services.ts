@@ -112,6 +112,7 @@ import {
   MAX_BULK_CARDS,
   MAX_REQUEST_NOTES_LENGTH,
   requestAssetPaths,
+  requestMeshPath,
   requestTag,
   validRequestQuantity,
   validRequestUpdate,
@@ -214,7 +215,7 @@ export type NewRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'contact'> &
   filePath: string
   requester?: Requester
 }
-export type NewUploadedRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'contact' | 'filePath' | 'previewPath' | 'thumbnailPath'> & {
+export type NewUploadedRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'contact' | 'filePath' | 'previewPath' | 'meshPath' | 'thumbnailPath'> & {
   fileName: string
   requester?: Requester
 }
@@ -307,9 +308,7 @@ export class STLQuestService {
     const profiles = await this.repository.listInventory('printers')
     const printers = new Map(profiles.map(({ id, name, printType }) => [id, { id, name, printType }] as const))
     const allGroups = await this.repository.listGroups()
-    const geometryJobs = new Map(
-      (await this.repository.listAssetGenerationJobs('geometry')).map((job) => [job.requestId, job.status] as const),
-    )
+    const geometryJobs = new Map((await this.repository.listAssetGenerationJobs('geometry')).map((job) => [job.requestId, job] as const))
     const estimates = await this.estimateBasis()
     // One contact's requests share a requester, so queue fairness and shelves count the person once.
     const contactKeys = result.requests.some(({ contact }) => contact)
@@ -326,6 +325,7 @@ export class STLQuestService {
         sourceImagePath: _sourceImagePath,
         thumbnailPath: _thumbnailPath,
         previewPath,
+        meshPath,
         requestedPrintType,
         automaticPrinterAssignment: _automaticPrinterAssignment,
         materialId,
@@ -345,7 +345,8 @@ export class STLQuestService {
         const compatiblePrinters = modelDimensions
           ? profiles.filter((profile) => !profile.archived && profile.printType === printType && printerFitsModel(profile, modelDimensions))
           : undefined
-        const geometryStatus = geometryJobs.get(request.id)
+        const geometryJob = geometryJobs.get(request.id)
+        const geometryStatus = geometryJob?.status
         const fitState: PublicPrintRequest['fitState'] =
           !_filePath || !printType || (!modelDimensions && geometryStatus === 'failed')
             ? undefined
@@ -378,6 +379,7 @@ export class STLQuestService {
             printType,
           ),
           estimateGeometryStatus: geometryStatus,
+          estimateGeometryFailure: geometryJob?.failureKind,
           groups: allGroups.flatMap((group) => {
             return group.items
               .filter((candidate) => candidate.requestId === request.id)
@@ -394,6 +396,7 @@ export class STLQuestService {
           modelFormat: _fileName ? modelFormat(_fileName) : undefined,
           hasSourceImage: Boolean(_sourceImageUrl || _sourceImagePath),
           hasPreview: !!previewPath,
+          hasMesh: !!requestMeshPath({ filePath: _filePath, meshPath }),
           canEdit: admin || (mine && !started),
           canDelete: admin || (mine && !started),
           canArchive: admin || (mine && !started),
@@ -556,6 +559,7 @@ export class STLQuestService {
       print_type: printType,
       assignment_state: target.printerId ? 'assigned' : 'unassigned',
       model_source: 'file',
+      model_format: modelFormat(input.fileName),
     })
     return id
   }
@@ -671,6 +675,7 @@ export class STLQuestService {
       print_type: printType,
       assignment_state: target.printerId ? 'assigned' : 'unassigned',
       model_source: 'file',
+      model_format: modelFormat(request.fileName),
     })
     return id!
   }
@@ -713,7 +718,11 @@ export class STLQuestService {
     }
     const id = await this.resumeOperation(pending)
     this.changed('request.updated')
-    this.capture(identity.id, 'request_model_attached', { print_type: printType, replaced: Boolean(request.filePath) })
+    this.capture(identity.id, 'request_model_attached', {
+      print_type: printType,
+      replaced: Boolean(request.filePath),
+      model_format: modelFormat(fileName),
+    })
     return id!
   }
 
@@ -721,7 +730,7 @@ export class STLQuestService {
   // store refuses to finalize an upload over a file that is still there. The cover is not derived from the
   // model and survives the swap.
   private supersededAssets(request: PrintRequest, operationId: string) {
-    return [request.filePath, request.thumbnailPath, request.previewPath]
+    return [request.filePath, request.thumbnailPath, request.previewPath, request.meshPath]
       .filter((path): path is string => !!path)
       .map((originalPath) => ({ originalPath, trashPath: this.assets.trashPath(operationId, originalPath) }))
   }
@@ -790,6 +799,7 @@ export class STLQuestService {
       print_type: await this.requestPrintType(source),
       assignment_state: source.printerId ? 'assigned' : 'unassigned',
       model_source: 'file',
+      model_format: modelFormat(source.fileName),
     })
     return repeatedId!
   }
@@ -2231,7 +2241,7 @@ export class STLQuestService {
 
   /**
    * The models on a plate, each named by its request's tag, for building the one file a slicer opens the plate from;
-   * prints without a model are left out and counted.
+   * prints without a model, or whose CAD model has no tessellated mesh yet, are left out and counted.
    */
   async plateModels(plateId: string, identity: Pick<Identity, 'role'>) {
     await this.requireUsageTracking(identity)
@@ -2240,11 +2250,12 @@ export class STLQuestService {
     const models: { requestId: string; name: string; path: string; copies: number; updatedAt: number }[] = []
     for (const { requestId, copies } of plate.items) {
       const request = await this.repository.getRequest(requestId)
-      if (request?.filePath && request.fileName)
+      const meshPath = request && requestMeshPath(request)
+      if (meshPath && request.fileName)
         models.push({
           requestId,
           name: taggedFileName(request.number, request.fileName),
-          path: request.filePath,
+          path: meshPath,
           copies,
           updatedAt: request.updatedAt,
         })

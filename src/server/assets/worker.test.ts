@@ -29,7 +29,12 @@ function gridAsciiStl(size: number) {
   return new TextEncoder().encode(facets.join(''))
 }
 
-function runWorker(file: Uint8Array, job: Record<string, unknown> = { mode: 'visual', wants: { thumbnail: false, preview: false } }) {
+const stepJob = { mode: 'visual', wants: { thumbnail: false, preview: false, tessellate: true } }
+
+function runWorker(
+  file: Uint8Array,
+  job: Record<string, unknown> = { mode: 'visual', wants: { thumbnail: false, preview: false, tessellate: false } },
+) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./worker.ts', import.meta.url), {
       workerData: { file, ...job },
@@ -51,6 +56,17 @@ it('generates geometry for a large ASCII STL within a heap smaller than the file
     ok: true,
     modelDimensions: { widthMm: 50, depthMm: 50, heightMm: 6 },
   })
+}, 60_000)
+
+it('tessellates a STEP model and leaves a corrupt one as an invalid mesh', async () => {
+  const step = new Uint8Array(fs.readFileSync(new URL('../../../e2e/fixtures/step/assembly.step', import.meta.url)))
+  const corrupt = step.slice(0, 9_000)
+  await expect(runWorker(step, stepJob)).resolves.toMatchObject({
+    ok: true,
+    modelDimensions: { widthMm: 40, depthMm: 40, heightMm: 15 },
+    meshStl: expect.any(Uint8Array),
+  })
+  await expect(runWorker(corrupt, stepJob)).resolves.toMatchObject({ ok: false, invalidMesh: true })
 }, 60_000)
 
 it('converts a large OBJ into a plate object within a heap smaller than the file', async () => {

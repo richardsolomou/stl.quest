@@ -165,6 +165,20 @@ describe('STLQuestService crash recovery', () => {
     return id
   }
 
+  /** A STEP request whose asset worker already stored the STL it tessellated, unless `mesh` is false. */
+  async function stepRequest(mesh = true) {
+    await assets.write('todo/bracket.step', new TextEncoder().encode('ISO-10303-21;'))
+    if (mesh) await assets.write('meshes/bracket.stl', new TextEncoder().encode('mesh'))
+    return await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'bracket.step',
+      filePath: 'todo/bracket.step',
+      ...(mesh && { meshPath: 'meshes/bracket.stl' }),
+      quantity: 1,
+      ownerUserId: requester.id,
+    })
+  }
+
   let uploads = 0
 
   async function upload(requestId: string, fileName: string, contents: string) {
@@ -1205,6 +1219,19 @@ describe('STLQuestService crash recovery', () => {
     expect((await service.listRequests(requester)).requests[0].fitState).toBeUndefined()
   })
 
+  it('tells a STEP model too large to convert apart from one that has no mesh yet', async () => {
+    const id = await stepRequest(false)
+    expect((await service.listRequests(requester)).requests[0]).toMatchObject({ hasMesh: false })
+    await repository.startAssetGeneration(id, ['geometry'])
+    await repository.finishAssetGeneration(id, 'geometry', { status: 'failed', error: 'generation limit', failureKind: 'too_large' })
+
+    expect((await service.listRequests(requester)).requests[0]).toMatchObject({
+      hasMesh: false,
+      estimateGeometryStatus: 'failed',
+      estimateGeometryFailure: 'too_large',
+    })
+  })
+
   it('passes server filters through without exposing private searchable metadata to requesters', async () => {
     await request()
     expect((await service.listRequests(requester, false, { query: 'model.stl' })).requests).toHaveLength(0)
@@ -1440,6 +1467,26 @@ describe('STLQuestService crash recovery', () => {
     expect(await assets.exists('thumbnails/model.png')).toBe(false)
   })
 
+  it('trashes the mesh tessellated from a STEP model alongside the original on delete', async () => {
+    const id = await stepRequest()
+    await service.remove(id, admin)
+    expect(await assets.exists('todo/bracket.step')).toBe(false)
+    expect(await assets.exists('meshes/bracket.stl')).toBe(false)
+  })
+
+  it('copies only the original of a STEP model and tessellates the copy again', async () => {
+    const id = await stepRequest()
+    const repeatedId = await service.repeatRequest(id, 1, requester)
+    const repeated = (await repository.getRequest(repeatedId))!
+    expect(repeated.filePath).toMatch(/\.step$/)
+    expect(repeated.meshPath).toBeUndefined()
+    expect(await repository.assetGenerationJobs(repeatedId)).toContainEqual(
+      expect.objectContaining({ stage: 'geometry', status: 'pending' }),
+    )
+    await service.remove(repeatedId, admin)
+    expect(await assets.exists('meshes/bracket.stl')).toBe(true)
+  })
+
   it('surfaces an unwritable destination instead of silently dropping the upload', async () => {
     const part = staging.uploadPart('unwritable-destination-upload')
     await fs.promises.writeFile(part, 'stl')
@@ -1647,7 +1694,11 @@ describe('STLQuestService crash recovery', () => {
       counts: { todo: 2 },
     })
     expect(await assets.exists(attached!.filePath!)).toBe(true)
-    expect(capture).toHaveBeenCalledWith(requester.id, 'request_model_attached', { print_type: 'filament', replaced: false })
+    expect(capture).toHaveBeenCalledWith(requester.id, 'request_model_attached', {
+      print_type: 'filament',
+      replaced: false,
+      model_format: 'stl',
+    })
   })
 
   it('returns the same request when an attach upload is retried', async () => {
@@ -1695,7 +1746,11 @@ describe('STLQuestService crash recovery', () => {
     expect(await assets.exists('thumbnails/bracket.png')).toBe(false)
     expect(await assets.exists('previews/bracket.phm')).toBe(false)
     expect(await fs.promises.readdir(assets.absolute('trash'))).toEqual([])
-    expect(capture).toHaveBeenCalledWith(requester.id, 'request_model_attached', { print_type: 'filament', replaced: true })
+    expect(capture).toHaveBeenCalledWith(requester.id, 'request_model_attached', {
+      print_type: 'filament',
+      replaced: true,
+      model_format: 'stl',
+    })
   })
 
   it('overwrites the stored model when a replacement keeps the same file name', async () => {
@@ -4121,6 +4176,26 @@ describe('STLQuestService crash recovery', () => {
         await replace('replace-second', 'fixed mesh')
 
         expect((await service.plateModels(id, admin)).models).not.toEqual(before)
+      })
+
+      it('builds a STEP model onto a plate from its tessellated mesh', async () => {
+        const withMesh = await stepRequest()
+        await repository.updateRequest(withMesh, { printerId: fdm.id })
+        const { id } = await plate(withMesh)
+        const { number } = (await repository.getRequest(withMesh))!
+
+        expect((await service.plateModels(id, admin)).models).toEqual([
+          expect.objectContaining({ requestId: withMesh, name: `SQ-${number} bracket.step`, path: 'meshes/bracket.stl' }),
+        ])
+      })
+
+      it('leaves a STEP model out of a plate’s models until its mesh is ready', async () => {
+        const kept = await filamentPrint()
+        const converting = await stepRequest(false)
+        await repository.updateRequest(converting, { printerId: fdm.id })
+        const { id } = await plate(kept, converting)
+
+        expect(await service.plateModels(id, admin)).toMatchObject({ models: [{ requestId: kept }], skipped: 1 })
       })
 
       it('leaves prints without a model out of a plate’s models', async () => {

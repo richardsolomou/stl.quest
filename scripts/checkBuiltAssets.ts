@@ -18,6 +18,9 @@ for (const directory of fs.globSync(`${serverRoot}/**/*.mjs`)) {
   for (const stylesheet of fs.readFileSync(directory, 'utf8').match(stylesheetPattern) ?? []) stylesheets.add(stylesheet)
 }
 
+// The asset worker loads the STEP tessellator from beside itself, and the image copies only `.output`.
+if (!fs.existsSync(path.join(serverRoot, 'occt-import-js.wasm'))) throw new Error('the STEP tessellator is missing beside the asset worker')
+
 if (!stylesheets.size) throw new Error('the server build does not reference an application stylesheet')
 
 for (const stylesheet of stylesheets) {
