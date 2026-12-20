@@ -673,7 +673,7 @@ describe('native sign-in through the system browser', () => {
     const answering = globalThis.fetch
     // Google hands back an ID token that is not a JWT, so reading who signed in throws instead of refusing.
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input) === 'https://oauth2.googleapis.com/token'
+      (input instanceof Request ? input.url : input instanceof URL ? input.href : input) === 'https://oauth2.googleapis.com/token'
         ? Response.json({ access_token: 'access', token_type: 'Bearer', expires_in: 300, id_token: 'not-a-jwt' })
         : answering(input, init),
     )
