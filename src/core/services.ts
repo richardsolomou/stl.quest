@@ -561,7 +561,10 @@ export class STLQuestService {
     return token
   }
 
-  /** Changes a contact request's name and address; a new address starts stage emails again for whoever now has it. */
+  /**
+   * Changes a contact request's name and address; a new address starts stage emails again for whoever now has it, and
+   * counts as confirmed on a public request, since the admin vouches for it.
+   */
   async setRequestContact(id: string, contact: RequestContact, identity: Identity) {
     this.requireAdmin(identity)
     const normalized = requestContact(contact.name, contact.email)
@@ -3876,8 +3879,9 @@ export class STLQuestService {
     if (!requestId) return false
     this.changed('request.updated')
     this.capture('server', 'public_request_confirmed', {})
-    // Like every new request, it emails its requester, here the contact, that it arrived, with its tracking link. That
-    // waits for the confirmation, so a visitor can make the workspace mail only an address its owner opened a link at.
+    // Its stage emails wait for this confirmation (see `stageEmailRecipient`), so a visitor can make the workspace mail
+    // only an address its owner opened a link at. The received email goes now, with its tracking link; a stage the
+    // request reached before the confirmation sends nothing, and the stages it reaches from here on email as usual.
     await this.notifyStages({ stage: 'received', requestIds: [requestId] }, undefined)
     return true
   }
@@ -4172,14 +4176,16 @@ export class STLQuestService {
       const emails = Array.isArray(source) ? source : await this.savedRequestEmails(source)
       const due = emails.filter(({ stage }) => enabled[stage])
       const now = Date.now()
-      for (const { request, stage, count } of due) {
+      for (const { request: read, stage, count } of due) {
+        // Who hears is decided on the request as it is now, so a confirmation that landed during the change counts.
+        const current = Array.isArray(source) ? await this.repository.getRequest(read.id) : read
+        const request = current ?? read
         const recipient = stageEmailRecipient(request, actor?.id)
         if (!recipient) continue
         if (recipient.kind === 'member' && !(await this.repository.notificationPreferences(recipient.userId))?.['print-ready']) continue
         if (!(await this.repository.claimStageEmail(request.id, stage, now, STAGE_EMAIL_WINDOW_MS))) continue
-        const current = stage === 'ready' ? await this.repository.getRequest(request.id) : undefined
         const delivery = { id: request.id, name: request.name, trackingToken: request.trackingToken, quantity: request.quantity }
-        const copies = current ? Math.max(readyCopyCount(current.counts), count) : count
+        const copies = stage === 'ready' && current ? Math.max(readyCopyCount(current.counts), count) : count
         void this.notifier.stageEmail({ stage, request: delivery, count: copies, recipient, actorId: actor?.id }).catch(() => undefined)
       }
     } catch (error) {

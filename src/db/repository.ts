@@ -1888,7 +1888,12 @@ export class DrizzleRepository implements Repository {
           ...(fields.contact && {
             contactName: fields.contact.name,
             contactEmail: fields.contact.email,
-            ...(fields.contact.email !== request.contact?.email && { contactUnsubscribedAt: null }),
+            ...(fields.contact.email !== request.contact?.email && {
+              contactUnsubscribedAt: null,
+              // An admin who sets a public request's address vouches for it, as for any contact they enter, so its stage
+              // emails start; the confirmation link sent to the old address stops working.
+              ...(request.intake === 'public_form' && { contactConfirmedAt: Date.now(), confirmationTokenHash: null }),
+            }),
           }),
           updatedAt: Date.now(),
         })

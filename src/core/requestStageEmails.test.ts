@@ -10,6 +10,8 @@ import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
 import { user } from '../db/schema'
 import { deliveryTracker, emailNotifier } from '../server/notifications'
+import { PRINT_TYPE_SETTING } from './printTypes'
+import { DEFAULT_REQUEST_FORM_SETTINGS, REQUEST_FORM_SETTING } from './requestForm'
 import { STLQuestService } from './services'
 import { STAGE_EMAIL_WINDOW_MS, STAGE_EMAILS_SETTING } from './stageEmails'
 import { USAGE_TRACKING_SETTING } from './usageTracking'
@@ -240,6 +242,100 @@ describe('request stage emails', () => {
     await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
 
     expect(sent).not.toHaveBeenCalled()
+  })
+
+  describe('public-form requests', () => {
+    let emails: EmailMessage[]
+    let deliveries: ReturnType<typeof deliveryTracker>
+
+    beforeEach(async () => {
+      emails = []
+      deliveries = deliveryTracker()
+      service = serviceWith(
+        emailNotifier({
+          mailer: async () => ({
+            delivery: { send: async (message) => void emails.push(message), verify: async () => undefined },
+            relayed: false,
+            ownServer: false,
+          }),
+          telemetry,
+          workspaceId: 'workspace',
+          workspaceName: async () => 'Print lab',
+          branding: async () => ({}),
+          appUrl: () => 'https://print.example',
+          deliveries,
+          recipientLocale: async () => undefined,
+          unsubscribeToken: () => 'signed',
+        }),
+      )
+      await repository.setSetting(PRINT_TYPE_SETTING, 'filament')
+      await repository.setSetting(REQUEST_FORM_SETTING, { ...DEFAULT_REQUEST_FORM_SETTINGS, enabled: true })
+    })
+
+    const submitPublic = async (quantity: number) => {
+      const submitted = await service.submitPublicRequest(
+        { model: { sourceUrl: link.sourceUrl }, printType: 'filament', quantity, contact: customer },
+        'hash',
+        async () => undefined,
+      )
+      return (submitted as { requestId: string }).requestId
+    }
+    const delivered = async () => {
+      expect(await deliveries.drain(5_000)).toBe(true)
+      return emails.map(({ to, subject }) => ({ to, subject }))
+    }
+
+    it('holds the stage emails until the contact confirms, then sends only the later ones', async () => {
+      await enable({ printing: true, archived: true })
+      const id = await submitPublic(3)
+
+      await service.moveCopies({ id, from: 'todo', to: 'in_progress', count: 1 }, admin)
+      await service.moveCopies({ id, from: 'in_progress', to: 'done', count: 1 }, admin)
+      expect(await delivered()).toEqual([])
+
+      expect(await service.confirmPublicRequest('hash')).toBe(true)
+      await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+      await service.archiveRequests([id], admin)
+
+      expect(await delivered()).toEqual([
+        { to: customer.email, subject: 'Print lab received your request for bracket' },
+        { to: customer.email, subject: 'Your prints are ready in Print lab' },
+        { to: customer.email, subject: 'bracket is closed' },
+      ])
+    })
+
+    it('holds the archived email while the contact never confirmed', async () => {
+      await enable({ archived: true })
+      const id = await submitPublic(1)
+
+      await service.archiveRequests([id], admin)
+
+      expect(await delivered()).toEqual([])
+    })
+
+    it('emails a stage to a contact who confirms while the move that reaches it is under way', async () => {
+      const id = await submitPublic(1)
+      const moveCopies = repository.moveCopies.bind(repository)
+      // The confirmation lands after the move read the request and before it notifies.
+      vi.spyOn(repository, 'moveCopies').mockImplementation(async (input) => {
+        await moveCopies(input)
+        expect(await repository.confirmPublicRequest('hash', Date.now())).toBeDefined()
+      })
+
+      await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+
+      expect(await delivered()).toEqual([{ to: customer.email, subject: 'Your print is ready in Print lab' }])
+    })
+
+    it('sends the stage emails to an address an admin corrected, and the old confirmation link stops working', async () => {
+      const id = await submitPublic(1)
+
+      await service.setRequestContact(id, { name: customer.name, email: 'casey.fixed@example.com' }, admin)
+      await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+
+      expect(await delivered()).toEqual([{ to: 'casey.fixed@example.com', subject: 'Your print is ready in Print lab' }])
+      expect(await service.confirmPublicRequest('hash')).toBe(false)
+    })
   })
 
   it('sends nothing to a member about a change they made themselves', async () => {
