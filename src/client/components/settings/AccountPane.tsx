@@ -36,6 +36,8 @@ export function AccountPane({ me }: { me: Identity }) {
   const session = sessionResult.data
   const methods = methodsResult.data
   const linked = new Set(methods?.linked ?? [])
+  // A server from before this list existed may still answer while a release rolls out; it then offers nothing to link.
+  const linkable = new Set(methods?.linkableProviders ?? [])
   const hasPassword = linked.has('credential')
   const usableLinkedMethods =
     Number(hasPassword && methods?.passwordAvailable) + (methods?.availableProviders.filter((provider) => linked.has(provider)).length ?? 0)
@@ -140,42 +142,40 @@ export function AccountPane({ me }: { me: Identity }) {
               ) : undefined
             }
           />
-          {SOCIAL_AUTH_PROVIDERS.filter((provider) => linked.has(provider) || methods.linkableProviders.includes(provider)).map(
-            (provider) => (
-              <MethodRow
-                key={provider}
-                method={provider}
-                name={socialProviderName(provider, methods.oidcName)}
-                linked={linked.has(provider)}
-                available={methods.availableProviders.includes(provider)}
-                action={
-                  linked.has(provider) ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={usableLinkedMethods < 2}
-                      onClick={() => setRemovingMethod(provider)}
-                    >
-                      {methodCopy.unlink(socialProviderName(provider, methods.oidcName))}
-                    </Button>
-                  ) : methods.linkableProviders.includes(provider) ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        askShellForProvider({ action: 'link', provider, next: '/account' }) ||
-                        void authClient.linkSocial({ provider, callbackURL: appPath('/account'), errorCallbackURL: appPath('/account') })
-                      }
-                    >
-                      <AuthMethodIcon method={provider} /> {methodCopy.link(socialProviderName(provider, methods.oidcName))}
-                    </Button>
-                  ) : undefined
-                }
-              />
-            ),
-          )}
+          {SOCIAL_AUTH_PROVIDERS.filter((provider) => linked.has(provider) || linkable.has(provider)).map((provider) => (
+            <MethodRow
+              key={provider}
+              method={provider}
+              name={socialProviderName(provider, methods.oidcName)}
+              linked={linked.has(provider)}
+              available={methods.availableProviders.includes(provider)}
+              action={
+                linked.has(provider) ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={usableLinkedMethods < 2}
+                    onClick={() => setRemovingMethod(provider)}
+                  >
+                    {methodCopy.unlink(socialProviderName(provider, methods.oidcName))}
+                  </Button>
+                ) : linkable.has(provider) ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      askShellForProvider({ action: 'link', provider, next: '/account' }) ||
+                      void authClient.linkSocial({ provider, callbackURL: appPath('/account'), errorCallbackURL: appPath('/account') })
+                    }
+                  >
+                    <AuthMethodIcon method={provider} /> {methodCopy.link(socialProviderName(provider, methods.oidcName))}
+                  </Button>
+                ) : undefined
+              }
+            />
+          ))}
         </div>
       </SettingsSection>
       <AccountDeletion me={me} />
