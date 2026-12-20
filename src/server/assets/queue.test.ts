@@ -957,6 +957,36 @@ describe('asset generation queue', () => {
     )
   })
 
+  it('logs a mesh pass’s unknown peak as null, without a warning', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined)
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+    onTestFinished(() => {
+      info.mockRestore()
+      warn.mockRestore()
+    })
+    const file = triangleStl()
+    const worker = path.join(root, 'unknown-peak-worker.mjs')
+    await fs.promises.writeFile(
+      worker,
+      `import { parentPort } from 'node:worker_threads'
+      parentPort.postMessage({ ok: true, stage: 'complete', modelDimensions: { widthMm: 1, depthMm: 1, heightMm: 1 }, meshMemory: { triangles: 1 } })`,
+    )
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: { path: worker } })
+
+    await queue.measureModel('part.stl', file.byteLength, async () => file.slice())
+
+    expect(info).toHaveBeenCalledWith(
+      {
+        event: 'asset_mesh_memory',
+        triangles: 1,
+        peak_bytes: null,
+        reserved_bytes: assetGenerationReservation('part.stl', file.byteLength, false),
+      },
+      'mesh asset pass memory',
+    )
+    expect(warn).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'asset_mesh_memory_over_reservation' }), expect.anything())
+  })
+
   /**
    * A worker that stands in for the asset worker in the STEP slot tests, so they decide when each conversion ends instead
    * of timing it. It refuses a file that isn't STEP, as the real worker does. Each STEP conversion posts the label of its

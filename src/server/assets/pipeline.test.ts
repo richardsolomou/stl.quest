@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { generateVisualAssets } from './pipeline'
 import { decodePreviewMesh } from '../../core/mesh/previewMesh'
 import { exportBinaryStl, InvalidMeshError, parseStl } from '../../core/mesh/stl'
@@ -197,6 +197,22 @@ endsolid probe`)
     },
     60_000,
   )
+
+  it('reads a mesh pass’s peak as unknown when memory live before it is freed during it, never as nothing', async () => {
+    const file = sphereStl(24, 32)
+    const memoryUsage = process.memoryUsage.bind(process)
+    let readings = 0
+    // The pass's base reads 64 MiB the next readings no longer hold, as another in-process pass frees its own.
+    const spy = vi.spyOn(process, 'memoryUsage').mockImplementation(() => {
+      const usage = memoryUsage()
+      return readings++ === 0 ? { ...usage, heapUsed: usage.heapUsed + 64 * 1024 * 1024 } : usage
+    })
+    onTestFinished(() => spy.mockRestore())
+
+    const { meshMemory } = await generateVisualAssets(file, { thumbnail: false, preview: false, tessellate: false })
+
+    expect(meshMemory).toStrictEqual({ triangles: 24 * 32 * 2, peakBytes: undefined })
+  })
 
   describe('STEP models', () => {
     it('tessellates a STEP part into a thumbnail, a mesh STL, and a volume within 1 % of the solid', async () => {
