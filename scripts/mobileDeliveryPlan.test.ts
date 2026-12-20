@@ -52,6 +52,7 @@ describe('mobileInputDigest', () => {
     ['a web page', { 'src/routes/index.tsx': 'export const page = 2' }],
     ['a web release version', { 'package.json': JSON.stringify({ name: 'stl.quest', version: '2.1.0', packageManager: 'pnpm@12.13.0' }) }],
     ['the delivery tooling, which ships nothing to the app', { 'fastlane/Fastfile': 'lane' }],
+    ['the store listing graphics, which ship nothing to the app', { 'mobile/store/play/icon-512.png': 'png' }],
   ])('ignores %s', (_, files) => {
     expect(mobileInputDigest(root, commit(files))).toBe(mobileInputDigest(root, base))
   })

@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { verifyAndroidBundle, verifyIosArchive } from './mobileArchive.ts'
 import { NATIVE_PLATFORMS } from '../src/contracts/nativeBridge.ts'
-import { DELIVERY_TOOLING, deliveryReadiness, reportSkippedPlatforms, SHIPPED_INPUTS, stepOutput } from './mobileDelivery.ts'
+import { DELIVERY_TOOLING, deliveryReadiness, isShipped, reportSkippedPlatforms, SHIPPED_INPUTS, stepOutput } from './mobileDelivery.ts'
 
 const runtimeSchema = z.object({ runtimeVersion: z.string().min(1), appVersion: z.string().min(1) })
 const payloadSchema = runtimeSchema.extend({ inputFingerprint: z.string().min(1) })
@@ -34,7 +34,7 @@ function isAncestor(root: string, older: string, newer: string) {
 }
 
 /**
- * A digest of every input the app ships in the revision's tree; the delivery tooling ships nothing. The root manifest counts only for its package manager and
+ * A digest of every input the app ships in the revision's tree; the delivery tooling and the store listing graphics ship nothing. The root manifest counts only for its package manager and
  * engines, so a web release's version bump leaves the app alone.
  */
 export function mobileInputDigest(root: string, revision: string) {
@@ -44,6 +44,7 @@ export function mobileInputDigest(root: string, revision: string) {
     .filter(Boolean)
   for (const entry of entries) {
     const [metadata, file] = entry.split('\t')
+    if (!isShipped(file)) continue
     if (file === 'package.json') {
       const { packageManager, engines } = JSON.parse(git(root, 'show', `${revision}:package.json`)) as Record<string, unknown>
       hash.update(`${file}\0${JSON.stringify([packageManager, engines])}\0`)
