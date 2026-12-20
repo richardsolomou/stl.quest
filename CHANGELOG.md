@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.39.4
+
+### Patch Changes
+
+- 1dcec35: Refuse an API model body that is still arriving after 4 minutes, so a slow upload frees its upload slot and its room in the temp folder for other uploads.
+- dd1f6ef: Refuse a second connection to the same online store even when two people connect it at once, so that no store order is recorded twice.
+- 7dba16d: Say how many online store products lose their model before an admin deletes a whole request, so that unlinking a product is never a surprise.
+- 7dba16d: Address German readers as „Sie“ throughout the online store settings and messages, like the rest of the German interface.
+- 7dba16d: Save an online store product that isn't printed even after its model has lost its file, and say the materials did not load instead of loading forever, so that the product dialog never gets stuck.
+- 7dba16d: Always take a store's signed order deliveries, even after someone sends many unsigned ones to the same webhook URL, and fail a store order outright when one of its requests can't be made, so that no paid order is turned away or silently dropped.
+
 ## 2.39.3
 
 ### Patch Changes
