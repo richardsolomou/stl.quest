@@ -734,6 +734,54 @@ describe('app initialization', () => {
     expect(await nativeNonce(instance, 'ios')).toBe(403)
   })
 
+  it("logs a failed Play Integrity decode from a sign-in start through the app's logger", async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-native-play-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const account = { client_email: 'verifier@example.test', private_key: privateKey.export({ format: 'pem', type: 'pkcs8' }) }
+    vi.stubEnv('AUTH_GOOGLE_CLIENT_ID', 'google-id')
+    vi.stubEnv('AUTH_GOOGLE_CLIENT_SECRET', 'google-secret')
+    vi.stubEnv('STLQUEST_HOSTED', 'true')
+    vi.stubEnv('STLQUEST_HOSTED_PLAY_INTEGRITY_PROJECT_NUMBER', '123456789')
+    vi.stubEnv('STLQUEST_HOSTED_PLAY_INTEGRITY_SERVICE_ACCOUNT', Buffer.from(JSON.stringify(account)).toString('base64'))
+    vi.stubEnv('STLQUEST_HOSTED_ANDROID_CERT_FINGERPRINTS', Array(32).fill('AB').join(':'))
+    const reaching = globalThis.fetch
+    // Google is unreachable, so the decode the start asks for fails.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (new URL(input instanceof Request ? input.url : String(input)).hostname.endsWith('.googleapis.com')) throw new Error('offline')
+      return reaching(input, init)
+    })
+    const { logger } = await import('./logger')
+    const warn = vi.spyOn(logger, 'warn')
+    const { app, NATIVE_SOCIAL_SIGN_IN_SETTING } = await import('./app')
+    const instance = await app()
+    await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, { enabled: true })
+    const post = (endpoint: string, body: unknown) =>
+      instance.auth.handler(
+        new Request(`http://localhost:3000/api/auth/native-auth-token/${endpoint}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+          body: JSON.stringify(body),
+        }),
+      )
+    const { nonce } = (await (await post('nonce', { platform: 'android' })).json()) as { nonce: string }
+
+    const started = await post('start', {
+      action: 'sign-in',
+      provider: 'google',
+      challenge: 'c'.repeat(43),
+      next: '/',
+      requestSignUp: false,
+      platform: 'android',
+      nonce,
+      integrityToken: 'integrity-token',
+    })
+
+    expect(started.status).toBe(403)
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ event: 'native_play_integrity_failed' }), 'native app binding problem')
+  })
+
   it('keeps native social sign-in off on a self-hosted install even with the setting on', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-native-unbound-'))
     process.env.DATA_DIR = path.join(temporary, 'data')

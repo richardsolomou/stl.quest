@@ -667,6 +667,56 @@ describe('native sign-in through the system browser', () => {
     expect(await native.repository.countUsers()).toBe(1)
   })
 
+  it('sends the shell back refused when reading the provider answer fails unexpectedly', async () => {
+    const native = await open()
+    const authorization = await native.authorize('google')
+    const answering = globalThis.fetch
+    // Google hands back an ID token that is not a JWT, so reading who signed in throws instead of refusing.
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === 'https://oauth2.googleapis.com/token'
+        ? Response.json({ access_token: 'access', token_type: 'Bearer', expires_in: 300, id_token: 'not-a-jwt' })
+        : answering(input, init),
+    )
+
+    const response = await native.callback('google', authorization)
+
+    expect({ error: native.returned(response).query.error, users: await native.repository.countUsers() }).toEqual({
+      error: 'provider_refused',
+      users: 0,
+    })
+  })
+
+  it('allows each client 10 nonces, key registrations, and starts a minute', async () => {
+    const native = await open()
+    const from = (path: string, client: string, body: unknown) =>
+      native.auth.handler(
+        new Request(`${ORIGIN}/api/auth${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-forwarded-for': client },
+          body: JSON.stringify(body),
+        }),
+      )
+    const statuses = async (path: string, client: string, body: unknown) => {
+      const seen: number[] = []
+      for (let request = 0; request < 11; request++) seen.push((await from(path, client, body)).status)
+      return {
+        allowed: seen.slice(0, 10).every((status) => status !== 429),
+        eleventh: seen[10],
+        other: (await from(path, '203.0.113.99', body)).status !== 429,
+      }
+    }
+
+    expect({
+      nonce: await statuses('/native-auth-token/nonce', '203.0.113.1', { platform: 'ios' }),
+      key: await statuses('/native-auth-token/key', '203.0.113.2', { nonce: 'n'.repeat(43), keyId: KEY_ID, attestation: 'attestation' }),
+      start: await statuses('/native-auth-token/start', '203.0.113.3', { platform: 'ios', nonce: 'n'.repeat(43) }),
+    }).toEqual({
+      nonce: { allowed: true, eleventh: 429, other: true },
+      key: { allowed: true, eleventh: 429, other: true },
+      start: { allowed: true, eleventh: 429, other: true },
+    })
+  })
+
   it('does not link a provider to an existing account by its email', async () => {
     const native = await open()
     await native.signUpWithPassword('member@example.com')
