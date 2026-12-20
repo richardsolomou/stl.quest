@@ -19,20 +19,48 @@ const PAID_STATUSES = new Set(['processing', 'completed'])
 
 const id = z.union([z.number().int().nonnegative(), z.string().regex(/^\d{1,20}$/)]).transform(String)
 
+const meta = z.object({ key: text(255), display_key: text(255), display_value: z.unknown() })
+
 const orderSchema = z.object({
   id,
   number: text(64),
+  billing: z
+    .object({ first_name: text(128), last_name: text(128), email: text(320) })
+    .partial()
+    .nullish()
+    .catch(undefined),
   line_items: z.array(
     z.object({
       id,
       product_id: id.nullish(),
       name: text(256),
       quantity: z.number().int().min(0),
+      meta_data: z.array(meta.nullable().catch(null)).nullish().catch(undefined),
     }),
   ),
 })
 
-/** The products a WooCommerce order names, by their IDs. */
+/** Who bought the order: the email and name it is billed to. */
+function wooCommerceBuyer({ billing }: z.infer<typeof orderSchema>) {
+  const email = billing?.email ?? ''
+  const name = [billing?.first_name, billing?.last_name].filter(Boolean).join(' ')
+  return email && name ? { buyer: { name, email } } : {}
+}
+
+/**
+ * What the buyer chose for a line: the variation's attributes and any fields the shop added, by the names the buyer saw.
+ * A key that starts with `_` is WooCommerce's or a plugin's own, hidden from the buyer.
+ */
+function wooCommerceOptions(line: z.infer<typeof orderSchema>['line_items'][number]) {
+  const options = (line.meta_data ?? []).flatMap((entry) =>
+    entry && !entry.key.startsWith('_') && typeof entry.display_value === 'string' && entry.display_value.trim()
+      ? [{ name: (entry.display_key || entry.key).slice(0, 255), value: entry.display_value.trim().slice(0, 1024) }]
+      : [],
+  )
+  return options.length ? { options } : {}
+}
+
+/** The products a WooCommerce order names, by their IDs, with who bought them and what they chose. */
 export function wooCommerceOrder(json: unknown): StoreOrder | undefined {
   const parsed = orderSchema.safeParse(json)
   if (!parsed.success) return undefined
@@ -40,6 +68,7 @@ export function wooCommerceOrder(json: unknown): StoreOrder | undefined {
   return {
     id: order.id,
     number: `#${order.number || order.id}`,
+    ...wooCommerceBuyer(order),
     lines: order.line_items
       .filter((line) => line.quantity > 0)
       .map((line) => ({
@@ -48,6 +77,7 @@ export function wooCommerceOrder(json: unknown): StoreOrder | undefined {
         ...(line.product_id && line.product_id !== '0' && { productId: line.product_id }),
         title: line.name || line.id,
         quantity: line.quantity,
+        ...wooCommerceOptions(line),
       })),
   }
 }

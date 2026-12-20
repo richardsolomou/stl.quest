@@ -148,6 +148,9 @@ export const server = {
     notFound: 'store connection not found',
     alreadyConnected: 'this store is already connected',
     invalidLink: 'choose a print with a model file and a material of its print type',
+    /** A store-made request's notes: the order it came from, and how many were ordered past what a request holds. */
+    order: (store: string, number: string) => `${store} order ${number}`,
+    ordered: (quantity: number) => `${quantity} copies ordered`,
     invalidSignature: 'this delivery is not signed by the connected store',
     invalid: 'send the store order as JSON',
     tooLarge: (megabytes: number) => `send at most ${megabytes} MB at once`,

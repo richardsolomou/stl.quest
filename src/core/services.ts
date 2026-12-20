@@ -21,6 +21,7 @@ import type {
   PublicRequestQueryResult,
   Repository,
   RepeatOperation,
+  CopyModelOperation,
   StoreConnectionRecord,
   RequestFilters,
   Telemetry,
@@ -184,7 +185,16 @@ import {
   type SpoolmanMatch,
 } from './spoolman'
 import { SPOOLMAN_CATALOGUE } from './spoolmanCatalogue'
-import { MAX_STORE_CONNECTIONS, type StoreOrder, type StoreProductLink, type StoreProvider } from './storeOrders'
+import {
+  lineMaterial,
+  lineRequest,
+  MAX_STORE_CONNECTIONS,
+  storeOrderUrl,
+  type StoreOrder,
+  type StoreOrderLine,
+  type StoreProductLink,
+  type StoreProvider,
+} from './storeOrders'
 import { apiTokenName, MAX_API_TOKENS, type ApiTokenScope } from './apiTokens'
 import {
   PUBLIC_UPLOAD_LIMITS,
@@ -1450,6 +1460,10 @@ export class STLQuestService {
     await this.assertStoreLink(connectionId, link)
     await this.repository.setStoreProductLink(connectionId, link, Date.now())
     this.changed('stores.changed')
+    // Requests its earlier orders made without a model get this one; `copyStoreModels` copies it.
+    if (!link.printed || !link.modelRequestId) return []
+    const waiting = await this.repository.storeRequestsWaitingForModel(connectionId, link.productId)
+    return await this.beginModelCopies(link.modelRequestId, waiting)
   }
 
   /** A newly chosen material must be in use; one archived after the product chose it stays while the rest changes. */
@@ -1463,12 +1477,117 @@ export class STLQuestService {
       throw invalid
   }
 
-  /** Records the lines of a paid order a store sent, once each, so their products can be linked. */
+  /**
+   * Records the lines of a paid order a store sent, once each, and makes a request of each line whose product is
+   * printed or not linked yet. Returns the model copies those requests wait on, which `copyStoreModels` makes once the
+   * store has its answer: a store gives a delivery seconds before it gives up and sends it again.
+   */
   async receiveStoreOrder(connectionId: string, provider: StoreProvider, order: StoreOrder) {
-    const recorded = await this.repository.recordStoreOrder(connectionId, order, Date.now())
-    if (!recorded) return
+    const connection = await this.repository.storeConnection(connectionId)
+    if (!connection) return []
+    const [links, consumables, offered, requester] = await Promise.all([
+      Promise.all(
+        order.lines.map(async (line) => line.productId && (await this.repository.storeProductLink(connectionId, line.productId))),
+      ),
+      this.consumables(),
+      storedWorkspacePrintTypes(this.repository),
+      this.storeRequester(order),
+    ])
+    const orderUrl = storeOrderUrl(provider, connection.shop, order.id)
+    const requests = new Map<string, NewPrintRequest>()
+    const models = new Map<string, string>()
+    for (const [index, line] of order.lines.entries()) {
+      const link = links[index] || undefined
+      // A line without a product, such as a custom item, never shows among the products to link, so it is only recorded.
+      if (!line.productId || (link && !link.printed)) continue
+      requests.set(line.id, {
+        ...lineRequest(provider, order, line, orderUrl, this.text.stores),
+        ...requester,
+        ...(await this.storeLineTarget(line, link?.consumableId, consumables, offered)),
+      })
+      if (link?.modelRequestId) models.set(line.id, link.modelRequestId)
+    }
+    const recorded = await this.repository.recordStoreOrder(connectionId, order, requests, Date.now())
+    if (!recorded.length) return []
     this.changed('stores.changed')
-    this.capture('server', 'store_order_received', { provider, line_count: recorded })
+    const made = recorded.filter((line) => line.requestId)
+    if (made.length) this.changed('request.created')
+    this.capture('server', 'store_order_received', { provider, line_count: recorded.length, request_count: made.length })
+    const copies: PendingOperation[] = []
+    for (const { lineId, requestId } of made) {
+      const model = models.get(lineId)
+      if (model) copies.push(...(await this.beginModelCopies(model, [requestId!])))
+    }
+    return copies
+  }
+
+  /** A store order's requests are for its buyer as a contact, or the workspace owner's when the store names nobody to reach. */
+  private async storeRequester(order: StoreOrder) {
+    const contact = order.buyer && requestContact(order.buyer.name, order.buyer.email)
+    if (contact) return requesterColumns({ kind: 'contact', ...contact })
+    const owner = await this.repository.workspaceOwnerId()
+    if (!owner) throw new Error('the workspace has no owner')
+    return requesterColumns({ kind: 'member', userId: owner })
+  }
+
+  /**
+   * What a store line prints on: the product's material, or else the one its options name, with that material's print
+   * type, or the workspace's only print type. A material the workspace no longer prints with is left out, never refused,
+   * since a refused delivery only comes back.
+   */
+  private async storeLineTarget(line: StoreOrderLine, consumableId: string | undefined, consumables: Consumable[], offered: PrintType[]) {
+    const usable = consumables.filter(
+      (consumable): consumable is typeof consumable & { kind: PrintType } =>
+        !consumable.archived && isPrintType(consumable.kind) && offered.includes(consumable.kind),
+    )
+    const material = usable.find(({ id }) => id === consumableId) ?? lineMaterial(line, usable)
+    const printType = material?.kind ?? (offered.length === 1 ? offered[0] : undefined)
+    return { ...(await this.resolveTarget(printType)), materialId: material?.id }
+  }
+
+  /** Journals a copy of the model request's model for each request, so a restart finishes the ones it interrupts. */
+  private async beginModelCopies(modelRequestId: string, requestIds: string[]) {
+    const model = await this.repository.getRequest(modelRequestId)
+    if (!model?.fileName || !model.filePath) return []
+    const copies: PendingOperation[] = []
+    for (const requestId of requestIds) {
+      const payload: CopyModelOperation = {
+        kind: 'copyModel',
+        requestId,
+        sourceRequestId: model.id,
+        sourcePath: model.filePath,
+        destinationPath: this.assets.createPath(requestId, model.fileName),
+        fileName: model.fileName,
+      }
+      const id = crypto.randomUUID()
+      try {
+        await this.repository.beginOperation(id, payload)
+      } catch (error) {
+        // Another change to the request began meanwhile, such as the same copy from a second save: it settles the model.
+        if (error instanceof Response && error.status === 409) continue
+        throw error
+      }
+      copies.push({ id, state: 'prepared', payload })
+    }
+    return copies
+  }
+
+  /**
+   * Makes the model copies store requests wait on, one at a time, and returns the requests that got one. A copy that
+   * fails is dropped and reported, so its request waits for the next model its product links, and the rest go on.
+   */
+  async copyStoreModels(copies: PendingOperation[]) {
+    const copied: string[] = []
+    for (const copy of copies) {
+      try {
+        const requestId = await this.resumeOperation(copy)
+        if (requestId) copied.push(requestId)
+      } catch (error) {
+        this.telemetry.exception(error, { source: 'store_model_copy' })
+      }
+    }
+    if (copied.length) this.changed('request.updated')
+    return copied
   }
 
   async recoverOperations() {
@@ -1577,16 +1696,11 @@ export class STLQuestService {
     if (operation.payload.kind === 'repeat') {
       if (operation.state === 'prepared') {
         try {
-          const source = await this.assets.read(operation.payload.sourcePath).catch((error) => {
+          await this.copyAsset(operation.payload.sourcePath, operation.payload.destinationPath).catch((error) => {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT')
               throw new Response(this.text.request.sourceModelNotFound, { status: 404 })
             throw error
           })
-          const existing = await this.assets.stat(operation.payload.destinationPath)
-          if (existing?.size !== source.size) {
-            if (existing) await this.assets.remove(operation.payload.destinationPath)
-            await this.assets.writeStream(operation.payload.destinationPath, source.stream, source.size)
-          }
           await this.repository.markOperationAssetsMoved(operation.id)
         } catch (error) {
           await this.assets.remove(operation.payload.destinationPath).catch(() => undefined)
@@ -1597,6 +1711,38 @@ export class STLQuestService {
       const id = await this.repository.completeRepeatOperation(operation.id, operation.payload)
       await this.repository.finishOperation(operation.id)
       return id
+    }
+
+    if (operation.payload.kind === 'copyModel') {
+      // The request already points at the copy; only the journal row is left.
+      if (operation.state === 'committed') {
+        await this.repository.finishOperation(operation.id)
+        return
+      }
+      if (operation.state === 'prepared') {
+        // A request deleted, or given a model by hand, since the copy began needs none.
+        const request = await this.repository.getRequest(operation.payload.requestId)
+        if (!request || request.filePath) {
+          await this.repository.abandonOperation(operation.id)
+          return
+        }
+        try {
+          await this.assertAssetsMutable()
+          await this.copyAsset(operation.payload.sourcePath, operation.payload.destinationPath)
+        } catch (error) {
+          // Dropping the copy frees the request, which waits for the next model its product links. A model whose request
+          // was deleted meanwhile is expected; anything else is reported.
+          await this.assets.remove(operation.payload.destinationPath).catch(() => undefined)
+          await this.repository.abandonOperation(operation.id)
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.telemetry.exception(error, { source: 'store_model_copy' })
+          return
+        }
+        await this.repository.markOperationAssetsMoved(operation.id)
+      }
+      const copied = await this.repository.completeCopyModelOperation(operation.id, operation.payload)
+      if (!copied) await this.assets.remove(operation.payload.destinationPath).catch(() => undefined)
+      await this.repository.finishOperation(operation.id)
+      return copied ? operation.payload.requestId : undefined
     }
 
     if (operation.state === 'prepared') {
@@ -1615,6 +1761,15 @@ export class STLQuestService {
     if (operation.state !== 'committed') await this.repository.completeDeleteOperation(operation.id, operation.payload.requestId)
     const purged = await Promise.allSettled(operation.payload.assets.map((asset) => this.assets.purgeTrash(asset.trashPath)))
     if (purged.every((result) => result.status === 'fulfilled')) await this.repository.finishOperation(operation.id)
+  }
+
+  /** Copies a stored model to a new key; a whole copy an earlier attempt left is kept, a partial one replaced. */
+  private async copyAsset(sourcePath: string, destinationPath: string) {
+    const source = await this.assets.read(sourcePath)
+    const existing = await this.assets.stat(destinationPath)
+    if (existing?.size === source.size) return
+    if (existing) await this.assets.remove(destinationPath)
+    await this.assets.writeStream(destinationPath, source.stream, source.size)
   }
 
   private async requiredRequest(id: string) {

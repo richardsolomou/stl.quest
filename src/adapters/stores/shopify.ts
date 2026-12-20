@@ -25,22 +25,75 @@ const gid = z
   .nullish()
   .transform((value) => /^gid:\/\/shopify\/\w+\/(\d+)$/.exec(value ?? '')?.[1])
 
+const person = z
+  .object({ first_name: text(128), last_name: text(128), name: text(256), email: text(320) })
+  .partial()
+  .nullish()
+  .catch(undefined)
+
 const orderSchema = z.object({
   id,
   admin_graphql_api_id: gid,
   name: text(64),
+  email: text(320),
+  contact_email: text(320),
+  customer: person,
+  billing_address: person,
+  shipping_address: person,
   line_items: z.array(
     z.object({
       id,
       admin_graphql_api_id: gid,
       product_id: id.nullish(),
       title: text(256),
+      variant_title: text(256),
       quantity: z.number().int().min(0),
+      properties: z
+        .array(
+          z.object({
+            name: text(128),
+            value: z
+              .union([z.string(), z.number()])
+              .nullish()
+              .transform((value) =>
+                String(value ?? '')
+                  .trim()
+                  .slice(0, 512),
+              ),
+          }),
+        )
+        .nullish()
+        .catch(undefined),
     }),
   ),
 })
 
-/** The products a Shopify paid order names, by their exact IDs. */
+type Person = z.infer<typeof person>
+
+function personName(who: Person) {
+  return [who?.first_name, who?.last_name].filter(Boolean).join(' ') || who?.name || ''
+}
+
+/** Who bought the order: its email, and the customer's name, or the name on its billing or shipping address. */
+function shopifyBuyer(order: z.infer<typeof orderSchema>) {
+  const email = order.email || order.contact_email || order.customer?.email || ''
+  const name = personName(order.customer) || personName(order.billing_address) || personName(order.shipping_address)
+  return email && name ? { buyer: { name, email } } : {}
+}
+
+/**
+ * What the buyer chose for a line: the variant's options, which Shopify joins with ` / ` and does not name, then the
+ * properties the storefront asked for. A property whose name starts with `_` is the storefront's own, hidden from the buyer.
+ */
+function shopifyOptions(line: z.infer<typeof orderSchema>['line_items'][number]) {
+  const options = [
+    ...(line.variant_title ? line.variant_title.split(' / ').map((value) => ({ name: '', value: value.trim() })) : []),
+    ...(line.properties ?? []).filter(({ name, value }) => name && value && !name.startsWith('_')),
+  ].filter(({ value }) => value)
+  return options.length ? { options } : {}
+}
+
+/** The products a Shopify paid order names, by their exact IDs, with who bought them and what they chose. */
 export function shopifyOrder(json: unknown): StoreOrder | undefined {
   const parsed = orderSchema.safeParse(json)
   if (!parsed.success) return undefined
@@ -49,13 +102,16 @@ export function shopifyOrder(json: unknown): StoreOrder | undefined {
   return {
     id: orderId,
     number: order.name || `#${orderId}`,
+    ...shopifyBuyer(order),
     lines: order.line_items
       .filter((line) => line.quantity > 0)
       .map((line) => ({
         id: line.admin_graphql_api_id ?? line.id,
         ...(line.product_id && { productId: line.product_id }),
         title: line.title || line.id,
+        ...(line.variant_title && { variantTitle: line.variant_title }),
         quantity: line.quantity,
+        ...shopifyOptions(line),
       })),
   }
 }

@@ -425,7 +425,17 @@ export type RepeatOperation = {
   request: Omit<NewPrintRequest, 'filePath' | 'previewPath' | 'thumbnailPath'>
 }
 
-export type OperationPayload = MoveOperation | DeleteOperation | UploadOperation | AttachOperation | RepeatOperation
+/** Puts a copy of another request's model on a request that has none, such as one made from a store order. */
+export type CopyModelOperation = {
+  kind: 'copyModel'
+  requestId: string
+  sourceRequestId: string
+  sourcePath: string
+  destinationPath: string
+  fileName: string
+}
+
+export type OperationPayload = MoveOperation | DeleteOperation | UploadOperation | AttachOperation | RepeatOperation | CopyModelOperation
 export type PendingOperation = { id: string; state: 'prepared' | 'assets_moved' | 'committed'; payload: OperationPayload }
 
 export type NewPlate = {
@@ -667,8 +677,18 @@ interface RepositoryShape {
   listStoreProducts(): StoreProductView[]
   /** Every request with a model file, archived ones included, that a store product can print: newest first. */
   listStoreModels(): StoreModelView[]
-  /** Records the order's lines that were not recorded before, so a replayed delivery records nothing; returns how many were new. */
-  recordStoreOrder(connectionId: string, order: StoreOrder, now: number): number
+  /**
+   * Records the order's lines that were not recorded before, so a replayed delivery records nothing, and makes the
+   * request `lineRequests` names for each new line in the same transaction. Returns the new lines, with their requests.
+   */
+  recordStoreOrder(
+    connectionId: string,
+    order: StoreOrder,
+    lineRequests: ReadonlyMap<string, NewPrintRequest>,
+    now: number,
+  ): { lineId: string; requestId?: string }[]
+  /** Requests made from the product's order lines that still have no model, oldest first. */
+  storeRequestsWaitingForModel(connectionId: string, productId: string): string[]
   /** Orders received after `since` that wait to be confirmed, newest first. */
   listPendingOrders(since: number): PendingOrder[]
   /** Stores an order to confirm; false, storing nothing, when the workspace already has one from the same message. */
@@ -813,6 +833,8 @@ interface RepositoryShape {
   completeUploadOperation(id: string, payload: UploadOperation): string
   completeAttachOperation(id: string, payload: AttachOperation): string
   completeRepeatOperation(id: string, payload: RepeatOperation): string
+  /** Puts the copied model on the request unless it has one by now; false when it had. */
+  completeCopyModelOperation(id: string, payload: CopyModelOperation): boolean
   listOperations(): PendingOperation[]
   finishOperation(id: string): void
   abandonOperation(id: string): void

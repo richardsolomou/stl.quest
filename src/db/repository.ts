@@ -35,6 +35,7 @@ import type {
   RequestFilters,
   RequestQuery,
   RepeatOperation,
+  CopyModelOperation,
   StoreConnectionRecord,
   Role,
   UploadOperation,
@@ -1750,7 +1751,12 @@ export class DrizzleRepository implements Repository {
       const request = await this.getRequestFrom(database, id)
       return request ? [requestDeletedEvent(request)] : []
     })
-    // Store products printing its model lose it.
+    // A store order line outlives the request it became, so a replayed delivery still makes nothing; products printing its model lose it.
+    await database
+      .update(storeOrderLines)
+      .set({ requestId: null })
+      .where(and(eq(storeOrderLines.workspaceId, workspaceId), eq(storeOrderLines.requestId, id)))
+      .run()
     await database
       .update(storeProductLinks)
       .set({ modelRequestId: null })
@@ -4951,35 +4957,89 @@ export class DrizzleRepository implements Repository {
     return rows.map(({ archivedAt, fileName, ...row }) => ({ ...row, fileName: fileName!, archived: archivedAt !== null }))
   }
 
-  async recordStoreOrder(connectionId: string, order: StoreOrder, now: number) {
+  async recordStoreOrder(connectionId: string, order: StoreOrder, lineRequests: ReadonlyMap<string, NewPrintRequest>, now: number) {
     const workspaceId = await this.workspace()
-    return await this.database.transaction(async (tx) => {
-      let recorded = 0
-      for (const line of order.lines) {
-        const inserted = await tx
-          .insert(storeOrderLines)
-          .values({
-            workspaceId,
-            connectionId,
-            orderId: order.id,
-            lineId: line.id,
-            orderNumber: order.number,
-            productId: line.productId,
-            title: line.title,
-            quantity: line.quantity,
-            receivedAt: now,
-          })
-          .onConflictDoNothing()
+    try {
+      return await this.database.transaction(async (tx) => {
+        const recorded: { lineId: string; requestId?: string }[] = []
+        for (const line of order.lines) {
+          const seen = await tx
+            .select({ lineId: storeOrderLines.lineId })
+            .from(storeOrderLines)
+            .where(
+              and(
+                eq(storeOrderLines.workspaceId, workspaceId),
+                eq(storeOrderLines.connectionId, connectionId),
+                eq(storeOrderLines.orderId, order.id),
+                eq(storeOrderLines.lineId, line.id),
+              ),
+            )
+            .get()
+          if (seen) continue
+          const request = lineRequests.get(line.id)
+          const requestId = request && crypto.randomUUID()
+          if (request) await this.insertRequest(tx, requestId!, request)
+          await tx
+            .insert(storeOrderLines)
+            .values({
+              workspaceId,
+              connectionId,
+              orderId: order.id,
+              lineId: line.id,
+              orderNumber: order.number,
+              productId: line.productId,
+              title: line.title,
+              quantity: line.quantity,
+              requestId,
+              receivedAt: now,
+            })
+            .run()
+          recorded.push({ lineId: line.id, ...(requestId && { requestId }) })
+        }
+        await tx
+          .update(storeConnections)
+          .set({ receivedAt: now })
+          .where(and(eq(storeConnections.workspaceId, workspaceId), eq(storeConnections.id, connectionId)))
           .run()
-        recorded += inserted.changes
-      }
-      await tx
-        .update(storeConnections)
-        .set({ receivedAt: now })
-        .where(and(eq(storeConnections.workspaceId, workspaceId), eq(storeConnections.id, connectionId)))
-        .run()
-      return recorded
-    })
+        return recorded
+      })
+    } catch (error) {
+      // The same delivery arriving twice at once: whichever recorded its lines first made their requests.
+      if (this.backend.isUniqueConstraintError(error)) return []
+      throw error
+    }
+  }
+
+  async storeRequestsWaitingForModel(connectionId: string, productId: string) {
+    const workspaceId = await this.workspace()
+    const rows = await this.database
+      .select({ id: requests.id })
+      .from(storeOrderLines)
+      .innerJoin(requests, and(eq(requests.workspaceId, storeOrderLines.workspaceId), eq(requests.id, storeOrderLines.requestId)))
+      .where(
+        and(
+          eq(storeOrderLines.workspaceId, workspaceId),
+          eq(storeOrderLines.connectionId, connectionId),
+          eq(storeOrderLines.productId, productId),
+          isNull(requests.filePath),
+          // A request with an unfinished operation, such as a copy still running, gets its model from that one.
+          notExists(
+            this.database
+              .select({ id: operations.id })
+              .from(operations)
+              .where(
+                and(
+                  eq(operations.workspaceId, requests.workspaceId),
+                  eq(operations.requestId, requests.id),
+                  ne(operations.state, 'committed'),
+                ),
+              ),
+          ),
+        ),
+      )
+      .orderBy(asc(storeOrderLines.receivedAt), asc(storeOrderLines.orderId), asc(storeOrderLines.lineId))
+      .all()
+    return rows.map(({ id }) => id)
   }
 
   async listPendingOrders(since: number): Promise<PendingOrder[]> {
@@ -5640,6 +5700,29 @@ export class DrizzleRepository implements Repository {
         .where(and(eq(operations.workspaceId, await this.workspace()), eq(operations.id, id)))
         .run()
       return operation.payload.newRequestId
+    })
+  }
+
+  async completeCopyModelOperation(id: string, payload: CopyModelOperation) {
+    return await this.database.transaction(async (tx) => {
+      const operation = await this.operationForCompletion(tx, id, 'copyModel')
+      if (!operation) throw new Error('copy model operation is missing')
+      const normalizedPayload = JSON.parse(JSON.stringify(payload)) as CopyModelOperation
+      if (!isDeepStrictEqual(normalizedPayload, operation.payload)) throw new Error('operation payload mismatch')
+      const workspaceId = await this.workspace()
+      // A request that got a model meanwhile keeps it; the copy is then left for the caller to remove.
+      const copied = await tx
+        .update(requests)
+        .set({ fileName: operation.payload.fileName, filePath: operation.payload.destinationPath, updatedAt: Date.now() })
+        .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, operation.payload.requestId), isNull(requests.filePath)))
+        .run()
+      if (copied.changes > 0) await this.recordRequestEvent(tx, 'request.updated', operation.payload.requestId)
+      await tx
+        .update(operations)
+        .set({ state: 'committed', updatedAt: Date.now() })
+        .where(and(eq(operations.workspaceId, workspaceId), eq(operations.id, id)))
+        .run()
+      return copied.changes > 0
     })
   }
 

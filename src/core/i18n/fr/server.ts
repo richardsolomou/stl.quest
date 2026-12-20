@@ -153,6 +153,9 @@ export const server: typeof en = {
     notFound: 'connexion de boutique introuvable',
     alreadyConnected: 'cette boutique est déjà connectée',
     invalidLink: 'choisissez une impression avec un fichier de modèle et un matériau de son type d’impression',
+    /** A store-made request's notes: the order it came from, and how many were ordered past what a request holds. */
+    order: (store: string, number: string) => `Commande ${store} ${number}`,
+    ordered: (quantity: number) => `${quantity} exemplaires commandés`,
     invalidSignature: 'cet envoi n’est pas signé par la boutique connectée',
     invalid: 'envoyez la commande de la boutique en JSON',
     tooLarge: (megabytes: number) => `envoyez au plus ${megabytes} Mo à la fois`,
