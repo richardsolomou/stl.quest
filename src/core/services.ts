@@ -553,7 +553,10 @@ export class STLQuestService {
     return token
   }
 
-  /** Changes a contact request's name and address; a new address starts stage emails again for whoever now has it. */
+  /**
+   * Changes a contact request's name and address; a new address starts stage emails again for whoever now has it, and
+   * counts as confirmed on a public request, since the admin vouches for it.
+   */
   async setRequestContact(id: string, contact: RequestContact, identity: Identity) {
     this.requireAdmin(identity)
     const normalized = requestContact(contact.name, contact.email)

@@ -55,9 +55,9 @@ export type StageEmailRequest = Pick<
 
 /**
  * Who hears about a request's stages: its member, unless they made the change themselves, or else its contact, unless
- * they unsubscribed from this request or it came through the public form and they have not yet confirmed their address
- * with its link. A stage reached before that confirmation sends nothing later. The member's own account switch is
- * checked by the caller, which can look it up.
+ * they unsubscribed from this request or it came through the public form and its address is not confirmed yet, by the
+ * contact's link or an admin setting it. A stage reached before that sends nothing later. The member's own account
+ * switch is checked by the caller, which can look it up.
  */
 export function stageEmailRecipient(request: StageEmailRequest, actorId: string | undefined): StageEmailRecipient | undefined {
   if (request.ownerUserId) {
