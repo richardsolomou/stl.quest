@@ -3,6 +3,7 @@ import { MAX_EMAIL_TEMPLATE_PLACEHOLDERS } from '../core/email'
 import { PINNED_GRAMS_PER_HOUR_LIMITS } from '../core/estimateCalibration'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS } from '../core/priceCalculator'
 import { MAX_BULK_CARDS } from '../core/request'
+import { MAX_QUOTING_PROFILE_BYTES } from '../core/quotingPresets'
 import { MAX_COVER_BYTES } from '../core/coverImage'
 import { DEFAULT_REQUEST_FORM_SETTINGS, REQUEST_FORM_LIMITS } from '../core/requestForm'
 import {
@@ -518,6 +519,38 @@ describe('consumables schema', () => {
 
   it('drops a stored list of printer models from a wear part', () => {
     expect(consumable({ ...tank, printerPresetIds: ['resin-formlabs-form-4'] }).data?.item).not.toHaveProperty('printerPresetIds')
+  })
+})
+
+describe('quoting preset schema', () => {
+  const preset = (item: unknown) => inventoryItemSchema.safeParse({ inventory: 'quotingPresets', item })
+  const pla = {
+    id: 'pla',
+    name: 'MK4 PLA',
+    engine: 'orcaslicer',
+    printerId: 'mk4',
+    digest: 'forged',
+    profiles: { machine: '{ "b": 1, "a": { "d": 2, "c": 3 } }', process: '{}', filament: '{"filament_type":["PLA"]}' },
+  }
+
+  it('stores each profile as canonical JSON and drops the caller’s digest', () => {
+    expect(preset(pla).data?.item).toEqual({
+      ...pla,
+      digest: '',
+      profiles: { machine: '{"a":{"c":3,"d":2},"b":1}', process: '{}', filament: '{"filament_type":["PLA"]}' },
+    })
+  })
+
+  it('refuses a profile that is not a JSON object, an engine it does not know, or a profile over the size limit', () => {
+    const large = JSON.stringify({ notes: 'x'.repeat(MAX_QUOTING_PROFILE_BYTES) })
+
+    expect([
+      preset({ ...pla, profiles: { ...pla.profiles, process: '[1, 2]' } }).success,
+      preset({ ...pla, profiles: { ...pla.profiles, filament: 'not json' } }).success,
+      preset({ ...pla, engine: 'other' }).success,
+      preset({ ...pla, profiles: { ...pla.profiles, machine: large } }).success,
+      preset({ ...pla, name: ' ' }).success,
+    ]).toEqual([false, false, false, false, false])
   })
 })
 
