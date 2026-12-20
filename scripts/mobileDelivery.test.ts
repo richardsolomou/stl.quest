@@ -7,7 +7,15 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { appStoreVersions, checkIosAppVersion, deliveryMatrix, MOBILE_INPUTS, REQUIRED_SECRETS, SHIPPED_INPUTS } from './mobileDelivery'
+import {
+  appStoreVersions,
+  checkIosAppVersion,
+  deliveryMatrix,
+  MOBILE_INPUTS,
+  NOT_SHIPPED,
+  REQUIRED_SECRETS,
+  SHIPPED_INPUTS,
+} from './mobileDelivery'
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
 type Step = { name?: string; uses?: string; run?: string; if?: string; env?: Record<string, string>; with?: Record<string, string> }
@@ -281,7 +289,10 @@ describe('delivery workflows', () => {
 
   it('starts PR validation for every mobile input and nothing else', () => {
     const paths = workflow('mobile-validation.yml').on.pull_request?.paths
-    expect(paths).toEqual(MOBILE_INPUTS.map((input) => (input.endsWith('/') ? `${input}**` : input)))
+    expect(paths).toEqual([
+      ...MOBILE_INPUTS.map((input) => (input.endsWith('/') ? `${input}**` : input)),
+      ...NOT_SHIPPED.map((directory) => `!${directory}**`),
+    ])
   })
 
   it('tells the delivery planner which secrets exist without handing them over', () => {

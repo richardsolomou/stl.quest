@@ -29,6 +29,9 @@ export const SHIPPED_INPUTS = [
   'src/contracts/',
   'src/core/socialAuthProviders.ts',
 ]
+/** Directories inside a shipped input that the app never ships: the store listing graphics and the script that makes them. */
+export const NOT_SHIPPED = ['mobile/store/']
+export const isShipped = (file: string) => !NOT_SHIPPED.some((directory) => file.startsWith(directory))
 /** Everything that can change what the app ships or how CI delivers it. PR validation starts for each, so `mobile-validation.yml` lists exactly these. */
 export const MOBILE_INPUTS = [
   ...SHIPPED_INPUTS,
