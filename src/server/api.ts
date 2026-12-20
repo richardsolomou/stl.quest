@@ -5,7 +5,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
 import type { z } from 'zod'
-import { holdUploadCapacity } from '../adapters/filesystemCapacity'
+import { holdFolderRoom, NOT_ENOUGH_SPACE } from '../adapters/filesystemCapacity'
 import { API_TOKEN_PREFIX, apiScopeAllows, type ApiTokenScope } from '../core/apiTokens'
 import { API_ERROR_CODES, apiErrorCode, type ApiErrorCode } from '../core/api'
 import { app, hashToken } from './app'
@@ -158,15 +158,16 @@ export async function withApiModelUpload<Schema extends z.ZodType, T>(
 }
 
 /**
- * Holds room in the temp folder for the body before any of it is read: as much as it declares, or the most a model may
- * be when it declares nothing. A body over the limit is refused with 413, and one there is no room for with 507.
+ * Holds room in the temp folder for the body before any of it is read: as much as it declares, or, when it declares
+ * nothing, what room there is up to the most a model may be. A body over the limit is refused with 413, one there is
+ * no room for with 507, and one that outgrows the room it holds with 507 as it streams.
  */
 async function holdTemporaryRoom(request: Request, maxModelBytes: number) {
   const mostBytes = maxModelBytes + MULTIPART_OVERHEAD_BYTES
   const declared = Number(request.headers.get('content-length') || Number.NaN)
   try {
     if (declared > mostBytes) throw modelTooLarge(maxModelBytes)
-    return await holdUploadCapacity(os.tmpdir(), Number.isSafeInteger(declared) && declared >= 0 ? declared : mostBytes)
+    return await holdFolderRoom(os.tmpdir(), Number.isSafeInteger(declared) && declared >= 0 ? declared : undefined, mostBytes)
   } catch (error) {
     await request.body?.cancel()
     throw error
@@ -178,9 +179,15 @@ const modelTooLarge = (maxModelBytes: number) =>
 
 /**
  * Streams a multipart body: its `file` part to `target`, its `field` part into memory, and every other part away.
- * `received` hears of each chunk of the body as it arrives.
+ * `received` hears of each chunk of the body as it arrives, and refuses the body with 507 by answering false.
  */
-async function receiveMultipart(request: Request, field: string, maxModelBytes: number, target: string, received: (bytes: number) => void) {
+async function receiveMultipart(
+  request: Request,
+  field: string,
+  maxModelBytes: number,
+  target: string,
+  received: (bytes: number) => boolean,
+) {
   const text = serverMessages().server.api
   const tooLarge = () => modelTooLarge(maxModelBytes)
   const invalid = (detail: string) => new Response(text.invalidBody(detail), { status: 400 })
@@ -217,7 +224,7 @@ async function receiveMultipart(request: Request, field: string, maxModelBytes: 
     }
     stillArriving()
     source.on('data', (chunk: Buffer) => {
-      received(chunk.length)
+      if (!received(chunk.length)) return finish(new Response(NOT_ENOUGH_SPACE, { status: 507 }))
       stillArriving()
     })
     source.on('error', () => finish(invalid('the body could not be read')))
