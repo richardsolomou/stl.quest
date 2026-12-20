@@ -7,7 +7,6 @@ import {
   nativeAuthKeyClientData,
   nativeAuthStartClientData,
 } from '../../src/contracts/nativeAuth.ts'
-import type { NativePlatform } from '../../src/contracts/nativeBridge.ts'
 import { APP_URL } from './navigation'
 import { pendingNativeAuth, type AuthSessionRequest, type NativeAuthAnswer, type PendingNativeAuth } from './nativeAuth'
 
@@ -21,29 +20,32 @@ const APP_NOT_PROVEN = 'app_not_proven'
 const INVALID_KEY = 'ERR_APP_INTEGRITY_INVALID_KEY'
 const RETURN_CODE = /^[\w-]{32,128}$/
 
+/** App Attest on iOS: the key this install registered with the server, and the Secure Enclave that signs with it. */
+export type AppAttestDevice = {
+  storedKey(): Promise<string | null>
+  storeKey(keyId: string | null): Promise<void>
+  generateKey(): Promise<string>
+  attestKey(keyId: string, challenge: string): Promise<string>
+  generateAssertion(keyId: string, challenge: string): Promise<string>
+}
+
+/** Play Integrity on Android: a token provider prepared for the server's Cloud project. */
+export type PlayIntegrityDevice = {
+  prepare(cloudProjectNumber: string): Promise<void>
+  request(requestHash: string): Promise<string>
+}
+
 /**
  * The device's half of a provider sign-in: randomness and SHA-256, posts to the server as the app itself, App Attest on
  * iOS or Play Integrity on Android, and the system browser that returns only on the verified https address.
  */
 export type VerifiedAuthDevice = {
-  platform: NativePlatform
   randomBytes: (count: number) => Uint8Array
   sha256: (value: string) => Promise<Uint8Array>
   fetch(url: string, init: RequestInit): Promise<Response>
   /** Opens the provider and resolves with the address it returned on, or null when the person closed it. */
   open(url: string, returnUrl: URL): Promise<string | null>
-  appAttest?: {
-    storedKey(): Promise<string | null>
-    storeKey(keyId: string | null): Promise<void>
-    generateKey(): Promise<string>
-    attestKey(keyId: string, challenge: string): Promise<string>
-    generateAssertion(keyId: string, challenge: string): Promise<string>
-  }
-  playIntegrity?: {
-    prepare(cloudProjectNumber: string): Promise<void>
-    request(requestHash: string): Promise<string>
-  }
-}
+} & ({ platform: 'ios'; appAttest: AppAttestDevice } | { platform: 'android'; playIntegrity: PlayIntegrityDevice })
 
 /** How a provider sign-in ended: an answer for the web view to collect, the person closing it, or a refusal to report. */
 export type VerifiedSignIn =
@@ -130,7 +132,7 @@ const nonce = (device: VerifiedAuthDevice, appUrl: string) =>
   endpoint<{ nonce: string; cloudProjectNumber?: string }>(device, appUrl, 'nonce', { platform: device.platform })
 
 /** The App Attest key this install proves its starts with, attesting a new one to the server when it has none. */
-async function appAttestKey(device: VerifiedAuthDevice, appAttest: NonNullable<VerifiedAuthDevice['appAttest']>, appUrl: string) {
+async function appAttestKey(device: VerifiedAuthDevice, appAttest: AppAttestDevice, appUrl: string) {
   const stored = await appAttest.storedKey()
   if (stored) return stored
   const keyId = await appAttest.generateKey()
@@ -145,7 +147,7 @@ async function appAttestKey(device: VerifiedAuthDevice, appAttest: NonNullable<V
 const preparedPlayIntegrity = new WeakMap<object, string>()
 
 /** A Play Integrity token for `requestHash`, preparing the provider once, and again when one prepared earlier fails. */
-async function playIntegrityToken(playIntegrity: NonNullable<VerifiedAuthDevice['playIntegrity']>, project: string, requestHash: string) {
+async function playIntegrityToken(playIntegrity: PlayIntegrityDevice, project: string, requestHash: string) {
   const prepare = async () => {
     preparedPlayIntegrity.delete(playIntegrity)
     await playIntegrity.prepare(project)
@@ -162,32 +164,35 @@ async function playIntegrityToken(playIntegrity: NonNullable<VerifiedAuthDevice[
   }
 }
 
-/** The platform's proof of exactly `clientData`. */
-async function proveStart(
-  device: VerifiedAuthDevice,
-  keyId: string | undefined,
-  cloudProjectNumber: string | undefined,
-  clientData: string,
-) {
+/**
+ * Readies the platform's proof, registering an App Attest key first when this install has none, and resolves with what
+ * proves exactly one start's client data.
+ */
+async function prover(device: VerifiedAuthDevice, appUrl: string) {
   if (device.platform === 'ios') {
-    if (!device.appAttest || !keyId) throw new Error('App Attest is unavailable')
-    const assertion = await device.appAttest.generateAssertion(keyId, clientData).catch((error: unknown) => {
-      // A reinstall keeps the stored key id but empties the Secure Enclave; any other failure keeps the key for a later try.
-      throw (error as { code?: unknown } | null)?.code === INVALID_KEY ? new VerifiedAuthRefused(APP_NOT_PROVEN) : error
-    })
-    return { keyId, assertion }
+    const { appAttest } = device
+    const keyId = await appAttestKey(device, appAttest, appUrl)
+    return async (clientData: string) => {
+      const assertion = await appAttest.generateAssertion(keyId, clientData).catch((error: unknown) => {
+        // A reinstall keeps the stored key id but empties the Secure Enclave; any other failure keeps the key for a later try.
+        throw (error as { code?: unknown } | null)?.code === INVALID_KEY ? new VerifiedAuthRefused(APP_NOT_PROVEN) : error
+      })
+      return { keyId, assertion }
+    }
   }
-  if (!device.playIntegrity || !cloudProjectNumber) throw new Error('Play Integrity is unavailable')
-  return { integrityToken: await playIntegrityToken(device.playIntegrity, cloudProjectNumber, hex(await device.sha256(clientData))) }
+  const { playIntegrity } = device
+  return async (clientData: string, cloudProjectNumber?: string) => {
+    if (!cloudProjectNumber) throw new Error('The server named no Play Integrity project')
+    return { integrityToken: await playIntegrityToken(playIntegrity, cloudProjectNumber, hex(await device.sha256(clientData))) }
+  }
 }
 
 async function startOnce(request: AuthSessionRequest, device: VerifiedAuthDevice, appUrl: string, now: number) {
   const pending = await pendingNativeAuth(request, device.randomBytes, device.sha256, now)
-  const keyId = device.platform === 'ios' && device.appAttest ? await appAttestKey(device, device.appAttest, appUrl) : undefined
+  const prove = await prover(device, appUrl)
   const issued = await nonce(device, appUrl)
   const start = { ...request, platform: device.platform, nonce: issued.nonce, challenge: pending.challenge }
-  const clientData = nativeAuthStartClientData({ ...start, origin: new URL(appUrl).origin })
-  const proof = await proveStart(device, keyId, issued.cloudProjectNumber, clientData)
+  const proof = await prove(nativeAuthStartClientData({ ...start, origin: new URL(appUrl).origin }), issued.cloudProjectNumber)
   const started = await endpoint<{ url: string; id: string; token: string }>(device, appUrl, 'start', { ...start, ...proof })
   return { pending, started }
 }
@@ -197,12 +202,12 @@ async function startOnce(request: AuthSessionRequest, device: VerifiedAuthDevice
  * the stored App Attest key, the shell drops it and proves the start once more with a fresh one.
  */
 async function provenStart(request: AuthSessionRequest, device: VerifiedAuthDevice, appUrl: string, now: number) {
-  const hadKey = Boolean(device.platform === 'ios' && (await device.appAttest?.storedKey()))
+  const storedKey = device.platform === 'ios' ? await device.appAttest.storedKey() : null
   try {
     return await startOnce(request, device, appUrl, now)
   } catch (error) {
-    if (!hadKey || !(error instanceof VerifiedAuthRefused) || error.reason !== APP_NOT_PROVEN) throw error
-    await device.appAttest!.storeKey(null)
+    if (device.platform !== 'ios' || !storedKey || !(error instanceof VerifiedAuthRefused) || error.reason !== APP_NOT_PROVEN) throw error
+    await device.appAttest.storeKey(null)
     return await startOnce(request, device, appUrl, now)
   }
 }

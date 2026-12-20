@@ -71,6 +71,10 @@ describe('mobile application configuration', () => {
     expect(resolved.ios?.associatedDomains).toEqual(['applinks:stl.quest', 'webcredentials:stl.quest'])
   })
 
+  it('declares App Attest, which proves a provider sign-in starts in this app, against the service store builds use', () => {
+    expect(resolved.ios?.entitlements).toEqual({ 'com.apple.developer.devicecheck.appattest-environment': 'production' })
+  })
+
   it('asks Android to verify one browsable link filter', () => {
     expect(appLinkFilters()).toMatchObject([{ action: 'VIEW', autoVerify: true, category: ['BROWSABLE', 'DEFAULT'] }])
   })

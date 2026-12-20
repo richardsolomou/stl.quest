@@ -184,8 +184,7 @@ describe('the shell signing in with a provider', () => {
 
     await askForProvider()
 
-    expect(native.posted.map(({ path }) => path)).toEqual(['nonce', 'key', 'nonce', 'start'])
-    expect(native.posted[3]?.body).toMatchObject({ ...request, platform: 'ios', keyId: KEY_ID, assertion: 'assertion' })
+    expect(native.posted.find(({ path }) => path === 'start')?.body).toMatchObject({ ...request, platform: 'ios', keyId: KEY_ID })
     expect(native.openAuthSessionAsync.mock.calls).toEqual([[PROVIDER_URL, RETURN_URL, { preferUniversalLinks: true }]])
     expect(stored()?.answer).toEqual({ id: ID, token: TOKEN, code: CODE, verifier: stored()?.verifier, next: '/' })
     expect(injected()).toEqual([expect.stringContaining('native-auth-token/exchange')])

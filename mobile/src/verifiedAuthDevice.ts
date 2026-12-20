@@ -43,14 +43,19 @@ async function open(url: string, returnUrl: URL) {
   return result.type === 'success' ? result.url : null
 }
 
-export const verifiedAuthDevice: VerifiedAuthDevice = {
-  platform: Platform.OS === 'ios' ? 'ios' : 'android',
-  randomBytes: (count) => Crypto.getRandomBytes(count),
-  sha256: async (value) => new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, new TextEncoder().encode(value))),
-  fetch: (url, init) => fetch(url, init),
+const common = {
+  randomBytes: (count: number) => Crypto.getRandomBytes(count),
+  sha256: async (value: string) =>
+    new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, new TextEncoder().encode(value))),
+  fetch: (url: string, init: RequestInit) => fetch(url, init),
   open,
-  ...(Platform.OS === 'ios'
+}
+
+export const verifiedAuthDevice: VerifiedAuthDevice =
+  Platform.OS === 'ios'
     ? {
+        ...common,
+        platform: 'ios',
         appAttest: {
           storedKey: () => SecureStore.getItemAsync(APP_ATTEST_KEY),
           storeKey: (keyId) => (keyId ? SecureStore.setItemAsync(APP_ATTEST_KEY, keyId) : SecureStore.deleteItemAsync(APP_ATTEST_KEY)),
@@ -60,9 +65,10 @@ export const verifiedAuthDevice: VerifiedAuthDevice = {
         },
       }
     : {
+        ...common,
+        platform: 'android',
         playIntegrity: {
           prepare: (cloudProjectNumber) => AppIntegrity.prepareIntegrityTokenProviderAsync(cloudProjectNumber),
           request: (requestHash) => AppIntegrity.requestIntegrityCheckAsync(requestHash),
         },
-      }),
-}
+      }

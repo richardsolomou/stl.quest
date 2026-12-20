@@ -2,7 +2,7 @@ import { nativeApplicationVersion } from 'expo-application'
 import * as SecureStore from 'expo-secure-store'
 import { StatusBar } from 'expo-status-bar'
 import * as WebBrowser from 'expo-web-browser'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Animated,
@@ -184,7 +184,6 @@ function AppShell() {
   const loadDrainTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** The answer the web view is collecting, until the page it lands on says how that went. */
   const collecting = useRef<NativeAuthAnswer | null>(null)
-  const authSessionOpen = useRef(false)
 
   const commit = useCallback((state: AppShellState) => {
     const shouldRender = appShellRenderChanged(shellRef.current, state)
@@ -211,21 +210,25 @@ function AppShell() {
    * Runs a provider's sign-in in the system browser, since providers refuse an embedded web view, one at a time. The
    * answer is stored before the web view collects it, so a shell the system stops in between collects it on its next launch.
    */
-  const openAuthSession = async (request: AuthSessionRequest) => {
-    if (!VERIFIED_AUTH || authSessionOpen.current) return
-    authSessionOpen.current = true
-    try {
-      const outcome = await signInWithProvider(request, verifiedAuthDevice)
-      if (outcome.kind === 'refused') return signInDidNotFinish(outcome.error)
-      if (outcome.kind === 'closed') return
-      await SecureStore.setItemAsync(PENDING_AUTH_KEY, JSON.stringify(outcome.pending)).catch(() => undefined)
-      commitAndDrain(authReceived(shellRef.current, outcome.pending.answer))
-    } catch {
-      Alert.alert('Could not open sign-in', 'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.')
-    } finally {
-      authSessionOpen.current = false
-    }
-  }
+  const openAuthSession = useMemo(
+    () =>
+      oneAtATime(async (request: AuthSessionRequest) => {
+        if (!VERIFIED_AUTH) return
+        try {
+          const outcome = await signInWithProvider(request, verifiedAuthDevice)
+          if (outcome.kind === 'refused') return signInDidNotFinish(outcome.error)
+          if (outcome.kind === 'closed') return
+          await SecureStore.setItemAsync(PENDING_AUTH_KEY, JSON.stringify(outcome.pending)).catch(() => undefined)
+          commitAndDrain(authReceived(shellRef.current, outcome.pending.answer))
+        } catch {
+          Alert.alert(
+            'Could not open sign-in',
+            'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.',
+          )
+        }
+      }),
+    [commitAndDrain],
+  )
 
   /** Settles an answer on the first page that loads after its form post: spends it, or says the server refused it. */
   const settleCollecting = (url: string) => {
