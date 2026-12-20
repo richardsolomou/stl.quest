@@ -25,3 +25,10 @@ export function formatDate(value: number, locale: Locale) {
 export function formatDateTime(value: number, locale: Locale) {
   return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(value)
 }
+
+/** A length of time in the largest unit that keeps it readable: minutes under an hour, hours under two days, else days. */
+export function formatSpan(milliseconds: number, locale: Locale) {
+  const minutes = milliseconds / 60_000
+  const [value, unit] = minutes < 60 ? [Math.round(minutes), 'minute'] : minutes < 2_880 ? [minutes / 60, 'hour'] : [minutes / 1_440, 'day']
+  return new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: 1 }).format(value)
+}

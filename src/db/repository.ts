@@ -1700,7 +1700,8 @@ export class DrizzleRepository implements Repository {
             .where(assignments)
             .run()
         }
-        await tx
+        // Only while the first stage still holds what was read, so a move committed since can't leave the counts and log wrong.
+        const waiting = await tx
           .update(requestStatuses)
           .set({ quantity: fields.quantity - started })
           .where(
@@ -1708,9 +1709,11 @@ export class DrizzleRepository implements Repository {
               eq(requestStatuses.workspaceId, await this.workspace()),
               eq(requestStatuses.requestId, id),
               eq(requestStatuses.statusId, initialStatus().id),
+              eq(requestStatuses.quantity, request.counts[initialStatus().id] ?? 0),
             ),
           )
           .run()
+        if (waiting.changes !== 1) throw new Response('copies moved while the quantity changed', { status: 409 })
       }
       await tx
         .update(requests)
@@ -1745,6 +1748,7 @@ export class DrizzleRepository implements Repository {
   }
 
   async deleteRequest(id: string, database?: DatabaseExecutor): Promise<void> {
+    // The log rows, the webhook event, and the delete land together or not at all.
     if (!database) return await this.database.transaction(async (tx) => await this.deleteRequest(id, tx))
     const workspaceId = await this.workspace()
     await this.recordWebhookEvents(database, ['request.deleted'], async () => {
