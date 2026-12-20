@@ -48,11 +48,13 @@ it('reserves a preview’s encoding only for a mesh that may get one', () => {
   ])
 })
 
-it('reserves for a binary STL, the densest mesh, its file, its triangle list, and its preview’s simplification', () => {
-  const bytesPerTriangle = 50
-  expect(bytesPerTriangle * ASSET_GENERATION_MEMORY_MULTIPLIER).toBeGreaterThanOrEqual(
-    bytesPerTriangle + 9 * 4 + PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE,
-  )
+it('reserves for a binary STL its file, its triangle list, and its preview’s simplification', () => {
+  // A binary STL's 84-byte header and 50 bytes a triangle, with and without a preview.
+  for (const triangles of [1000, 500_000, 5_000_000]) {
+    const bytes = 84 + triangles * 50
+    const holds = bytes + triangles * 9 * 4 + triangles * PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE
+    expect(assetGenerationReservation('part.stl', bytes), `${triangles} triangles`).toBeGreaterThanOrEqual(holds)
+  }
 })
 
 it('fits a STEP model at the size limit and its preview within the default budget', () => {

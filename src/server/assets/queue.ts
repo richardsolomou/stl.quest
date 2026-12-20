@@ -65,6 +65,12 @@ function positiveInteger(value: string | undefined, fallback: number, name: stri
 }
 
 /**
+ * How far past its reservation a mesh pass may be seen before it warns. A pass also holds its thumbnail's raster and
+ * garbage its heap has yet to collect, measured up to about 15 MiB, which a small mesh's reservation does not count.
+ */
+export const MESH_MEMORY_WARNING_SLACK_BYTES = 32 * 1024 * 1024
+
+/**
  * The heap a sliced file's worker may grow to, and what it reserves of the memory budget: the parser streams its
  * G-code, so this holds the largest inflated chunk and its lines whatever the file's size.
  */
@@ -976,7 +982,7 @@ function logAssetMemory(
 ) {
   if (meshMemory) {
     const fields = { triangles: meshMemory.triangles, peak_bytes: meshMemory.peakBytes, reserved_bytes: reserved }
-    if (meshMemory.peakBytes > reserved)
+    if (meshMemory.peakBytes > reserved + MESH_MEMORY_WARNING_SLACK_BYTES)
       log.warn({ event: 'asset_mesh_memory_over_reservation', ...fields }, 'mesh asset pass held more memory than it reserved')
     else log.info({ event: 'asset_mesh_memory', ...fields }, 'mesh asset pass memory')
   }

@@ -3,8 +3,9 @@ import { MAX_STEP_TRIANGLES } from './mesh/step'
 
 export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 /**
- * A mesh's reservation per byte. A binary STL, the densest mesh file, takes 50 bytes a triangle, and its pass holds
- * the file, a 36-byte triangle, and its preview's simplification (see `PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE`).
+ * A mesh's reservation per byte. A binary STL takes 50 bytes a triangle, and its pass holds the file, a 36-byte
+ * triangle, and its preview's simplification (see `PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE`). A 3MF or OBJ can hold
+ * more triangles a byte, so its pass may hold more than this covers.
  */
 export const ASSET_GENERATION_MEMORY_MULTIPLIER = 4
 export const ASSET_GENERATION_MEMORY_BUDGET = MAX_UPLOAD_BYTES * ASSET_GENERATION_MEMORY_MULTIPLIER

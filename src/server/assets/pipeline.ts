@@ -27,7 +27,10 @@ export type GeneratedAssets = {
   meshMemory?: MeshMemory
 }
 
-/** The most a mesh file's pass was seen holding, sampled after each large allocation, as a STEP conversion's peak is. */
+/**
+ * The most a mesh file's pass was seen holding over what its thread held before it, its file included, sampled after
+ * each large allocation as a STEP conversion's peak is.
+ */
 export type MeshMemory = { triangles: number; peakBytes: number }
 
 /**
@@ -42,6 +45,8 @@ export async function generateVisualAssets(
   thumbnailReady?: (thumbnail: Uint8Array) => void | Promise<void>,
 ): Promise<GeneratedAssets> {
   const step = wants.tessellate
+  // What the thread held before this pass, its file aside, so a mesh pass's peak counts only what the pass holds.
+  const base = heldBytes() - file.byteLength
   const { positions, memory } = step ? await tessellateStep(file) : await meshPositions(file)
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)
@@ -59,7 +64,9 @@ export async function generateVisualAssets(
     modelDimensions: geometry.dimensions,
     modelVolumeMm3: geometry.volumeMm3,
     modelSurfaceAreaMm2: geometry.surfaceAreaMm2,
-    ...(step ? { tessellation: memory as TessellationMemory } : { meshMemory: memory }),
+    ...(step
+      ? { tessellation: memory as TessellationMemory }
+      : { meshMemory: { ...memory, peakBytes: Math.max(0, memory.peakBytes - base) } }),
   }
 }
 
