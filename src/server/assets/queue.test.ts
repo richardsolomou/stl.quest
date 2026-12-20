@@ -764,9 +764,10 @@ describe('asset generation queue', () => {
 
   /**
    * A worker that stands in for the asset worker in the STEP slot tests, so they decide when each conversion ends instead
-   * of timing it. Each STEP conversion posts its file's text on a broadcast channel and waits there until the test
-   * releases it, then answers with a fixed 20 mm cube. `next` waits for the next conversion to start and checks that no
-   * other is running. `reachedSlot` waits until that many passes have asked for the slot, converting or waiting.
+   * of timing it. It refuses a file that isn't STEP, as the real worker does. Each STEP conversion posts the label of its
+   * file (see `labeledStep`) on a broadcast channel and waits there until the test releases it, then answers with a fixed
+   * 20 mm cube. `next` waits for the next conversion to start and checks that no other is running. `reachedSlot` waits
+   * until that many passes have asked for the slot, converting or waiting.
    */
   async function gatedWorker() {
     const name = `stlquest-step-slot-${crypto.randomUUID()}`
@@ -777,11 +778,16 @@ describe('asset generation queue', () => {
       [
         "import { parentPort, workerData } from 'node:worker_threads'",
         'const { file, wants } = workerData',
+        'const source = new TextDecoder().decode(file)',
         'if (wants.tessellate) {',
+        "  if (!source.startsWith('ISO-10303-21;')) {",
+        "    parentPort.postMessage({ ok: false, message: 'not a STEP file', invalidMesh: true })",
+        '    process.exit(0)',
+        '  }',
         `  const channel = new BroadcastChannel(${JSON.stringify(name)})`,
         '  const id = crypto.randomUUID()',
         '  const released = new Promise((resolve) => (channel.onmessage = (event) => event.data === id && resolve()))',
-        '  channel.postMessage({ id, file: new TextDecoder().decode(file) })',
+        "  channel.postMessage({ id, file: source.split('\\n')[1].slice(3, -3) })",
         '  await released',
         '  channel.close()',
         '}',
@@ -817,7 +823,7 @@ describe('asset generation queue', () => {
     return {
       workerConfig: { path: script },
       async next() {
-        await vi.waitFor(() => expect(started.length).toBeGreaterThan(taken), { timeout: 10_000 })
+        await vi.waitFor(() => expect(started.length).toBeGreaterThan(taken), { timeout: 4_000 })
         const { id, file } = started[taken++]
         expect([...running]).toEqual([id])
         return {
@@ -829,14 +835,16 @@ describe('asset generation queue', () => {
         }
       },
       async reachedSlot(passes: number) {
-        await vi.waitFor(() => expect(pipeline).toHaveBeenCalledTimes(passes), { timeout: 10_000 })
+        await vi.waitFor(() => expect(pipeline).toHaveBeenCalledTimes(passes), { timeout: 4_000 })
       },
       conversions: () => ({ conversions: started.length, most }),
     }
   }
 
   const roomForAll = { concurrency: 4, sourceByteBudget: 64 * 1024 * 1024 * 1024 }
-  const text = (value: string) => new TextEncoder().encode(value)
+  /** A real STEP file whose comment names it, so the gated worker can say which model is converting. */
+  const labeledStep = (label: string) =>
+    new Uint8Array([...new TextEncoder().encode(`ISO-10303-21;\n/* ${label} */`), ...stepFixture('cube-with-hole.step').slice(13)])
 
   async function geometryStatus(id: string) {
     return (await repository.assetGenerationJobs(id)).find((job) => job.stage === 'geometry')?.status
@@ -846,12 +854,13 @@ describe('asset generation queue', () => {
     const gate = await gatedWorker()
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
     const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
-    const first = await requestWithFile(text('first'), 'first.step')
-    const second = await requestWithFile(text('second'), 'second.step')
+    const first = await requestWithFile(labeledStep('first'), 'first.step')
+    const second = await requestWithFile(labeledStep('second'), 'second.step')
 
     await queue.enqueue(first)
     await other.enqueue(second)
-    // Each queue's budget fits both, but the process converts one STEP model at a time.
+    // Each queue's budget fits both, but the process converts one STEP model at a time. Without the slot, the second
+    // conversion shows here only if its worker starts before the first is released; the turn tests below catch that every time.
     await gate.reachedSlot(2)
     ;(await gate.next()).release()
     ;(await gate.next()).release()
@@ -866,12 +875,13 @@ describe('asset generation queue', () => {
     const gate = await gatedWorker()
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
     const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
-    const backlog = [await requestWithFile(text('one'), 'one.step'), await requestWithFile(text('two'), 'two.step')]
+    const backlog = [await requestWithFile(labeledStep('one'), 'one.step'), await requestWithFile(labeledStep('two'), 'two.step')]
     for (const id of backlog) await queue.enqueue(id)
     await gate.reachedSlot(2)
     const converting = await gate.next()
 
-    const measuring = other.measureModel('Bracket.step', 7, async () => text('bracket'))
+    const bracketFile = labeledStep('bracket')
+    const measuring = other.measureModel('Bracket.step', bracketFile.byteLength, async () => bracketFile.slice())
     await gate.reachedSlot(3)
     converting.release()
 
@@ -891,11 +901,11 @@ describe('asset generation queue', () => {
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
     const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
     const backlog = [
-      await requestWithFile(text('one'), 'one.step'),
-      await requestWithFile(text('two'), 'two.step'),
-      await requestWithFile(text('three'), 'three.step'),
+      await requestWithFile(labeledStep('one'), 'one.step'),
+      await requestWithFile(labeledStep('two'), 'two.step'),
+      await requestWithFile(labeledStep('three'), 'three.step'),
     ]
-    const theirs = await requestWithFile(text('theirs'), 'theirs.step')
+    const theirs = await requestWithFile(labeledStep('theirs'), 'theirs.step')
     for (const id of backlog) await queue.enqueue(id)
     await gate.reachedSlot(3)
     const converting = await gate.next()
