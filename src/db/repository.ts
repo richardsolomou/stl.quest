@@ -3960,7 +3960,7 @@ export class DrizzleRepository implements Repository {
       await this.lockWorkspace(tx, workspaceId)
       const presets = await this.inventoryWith(tx, 'quotingPresets')
       if (!activeItems(presets).length) return { abandoned: 0 }
-      const printers = await this.inventoryWith(tx, 'printers')
+      const printerProfiles = await this.inventoryWith(tx, 'printers')
       // Page through the open requests, newest first, until one needs estimating, so requests with nothing to do never
       // keep older ones from their turn.
       const chosen: { claim?: EstimateClaim; abandoned: string[] } = { abandoned: [] }
@@ -3997,7 +3997,7 @@ export class DrizzleRepository implements Repository {
           ...(row.printType !== null && { requestedPrintType: row.printType }),
           ...(row.job && { job: estimateJob(row.job) }),
         }))
-        const page = choose(candidates, presets, printers)
+        const page = choose(candidates, presets, printerProfiles)
         chosen.abandoned.push(...page.abandoned)
         chosen.claim = page.claim
         const last = rows.at(-1)
