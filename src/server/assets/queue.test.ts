@@ -17,6 +17,7 @@ import { STLQuestService } from '../../core/services'
 import { UploadStaging } from '../../adapters/staging'
 import { SlicedFileError } from '../../core/slicedPlate'
 import { logger } from '../logger'
+import { currentRequestId, withRequestContext } from '../requestContext'
 import { slicedFileBomb, slicedPlateFile } from '../../../e2e/fixtures/slicedPlate'
 
 const telemetry: Telemetry = { capture: async () => undefined, exception: async () => undefined }
@@ -977,6 +978,38 @@ describe('asset generation queue', () => {
     expect(logged(waiting, 'asset_generation_completed')!.slot_wait_ms).toBeGreaterThanOrEqual(Math.floor(heldFor))
     // Only a STEP model waits for the slot.
     expect(logged(mesh, 'asset_generation_completed')).toMatchObject({ slot_wait_ms: undefined })
+  })
+
+  it('runs a STEP model that waited in the lane in the context of the request that queued it, not the one before it', async () => {
+    const gate = await gatedWorker()
+    const contexts = new Map<unknown, string | undefined>()
+    const child = logger.child.bind(logger)
+    const spy = vi.spyOn(logger, 'child').mockImplementation((...args: Parameters<typeof logger.child>) => {
+      contexts.set(args[0].request_id, currentRequestId())
+      return child(...args)
+    })
+    onTestFinished(() => spy.mockRestore())
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: gate.workerConfig })
+    const first = await requestWithFile(labeledStep('first'), 'first.step')
+    const second = await requestWithFile(labeledStep('second'), 'second.step')
+    const queueFrom = (httpRequestId: string, requestId: string) =>
+      withRequestContext(
+        new Request('http://localhost/api/v1/requests', { method: 'POST', headers: { 'x-request-id': httpRequestId } }),
+        async () => {
+          await queue.enqueue(requestId)
+          return new Response(null, { status: 201 })
+        },
+      )
+
+    await queueFrom('queued-first', first)
+    const converting = await gate.next()
+    await queueFrom('queued-second', second)
+    converting.release()
+    ;(await gate.next()).release()
+    await queue.idle()
+
+    // The second pass starts when the first ends, so it would otherwise log as the first print's request.
+    expect([contexts.get(first), contexts.get(second)]).toEqual(['queued-first', 'queued-second'])
   })
 
   it('fails a quote that waits too long for the STEP slot as busy, and leaves the slot to the next model', async () => {

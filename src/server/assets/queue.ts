@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { AsyncResource } from 'node:async_hooks'
 import { setImmediate } from 'node:timers/promises'
 import { type ResourceLimits, Worker } from 'node:worker_threads'
 import { fileURLToPath } from 'node:url'
@@ -147,6 +148,12 @@ class TessellationSlot {
 
 const tessellations = new TessellationSlot()
 
+/**
+ * Binds queued work to the async context that queued it. A full PQueue starts its next job from the one that just ended,
+ * so without this a print's pass would run, and log, in the request context of the print before it.
+ */
+const queuedFrom = <T>(work: () => Promise<T>) => AsyncResource.bind(work)
+
 function resolveWorkerConfig(): WorkerConfig | undefined {
   if (process.env.VITEST) return undefined
   if (import.meta.env?.DEV) {
@@ -234,14 +241,16 @@ export class AssetGenerationQueue {
       return
     }
     this.queued.add(requestId)
-    void this.preflight.add(() => this.route(requestId)).catch((error) => this.scheduleFailed(requestId, error))
+    void this.preflight.add(queuedFrom(() => this.route(requestId))).catch((error) => this.scheduleFailed(requestId, error))
   }
 
   /** Sends a STEP model to its own scheduling line and lane by the file's name, and schedules any other model here. */
   private async route(requestId: string) {
     const request = await this.repository.getRequest(requestId)
     if (request?.filePath && isTessellatedFormat(modelFormat(request.filePath))) {
-      void this.stepPreflight.add(() => this.schedule(requestId, this.stepQueue)).catch((error) => this.scheduleFailed(requestId, error))
+      void this.stepPreflight
+        .add(queuedFrom(() => this.schedule(requestId, this.stepQueue)))
+        .catch((error) => this.scheduleFailed(requestId, error))
       return
     }
     await this.schedule(requestId, this.queue)
@@ -373,14 +382,20 @@ export class AssetGenerationQueue {
     // other lane.
     if (!this.workLocker) {
       void lane
-        .add(() => this.processWithinBudget(requestId, memory), { priority })
+        .add(
+          queuedFrom(() => this.processWithinBudget(requestId, memory)),
+          { priority },
+        )
         .catch((error) =>
           logger.error({ err: error, event: 'asset_generation_queue_failed', request_id: requestId }, 'visual asset queue job failed'),
         )
         .finally(() => this.settle(requestId))
       return true
     }
-    await lane.add(() => this.processWithinBudget(requestId, memory, signal), { priority })
+    await lane.add(
+      queuedFrom(() => this.processWithinBudget(requestId, memory, signal)),
+      { priority },
+    )
     return true
   }
 
