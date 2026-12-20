@@ -35,6 +35,8 @@ import { logger } from '../logger'
 import { currentRequestId, withRequestContext } from '../requestContext'
 import { slicedFileBomb, slicedPlateFile } from '../../../e2e/fixtures/slicedPlate'
 import { denseThreeMf, previewFormatMesh } from '../../../e2e/fixtures/denseMesh'
+import type { MeshDemand } from '../../core/mesh/demand'
+import { parseThreeMf } from '../../core/mesh/threeMf'
 
 const telemetry: Telemetry = { capture: async () => undefined, exception: async () => undefined }
 
@@ -1090,6 +1092,26 @@ describe('asset generation queue', () => {
       await expect(queue.measureModel(name, file.byteLength, async () => file.slice())).rejects.toBeInstanceOf(MeshTooLargeError)
     })
 
+    it('measures a 3MF whose guess before inflating is over the whole budget, when what it holds fits', async () => {
+      const { logged } = spyLogs()
+      // Long vertex tags, so the guess of a tag every 40 inflated bytes asks for more than its counted tags hold.
+      const file = denseThreeMf(200, 1, 15)
+      const demands: MeshDemand[] = []
+      parseThreeMf(file, (demand) => void demands.push(demand))
+      const needs = (demand: MeshDemand) => meshPassBytes(file.byteLength, demand, { thumbnail: false, preview: false })
+      const held = Math.max(...demands.map(needs))
+      const guessed = needs({ ...demands[0], bytes: demands[0].likely! })
+      expect(guessed).toBeGreaterThan(held + 4 * 1024 * 1024)
+      const budget = held + 1024 * 1024
+      queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
+      const read = vi.fn(async () => file.slice())
+
+      expect(await queue.measureModel('long.3mf', file.byteLength, read)).toMatchObject({ modelDimensions: expect.any(Object) })
+      // Refused once at the guess, which asks for the whole budget, and measured there.
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(logged('asset_mesh_memory')).toStrictEqual([expect.objectContaining({ triangles: 80_000, reserved_bytes: budget })])
+    })
+
     it('reserves again for a mesh its worker refused, with what the worker says it needs', async () => {
       const { logged } = spyLogs()
       const file = triangleStl()
@@ -1098,7 +1120,7 @@ describe('asset generation queue', () => {
       await fs.promises.writeFile(
         worker,
         `import { parentPort, workerData } from 'node:worker_threads'
-        if (workerData.reservedBytes < ${needed}) parentPort.postMessage({ ok: false, message: 'needs more', demand: { bytes: ${needed}, triangles: 7 } })
+        if (workerData.budget.reserved < ${needed}) parentPort.postMessage({ ok: false, message: 'needs more', demand: { bytes: ${needed}, triangles: 7, withoutPreview: ${needed} } })
         else parentPort.postMessage({ ok: true, stage: 'complete', modelDimensions: { widthMm: 1, depthMm: 1, heightMm: 1 }, meshMemory: { triangles: 7, peakBytes: 1 } })`,
       )
       queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: { path: worker } })

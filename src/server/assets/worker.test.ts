@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
 import { slicedFileBomb, slicedPlateFile } from '../../../e2e/fixtures/slicedPlate'
 import { MAX_STEP_TRIANGLES } from '../../core/mesh/step'
+import { ASSET_GENERATION_MEMORY_BUDGET } from '../../core/uploadLimits'
 
 function gridObj(size: number) {
   const lines: string[] = []
@@ -76,7 +77,7 @@ it('stops a mesh pass that would hold more than it reserved, and says what its t
   const reply = (await runWorker(file, {
     mode: 'visual',
     wants: { thumbnail: true, preview: false, tessellate: false },
-    reservedBytes: file.byteLength,
+    budget: { reserved: file.byteLength, limit: ASSET_GENERATION_MEMORY_BUDGET },
   })) as { ok: boolean; demand: { bytes: number; triangles: number } }
   expect(reply).toMatchObject({ ok: false, demand: { triangles: 400 * 400 * 2 } })
   expect(reply.demand.bytes).toBeGreaterThan(file.byteLength)

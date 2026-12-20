@@ -4,7 +4,7 @@ import { denseThreeMf } from '../../../e2e/fixtures/denseMesh'
 import { type MeshDemand, MeshDemandRefused } from './demand'
 import { InvalidMeshError } from './stl'
 import { modelXml, readThreeMfArchive, isModelPart, scanModelXml } from './threeMfArchive'
-import { parseThreeMf, THREE_MF_TAG_BYTES, THREE_MF_PARSER_BYTES } from './threeMf'
+import { parseThreeMf } from './threeMf'
 
 describe('parseThreeMf failures', () => {
   it('names the unzip stage and keeps the cause when the archive is not a zip', () => {
@@ -61,20 +61,21 @@ describe('3MF demand', () => {
     const positions = parseThreeMf(file, (demand) => void demands.push(demand))
 
     expect(positions.length / 9).toBe(2400)
-    const parsed = file.byteLength + inflated * 3 + THREE_MF_PARSER_BYTES + tags * THREE_MF_TAG_BYTES
-    expect(demands).toEqual([
-      // Its tags foretold from its size, before it is inflated.
-      { triangles: 0, bytes: expect.any(Number) },
-      { triangles: 800, bytes: parsed },
-      // The triangle list, and the placed mesh's 441 vertices in double precision.
-      { triangles: 2400, bytes: parsed + 2400 * 36 + 441 * 24 },
-    ])
-    // Inflating holds its text, which the forecast covers whatever the tags turn out to be.
-    expect(demands[0].bytes).toBeGreaterThanOrEqual(file.byteLength + inflated * 3)
+    expect(demands.map((demand) => demand.triangles)).toEqual([0, 800, 2400])
+    const [inflating, parsing, writing] = demands
+    // Before inflating, it surely holds the file and the text, two bytes a character beside the inflated bytes.
+    expect(inflating.bytes).toBeGreaterThanOrEqual(file.byteLength + inflated * 3)
+    // It guesses what its tags will hold too, which only counting them tells.
+    expect(inflating.likely).toBeGreaterThan(inflating.bytes)
+    // Building the XML holds at least the 440 bytes a tag measured, beside what inflating held.
+    expect(parsing.bytes).toBeGreaterThanOrEqual(inflating.bytes + tags * 440)
+    expect(parsing.likely).toBeUndefined()
+    // Writing holds the 36-byte triangles the build places, and the placed mesh's 441 vertices in double precision.
+    expect(writing.bytes).toBeGreaterThanOrEqual(parsing.bytes + 2400 * 36 + 441 * 24)
   })
 
   it.each([0, 1, 2])('lets a refusal at demand %i through, rather than calling the file invalid', (refusedAt) => {
-    const refused = new MeshDemandRefused(1, 0)
+    const refused = new MeshDemandRefused(1, 0, 1)
     let demand = 0
     expect(() =>
       parseThreeMf(denseThreeMf(4, 2), () => {

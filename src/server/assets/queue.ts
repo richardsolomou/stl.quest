@@ -664,6 +664,7 @@ export class AssetGenerationQueue {
           requestId,
           running.filter((stage) => previewFits || stage !== 'preview'),
         )
+        this.publishUpdate()
         return needed
       } else if (error instanceof MeshTooLargeError || error instanceof MeshDemandRefused) {
         const tooLarge = error instanceof MeshDemandRefused ? meshOverBudget(error, this.sourceBytes.limit) : error
@@ -883,10 +884,11 @@ export class AssetGenerationQueue {
     reservedBytes: number,
     thumbnailReady: (thumbnail: Uint8Array) => void | Promise<void>,
   ): Promise<GeneratedAssets> {
-    if (!this.workerConfig) return generateVisualAssets(file, wants, thumbnailReady, reservedBytes)
+    const budget = { reserved: reservedBytes, limit: this.sourceBytes.limit }
+    if (!this.workerConfig) return generateVisualAssets(file, wants, thumbnailReady, budget)
     let result: GeneratedAssets | undefined
     await this.inWorker(
-      { mode: 'visual', file, wants, reservedBytes },
+      { mode: 'visual', file, wants, budget },
       file,
       async (reply: { stage: 'thumbnail'; thumbnailPng: Uint8Array } | ({ stage: 'complete' } & GeneratedAssets)) => {
         if (reply.stage === 'thumbnail') await thumbnailReady(reply.thumbnailPng)

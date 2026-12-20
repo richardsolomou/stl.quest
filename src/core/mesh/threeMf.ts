@@ -30,21 +30,21 @@ function stage<T>(name: string, run: () => T): T {
  * them, measured in resident memory at 440 to 510 bytes a tag and up to 64 MiB on models of 250 thousand to 580
  * thousand triangles.
  */
-export const THREE_MF_TAG_BYTES = 512
-export const THREE_MF_PARSER_BYTES = 64 * 1024 * 1024
+const THREE_MF_TAG_BYTES = 512
+const THREE_MF_PARSER_BYTES = 64 * 1024 * 1024
 /**
- * The fewest inflated bytes a tag took in those models, 41, rounded down, which foretells a part's tags from its size
- * before it is inflated, so a pass knows early what its parse will likely hold. A part of shorter tags tells more once
- * they are counted.
+ * The fewest inflated bytes a tag took in those models, 41, rounded down, which guesses a part's tags from its size
+ * before it is inflated, so a pass reserves early for what its parse will likely hold, rather than once for its text
+ * and again for its tags. A part of shorter tags tells more once they are counted.
  */
-const FORECAST_BYTES_PER_TAG = 40
+const LIKELY_BYTES_PER_TAG = 40
 
 const MAX_TRIANGLES = 1_000_000
 const MAX_VERTICES = 3_000_000
 
 /**
  * Parses a 3MF's build into one triangle list. `check` learns what the parse holds three times before it grows: by the
- * model parts' size in the ZIP's directory before they are inflated, foretelling their tags; by their tags before the
+ * model parts' size in the ZIP's directory before they are inflated, guessing their tags; by their tags before the
  * XML parser builds them; and by the triangles the build places, counted through its components, before they are
  * written.
  */
@@ -55,7 +55,13 @@ export function parseThreeMf(file: Uint8Array, check?: MeshDemandCheck): Float32
     readThreeMfArchive(
       file,
       isModelPart,
-      check && ((inflated) => check({ triangles: 0, bytes: parseBytes(inflated, Math.ceil(inflated / FORECAST_BYTES_PER_TAG)) })),
+      check &&
+        ((inflated) =>
+          check({
+            triangles: 0,
+            bytes: parseBytes(inflated, 0),
+            likely: parseBytes(inflated, Math.ceil(inflated / LIKELY_BYTES_PER_TAG)),
+          })),
     ),
   )
   const parts = Object.entries(archive).map(([name, bytes]) => ({ name, bytes, ...stage('xml', () => scanModelXml(bytes)) }))

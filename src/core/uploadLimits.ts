@@ -46,6 +46,11 @@ export const PREVIEW_ENCODING_BYTES = 160 * 1024 * 1024
 export const PREVIEW_MIN_BYTES = 12 * 1024 * 1024
 export const PREVIEW_MIN_TRIANGLES = 400_000
 
+/** Whether a mesh's pass builds it a preview, by its file's size and its triangles. */
+export function meshGetsPreview(fileBytes: number, triangles: number) {
+  return fileBytes > PREVIEW_MIN_BYTES || triangles > PREVIEW_MIN_TRIANGLES
+}
+
 /**
  * What a mesh file's pass holds at its peak, once its parse has told what it holds (see `MeshDemand`): the parse's own
  * peak, or the file and its 36-byte triangles with the most one later step adds, whichever is more. A thumbnail
@@ -56,7 +61,7 @@ export const PREVIEW_MIN_TRIANGLES = 400_000
  */
 export function meshPassBytes(fileBytes: number, demand: MeshDemand, { thumbnail, preview }: { thumbnail: boolean; preview: boolean }) {
   const triangles = demand.triangles * 36
-  const previewing = preview && (fileBytes > PREVIEW_MIN_BYTES || demand.triangles > PREVIEW_MIN_TRIANGLES)
+  const previewing = preview && meshGetsPreview(fileBytes, demand.triangles)
   const simplification = previewing ? demand.triangles * PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE + PREVIEW_ENCODING_BYTES : 0
   const thumbnailCopy = thumbnail ? triangles : 0
   return Math.max(demand.bytes + thumbnailCopy, fileBytes + triangles + Math.max(thumbnailCopy, simplification))

@@ -8,7 +8,7 @@ import { exportBinaryStl } from '../../core/mesh/stl'
 import { encodePng } from './png'
 import { heldBytes, liveBytes, sampleTessellationPeak, type TessellationMemory, tessellateStep } from './step'
 import type { ModelDimensions } from '../../core/types'
-import { meshPassBytes, PREVIEW_MIN_BYTES, PREVIEW_MIN_TRIANGLES } from '../../core/uploadLimits'
+import { meshGetsPreview, meshPassBytes } from '../../core/uploadLimits'
 
 const THUMB_SIZE = 256
 const PREVIEW_MAX_BYTES = 5_000_000
@@ -44,22 +44,25 @@ type PassPeak = { triangles: number; peakBytes: number }
  */
 export type VisualAssetWants = { thumbnail: boolean; preview: boolean; tessellate: boolean }
 
+/** What a mesh pass reserved of the asset memory budget, and the whole budget. */
+export type MeshBudget = { reserved: number; limit: number }
+
 /**
- * Makes a model's visual assets. A mesh pass that would hold more than `reservedBytes` of the memory budget stops with
+ * Makes a model's visual assets. A mesh pass that would hold more than it reserved of the memory budget stops with
  * `MeshDemandRefused` before it does, as soon as its parse tells what it holds, and before its thumbnail.
  */
 export async function generateVisualAssets(
   file: Uint8Array,
   wants: VisualAssetWants,
   thumbnailReady?: (thumbnail: Uint8Array) => void | Promise<void>,
-  reservedBytes?: number,
+  budget?: MeshBudget,
 ): Promise<GeneratedAssets> {
   const step = wants.tessellate
   // What a mesh pass's worker held live before it, so its peak counts only what the pass holds, its file included. On the
   // main thread a pass shares the heap with requests and other passes, so no reading is its own, and a collection
   // there would stall every request: its peak is unknown.
   const live = step || isMainThread ? undefined : liveBytes()
-  const { positions, memory } = step ? await tessellateStep(file) : await meshPositions(file, wants, reservedBytes)
+  const { positions, memory } = step ? await tessellateStep(file) : await meshPositions(file, wants, budget)
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)
     await thumbnailReady?.(thumbnail)
@@ -90,15 +93,22 @@ export async function generateVisualAssets(
 async function meshPositions(
   file: Uint8Array,
   { thumbnail, preview }: VisualAssetWants,
-  reservedBytes: number | undefined,
+  budget: MeshBudget | undefined,
 ): Promise<{ positions: Float32Array; memory: PassPeak }> {
   let peakBytes = 0
   const check: MeshDemandCheck = (demand) => {
     // A demand comes after each step of a parse that may hold the most, such as a 3MF's XML, so it samples the peak too.
     peakBytes = Math.max(peakBytes, heldBytes())
-    const bytes = meshPassBytes(file.byteLength, demand, { thumbnail, preview })
-    if (reservedBytes !== undefined && bytes > reservedBytes)
-      throw new MeshDemandRefused(bytes, demand.triangles, meshPassBytes(file.byteLength, demand, { thumbnail, preview: false }))
+    if (!budget) return
+    // A guess asks for no more than the whole budget, so only what the parse surely holds fails it as too large.
+    const needs = (withPreview: boolean) => {
+      const wants = { thumbnail, preview: withPreview }
+      const sure = meshPassBytes(file.byteLength, demand, wants)
+      if (demand.likely === undefined) return sure
+      return Math.max(sure, Math.min(budget.limit, meshPassBytes(file.byteLength, { ...demand, bytes: demand.likely }, wants)))
+    }
+    const bytes = needs(preview)
+    if (bytes > budget.reserved) throw new MeshDemandRefused(bytes, demand.triangles, needs(false))
   }
   const positions = await parseMesh(file, check)
   const triangles = positions.length / 9
@@ -153,7 +163,7 @@ function meshGeometry(positions: Float32Array): { dimensions: ModelDimensions; v
 /** The preview mesh, sampling the pass's peak after each step that allocates in proportion to the mesh. */
 async function buildPreview(positions: Float32Array, originalBytes: number, sample: () => void): Promise<Uint8Array | undefined> {
   const triangleCount = positions.length / 9
-  if (originalBytes <= PREVIEW_MIN_BYTES && triangleCount <= PREVIEW_MIN_TRIANGLES) return undefined
+  if (!meshGetsPreview(originalBytes, triangleCount)) return undefined
 
   const byteCap = Math.min(PREVIEW_MAX_BYTES, originalBytes * PREVIEW_MAX_FRACTION)
   await MeshoptSimplifier.ready

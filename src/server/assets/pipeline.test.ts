@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { generateVisualAssets } from './pipeline'
 import { MeshDemandRefused } from '../../core/mesh/demand'
 import { decodePreviewMesh } from '../../core/mesh/previewMesh'
-import { assetGenerationReservation, meshPassBytes, PREVIEW_ENCODING_BYTES } from '../../core/uploadLimits'
+import { ASSET_GENERATION_MEMORY_BUDGET, assetGenerationReservation, meshPassBytes, PREVIEW_ENCODING_BYTES } from '../../core/uploadLimits'
 import { denseThreeMf, gridObj, previewFormatMesh } from '../../../e2e/fixtures/denseMesh'
 import { exportBinaryStl, InvalidMeshError, parseStl } from '../../core/mesh/stl'
 import { zipSync, strToU8 } from 'fflate'
@@ -211,7 +211,7 @@ endsolid probe`)
             file.slice(),
             { thumbnail: true, preview, tessellate: false },
             (thumbnail) => void thumbnails.push(thumbnail),
-            reserved,
+            { reserved, limit: ASSET_GENERATION_MEMORY_BUDGET },
           )
           return { generated, reserved, refusals, thumbnails }
         } catch (error) {

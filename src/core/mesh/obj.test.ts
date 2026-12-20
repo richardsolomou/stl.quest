@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { type MeshDemand, MeshDemandRefused } from './demand'
 import { InvalidMeshError } from './stl'
-import { countObj, isObj, parseObj } from './obj'
+import { isObj, parseObj } from './obj'
 
 const encode = (value: string) => new TextEncoder().encode(value)
 
@@ -113,26 +113,22 @@ describe('OBJ geometry', () => {
 describe('OBJ demand', () => {
   const triangle = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\n'
 
-  it('counts the vertices and fanned triangles of a plain OBJ, and nothing else', () => {
-    expect(countObj(encode(`${triangle}vt 0 0\nvn 0 0 1\nf 1 2 3 4\nfo 1 2 3\n# f 1 2 3\nf 1 2\nf 4/1/1 3//1 2\n`))).toEqual({
-      vertices: 4,
-      triangles: 3,
-    })
-  })
-
-  // The records split on Unicode spaces, trim them, and join continued lines; a count that fell short would leave the
-  // parse without room for what it reads, which it refuses rather than write past.
+  // The records split on Unicode spaces, trim them, and join continued lines, and the count reads the same records.
   it.each([
+    [
+      'texture coordinates, normals, and records that are no face',
+      `${triangle}vt 0 0\nvn 0 0 1\nf 1 2 3 4\nfo 1 2 3\n# f 1 2 3\nf 1 2\nf 4/1/1 3//1 2\n`,
+      3,
+    ],
     ['Unicode spaces between fields', `${triangle}f\u00a01\u20032 3 4\n`, 2],
     ['a Unicode space before the record', `${triangle}\u3000f 1 2 3\n`, 1],
     ['a byte order mark before the first vertex', `\ufeff${triangle}f 1 2 3\n`, 1],
     ['a continued line', `${triangle}f 1 2 \\\r\n3 4\n`, 2],
     ['bare carriage returns', `${triangle.replaceAll('\n', '\r')}f 1 2 3\rf 2 3 4\r`, 2],
-    ['a field with a letter outside ASCII', `${triangle}f 1 2 3\u00e94\n`, 1],
-  ])('counts at least what the parse reads with %s', (_, text, parsed) => {
-    const file = encode(text)
-    expect(parseObj(file).length / 9).toBe(parsed)
-    expect(countObj(file).triangles).toBeGreaterThanOrEqual(parsed)
+  ])('tells the triangles it reads from an OBJ with %s', (_, text, parsed) => {
+    const demands: MeshDemand[] = []
+    expect(parseObj(encode(text), (demand) => void demands.push(demand)).length / 9).toBe(parsed)
+    expect(demands).toStrictEqual([{ triangles: parsed, bytes: expect.any(Number) }])
   })
 
   it('tells what the parse holds before it allocates for the mesh, and stops where the check refuses', () => {
@@ -142,7 +138,7 @@ describe('OBJ demand', () => {
     // The file and as much again of its text, 12 bytes a vertex, and a 4-byte index and 12 bytes of position a corner.
     expect(demands).toEqual([{ triangles: 2, bytes: file.byteLength * 2 + 4 * 12 + 6 * 16 }])
 
-    const refused = new MeshDemandRefused(1, 2)
+    const refused = new MeshDemandRefused(1, 2, 1)
     expect(() =>
       parseObj(file, () => {
         throw refused

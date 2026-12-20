@@ -17,14 +17,15 @@ function grid(size: number) {
 
 /**
  * A 3MF of a grid placed `copies` times through components. Its XML deflates to a few bytes a triangle, and each copy
- * places the triangles again, so it holds many more triangles a byte than an STL.
+ * places the triangles again, so it holds many more triangles a byte than an STL. Its vertices are written to `digits`
+ * decimal places, so more makes longer tags.
  */
-export function denseThreeMf(size: number, copies = 1) {
+export function denseThreeMf(size: number, copies = 1, digits = 4) {
   const { vertices, triangles } = grid(size)
   const vertexXml: string[] = []
   for (let index = 0; index < vertices.length; index += 3)
     vertexXml.push(
-      `<vertex x="${vertices[index].toFixed(4)}" y="${vertices[index + 1].toFixed(4)}" z="${vertices[index + 2].toFixed(4)}"/>`,
+      `<vertex x="${vertices[index].toFixed(digits)}" y="${vertices[index + 1].toFixed(digits)}" z="${vertices[index + 2].toFixed(digits)}"/>`,
     )
   const triangleXml: string[] = []
   for (let index = 0; index < triangles.length; index += 3)
