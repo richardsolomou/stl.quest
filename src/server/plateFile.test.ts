@@ -147,7 +147,7 @@ describe('PlateFiles', () => {
 
   it('passes on a build that waited too long for memory as busy, not as a model it cannot convert, and builds it on the next open', async () => {
     let busy = true
-    const { files: plates, converted } = plateFiles(undefined, async () => {
+    const { files: plates } = plateFiles(undefined, async () => {
       if (busy) throw new AssetMemoryBusyError()
     })
     opened.push(plates)
@@ -156,8 +156,8 @@ describe('PlateFiles', () => {
     expect(refused).not.toBeInstanceOf(PlateModelError)
 
     busy = false
-    await new Response((await plates.open('plate', models)).stream).arrayBuffer()
-    expect(converted).toHaveLength(1 + models.length)
+    const plate = new Uint8Array(await new Response((await plates.open('plate', models)).stream).arrayBuffer())
+    expect(parseThreeMf(plate).length / 9).toBe(3)
   })
 
   it('reuses a plate file it already built', async () => {

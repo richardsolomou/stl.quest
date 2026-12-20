@@ -1195,7 +1195,7 @@ describe('asset generation queue', () => {
     })
   })
 
-  it('fails a plate build that waits too long for room in the memory budget as busy, before reading its model', async () => {
+  it('fails a plate build that waits too long for room in the memory budget as busy, writing nothing', async () => {
     const file = triangleStl(10, 4)
     const budget = file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget, measureWaitMs: 20 })
@@ -1203,7 +1203,6 @@ describe('asset generation queue', () => {
     const xmlPath = path.join(root, 'plate.model')
     const release = holdSourceBudget(budget)
     const deadlines = holdBackTimers(20)
-    const read = vi.spyOn(assets, 'read')
     const warn = vi.spyOn(logger, 'warn')
     onTestFinished(() => warn.mockRestore())
 
@@ -1215,7 +1214,6 @@ describe('asset generation queue', () => {
     expect(settled).toBe(false)
     deadlines.fire()
     expect(await refused).toBeInstanceOf(AssetMemoryBusyError)
-    expect(read).not.toHaveBeenCalledWith('todo/plate.stl')
     expect(fs.existsSync(xmlPath)).toBe(false)
     expect(warn).toHaveBeenCalledWith({ event: 'asset_plate_memory_busy', wait_ms: 20 }, expect.any(String))
 

@@ -5365,6 +5365,17 @@ describe('STLQuestService crash recovery', () => {
           expect(await service.slicedFilesWanted()).toEqual([])
         })
 
+        it('passes on a read that failed for another reason than an unreadable file, and keeps asking for the file', async () => {
+          await twoPrints()
+          await service.receivePrint({ ...finished, runId: '7', archiveId: '3' })
+          // As the asset queue's wait for memory fails, so the bridge sends the file again.
+          const busy = new Error('waited too long for room in the asset memory budget')
+
+          await expect(service.receivePrintSlicedFile({ runId: '7' }, async () => Promise.reject(busy))).rejects.toBe(busy)
+
+          expect(await service.slicedFilesWanted()).toEqual([{ runId: '7', archiveId: '3' }])
+        })
+
         it('stops asking for a file the bridge cannot get', async () => {
           await twoPrints()
           await service.receivePrint({ ...finished, runId: '7' })
