@@ -319,4 +319,17 @@ export const requests: typeof en = {
     archivedOn: { before: 'Archivée le ', after: '' },
     moveBack: 'Remettre sur le tableau',
   },
+  slicerEstimate: {
+    label: 'Estimation du slicer',
+    perCopy: 'par copie',
+    preset: (name: string) => `Préréglage ${name}`,
+    waiting: 'En attente du worker de slicer',
+    slicing: 'Le worker de slicer l’estime…',
+    noWorker: 'Aucun worker de slicer n’est connecté.',
+    setUp: 'Réglages des estimations du slicer',
+    failed: (reason: string) => `Non estimée : ${reason}`,
+    accuracy: (prints: number, time: string, material: string) =>
+      `Sur ${prints} ${prints === 1 ? 'impression enregistrée' : 'impressions enregistrées'}, ce préréglage tombe à moins de ${time} % sur le temps et ${material} % sur le filament pour la moitié d’entre elles.`,
+    notMeasured: 'Pas encore mesuré face aux plateaux enregistrés.',
+  },
 }

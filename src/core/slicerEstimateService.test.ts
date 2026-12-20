@@ -14,6 +14,7 @@ import type { QuotingPreset } from './quotingPresets'
 import { ESTIMATE_CANDIDATE_LIMIT, ESTIMATE_LEASE_MS, MAX_ESTIMATE_ATTEMPTS } from './slicerEstimates'
 import { STLQuestService } from './services'
 import type { Identity } from './types'
+import { USAGE_TRACKING_SETTING } from './usageTracking'
 
 const admin: Identity = { id: 'admin', email: 'admin@example.com', name: 'Ada Admin', role: 'admin' }
 /** The identity a slicer worker's token acts with, as `apiWorkspace` builds it for the admin who made the token. */
@@ -462,5 +463,140 @@ describe('slicer estimates', () => {
       .completeEstimate(claimed!.job.id, result(claimed!.job.presetDigest), worker)
       .catch((error: Response) => error.status)
     expect(refused).toBe(404)
+  })
+
+  describe('what the operator sees', () => {
+    const member: Identity = { id: 'member', email: 'member@example.com', name: 'Mo Member', role: 'requester' }
+    const finish = async (digest: string, figures = result(digest)) => {
+      const claimed = await service.claimEstimate(worker)
+      await service.completeEstimate(claimed!.job.id, { ...figures, presetDigest: digest }, worker)
+      return claimed!.job
+    }
+    /** Records a plate holding only `requestId`, as a slicer file measured it. */
+    const recordPlate = async (requestId: string, grams: number, minutes: number) => {
+      const plate = await service.createPlate(
+        { printerId: 'mk4', otherStuff: false, items: [{ requestId, status: 'todo', copies: 1 }] },
+        admin,
+      )
+      await service.recordPlate(
+        {
+          plateId: plate.id,
+          minutes,
+          materials: [{ consumableId: 'pla-roll' }],
+          objects: [{ requestId, amounts: [grams] }],
+          overhead: [0],
+        },
+        admin,
+      )
+    }
+
+    beforeEach(async () => {
+      await repository.setSetting(USAGE_TRACKING_SETTING, true)
+      await repository.changeInventory('consumables', () => [{ id: 'pla-roll', kind: 'filament', name: 'PLA', pricePerKg: 20 }])
+    })
+
+    it('reports each preset’s estimates and how far they land from the recorded plates of the same prints', async () => {
+      const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+      const failing = await request('models/failing.stl', { printerId: 'mk4' })
+      const claimedFailing = await service.claimEstimate(worker)
+      await service.failEstimate(claimedFailing!.job.id, { code: 'invalid_preset' }, worker)
+      const sliced = await request('models/sliced.stl', { printerId: 'mk4' })
+      await finish(stored.digest, { ...result(stored.digest), seconds: 3_600, grams: 20 })
+      await recordPlate(sliced, 25, 50)
+
+      const report = await service.slicerEstimateReport(admin)
+
+      expect(failing).not.toBe(sliced)
+      expect(report.presets).toEqual([
+        {
+          presetId: 'pla',
+          estimated: 1,
+          failed: { invalid_preset: 1 },
+          accuracy: {
+            slicer: { prints: 1, minutes: { median: 0.2, p90: 0.2 }, material: { median: 0.2, p90: 0.2 } },
+            geometry: expect.objectContaining({ prints: 1 }),
+          },
+        },
+      ])
+    })
+
+    it('leaves out estimates made with a preset’s earlier profiles', async () => {
+      const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+      const sliced = await request('models/sliced.stl', { printerId: 'mk4' })
+      await finish(stored.digest)
+      await recordPlate(sliced, 25, 50)
+
+      await service.updateInventoryItem(
+        'quotingPresets',
+        { ...stored, profiles: { ...profiles, process: '{"layer_height":"0.3"}' } },
+        admin,
+      )
+      const [report] = (await service.slicerEstimateReport(admin)).presets
+
+      expect(report).toMatchObject({ estimated: 0, failed: {}, accuracy: { slicer: { prints: 0 }, geometry: { prints: 0 } } })
+    })
+
+    it('shows a request’s estimate for the model and preset it has now', async () => {
+      const requestId = await request('models/a.stl', { printerId: 'mk4' })
+      expect(await service.requestSlicerEstimate(requestId, admin)).toBeNull()
+
+      const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+      expect(await service.requestSlicerEstimate(requestId, admin)).toEqual({ presetId: 'pla', status: 'waiting' })
+
+      const claimed = await service.claimEstimate(worker)
+      expect(await service.requestSlicerEstimate(requestId, admin)).toEqual({ presetId: 'pla', status: 'slicing' })
+
+      await service.completeEstimate(claimed!.job.id, result(stored.digest), worker)
+      expect(await service.requestSlicerEstimate(requestId, admin)).toEqual({
+        presetId: 'pla',
+        status: 'done',
+        seconds: 2430,
+        grams: 24.9,
+        engineVersion: '2.5.4',
+        completedAt: Date.now(),
+      })
+
+      await service.updateInventoryItem('quotingPresets', { ...stored, profiles: { ...profiles, process: '{}' } }, admin)
+      expect(await service.requestSlicerEstimate(requestId, admin)).toEqual({ presetId: 'pla', status: 'waiting' })
+    })
+
+    it('shows why a request was not estimated', async () => {
+      await service.createInventoryItem('quotingPresets', preset(), admin)
+      const requestId = await request('models/a.stl')
+      const claimed = await service.claimEstimate(worker)
+      await service.failEstimate(claimed!.job.id, { code: 'unsupported_model', detail: 'larger than the bed' }, worker)
+
+      expect(await service.requestSlicerEstimate(requestId, admin)).toEqual({
+        presetId: 'pla',
+        status: 'failed',
+        failureCode: 'unsupported_model',
+      })
+    })
+
+    it('shows only admins what the slicer estimated', async () => {
+      await service.createInventoryItem('quotingPresets', preset(), admin)
+      const requestId = await request('models/a.stl')
+
+      const refusals = await Promise.all([
+        refusal(service.slicerEstimateReport(member)),
+        refusal(service.requestSlicerEstimate(requestId, member)),
+        refusal(service.slicerEstimateReport(worker)),
+        refusal(service.requestSlicerEstimate(requestId, worker)),
+      ])
+
+      expect(refusals).toEqual([403, 403, 403, 403])
+    })
+
+    it('keeps each workspace’s estimates to itself', async () => {
+      const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+      const requestId = await request('models/a.stl')
+      await finish(stored.digest)
+      const other = await database.createWorkspace({ id: admin.id }, 'Other')
+      const otherService = serviceFor(await database.scoped(other.id))
+      await otherService.createInventoryItem('quotingPresets', preset(), admin)
+
+      expect(await refusal(otherService.requestSlicerEstimate(requestId, admin))).toBe(404)
+      expect((await otherService.slicerEstimateReport(admin)).presets).toMatchObject([{ presetId: 'pla', estimated: 0 }])
+    })
   })
 })

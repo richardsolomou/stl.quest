@@ -1,15 +1,9 @@
-import { execFile } from 'node:child_process'
-import path from 'node:path'
-import { promisify } from 'node:util'
-import type { Locator } from '@playwright/test'
-import { e2eContainer, e2eDataRoot } from './fixtures/environment'
+import type { Locator, Page } from '@playwright/test'
 import { boxStl } from './fixtures/stl'
 import { expect, test } from './fixtures/test'
 import { enterAdminWorkspace } from './fixtures/workspace'
 
-const execFileAsync = promisify(execFile)
-
-test('a slicer worker claims a print, downloads its model, and stores its estimate', async ({ page }) => {
+test('an operator connects a slicer worker and approves a preset, and the worker’s estimate shows on the request', async ({ page }) => {
   test.setTimeout(120_000)
   await enterAdminWorkspace(page)
 
@@ -57,7 +51,14 @@ test('a slicer worker claims a print, downloads its model, and stores its estima
 
   // No preset yet, so there is nothing to estimate.
   expect((await page.request.post('/api/v1/estimate-jobs', { headers: worker })).status()).toBe(204)
-  await seedQuotingPreset('Estimate printer')
+
+  // The worker has called in, so Settings shows it connected, and the operator approves a preset bound to the printer.
+  await page.goto('/settings/slicer-estimates')
+  const workers = page.locator('[data-slicer-workers]')
+  await expect(workers.locator('li', { hasText: 'Estimate worker' })).toContainText('Connected')
+  await addQuotingPreset(page, 'E2E preset', 'Estimate printer')
+  const presetRow = page.locator('[data-quoting-presets]').getByRole('button', { name: 'Edit E2E preset' })
+  await expect(presetRow).toContainText('For Estimate printer')
 
   const claimed = await page.request.post('/api/v1/estimate-jobs', { headers: worker })
   expect(claimed.status()).toBe(201)
@@ -89,6 +90,16 @@ test('a slicer worker claims a print, downloads its model, and stores its estima
   // The estimate is current, so the next poll finds nothing, and the token still reads nothing else.
   expect((await page.request.post('/api/v1/estimate-jobs', { headers: worker })).status()).toBe(204)
   expect((await page.request.get('/api/v1/requests', { headers: worker })).status()).toBe(403)
+
+  // The operator sees the slicer's figures beside the geometry estimate, and the preset counts what it estimated.
+  await page.goto('/')
+  await page.locator('button.card[data-request-name="estimate-model"]').click()
+  const estimate = page.getByRole('dialog', { name: 'estimate-model' }).getByTestId('request-slicer-estimate')
+  await expect(estimate).toContainText('12.5 g · 1h per copy')
+  await expect(estimate).toContainText('Preset E2E preset · 2.3.1')
+  await expect(estimate).toContainText('Not yet measured against recorded plates.')
+  await page.goto('/settings/slicer-estimates')
+  await expect(presetRow).toContainText('1 estimated')
 })
 
 async function choose(select: Locator, option: string) {
@@ -97,24 +108,22 @@ async function choose(select: Locator, option: string) {
   await expect(select).toContainText(option)
 }
 
-/** Approves a quoting preset bound to the named printer, as the operator's preset form will store one. */
-async function seedQuotingPreset(printerName: string) {
-  const script = [
-    "const crypto=require('node:crypto');const path=require('node:path');const {DatabaseSync}=require('node:sqlite')",
-    'const [dataDir,printerName]=process.argv.slice(1)',
-    "const db=new DatabaseSync(path.join(dataDir,'stlquest.sqlite'));db.exec('PRAGMA busy_timeout=5000')",
-    // Other specs may leave more workspaces behind; the page shows the one the owner's latest session has open.
-    "const workspace=db.prepare('SELECT s.activeOrganizationId AS id FROM session s JOIN user u ON u.id=s.userId WHERE u.email=? AND s.activeOrganizationId IS NOT NULL ORDER BY s.updatedAt DESC LIMIT 1').get('owner@example.com')",
-    "if(!workspace)throw new Error('the owner has no open workspace')",
-    "const printer=db.prepare('SELECT id FROM printers WHERE workspace_id=? AND name=?').get(workspace.id,printerName)",
-    "if(!printer)throw new Error('no printer named '+printerName)",
-    'const profiles={machine:\'{"printer_model":"E2E"}\',process:\'{"layer_height":"0.2"}\',filament:\'{}\'}',
-    // The profiles are already canonical, so this is the digest `quotingPresetDigest` gives.
-    "const digest=crypto.createHash('sha256').update(['orcaslicer',profiles.machine,profiles.process,profiles.filament].join('\\n')).digest('hex')",
-    'const now=Date.now()',
-    "db.prepare('INSERT INTO quoting_presets (workspace_id,id,position,name,printer_id,engine,machine_profile,process_profile,filament_profile,digest,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(workspace.id,crypto.randomUUID(),0,'E2E preset',printer.id,'orcaslicer',profiles.machine,profiles.process,profiles.filament,digest,now,now)",
-  ].join(';')
-  const args = ['-e', script, path.join(e2eDataRoot, 'data'), printerName]
-  if (process.env.PLAYWRIGHT_DEV_SERVER || process.env.PLAYWRIGHT_FAST_SERVER) await execFileAsync('node', args)
-  else await execFileAsync('docker', ['exec', e2eContainer('main'), 'node', ...args])
+/** Adds a quoting preset through Settings with the three profiles an operator exports from their slicer. */
+async function addQuotingPreset(page: Page, name: string, printerName: string) {
+  await page.getByRole('button', { name: 'Add preset', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New preset' })
+  await dialog.getByLabel('Name', { exact: true }).fill(name)
+  const named = page.getByRole('dialog', { name })
+  await choose(named.getByRole('combobox', { name: 'Printer', exact: true }), printerName)
+  const profiles = { machine: { printer_model: 'E2E' }, process: { layer_height: '0.2' }, filament: {} }
+  for (const [kind, profile] of Object.entries(profiles)) {
+    await named.locator(`#quoting-preset-${kind}`).setInputFiles({
+      name: `${kind}.json`,
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(profile)),
+    })
+    await expect(named.getByTestId(`quoting-preset-${kind}-state`)).toHaveText('Loaded')
+  }
+  await named.getByRole('button', { name: 'Done' }).click()
+  await expect(named).toHaveCount(0)
 }

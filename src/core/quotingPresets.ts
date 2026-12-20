@@ -86,3 +86,32 @@ export function quotingPresetFor(request: { printerId?: string }, presets: Quoti
   }
   return active.find((preset) => preset.printerId === undefined)
 }
+
+/**
+ * The earlier active preset that keeps `preset` from estimating anything: a request uses the first active preset for
+ * its printer, so a later one for the same printer, or a later one for any printer, is never picked.
+ */
+export function quotingPresetShadowedBy(preset: QuotingPreset, presets: QuotingPreset[]) {
+  if (preset.archived) return undefined
+  const first = presets.find((other) => !other.archived && other.printerId === preset.printerId)
+  return first && first.id !== preset.id ? first : undefined
+}
+
+/** The name an exported profile gives itself, when it has one. */
+export function quotingProfileName(profile: string) {
+  try {
+    const parsed: unknown = JSON.parse(profile)
+    const name = isObject(parsed) ? parsed.name : undefined
+    return typeof name === 'string' && name.trim() ? name.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** What one chosen profile file holds: its canonical profile, or why it cannot be one. */
+export function readQuotingProfile(text: string): { profile: string } | { problem: 'unreadable' | 'tooLarge' } {
+  const profile = canonicalProfile(text)
+  if (profile === undefined) return { problem: 'unreadable' }
+  if (new TextEncoder().encode(profile).length > MAX_QUOTING_PROFILE_BYTES) return { problem: 'tooLarge' }
+  return { profile }
+}

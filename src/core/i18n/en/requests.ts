@@ -305,4 +305,17 @@ export const requests = {
     archivedOn: { before: 'Archived ', after: '' },
     moveBack: 'Move back',
   },
+  slicerEstimate: {
+    label: 'Slicer estimate',
+    perCopy: 'per copy',
+    preset: (name: string) => `Preset ${name}`,
+    waiting: 'Waiting for the slicer worker',
+    slicing: 'The slicer worker is estimating it…',
+    noWorker: 'No slicer worker is connected.',
+    setUp: 'Slicer estimates settings',
+    failed: (reason: string) => `Not estimated: ${reason}`,
+    accuracy: (prints: number, time: string, material: string) =>
+      `On ${prints} recorded ${prints === 1 ? 'print' : 'prints'}, this preset lands within ${time}% on time and ${material}% on filament for half of them.`,
+    notMeasured: 'Not yet measured against recorded plates.',
+  },
 }

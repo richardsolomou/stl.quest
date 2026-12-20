@@ -1,4 +1,6 @@
+import { API_TOKEN_USE_RESOLUTION_MS } from './apiTokens'
 import { isTessellatedFormat, modelFormat } from './assetKeys'
+import { errorSpread, type EstimateError, type RecordedPrint } from './estimateCalibration'
 import { quotingPresetFor, type QuotingPreset } from './quotingPresets'
 import type { PrintType } from './types'
 
@@ -134,3 +136,119 @@ export type EstimateResult = { seconds: number; grams: number; engineVersion: st
 
 /** What a worker posts when it could not slice a claimed model. */
 export type EstimateFailure = { code: (typeof ESTIMATE_FAILURE_CODES)[number]; detail?: string; engineVersion?: string }
+
+/**
+ * How long after its last call a worker still counts as connected. A worker calls nothing while it slices, for up to a
+ * claim's lease, and its token records a use at most once a minute.
+ */
+export const WORKER_SEEN_WINDOW_MS = ESTIMATE_LEASE_MS + API_TOKEN_USE_RESOLUTION_MS
+
+/** Whether a worker whose token was last used at `lastUsedAt` is still connected at `now`. */
+export function workerConnected(lastUsedAt: number | undefined, now: number) {
+  return lastUsedAt !== undefined && now - lastUsedAt <= WORKER_SEEN_WINDOW_MS
+}
+
+/** A request's slicer estimate as its details show it, for the model and preset it would be estimated with now. */
+export type RequestSlicerEstimate = { presetId: string } & (
+  | { status: 'waiting' }
+  | { status: 'slicing' }
+  | { status: 'done'; seconds: number; grams: number; engineVersion?: string; completedAt?: number }
+  | { status: 'failed'; failureCode: EstimateFailureCode }
+)
+
+/**
+ * Where a request's slicer estimate stands: undefined when nothing estimates it (see `estimateTarget`), else its estimate
+ * row when that row was made for the model and preset it has now, or waiting for a worker to claim it. An archived
+ * request is never claimed, so it shows only an estimate it already has.
+ */
+export function requestSlicerEstimate(
+  request: Omit<EstimateCandidate, 'requestId' | 'job'> & { archived?: boolean },
+  job: EstimateJob | undefined,
+  presets: QuotingPreset[],
+  printTypes: Map<string, PrintType>,
+  now: number,
+): RequestSlicerEstimate | undefined {
+  const target = estimateTarget(request, presets, printTypes)
+  if (!target) return undefined
+  const presetId = target.preset.id
+  const current = job && estimateIsCurrent(job, target.preset, target.modelPath) ? job : undefined
+  if (current?.status === 'done' && current.seconds !== undefined && current.grams !== undefined)
+    return {
+      presetId,
+      status: 'done',
+      seconds: current.seconds,
+      grams: current.grams,
+      ...(current.engineVersion !== undefined && { engineVersion: current.engineVersion }),
+      ...(current.completedAt !== undefined && { completedAt: current.completedAt }),
+    }
+  if (current?.status === 'failed' && current.failureCode) return { presetId, status: 'failed', failureCode: current.failureCode }
+  if (request.archived) return undefined
+  return { presetId, status: current?.status === 'claimed' && current.leaseExpiresAt > now ? 'slicing' : 'waiting' }
+}
+
+/** How many of a workspace's estimate rows were made with one preset digest, by outcome. */
+export type EstimateJobCount = {
+  presetId: string
+  presetDigest: string
+  status: EstimateJobStatus
+  failureCode?: EstimateFailureCode
+  count: number
+}
+
+/** What one quoting preset's estimates came to, for its current profiles. */
+export type PresetEstimateReport = {
+  presetId: string
+  /** Requests it has estimated with its current profiles. */
+  estimated: number
+  /** Requests it could not estimate with its current profiles, by why. */
+  failed: Partial<Record<EstimateFailureCode, number>>
+  /**
+   * How far its estimates land from the recorded plates of the same prints, beside how far the geometry estimate lands
+   * on those prints, so the two are measured on the same work.
+   */
+  accuracy: { slicer: EstimateError; geometry: EstimateError }
+}
+
+/**
+ * Each preset's estimates for its current profiles, and their error against recorded plates: every recorded filament
+ * print (per copy, see `recordedPrints`) whose request the preset estimated, its time against the slicer's seconds and
+ * its material against the slicer's grams. `geometryError` measures the geometry estimate on the same prints.
+ * Estimates made with a preset's earlier profiles are left out, as they say nothing of how it slices now.
+ */
+export function presetEstimateReports(
+  presets: QuotingPreset[],
+  counts: EstimateJobCount[],
+  jobs: EstimateJob[],
+  prints: RecordedPrint[],
+  geometryError: (prints: RecordedPrint[]) => EstimateError,
+): PresetEstimateReport[] {
+  const jobByRequest = new Map(jobs.map((job) => [job.requestId, job]))
+  return presets.map((preset) => {
+    const own = counts.filter(({ presetId, presetDigest }) => presetId === preset.id && presetDigest === preset.digest)
+    const failed: PresetEstimateReport['failed'] = {}
+    for (const { status, failureCode, count } of own)
+      if (status === 'failed' && failureCode) failed[failureCode] = (failed[failureCode] ?? 0) + count
+    const compared = prints.flatMap((print) => {
+      const job = jobByRequest.get(print.requestId)
+      const sliced =
+        print.printType === 'filament' &&
+        job?.status === 'done' &&
+        job.presetId === preset.id &&
+        job.presetDigest === preset.digest &&
+        job.seconds !== undefined &&
+        job.grams !== undefined
+      return sliced ? [{ print, minutes: job.seconds! / 60, grams: job.grams! }] : []
+    })
+    const minutes = errorSpread(compared.map(({ print, minutes: estimated }) => Math.abs(estimated - print.minutes) / print.minutes))
+    const material = errorSpread(compared.map(({ print, grams }) => Math.abs(grams - print.amount) / print.amount))
+    return {
+      presetId: preset.id,
+      estimated: own.filter(({ status }) => status === 'done').reduce((total, { count }) => total + count, 0),
+      failed,
+      accuracy: {
+        slicer: { prints: compared.length, ...(minutes && { minutes }), ...(material && { material }) },
+        geometry: geometryError(compared.map(({ print }) => print)),
+      },
+    }
+  })
+}

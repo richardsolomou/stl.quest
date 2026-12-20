@@ -322,4 +322,17 @@ export const requests: typeof en = {
     archivedOn: { before: 'Archiviert am ', after: '' },
     moveBack: 'Zurückholen',
   },
+  slicerEstimate: {
+    label: 'Slicer-Schätzung',
+    perCopy: 'pro Kopie',
+    preset: (name: string) => `Voreinstellung ${name}`,
+    waiting: 'Wartet auf den Slicer-Worker',
+    slicing: 'Der Slicer-Worker schätzt sie gerade…',
+    noWorker: 'Kein Slicer-Worker ist verbunden.',
+    setUp: 'Einstellungen für Slicer-Schätzungen',
+    failed: (reason: string) => `Nicht geschätzt: ${reason}`,
+    accuracy: (prints: number, time: string, material: string) =>
+      `Bei ${prints} ${prints === 1 ? 'erfasstem Druck' : 'erfassten Drucken'} liegt diese Voreinstellung für die Hälfte innerhalb von ${time} % bei der Zeit und ${material} % beim Filament.`,
+    notMeasured: 'Noch nicht mit erfassten Platten verglichen.',
+  },
 }

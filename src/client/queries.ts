@@ -3,6 +3,8 @@ import type { PublicQuoteRequest } from '../core/requestForm'
 import {
   getBoardSettings,
   getEstimateCalibration,
+  getRequestSlicerEstimate,
+  getSlicerEstimateReport,
   getPriceCalculatorSettings,
   getPublicModel,
   getPublicRequestForm,
@@ -293,6 +295,16 @@ export const publicQuoteQuery = (workspaceSlug: string, input: PublicQuoteReques
     refetchInterval: (query) => (query.state.data?.status === 'rate-limited' ? query.state.data.retryAfterSeconds * 1000 : false),
     retry: false,
   })
+export const slicerEstimateReportQuery = (workspaceSlug: string) =>
+  queryOptions({
+    queryKey: ['slicer-estimate-report', workspaceSlug],
+    queryFn: () => getSlicerEstimateReport({ data: { workspaceSlug } }),
+  })
+export const requestSlicerEstimateQuery = (workspaceSlug: string, id: string) =>
+  queryOptions({
+    queryKey: ['request-slicer-estimate', workspaceSlug, id],
+    queryFn: () => getRequestSlicerEstimate({ data: { workspaceSlug, id } }),
+  })
 export const estimateCalibrationQuery = (workspaceSlug: string) =>
   queryOptions({
     queryKey: ['estimate-calibration', workspaceSlug],
@@ -368,6 +380,13 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
       ]
     case 'pricing':
       return [prefetch(priceCalculatorSettingsQuery(workspaceSlug)), prefetch(estimateCalibrationQuery(workspaceSlug))]
+    case 'slicer-estimates':
+      return [
+        prefetch(quotingPresetsQuery(workspaceSlug)),
+        prefetch(slicerEstimateReportQuery(workspaceSlug)),
+        prefetch(printersQuery(workspaceSlug)),
+        prefetch(apiTokensQuery(workspaceSlug)),
+      ]
     case 'request-form':
       return [prefetch(requestFormSettingsQuery(workspaceSlug)), prefetch(requestFormCaptchaQuery(workspaceSlug))]
     case 'users':

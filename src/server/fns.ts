@@ -1405,6 +1405,26 @@ export const getEstimateCalibration = createServerFn({ method: 'GET' })
     }),
   )
 
+/** Admin-only, like the quoting presets it reports on. */
+export const getSlicerEstimateReport = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceAdmin(await app(), data.workspaceSlug)
+      return await context.service.slicerEstimateReport(context.identity)
+    }),
+  )
+
+/** Admin-only: a request's slicer estimate names the operator's quoting preset. */
+export const getRequestSlicerEstimate = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(idSchema))
+  .handler(async ({ data: { workspaceSlug, id } }) =>
+    rpc(async () => {
+      const context = await workspaceAdmin(await app(), workspaceSlug)
+      return await context.service.requestSlicerEstimate(id, context.identity)
+    }),
+  )
+
 export function storedPriceCalculatorSettings(stored: object | undefined) {
   const settings = priceCalculatorSettingsSchema.safeParse({ ...DEFAULT_PRICE_CALCULATOR_SETTINGS, ...stored })
   return { settings: settings.success ? settings.data : DEFAULT_PRICE_CALCULATOR_SETTINGS, saved: stored !== undefined }

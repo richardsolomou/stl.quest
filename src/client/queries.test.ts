@@ -159,6 +159,15 @@ describe('preloadSettingsSection', () => {
     ])
   })
 
+  it('loads the slicer estimates section with its presets, their report, the printers they bind to, and the worker tokens', async () => {
+    expect(await preloadedKeys('slicer-estimates')).toEqual([
+      ['quoting-presets', 'workshop'],
+      ['slicer-estimate-report', 'workshop'],
+      ['printers', 'workshop'],
+      ['apiTokens', 'workshop'],
+    ])
+  })
+
   it('loads the request form section with its settings and its captcha', async () => {
     expect(await preloadedKeys('request-form')).toEqual([
       ['request-form-settings', 'workshop'],

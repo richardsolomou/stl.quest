@@ -7,6 +7,7 @@ import { NotificationsPane } from './settings/NotificationsPane'
 import { EquipmentPane } from './settings/EquipmentPane'
 import { PricingPane } from './settings/PricingPane'
 import { PrintersPane } from './settings/PrintersPane'
+import { SlicerEstimatesPane } from './settings/SlicerEstimatesPane'
 import { RequestFormPane } from './settings/RequestFormPane'
 import { SpoolmanPane } from './settings/SpoolmanPane'
 import { BambuddyPane } from './settings/BambuddyPane'
@@ -38,6 +39,8 @@ export function SettingsPanes({
       return <ConsumablesPane />
     case 'pricing':
       return <PricingPane />
+    case 'slicer-estimates':
+      return <SlicerEstimatesPane />
     case 'users':
       return <UsersPane me={me} />
     case 'request-form':

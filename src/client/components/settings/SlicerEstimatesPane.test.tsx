@@ -1,0 +1,184 @@
+// @vitest-environment happy-dom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ApiToken } from '../../../core/apiTokens'
+import type { QuotingPreset } from '../../../core/quotingPresets'
+import type { PresetEstimateReport } from '../../../core/slicerEstimates'
+import type { PrinterProfile } from '../../../core/types'
+import { apiTokensQuery, printersQuery, quotingPresetsQuery, slicerEstimateReportQuery } from '../../queries'
+import { SlicerEstimatesPane } from './SlicerEstimatesPane'
+
+const { createInventoryItem } = vi.hoisted(() => ({
+  createInventoryItem: vi.fn(async ({ data }: { data: { item: unknown } }) => ({ items: [data.item] })),
+}))
+vi.mock('@tanstack/react-start', () => ({ useServerFn: <T,>(fn: T) => fn }))
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ params, children, className }: { params: { section: string }; children: ReactNode; className?: string }) => (
+    <a href={`/settings/${params.section}`} className={className}>
+      {children}
+    </a>
+  ),
+}))
+vi.mock('../../../server/fns', () => ({
+  createInventoryItem,
+  updateInventoryItem: vi.fn(),
+  setInventoryItemArchived: vi.fn(),
+  deleteInventoryItem: vi.fn(),
+}))
+vi.mock('../../workspace', () => ({ useWorkspaceSlug: () => 'home' }))
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const now = Date.now()
+const printers = [
+  { id: 'mk4', name: 'MK4 · A', printType: 'filament' },
+  { id: 'form', name: 'Form 3', printType: 'resin' },
+] as PrinterProfile[]
+const profiles = { machine: '{"name":"MK4 0.4"}', process: '{"name":"0.20mm"}', filament: '{"name":"PLA"}' }
+const presets: QuotingPreset[] = [
+  { id: 'any', name: 'Any PLA', engine: 'orcaslicer', profiles, digest: 'a' },
+  { id: 'mk4', name: 'MK4 PLA', printerId: 'mk4', engine: 'orcaslicer', profiles, digest: 'b' },
+  { id: 'later', name: 'Later PLA', engine: 'orcaslicer', profiles, digest: 'c' },
+  { id: 'old', name: 'Old PETG', engine: 'orcaslicer', profiles, digest: 'd', archived: true },
+]
+const reports: PresetEstimateReport[] = [
+  {
+    presetId: 'mk4',
+    estimated: 12,
+    failed: { invalid_preset: 2 },
+    accuracy: {
+      slicer: { prints: 5, minutes: { median: 0.06, p90: 0.12 }, material: { median: 0.03, p90: 0.08 } },
+      geometry: { prints: 5, minutes: { median: 0.31, p90: 0.6 }, material: { median: 0.12, p90: 0.2 } },
+    },
+  },
+  { presetId: 'any', estimated: 0, failed: {}, accuracy: { slicer: { prints: 0 }, geometry: { prints: 0 } } },
+]
+const token = (extra: Partial<ApiToken>): ApiToken => ({
+  id: 'token',
+  name: 'Token',
+  scope: 'estimate',
+  createdAt: now - 86_400_000,
+  createdBy: { id: 'admin', name: 'Ada' },
+  ...extra,
+})
+const tokens = [
+  token({ id: 'garage', name: 'Garage worker', lastUsedAt: now - 2 * 60_000 }),
+  token({ id: 'nas', name: 'NAS worker', lastUsedAt: now - 3 * 3_600_000 }),
+  token({ id: 'new', name: 'New worker' }),
+  token({ id: 'form', name: 'Order form', scope: 'write', lastUsedAt: now }),
+]
+
+let root: Root | undefined
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  root = undefined
+  createInventoryItem.mockClear()
+})
+
+async function renderPane(data: { presets?: QuotingPreset[]; tokens?: ApiToken[] } = {}) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  queryClient.setQueryData(quotingPresetsQuery('home').queryKey, { quotingPresets: data.presets ?? presets })
+  queryClient.setQueryData(slicerEstimateReportQuery('home').queryKey, { presets: reports })
+  queryClient.setQueryData(printersQuery('home').queryKey, { profiles: printers, runs: [] } as never)
+  queryClient.setQueryData(apiTokensQuery('home').queryKey, { tokens: data.tokens ?? tokens, apiUrl: 'https://prints.example.com/api/v1' })
+  const container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  await act(async () =>
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <SlicerEstimatesPane />
+      </QueryClientProvider>,
+    ),
+  )
+  return container
+}
+
+const text = (element: Element | null) => element?.textContent?.replace(/\s+/g, ' ').trim()
+
+describe('SlicerEstimatesPane', () => {
+  it('lists each Slicer worker token with when its worker last called, and leaves other tokens out', async () => {
+    const container = await renderPane()
+    const workers = [...container.querySelectorAll('[data-slicer-workers] li')].map(text)
+
+    expect(workers).toEqual([
+      'Garage workerLast seen 2 minutes agoConnected',
+      'NAS workerLast seen 3 hours agoNot connected',
+      'New workerNever connectedNot connected',
+    ])
+    expect(container.querySelector('a[href="/settings/api"]')?.textContent).toBe('Manage tokens in API settings')
+  })
+
+  it('points to API settings to make a token when there is none', async () => {
+    const container = await renderPane({ tokens: [] })
+
+    expect(container.textContent).toContain('No Slicer worker token yet.')
+    expect(container.querySelector('a[href="/settings/api"]')?.textContent).toBe('Create a token in API settings')
+  })
+
+  it('summarises each active preset: its printer, whether an earlier one comes first, and what it estimated', async () => {
+    const container = await renderPane()
+    const rows = [...container.querySelectorAll('[data-quoting-presets] li')].map(text)
+
+    expect(rows).toEqual([
+      'Any PLAFor any filament printer without its own preset0 estimated',
+      'MK4 PLAFor MK4 · A12 estimated · 2 failed · Time ±6% · filament ±3%',
+      'Later PLAFor any filament printer without its own presetNot used: Any PLA comes first',
+    ])
+    expect(container.textContent).toContain('Archived presets')
+    expect(container.textContent).toContain('Old PETG')
+  })
+
+  it('opens a preset with its estimates and its error beside the geometry estimate on the same prints', async () => {
+    const container = await renderPane()
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit MK4 PLA"]')!.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+
+    expect(dialog.textContent).toContain('12 estimated · 2 failed (preset not valid)')
+    expect(text(dialog.querySelector('[data-testid="quoting-preset-accuracy"]'))).toContain(
+      'Measured on 5 recorded printsAgainst recorded platesPrint timeFilamentThis preset6% · 12%3% · 8%Geometry estimate31% · 60%12% · 20%',
+    )
+    expect(text(dialog.querySelector('[data-testid="quoting-preset-machine-state"]'))).toBe('MK4 0.4')
+  })
+
+  it('creates a new preset only once it has a name and all three profiles, refusing a file that is not a profile', async () => {
+    const container = await renderPane({ presets: [] })
+    expect(container.textContent).toContain('No presets yet.')
+    await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Add preset')!.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Needs a name, a printer profile, a process profile, and a filament profile to save')
+
+    const choose = async (kind: string, contents: string) => {
+      const input = dialog.querySelector<HTMLInputElement>(`#quoting-preset-${kind}`)!
+      Object.defineProperty(input, 'files', { configurable: true, value: [new File([contents], `${kind}.json`)] })
+      await act(async () => void input.dispatchEvent(new Event('change', { bubbles: true })))
+      await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)))
+    }
+    await choose('machine', '[not a profile]')
+    expect(dialog.textContent).toContain('This file is not a profile exported as JSON.')
+    await choose('machine', '{ "name": "MK4 0.4", "inherits": "Prusa MK4" }')
+    await choose('process', '{"name":"0.20mm"}')
+    await choose('filament', '{"name":"PLA"}')
+    expect(dialog.textContent).not.toContain('This file is not a profile')
+    expect(dialog.textContent).toContain('Needs a name to save')
+    expect(createInventoryItem).not.toHaveBeenCalled()
+
+    const name = dialog.querySelector<HTMLInputElement>('#quoting-preset-name')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'MK4 PLA')
+    await act(async () => void name.dispatchEvent(new Event('input', { bubbles: true })))
+    await act(async () => [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Done')!.click())
+
+    expect(createInventoryItem).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        inventory: 'quotingPresets',
+        item: expect.objectContaining({
+          name: 'MK4 PLA',
+          engine: 'orcaslicer',
+          profiles: { machine: '{"inherits":"Prusa MK4","name":"MK4 0.4"}', process: '{"name":"0.20mm"}', filament: '{"name":"PLA"}' },
+        }),
+      }),
+    })
+  })
+})
