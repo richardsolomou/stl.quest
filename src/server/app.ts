@@ -862,12 +862,12 @@ async function createApp() {
       if (!found || !scope || identityRole(found.role) !== 'admin') return undefined
       const now = Date.now()
       if (apiTokenUseDue(found.lastUsedAt ?? undefined, now)) await repository!.recordApiTokenUse(found.workspace.id, found.id, now)
-      const workspace = { workspaceId: found.workspace.id, workspaceSlug: found.workspace.slug }
+      const membership = { workspaceId: found.workspace.id, workspaceSlug: found.workspace.slug }
       // A slicer worker acts as no member of the workspace: only the estimate methods take its identity.
       const apiIdentity: Identity =
         scope === 'estimate'
-          ? { ...found.user, ...workspace, role: 'requester', estimateWorker: true }
-          : { ...found.user, ...workspace, role: 'admin', workspaceRole: found.role }
+          ? { ...found.user, ...membership, role: 'requester', estimateWorker: true }
+          : { ...found.user, ...membership, role: 'admin', workspaceRole: found.role }
       setRequestIdentity(apiIdentity)
       return { ...(await runtime(found.workspace)), workspace: found.workspace, identity: apiIdentity, token: { scope } }
     }

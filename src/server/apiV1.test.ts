@@ -206,7 +206,11 @@ describe('API v1', () => {
     const { eq } = await import('drizzle-orm')
     await seeded(async (seed) => {
       // A scope a later release added, or a row edited by hand, which this release must not read as read.
-      await seed.database.update(apiTokens).set({ scope: 'admin' as ApiTokenScope }).where(eq(apiTokens.id, 'read')).run()
+      await seed.database
+        .update(apiTokens)
+        .set({ scope: 'admin' as ApiTokenScope })
+        .where(eq(apiTokens.id, 'read'))
+        .run()
     })
 
     const response = await printers(readToken)
