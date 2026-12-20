@@ -18,12 +18,26 @@ const native = vi.hoisted(() => {
     openAuthSessionAsync: vi.fn<(url: string, redirect: string) => Promise<{ type: string; url?: string }>>(),
     alert: vi.fn<(title: string, message?: string) => void>(),
     initialUrl: null as string | null,
+    /** Whether this phone has App Attest, read once when the shell loads, as the real module does. */
+    appAttest: true,
+    /** What the server is asked, by endpoint, and how it answers a start. */
+    posted: [] as { path: string; body: Record<string, unknown> }[],
+    startStatus: 200,
   }
 })
 
 const passThrough = ({ children }: { children?: ReactNode }) => children ?? null
 
 vi.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0' }))
+vi.mock('expo', () => ({ requireOptionalNativeModule: () => null }))
+vi.mock('@expo/app-integrity', () => ({
+  get isSupported() {
+    return native.appAttest
+  },
+  generateKeyAsync: async () => KEY_ID,
+  attestKeyAsync: async () => 'attestation',
+  generateAssertionAsync: async () => 'assertion',
+}))
 vi.mock('expo-crypto', () => ({
   CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
   getRandomBytes: (count: number) => crypto.getRandomValues(new Uint8Array(count)),
@@ -65,7 +79,7 @@ vi.mock('react-native', () => {
       addEventListener: () => ({ remove() {} }),
       openURL: vi.fn(),
     },
-    Platform: { OS: 'ios' },
+    Platform: { OS: 'ios', Version: '18.2' },
     Pressable: passThrough,
     StyleSheet: { create: <T,>(styles: T) => styles },
     Text: passThrough,
@@ -86,10 +100,24 @@ vi.mock('react-native-webview', () => ({
   }),
 }))
 
-const { default: App } = await import('../App')
-
 const ID = 'i'.repeat(32)
 const TOKEN = 't'.repeat(43)
+const CODE = 'k'.repeat(43)
+const KEY_ID = `${'K'.repeat(43)}=`
+const PROVIDER_URL = 'https://accounts.google.com/o/oauth2/v2/auth?state=s'
+const RETURN_URL = new URL('native-auth/return', APP_URL).href
+
+/** The server's side of a start, which `src/server/nativeAuthToken.test.ts` runs for real against the shell's start code. */
+vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+  const path = new URL(url).pathname.split('/').at(-1) ?? ''
+  native.posted.push({ path, body: JSON.parse(init.body as string) as Record<string, unknown> })
+  if (path === 'nonce') return Response.json({ nonce: 'n'.repeat(43) })
+  if (path === 'key') return Response.json({ ok: true })
+  if (native.startStatus !== 200) return Response.json({ message: 'app_not_proven' }, { status: native.startStatus })
+  return Response.json({ url: PROVIDER_URL, id: ID, token: TOKEN })
+})
+
+let App = (await import('../App')).default
 const request = { action: 'sign-in', provider: 'google', next: '/', requestSignUp: false }
 let root: Root
 
@@ -126,6 +154,8 @@ function storeAnswer() {
 const injected = () => native.injectJavaScript.mock.calls.map(([script]) => script)
 
 beforeEach(async () => {
+  native.posted = []
+  native.startStatus = 200
   native.store.clear()
   native.injectJavaScript.mockReset()
   native.openAuthSessionAsync.mockReset()
@@ -143,15 +173,100 @@ async function openShell() {
 }
 
 describe('the shell signing in with a provider', () => {
-  it('tells the page it runs no provider sign-in until the app-bound start ships', async () => {
+  it('tells the page it signs in with providers on a phone that can prove it', async () => {
     await openShell()
-    expect(native.webView.props.applicationNameForUserAgent).not.toContain('auth-session')
+    expect(native.webView.props.applicationNameForUserAgent).toContain('verified-auth-session')
   })
 
-  it.each([APP_URL, 'https://evil.example/'])('opens no sign-in on a custom scheme when %s asks for a provider', async (from) => {
+  it('proves the start, opens the provider on the verified return, and collects the answer the return carries', async () => {
+    native.openAuthSessionAsync.mockResolvedValue({ type: 'success', url: `${RETURN_URL}?attempt=${ID}&code=${CODE}` })
     await openShell()
-    await askForProvider(from)
-    expect([native.openAuthSessionAsync.mock.calls, stored(), injected()]).toEqual([[], undefined, []])
+
+    await askForProvider()
+
+    expect(native.posted.map(({ path }) => path)).toEqual(['nonce', 'key', 'nonce', 'start'])
+    expect(native.posted[3]?.body).toMatchObject({ ...request, platform: 'ios', keyId: KEY_ID, assertion: 'assertion' })
+    expect(native.openAuthSessionAsync.mock.calls).toEqual([[PROVIDER_URL, RETURN_URL, { preferUniversalLinks: true }]])
+    expect(stored()?.answer).toEqual({ id: ID, token: TOKEN, code: CODE, verifier: stored()?.verifier, next: '/' })
+    expect(injected()).toEqual([expect.stringContaining('native-auth-token/exchange')])
+    expect(injected()[0]).toContain(CODE)
+
+    await loadPage(APP_URL)
+    expect([injected()[1], stored(), native.alert.mock.calls]).toEqual([
+      expect.stringContaining('native-auth-token/consume'),
+      undefined,
+      [],
+    ])
+  })
+
+  it('opens one sign-in at a time', async () => {
+    let close: (result: { type: string }) => void = () => {}
+    native.openAuthSessionAsync.mockReturnValue(new Promise((resolve) => (close = resolve)))
+    await openShell()
+
+    await askForProvider()
+    await askForProvider()
+    expect(native.openAuthSessionAsync).toHaveBeenCalledTimes(1)
+
+    close({ type: 'cancel' })
+    await settle()
+    await askForProvider()
+    expect(native.openAuthSessionAsync).toHaveBeenCalledTimes(2)
+  })
+
+  it('says nothing when the person closes the sign-in or cancels at the provider', async () => {
+    native.openAuthSessionAsync.mockResolvedValueOnce({ type: 'cancel' })
+    native.openAuthSessionAsync.mockResolvedValueOnce({ type: 'success', url: `${RETURN_URL}?attempt=${ID}&error=access_denied` })
+    await openShell()
+
+    await askForProvider()
+    await askForProvider()
+    expect([native.alert.mock.calls, stored(), injected()]).toEqual([[], undefined, []])
+  })
+
+  it('tells the person when the provider refused the sign-in', async () => {
+    native.openAuthSessionAsync.mockResolvedValue({ type: 'success', url: `${RETURN_URL}?attempt=${ID}&error=email_not_found` })
+    await openShell()
+
+    await askForProvider()
+    expect([native.alert.mock.calls, stored(), injected()]).toEqual([
+      [['Sign-in did not finish', 'Return to STL Quest and try again.']],
+      undefined,
+      [],
+    ])
+  })
+
+  it('offers password sign-in when the server will not let this app start one', async () => {
+    native.startStatus = 403
+    await openShell()
+
+    await askForProvider()
+    expect(native.openAuthSessionAsync).not.toHaveBeenCalled()
+    expect(native.alert.mock.calls).toEqual([
+      ['Could not open sign-in', 'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.'],
+    ])
+  })
+
+  it('opens no sign-in for a page outside the app', async () => {
+    await openShell()
+    await askForProvider('https://evil.example/')
+    expect([native.posted, native.openAuthSessionAsync.mock.calls, stored(), injected()]).toEqual([[], [], undefined, []])
+  })
+
+  it('offers no provider and opens no sign-in on a phone without App Attest', async () => {
+    native.appAttest = false
+    vi.resetModules()
+    App = (await import('../App')).default
+    try {
+      await openShell()
+      await askForProvider()
+      expect(native.webView.props.applicationNameForUserAgent).not.toContain('verified-auth-session')
+      expect([native.posted, native.openAuthSessionAsync.mock.calls]).toEqual([[], []])
+    } finally {
+      native.appAttest = true
+      vi.resetModules()
+      App = (await import('../App')).default
+    }
   })
 
   it('collects a stored answer, then spends it on the page it lands on', async () => {
