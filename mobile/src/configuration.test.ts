@@ -67,8 +67,12 @@ describe('mobile application configuration', () => {
     expect(packageMetadata.dependencies).toHaveProperty('expo-notifications')
   })
 
-  it('claims links to the hosted service on iOS', () => {
-    expect(resolved.ios?.associatedDomains).toEqual(['applinks:stl.quest'])
+  it("claims links to the hosted service on iOS, and the provider sign-in's https return its authentication session takes", () => {
+    expect(resolved.ios?.associatedDomains).toEqual(['applinks:stl.quest', 'webcredentials:stl.quest'])
+  })
+
+  it('declares App Attest, which proves a provider sign-in starts in this app, against the service store builds use', () => {
+    expect(resolved.ios?.entitlements).toEqual({ 'com.apple.developer.devicecheck.appattest-environment': 'production' })
   })
 
   it('asks Android to verify one browsable link filter', () => {
@@ -81,6 +85,7 @@ describe('mobile application configuration', () => {
     const signIn = [
       '/sign-in',
       '/native-auth',
+      '/native-auth/return',
       '/api/auth/callback/google',
       '/api/auth/native-auth-token/exchange',
       '/api/storage/box/callback',

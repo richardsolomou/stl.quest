@@ -13,8 +13,9 @@
  * fails closed in every shell version.
  *
  * A feature that needs the shell adds its capability name to `NATIVE_CAPABILITIES` and its message types to `NativeMessage`
- * in its own pull request. Capability names are fixed at build time: the same list for every user, never per-user state,
- * because they travel in the user agent of every request. The first pull request that ships a capability also gives the
+ * in its own pull request. Capability names are fixed for the life of the shell's process: the same list for every user,
+ * never per-user state, because they travel in the user agent of every request. A capability may depend on what the device
+ * supports, as `verified-auth-session` does. The first pull request that ships a capability also gives the
  * shell's web view an `onMessage` handler; react-native-webview adds `window.ReactNativeWebView` only then, so until it does
  * `supportsNative()` is false everywhere.
  */

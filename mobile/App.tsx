@@ -1,8 +1,7 @@
 import { nativeApplicationVersion } from 'expo-application'
-import * as SecureStore from 'expo-secure-store'
 import { StatusBar } from 'expo-status-bar'
 import * as WebBrowser from 'expo-web-browser'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Animated,
@@ -60,11 +59,14 @@ import {
   nativeAuthConsumeScript,
   nativeAuthExchangeScript,
   nativeAuthLanding,
-  parsePendingNativeAuth,
-  PENDING_AUTH_KEY,
+  parseAuthSessionMessage,
+  type AuthSessionRequest,
   type NativeAuthAnswer,
 } from './src/nativeAuth'
 import { shellUserAgent } from './src/shell'
+import { forgetSignIn, storedSignIn, storeSignIn } from './src/pendingSignIn'
+import { signInWithProvider } from './src/verifiedAuth'
+import { VERIFIED_AUTH, verifiedAuthDevice } from './src/verifiedAuthDevice'
 
 /** The web application's `--background` in each theme, so the safe areas continue its header and the splash hands over to it. */
 const COLORS = {
@@ -74,7 +76,7 @@ const COLORS = {
 
 type Colors = (typeof COLORS)[keyof typeof COLORS]
 
-const USER_AGENT = shellUserAgent(Platform.OS, nativeApplicationVersion ?? packageMetadata.version)
+const USER_AGENT = shellUserAgent(Platform.OS, nativeApplicationVersion ?? packageMetadata.version, VERIFIED_AUTH)
 // Only iOS turns 'normal' into a number; Android's web view declares the prop numeric and crashes on launch given the word.
 const WEB_DECELERATION = Platform.OS === 'ios' ? 'normal' : undefined
 /** The splash image's width in `app.json`, so the opening screen holds it still as the splash hands over. */
@@ -95,9 +97,6 @@ async function openExternal(url: string) {
   }
   Alert.alert('Could not open link', 'No application on this device can open that link.')
 }
-
-const storedSignIn = async () => parsePendingNativeAuth(await SecureStore.getItemAsync(PENDING_AUTH_KEY))
-const forgetSignIn = () => SecureStore.deleteItemAsync(PENDING_AUTH_KEY).catch(() => undefined)
 
 function signInDidNotFinish(error: string) {
   // Cancelling at the provider is the person's own choice, so it needs no message.
@@ -202,6 +201,30 @@ function AppShell() {
     [commit, deliver],
   )
 
+  /**
+   * Runs a provider's sign-in in the system browser, since providers refuse an embedded web view, one at a time. The
+   * answer is stored before the web view collects it, so a shell the system stops in between collects it on its next launch.
+   */
+  const openAuthSession = useMemo(
+    () =>
+      oneAtATime(async (request: AuthSessionRequest) => {
+        if (!VERIFIED_AUTH) return
+        try {
+          const outcome = await signInWithProvider(request, verifiedAuthDevice)
+          if (outcome.kind === 'refused') return signInDidNotFinish(outcome.error)
+          if (outcome.kind === 'closed') return
+          await storeSignIn(outcome.pending).catch(() => undefined)
+          commitAndDrain(authReceived(shellRef.current, outcome.pending.answer))
+        } catch {
+          Alert.alert(
+            'Could not open sign-in',
+            'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.',
+          )
+        }
+      }),
+    [commitAndDrain],
+  )
+
   /** Settles an answer on the first page that loads after its form post: spends it, or says the server refused it. */
   const settleCollecting = (url: string) => {
     const answer = collecting.current
@@ -213,8 +236,7 @@ function AppShell() {
     else signInDidNotFinish('authentication_failed')
   }
 
-  // An answer stored before the system stopped the app is collected once it opens again. Starting a sign-in waits for the
-  // app-bound start (richardsolomou-hedge#274); the shell no longer takes answers on a custom scheme any app could claim.
+  // An answer stored before the system stopped the app is collected once it opens again.
   useEffect(() => {
     let active = true
     void storedSignIn()
@@ -342,6 +364,8 @@ function AppShell() {
         onMessage={({ nativeEvent }) => {
           // Only the app's own pages may ask, never a page outside it that the web view happens to show.
           if (classifyNavigation(nativeEvent.url).kind !== 'internal') return
+          const request = parseAuthSessionMessage(nativeEvent.data)
+          if (request) return void openAuthSession(request)
           answerPushMessage(nativeEvent.url, nativeEvent.data, (script) => webView.current?.injectJavaScript(script))
         }}
         onError={failWebLoad}

@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'quest.stl'
+version = '1.0.0'
+
+android {
+  namespace "quest.stl.authtab"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // Auth Tab, with its verified https return, first shipped in 1.9.
+  implementation "androidx.browser:browser:1.9.0"
+  // The activity result registry the Auth Tab launches through; Gradle resolves the app's newer copy when it has one.
+  implementation "androidx.activity:activity:1.9.3"
+}

@@ -9,6 +9,14 @@ import type { NativePlatform } from '../contracts/nativeBridge'
 import { account, nativeAppKey, session, user, verification } from '../db/schema'
 import { createAuth } from './auth'
 import { nativeAppBinding, type NativeAppBinding, type NativeStartProof } from './nativeAttestation'
+import {
+  signInWithProvider,
+  VerifiedAuthRefused,
+  type AppAttestDevice,
+  type PlayIntegrityDevice,
+  type VerifiedAuthDevice,
+  type VerifiedSignIn,
+} from '../../mobile/src/verifiedAuth'
 
 const SECRET = 'test-secret-0123456789abcdef0123456789abcdef'
 const ORIGIN = 'http://localhost:3000'
@@ -1313,5 +1321,181 @@ describe('an iOS start proven with App Attest', () => {
 
     expect(kept.status).toBe(403)
     expect(await native.repository.database.select().from(nativeAppKey).all()).toHaveLength(1)
+  })
+})
+
+describe('the STL Quest app shell signing in against this server', () => {
+  const PLAY_PROJECT = '123456789'
+  const APP_URL = `${ORIGIN}/`
+  const request = { action: 'sign-in', provider: 'google', next: '/plan', requestSignUp: false } as const
+  const keyId = (seed: number) => Buffer.alloc(32, seed).toString('base64')
+  const hex = (value: string) => crypto.createHash('sha256').update(value, 'utf8').digest('hex')
+  let cleanup: (() => void) | undefined
+  afterEach(() => {
+    cleanup?.()
+    vi.unstubAllGlobals()
+  })
+
+  /**
+   * Plays a phone and the platform services for the shell's own start code. The device signs exactly what the shell asks
+   * it to, and the binding takes only a proof of exactly what the server rebuilt: a key attested over the server's key
+   * challenge, an App Attest assertion over the server's client data, or a Play token over its SHA-256 in hex.
+   */
+  async function phone(platform: NativePlatform, options: { storedKey?: string; enclave?: string[] } = {}) {
+    const registered = new Set<string>()
+    const binding: NativeAppBinding = {
+      platforms: new Set(['ios', 'android']),
+      shellSettings: (asked): Record<string, string> => (asked === 'android' ? { cloudProjectNumber: PLAY_PROJECT } : {}),
+      registerKey: async (_keys, input) =>
+        input.attestation === `attested:${input.keyId}:${input.challenge}` && Boolean(registered.add(input.keyId)),
+      verifyStart: async (_keys, asked, proof, clientData) =>
+        asked === 'ios'
+          ? registered.has(proof.keyId ?? '') && proof.assertion === `signed:${proof.keyId}:${clientData}`
+          : proof.integrityToken === `token:${PLAY_PROJECT}:${hex(clientData)}`,
+    }
+    const native = await nativeAuth({ binding })
+    cleanup = () => void native.repository.close()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'google', '1001')
+    const state = {
+      cookie: '',
+      storedKey: options.storedKey ?? null,
+      enclave: new Set(options.enclave ?? (options.storedKey ? [options.storedKey] : [])),
+      generated: 0,
+      keyPosts: 0,
+    }
+    const play = { prepared: null as string | null, expires: false }
+    const browser = { cancels: false, returnUrl: '' }
+    const common = {
+      randomBytes: (count) => crypto.randomBytes(count),
+      sha256: async (value) => crypto.createHash('sha256').update(value, 'utf8').digest(),
+      // Android's networking adds the web view's cookie to the app's own requests.
+      fetch: (url, init) => {
+        if (url.endsWith('/native-auth-token/key')) state.keyPosts += 1
+        const headers = new Headers(init.headers)
+        if (state.cookie) headers.set('cookie', state.cookie)
+        return native.auth.handler(new Request(url, { ...init, headers }))
+      },
+      open: async (url, returnUrl) => {
+        browser.returnUrl = returnUrl.href
+        const authorization = new URL(url)
+        native.authorized(authorization)
+        native.signsIn({ sub: '1001', email: 'member@example.com' })
+        const answered = browser.cancels
+          ? await native.auth.handler(
+              new Request(`${ORIGIN}/api/auth/callback/google?error=access_denied&state=${authorization.searchParams.get('state')}`),
+            )
+          : await native.callback('google', authorization)
+        return answered.headers.get('location')
+      },
+    } satisfies Omit<VerifiedAuthDevice, 'platform'>
+    const appAttest: AppAttestDevice = {
+      storedKey: async () => state.storedKey,
+      storeKey: async (stored) => void (state.storedKey = stored),
+      generateKey: async () => {
+        const generated = keyId(100 + (state.generated += 1))
+        state.enclave.add(generated)
+        return generated
+      },
+      attestKey: async (attested, challenge) => `attested:${attested}:${challenge}`,
+      generateAssertion: async (signer, clientData) => {
+        if (!state.enclave.has(signer)) throw Object.assign(new Error('Invalid key provided'), { code: 'ERR_APP_INTEGRITY_INVALID_KEY' })
+        return `signed:${signer}:${clientData}`
+      },
+    }
+    const playIntegrity: PlayIntegrityDevice = {
+      prepare: async (project) => void (play.prepared = project),
+      request: async (requestHash) => {
+        // Google expires a prepared provider; the next request on it fails until it is prepared again.
+        if (play.expires) {
+          play.expires = false
+          play.prepared = null
+        }
+        if (!play.prepared) throw new Error('Integrity token provider is not prepared')
+        return `token:${play.prepared}:${requestHash}`
+      },
+    }
+    const device: VerifiedAuthDevice = platform === 'ios' ? { ...common, platform, appAttest } : { ...common, platform, playIntegrity }
+    /** Collects what the shell signed in with, as its WebView does, and says whom it signed in. */
+    const collect = async (outcome: VerifiedSignIn) => {
+      if (outcome.kind !== 'answered') return outcome
+      const { id, token, code, verifier } = outcome.pending.answer
+      const exchanged = await native.proof('exchange', { id, token, code }, { verifier })
+      return await native.signedInAs(native.sessionCookie(exchanged))
+    }
+    return { native, appAttest, state, play, browser, collect, signIn: () => signInWithProvider(request, device, APP_URL) }
+  }
+
+  it('signs in on iPhone by attesting a key once, proving each start, and collecting the verified return', async () => {
+    const shell = await phone('ios')
+
+    expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
+    expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
+    // A fresh key for each sign-in would leave the second one stored.
+    expect([shell.state.storedKey, shell.browser.returnUrl]).toEqual([keyId(101), `${ORIGIN}/native-auth/return`])
+  })
+
+  it('signs in on Android with a Play Integrity token over the start, preparing the provider again once it expires', async () => {
+    const shell = await phone('android')
+
+    expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
+    shell.play.expires = true
+    expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
+  })
+
+  it("starts on Android while the web view's session cookie rides along on the app's own request", async () => {
+    const shell = await phone('android')
+    shell.state.cookie = (await shell.native.signUpWithPassword('other@example.com')).get('cookie') ?? ''
+
+    expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
+  })
+
+  it('keeps the answer the shell collects for as long as the server keeps it, with the destination the page asked for', async () => {
+    const shell = await phone('ios')
+    const before = Date.now()
+
+    const outcome = await shell.signIn()
+
+    expect(outcome).toMatchObject({ kind: 'answered', pending: { ...request, answer: { next: '/plan' } } })
+    const expiresAt = outcome.kind === 'answered' ? outcome.pending.expiresAt : 0
+    expect(expiresAt - before).toBeGreaterThanOrEqual(3 * 60 * 1000)
+    expect(expiresAt - Date.now()).toBeLessThanOrEqual(3 * 60 * 1000)
+  })
+
+  it.each([
+    ['the server forgot', { storedKey: keyId(1) }],
+    ['the Secure Enclave lost after a reinstall', { storedKey: keyId(1), enclave: [] }],
+  ])('replaces a stored App Attest key %s, once, and signs in', async (_, options) => {
+    const shell = await phone('ios', options)
+
+    expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
+    expect(shell.state.storedKey).toBe(keyId(101))
+  })
+
+  it('keeps its key and stops when the deployment keeps native sign-in off', async () => {
+    const shell = await phone('ios')
+    await shell.signIn()
+    shell.native.setNativeSocialSignIn(false)
+
+    await expect(shell.signIn()).rejects.toEqual(new VerifiedAuthRefused('native_sign_in_off'))
+    expect(shell.state.storedKey).toBe(keyId(101))
+  })
+
+  it.each([
+    ['replacing a stored key', keyId(1)],
+    ['on a fresh install', undefined],
+  ])('stops after the one fresh key the server refuses too, %s', async (_, storedKey) => {
+    const shell = await phone('ios', { storedKey })
+    shell.appAttest.attestKey = async (attested) => `attested:${attested}:another challenge`
+
+    await expect(shell.signIn()).rejects.toEqual(new VerifiedAuthRefused('app_not_proven'))
+    expect([shell.state.storedKey, shell.state.keyPosts]).toEqual([null, 1])
+  })
+
+  it('reports the refusal the return carries, such as the person cancelling at the provider', async () => {
+    const shell = await phone('ios')
+    shell.browser.cancels = true
+
+    expect(await shell.signIn()).toEqual({ kind: 'refused', error: 'access_denied' })
   })
 })
