@@ -154,7 +154,7 @@ Authorization: Bearer stlq_spoolman_…
 Content-Type: application/octet-stream
 ```
 
-`GET` answers `{"runs": [{"run_id": "512", "archive_id": "88"}]}`, at most ten prints. `POST` takes the file's bytes and answers `204` once read (or for a print that no longer wants a file), `404` for a run STL Quest hasn't received, `413` over 64 MB, `415` for anything but `application/octet-stream`, and `422` for a file that is not a sliced plate with labelled objects, or holds several plates without `plate`. It answers `429` with `Retry-After` when the file waited 30 seconds for room in the memory budget, and nothing about the print changes until it is sent again. `DELETE` says the bridge cannot send a run's file and answers `204`, or `404` for a run STL Quest hasn't received. All three share a limit of 20 requests a minute per token.
+`GET` answers `{"runs": [{"run_id": "512", "archive_id": "88"}]}`, at most ten prints. `POST` takes the file's bytes and answers `204` once read (or for a print that no longer wants a file), `404` for a run STL Quest hasn't received, `413` over 64 MB, `415` for anything but `application/octet-stream`, and `422` for a file that is not a sliced plate with labelled objects, or holds several plates without `plate`. It answers `429` with `Retry-After` when the file waited 30 seconds for room in the memory budget, and nothing about the print changes: the bridge waits that long, as for its rate limit, and sends it again. `DELETE` says the bridge cannot send a run's file and answers `204`, or `404` for a run STL Quest hasn't received. All three share a limit of 20 requests a minute per token.
 
 The bridge's skipped objects use their own endpoint, with the same token and the 60-a-minute limit of spool usage:
 
