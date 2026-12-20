@@ -30,6 +30,8 @@ export const ENGINE = 'orcaslicer'
 const LEASE_MS = 10 * 60_000
 /** Room in the lease for the download and the result after the engine stops. */
 const LEASE_MARGIN_MS = 60_000
+/** How long one call to STL Quest may take, and so the part of a claim kept back for posting its outcome. */
+const REQUEST_TIMEOUT_MS = 60_000
 const MAX_BACKOFF_MS = 5 * 60_000
 
 export type Config = {
@@ -94,9 +96,16 @@ export function readConfig(environment: Environment): Config {
 export type Claim = {
   id: string
   attempt: number
+  leaseExpiresAt: string
   model: { format: string; url: string }
   preset: { id: string; name: string; engine: string; digest: string; profiles: Partial<Record<string, unknown>> }
 }
+
+/**
+ * A claim with the time, on this machine's clock, by which its download and slice must end so its outcome is posted
+ * while STL Quest still holds the claim.
+ */
+export type Job = Claim & { deadlineMs: number }
 
 export type Log = (message: string) => void
 
@@ -115,13 +124,13 @@ async function stlQuest(
   method: 'GET' | 'POST',
   url: string,
   fetcher: typeof fetch,
-  { body, passed = [] }: { body?: unknown; passed?: number[] } = {},
+  { body, passed = [], signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS) }: { body?: unknown; passed?: number[]; signal?: AbortSignal } = {},
 ) {
   const response = await fetcher(url, {
     method,
     headers: { authorization: `Bearer ${config.token}`, ...(body !== undefined && { 'content-type': 'application/json' }) },
     ...(body !== undefined && { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(60_000),
+    signal,
   })
   if (response.ok || passed.includes(response.status)) return response
   const reason = await response.text().catch(() => '')
@@ -131,22 +140,32 @@ async function stlQuest(
   throw new Error(`STL Quest answered ${response.status} ${reason.slice(0, 200)}`.trim())
 }
 
-/** Claims the next print to estimate, or undefined when STL Quest has nothing to estimate. */
-export async function claim(config: Config, fetcher: typeof fetch = fetch): Promise<Claim | undefined> {
+/**
+ * Claims the next print to estimate, or undefined when STL Quest has nothing to estimate. The claim's lease is measured
+ * against STL Quest's own clock, from its Date header, so a clock that differs here does not shorten or stretch it.
+ */
+export async function claim(config: Config, fetcher: typeof fetch = fetch): Promise<Job | undefined> {
   const response = await stlQuest(config, 'POST', config.claimUrl, fetcher)
   if (response.status === 204) return undefined
   if (response.status !== 201) throw new Error(`STL Quest answered a claim with ${response.status}`)
-  return (await response.json()) as Claim
+  const receivedAt = Date.now()
+  const claimed = (await response.json()) as Claim
+  const serverNow = Date.parse(response.headers.get('date') ?? '')
+  const leaseLeft = Date.parse(claimed.leaseExpiresAt) - (Number.isFinite(serverNow) ? serverNow : receivedAt)
+  return {
+    ...claimed,
+    deadlineMs: receivedAt + (Number.isFinite(leaseLeft) ? Math.min(leaseLeft, LEASE_MS) : LEASE_MS) - REQUEST_TIMEOUT_MS,
+  }
 }
 
 /**
  * Downloads a claim's model into `file`, refusing one past `config.modelMaxBytes`. Its address must stay on STL Quest's
- * origin, so the token is never sent anywhere else.
+ * origin, so the token is never sent anywhere else. `signal` bounds the whole transfer, not only the answer's headers.
  */
-export async function downloadModel(config: Config, job: Claim, file: string, fetcher: typeof fetch = fetch) {
+export async function downloadModel(config: Config, job: Claim, file: string, fetcher: typeof fetch = fetch, signal?: AbortSignal) {
   const url = new URL(job.model.url, config.origin)
   if (url.origin !== config.origin) throw new Error('STL Quest named a model on another origin')
-  const response = await stlQuest(config, 'GET', url.href, fetcher)
+  const response = await stlQuest(config, 'GET', url.href, fetcher, { ...(signal && { signal }) })
   if (!response.body) throw new Error('STL Quest sent no model')
   const declared = Number(response.headers.get('content-length'))
   if (declared > config.modelMaxBytes) throw tooLarge(config)
@@ -183,7 +202,8 @@ export async function report(config: Config, job: Claim, outcome: Estimate | Est
   return response.status === 404 || response.status === 409 ? 'stale' : 'stored'
 }
 
-export type Slicer = (scratch: string, modelFile: string, profiles: Profiles) => Promise<Estimate>
+/** Slices a model with resolved profiles, stopping as timed out after `timeoutMs`. */
+export type Slicer = (scratch: string, modelFile: string, profiles: Profiles, timeoutMs: number) => Promise<Estimate>
 
 /**
  * Estimates one claim in a fresh scratch folder and reports the outcome; the folder is deleted whatever happens. A
@@ -192,7 +212,7 @@ export type Slicer = (scratch: string, modelFile: string, profiles: Profiles) =>
  */
 export async function estimate(
   config: Config,
-  job: Claim,
+  job: Job,
   presets: EnginePresets,
   slice: Slicer,
   { fetcher = fetch, log = () => {}, signal }: { fetcher?: typeof fetch; log?: Log; signal?: AbortSignal } = {},
@@ -201,7 +221,7 @@ export async function estimate(
   try {
     let outcome: Estimate | EstimateFailure
     try {
-      outcome = await sliceClaim(config, job, presets, slice, scratch, fetcher, log)
+      outcome = await sliceClaim(config, job, presets, slice, scratch, fetcher, log, signal)
     } catch (error) {
       if (!(error instanceof EstimateFailure)) throw error
       outcome = error
@@ -222,12 +242,13 @@ export async function estimate(
 
 async function sliceClaim(
   config: Config,
-  job: Claim,
+  job: Job,
   presets: EnginePresets,
   slice: Slicer,
   scratch: string,
   fetcher: typeof fetch,
   log: Log,
+  stop: AbortSignal | undefined,
 ) {
   if (job.preset.engine !== ENGINE) throw new EstimateFailure('invalid_preset', `this worker runs ${ENGINE}, not ${job.preset.engine}`)
   const format = job.model.format.toLowerCase()
@@ -239,8 +260,20 @@ async function sliceClaim(
     profiles[kind] = profile
   }
   const modelFile = path.join(scratch, `model.${format}`)
-  await downloadModel(config, job, modelFile, fetcher)
-  return await slice(scratch, modelFile, profiles)
+  const timeLeft = () => job.deadlineMs - Date.now()
+  const outOfTime = new EstimateFailure('timeout', 'the model did not download in time to slice it while STL Quest held the claim')
+  if (timeLeft() <= 0) throw outOfTime
+  const deadline = AbortSignal.timeout(timeLeft())
+  try {
+    await downloadModel(config, job, modelFile, fetcher, stop ? AbortSignal.any([stop, deadline]) : deadline)
+  } catch (error) {
+    if (deadline.aborted && !stop?.aborted) throw outOfTime
+    throw error
+  }
+  // The slice ends by the claim's deadline, even when its own limit is longer than what is left of the claim.
+  const timeoutMs = Math.min(config.engine.limits.timeoutMs, timeLeft())
+  if (timeoutMs <= 0) throw outOfTime
+  return await slice(scratch, modelFile, profiles, timeoutMs)
 }
 
 /**
@@ -255,9 +288,13 @@ export async function run(
   const presets = await EnginePresets.load(config.presetsDir)
   const engine: Slicer =
     slice ??
-    ((scratch, modelFile, profiles) =>
+    ((scratch, modelFile, profiles, timeoutMs) =>
       runEngine(
-        { ...config.engine, deadline: AbortSignal.any([signal, AbortSignal.timeout(config.engine.limits.timeoutMs)]) },
+        {
+          ...config.engine,
+          limits: { ...config.engine.limits, timeoutMs },
+          deadline: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+        },
         scratch,
         modelFile,
         profiles,

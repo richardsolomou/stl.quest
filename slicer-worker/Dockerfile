@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1
 ARG UBUNTU=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
-FROM ${UBUNTU} AS engine
+# The engine is unpacked on the build machine, never run, so either architecture's image builds anywhere.
+FROM --platform=$BUILDPLATFORM ${UBUNTU} AS engine
 ARG TARGETARCH
 ARG ORCA_VERSION=2.5.4
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl squashfs-tools && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 RUN set -eu; \
     case "$TARGETARCH" in \
@@ -14,8 +15,14 @@ RUN set -eu; \
     esac; \
     curl -fsSLo orca.AppImage "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v${ORCA_VERSION}/${asset}"; \
     echo "$sum  orca.AppImage" | sha256sum -c -; \
-    chmod +x orca.AppImage; ./orca.AppImage --appimage-extract >/dev/null; \
-    mv squashfs-root /opt/orca; chmod -R a+rX /opt/orca; \
+    # An AppImage is a small ELF runtime with the application's squashfs right after its section headers.
+    shoff=$(od -An -t u8 -j 40 -N 8 orca.AppImage | tr -d ' '); \
+    shentsize=$(od -An -t u2 -j 58 -N 2 orca.AppImage | tr -d ' '); \
+    shnum=$(od -An -t u2 -j 60 -N 2 orca.AppImage | tr -d ' '); \
+    offset=$((shoff + shentsize * shnum)); \
+    test "$(od -An -c -j "$offset" -N 4 orca.AppImage | tr -d ' ')" = hsqs; \
+    unsquashfs -q -no-xattrs -d /opt/orca -o "$offset" orca.AppImage; \
+    chmod -R a+rX /opt/orca; \
     # The engine's embedded Python runs pipeline plugins, which an estimate never uses: without its standard library, none can start.
     rm -rf /opt/orca/lib/python; \
     curl -fsSLo OrcaSlicer-${ORCA_VERSION}.tar.gz "https://github.com/OrcaSlicer/OrcaSlicer/archive/refs/tags/v${ORCA_VERSION}.tar.gz"; \

@@ -3,7 +3,19 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EnginePresets, EstimateFailure } from './engine'
-import { claim, downloadModel, estimate, readConfig, report, RetryLater, run, type Claim, type Config, type Slicer } from './worker'
+import {
+  claim,
+  downloadModel,
+  estimate,
+  readConfig,
+  report,
+  RetryLater,
+  run,
+  type Claim,
+  type Config,
+  type Job,
+  type Slicer,
+} from './worker'
 
 const environment = { STLQUEST_URL: 'https://prints.example.com/stlquest/', STLQUEST_TOKEN: 'stlq_slicer_token' }
 
@@ -28,9 +40,10 @@ afterEach(async () => {
   await fs.rm(temp, { recursive: true, force: true })
 })
 
-const job: Claim = {
+const claimed: Claim = {
   id: 'job 1',
   attempt: 1,
+  leaseExpiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
   model: { format: 'stl', url: '/stlquest/api/v1/estimate-jobs/job%201/model' },
   preset: {
     id: 'preset-1',
@@ -40,11 +53,13 @@ const job: Claim = {
     profiles: { machine: { name: 'm' }, process: { inherits: 'base', wall_loops: '3' }, filament: { name: 'f' } },
   },
 }
+/** The claim as the worker holds it, with most of its lease left. */
+const job: Job = { ...claimed, deadlineMs: Date.now() + 9 * 60_000 }
 
 type Call = { url: string; method: string; authorization: string | null; body?: unknown }
 
 /** A stand-in for STL Quest: answers each call with the next response `answer` gives, and records every call. */
-function stlQuest(answer: (call: Call) => Response | Promise<Response>) {
+function stlQuest(answer: (call: Call, signal?: AbortSignal | null) => Response | Promise<Response>) {
   const calls: Call[] = []
   const fetcher = (async (input: string | URL, init?: RequestInit) => {
     const call: Call = {
@@ -54,7 +69,7 @@ function stlQuest(answer: (call: Call) => Response | Promise<Response>) {
       ...(typeof init?.body === 'string' && { body: JSON.parse(init.body) }),
     }
     calls.push(call)
-    return await answer(call)
+    return await answer(call, init?.signal)
   }) as typeof fetch
   return { fetcher, calls }
 }
@@ -64,7 +79,7 @@ const serve = (call: Call) =>
   call.url.endsWith('/model')
     ? new Response(model)
     : call.url.endsWith('/estimate-jobs')
-      ? Response.json(job, { status: 201 })
+      ? Response.json(claimed, { status: 201 })
       : Response.json({})
 
 describe('readConfig', () => {
@@ -114,10 +129,26 @@ describe('readConfig', () => {
 
 describe('claim', () => {
   it('posts with the token and reads a claim, or nothing to do', async () => {
-    const claimed = stlQuest(() => Response.json(job, { status: 201 }))
-    expect(await claim(config, claimed.fetcher)).toEqual(job)
-    expect(claimed.calls).toEqual([{ url: config.claimUrl, method: 'POST', authorization: 'Bearer stlq_slicer_token' }])
+    const answered = stlQuest(() => Response.json(claimed, { status: 201 }))
+    expect(await claim(config, answered.fetcher)).toMatchObject(claimed)
+    expect(answered.calls).toEqual([{ url: config.claimUrl, method: 'POST', authorization: 'Bearer stlq_slicer_token' }])
     expect(await claim(config, stlQuest(() => new Response(null, { status: 204 })).fetcher)).toBeUndefined()
+  })
+
+  it('ends the job a minute before the lease, measured on STL Quest’s clock', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.parse('2026-12-20T12:00:00Z'))
+      // STL Quest's clock runs an hour behind this machine's, and it leases the claim for 5 minutes.
+      const lease = { ...claimed, leaseExpiresAt: '2026-12-20T11:05:00.000Z' }
+      const answered = stlQuest(() => Response.json(lease, { status: 201, headers: { date: 'Sun, 20 Dec 2026 11:00:00 GMT' } }))
+      expect((await claim(config, answered.fetcher))?.deadlineMs).toBe(Date.parse('2026-12-20T12:04:00Z'))
+      // Without a Date header, the lease is read on this machine's clock.
+      const local = stlQuest(() => Response.json({ ...claimed, leaseExpiresAt: '2026-12-20T12:03:00.000Z' }, { status: 201 }))
+      expect((await claim(config, local.fetcher))?.deadlineMs).toBe(Date.parse('2026-12-20T12:02:00Z'))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says how to fix a refused token, and waits as long as STL Quest asks', async () => {
@@ -200,43 +231,75 @@ describe('report', () => {
 })
 
 describe('estimate', () => {
+  /**
+   * A stand-in engine whose estimate comes from what it is given: seconds from the model's size and the inherited
+   * layer height, grams from the profile's own wall loops. It refuses a profile that still runs a script, and needs
+   * a minute to slice.
+   */
+  const engine: Slicer = async (scratch, modelFile, profiles, timeoutMs) => {
+    if (path.dirname(modelFile) !== scratch) throw new EstimateFailure('engine_error', 'the model is outside the scratch folder')
+    if ('post_process' in profiles.process) throw new EstimateFailure('invalid_preset', 'a script would run')
+    if (timeoutMs < 60_000) throw new EstimateFailure('timeout', `the engine ran past ${timeoutMs / 1_000} s`)
+    const size = (await fs.readFile(modelFile)).length
+    return { seconds: size * 100 + Number(profiles.process.layer_height) * 1_000, grams: Number(profiles.process.wall_loops) }
+  }
+
   it('slices the downloaded model with the resolved profiles, reports the estimate, and deletes the scratch folder', async () => {
     const { fetcher, calls } = stlQuest(serve)
-    const seen: Parameters<Slicer>[] = []
-    const slice: Slicer = async (...args) => {
-      seen.push(args)
-      expect(await fs.readFile(args[1])).toEqual(model)
-      return { seconds: 600, grams: 5 }
-    }
     const log = vi.fn()
-    expect(await estimate(config, job, presets, slice, { fetcher, log })).toEqual({ seconds: 600, grams: 5 })
-    expect(seen[0][1]).toBe(path.join(seen[0][0], 'model.stl'))
-    expect(seen[0][2]).toEqual({
-      machine: { name: 'm' },
-      process: { name: 'base', layer_height: '0.2', wall_loops: '3' },
-      filament: { name: 'f' },
+    expect(await estimate(config, job, presets, engine, { fetcher, log })).toEqual({ seconds: 1_300, grams: 3 })
+    expect(calls.at(-1)).toMatchObject({
+      url: `${config.claimUrl}/job%201/result`,
+      body: { seconds: 1_300, grams: 3, engineVersion: 'unknown', presetDigest: 'digest-1' },
     })
-    expect(calls.at(-1)?.body).toEqual({ seconds: 600, grams: 5, engineVersion: 'unknown', presetDigest: 'digest-1' })
     expect(log.mock.calls.map(([line]) => line)).toEqual([
       'preset preset-1: left out post_process from its process profile',
-      'estimate job 1: 600 s, 5 g',
+      'estimate job 1: 1300 s, 3 g',
     ])
     expect(await fs.readdir(config.workDir)).toEqual([])
   })
 
+  it('slices only in what is left of the claim, and reports a timeout when too little is left', async () => {
+    const outcomes = async (deadlineMs: number) => {
+      const { fetcher, calls } = stlQuest(serve)
+      await estimate(config, { ...job, deadlineMs }, presets, engine, { fetcher })
+      return calls.map(({ url, body }) => [url.split('/').at(-1), (body as { code?: string } | undefined)?.code].filter(Boolean).join(' '))
+    }
+    expect(await outcomes(Date.now() + 2 * 60_000)).toEqual(['model', 'result'])
+    expect(await outcomes(Date.now() + 30_000)).toEqual(['model', 'failure timeout'])
+    // A claim that ran out before the download is reported without fetching the model.
+    expect(await outcomes(Date.now() - 1)).toEqual(['failure timeout'])
+  })
+
+  it('reports a timeout when the model is still downloading at the claim’s deadline', async () => {
+    const { fetcher, calls } = stlQuest((call, signal) => {
+      if (!call.url.endsWith('/model')) return serve(call)
+      // A model that never finishes arriving: like fetch's, its stream errors when the download is aborted.
+      return new Response(
+        new ReadableStream({
+          start: (controller) => {
+            controller.enqueue(new Uint8Array(4))
+            signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true })
+          },
+        }),
+      )
+    })
+    await estimate(config, { ...job, deadlineMs: Date.now() + 20 }, presets, engine, { fetcher })
+    expect(calls.at(-1)).toMatchObject({ url: `${config.claimUrl}/job%201/failure`, body: { code: 'timeout' } })
+    expect(await fs.readdir(config.workDir)).toEqual([])
+  })
+
   it('reports another engine’s preset, an unsupported format, or an unusable profile without slicing or downloading', async () => {
-    const slice = vi.fn<Slicer>()
-    const claims: [Claim, string][] = [
+    const claims: [Job, string][] = [
       [{ ...job, preset: { ...job.preset, engine: 'other' } }, 'invalid_preset'],
       [{ ...job, model: { ...job.model, format: 'step' } }, 'unsupported_model'],
       [{ ...job, preset: { ...job.preset, profiles: { ...job.preset.profiles, machine: 'text' } } }, 'invalid_preset'],
     ]
-    for (const [claimed, code] of claims) {
+    for (const [refused, code] of claims) {
       const { fetcher, calls } = stlQuest(serve)
-      await estimate(config, claimed, presets, slice, { fetcher })
+      await estimate(config, refused, presets, engine, { fetcher })
       expect(calls.map(({ url, body }) => [url.split('/').at(-1), (body as { code: string }).code])).toEqual([['failure', code]])
     }
-    expect(slice).not.toHaveBeenCalled()
     expect(await fs.readdir(config.workDir)).toEqual([])
   })
 

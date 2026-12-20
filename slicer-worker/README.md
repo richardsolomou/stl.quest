@@ -15,15 +15,15 @@ docker run -d --name stlquest-slicer-worker --restart unless-stopped \
   ghcr.io/richardsolomou/stl.quest-slicer-worker:latest
 ```
 
-| Variable                | Default  | What it does                                                                                                                                    |
-| ----------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STLQUEST_URL`          | required | STL Quest's address, with its base path if it has one. It must use HTTPS unless it is `localhost` or `STLQUEST_ALLOW_HTTP=true`.                |
-| `STLQUEST_TOKEN`        | required | A Slicer worker token from **Settings → API**. It starts with `stlq_slicer_`.                                                                   |
-| `STLQUEST_ALLOW_HTTP`   | `false`  | Allows plain HTTP to STL Quest on a network you trust.                                                                                          |
-| `POLL_SECONDS`          | `30`     | How long to wait before asking again when there is nothing to estimate.                                                                         |
-| `SLICE_TIMEOUT_SECONDS` | `300`    | The time limit for one slice. At most 540, so a slice ends while STL Quest holds its 10-minute claim.                                           |
-| `SLICE_MEMORY_MB`       | `2048`   | The memory cap for one slice. Give the container more than this, so the worker reports a model that needs more instead of being killed with it. |
-| `MODEL_MAX_MB`          | `512`    | The largest model it downloads.                                                                                                                 |
+| Variable                | Default  | What it does                                                                                                                                               |
+| ----------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STLQUEST_URL`          | required | STL Quest's address, with its base path if it has one. It must use HTTPS unless it is `localhost` or `STLQUEST_ALLOW_HTTP=true`.                           |
+| `STLQUEST_TOKEN`        | required | A Slicer worker token from **Settings → API**. It starts with `stlq_slicer_`.                                                                              |
+| `STLQUEST_ALLOW_HTTP`   | `false`  | Allows plain HTTP to STL Quest on a network you trust.                                                                                                     |
+| `POLL_SECONDS`          | `30`     | How long to wait before asking again when there is nothing to estimate.                                                                                    |
+| `SLICE_TIMEOUT_SECONDS` | `300`    | The time limit for one slice. At most 540. The download and slice also end a minute before STL Quest's 10-minute claim does, so the outcome posts in time. |
+| `SLICE_MEMORY_MB`       | `2048`   | The memory cap for one slice. Give the container more than this, so the worker reports a model that needs more instead of being killed with it.            |
+| `MODEL_MAX_MB`          | `512`    | The largest model it downloads.                                                                                                                            |
 
 ## What its token can do
 

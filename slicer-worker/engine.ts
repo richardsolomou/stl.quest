@@ -74,7 +74,7 @@ export class EnginePresets {
     for (const entry of (await fs.readdir(root, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue
       const vendor = entry.name.slice(0, -'.json'.length)
-      const index = JSON.parse(await fs.readFile(path.join(root, entry.name), 'utf8')) as Record<string, unknown>
+      const index = parseJson(await fs.readFile(path.join(root, entry.name), 'utf8')) as Record<string, unknown>
       const presets = { machine: new Map(), process: new Map(), filament: new Map() } as VendorIndex['presets']
       for (const kind of PROFILE_KINDS) {
         const list = index[`${kind}_list`]
@@ -98,7 +98,11 @@ export class EnginePresets {
     const file = path.resolve(this.root, vendor.vendor, vendor.presets[kind].get(name)!)
     // An index entry naming a file outside its vendor's folder is never followed.
     if (!file.startsWith(path.resolve(this.root, vendor.vendor) + path.sep)) throw new Error(`engine preset ${name} is outside its folder`)
-    return JSON.parse(await fs.readFile(file, 'utf8')) as Profile
+    try {
+      return parseJson(await fs.readFile(file, 'utf8')) as Profile
+    } catch {
+      throw new EstimateFailure('engine_error', `the engine preset ${name} cannot be read`)
+    }
   }
 }
 
@@ -300,7 +304,8 @@ async function supervise(runner: EngineRunner, cwd: string, args: string[], env:
   else deadline.addEventListener('abort', onDeadline, { once: true })
   const readResident = runner.residentBytes ?? residentBytes
   let sampling = false
-  const sampler = setInterval(() => {
+  // The first reading is taken as the engine starts, then one every `sampleMs`.
+  const sample = () => {
     if (sampling || child.pid === undefined) return
     sampling = true
     readResident(child.pid)
@@ -311,7 +316,9 @@ async function supervise(runner: EngineRunner, cwd: string, args: string[], env:
       .finally(() => {
         sampling = false
       })
-  }, runner.sampleMs ?? 250)
+  }
+  sample()
+  const sampler = setInterval(sample, runner.sampleMs ?? 250)
   try {
     return await new Promise<Exit>((resolve, reject) => {
       child.once('error', reject)
@@ -342,9 +349,14 @@ export async function residentBytes(processGroup: number) {
   return total
 }
 
+/** Parses JSON, past the byte order mark some of the engine's own preset files start with. */
+function parseJson(text: string): unknown {
+  return JSON.parse(text.replace(/^\uFEFF/, ''))
+}
+
 async function readJson(file: string) {
   try {
-    return JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, unknown>
+    return parseJson(await fs.readFile(file, 'utf8')) as Record<string, unknown>
   } catch {
     return undefined
   }

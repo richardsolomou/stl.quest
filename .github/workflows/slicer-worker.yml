@@ -19,41 +19,102 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/stl.quest-slicer-worker
+  # Only main publishes, so a manual run on another branch never moves the `latest` users pull.
+  PUBLISH: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+
 jobs:
   image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+    name: Image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    # Each architecture builds and slices on its own hardware: emulation would run the engine many times slower.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
-      # Each architecture's image slices the fixture models with the engine it carries, offline, read-only, with no
-      # capabilities, and inside the memory a small host would give it.
-      - name: Check the worker estimates on amd64 and arm64
+      - uses: docker/build-push-action@v7
+        with:
+          context: slicer-worker
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: slicer-worker:check
+      # The image slices the fixture models with the engine it carries, offline, read-only, with no capabilities, and
+      # inside the memory a small host would give it.
+      - name: Check the worker estimates
         run: |
-          for platform in linux/amd64 linux/arm64; do
-            docker buildx build --load --platform "$platform" -t slicer-worker:check slicer-worker
-            docker run --rm --platform "$platform" slicer-worker:check 2>&1 | grep -q 'STLQUEST_URL is required'
-            docker run --rm --platform "$platform" --network none --read-only --tmpfs /tmp --cap-drop ALL \
-              --security-opt no-new-privileges --memory 3g slicer-worker:check node contract.ts
-          done
+          docker run --rm slicer-worker:check 2>&1 | grep -q 'STLQUEST_URL is required'
+          docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges --memory 3g slicer-worker:check node contract.ts
       - uses: docker/login-action@v4.8.0
-        # Only main publishes, so a manual run on another branch never moves the `latest` users pull.
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: env.PUBLISH == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # The same build again, from the checked build's cache, pushed by digest for the multi-platform tag below.
       - uses: docker/build-push-action@v7
+        id: push
+        if: env.PUBLISH == 'true'
         with:
           context: slicer-worker
-          platforms: linux/amd64,linux/arm64
-          push: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+          platforms: ${{ matrix.platform }}
           provenance: mode=max
           sbom: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/stl.quest-slicer-worker:latest
-            ghcr.io/${{ github.repository_owner }}/stl.quest-slicer-worker:sha-${{ github.sha }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - name: Export digest
+        if: env.PUBLISH == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+      - uses: actions/upload-artifact@v7
+        if: env.PUBLISH == 'true'
+        with:
+          name: slicer-worker-digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish image
+    needs: image
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: slicer-worker-digests-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag both architectures
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          images=()
+          for digest in *; do
+            images+=("${IMAGE}@sha256:${digest}")
+          done
+          docker buildx imagetools create --tag "${IMAGE}:latest" --tag "${IMAGE}:sha-${GITHUB_SHA}" "${images[@]}"

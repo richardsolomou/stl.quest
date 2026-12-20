@@ -113,6 +113,7 @@ const server = createServer(async (request, response) => {
     const claim: Claim = {
       id: next.id,
       attempt: 1,
+      leaseExpiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
       model: { format: next.format, url: `/api/v1/estimate-jobs/${next.id}/model` },
       preset: { id: `preset-${next.id}`, name: next.id, engine: 'orcaslicer', digest: `digest-${next.id}`, profiles: next.profiles },
     }

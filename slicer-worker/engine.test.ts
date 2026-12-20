@@ -89,6 +89,24 @@ describe('resolveProfile', () => {
     expect(dropped).toEqual(['post_process', 'slicing_pipeline_plugin', 'print_host'])
   })
 
+  it('reads engine presets and indexes that start with a byte order mark, and reports one it cannot read', async () => {
+    await presetTree({ Vendor: { process: [{ type: 'process', name: 'common', layer_height: '0.3' }] } })
+    const root = path.join(temp, 'profiles')
+    for (const file of [path.join(root, 'Vendor.json'), path.join(root, 'Vendor', 'process', 'common.json')])
+      await fs.writeFile(file, `\uFEFF${await fs.readFile(file, 'utf8')}`)
+    const presets = await EnginePresets.load(root)
+    expect((await resolveProfile('process', { name: 'Mine', inherits: 'common' }, presets)).profile).toEqual({
+      type: 'process',
+      name: 'Mine',
+      layer_height: '0.3',
+    })
+    await fs.writeFile(path.join(root, 'Vendor', 'process', 'common.json'), '{ not json')
+    expect(await failure(resolveProfile('process', { name: 'Mine', inherits: 'common' }, presets))).toEqual({
+      code: 'engine_error',
+      detail: 'the engine preset common cannot be read',
+    })
+  })
+
   it('takes a profile with nothing to inherit as it is, less the dropped settings', async () => {
     const presets = await presetTree({ Vendor: { machine: [{ name: 'unused' }] } })
     const flat = Object.fromEntries(DROPPED_SETTINGS.map((key) => [key, 'x']))
@@ -349,7 +367,6 @@ describe('runEngine', () => {
         command: await fakeEngine(),
         limits: { ...limits, timeoutMs: 120_000 },
         deadline: deadline.signal,
-        sampleMs: 1,
         // The first reading means the engine runs; the deadline passes then.
         residentBytes: async (processGroup) => {
           group = processGroup
@@ -371,7 +388,7 @@ describe('runEngine', () => {
     expect(
       await failure(
         runEngine(
-          { command, limits: { ...limits, memoryBytes: 2 ** 20 }, sampleMs: 1, residentBytes: async () => 2 ** 21 },
+          { command, limits: { ...limits, memoryBytes: 2 ** 20 }, residentBytes: async () => 2 ** 21 },
           hang.scratch,
           hang.model,
           profiles,
