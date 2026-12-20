@@ -212,12 +212,13 @@ describe('WooCommerce webhooks', () => {
     ]).toEqual([false, false, false, false])
   })
 
-  it('reads a paid order’s products by their IDs', () => {
+  it('reads a paid order’s products by their IDs, with who it is billed to and what the buyer chose', () => {
     expect(wooCommerceOrder(updatedOrder)).toEqual({
       id: '727',
       number: '#727',
+      buyer: { name: 'Jon Doe', email: 'jon@example.com' },
       lines: [
-        { id: '315', productId: '93', title: 'Articulated Dragon - Red', quantity: 2 },
+        { id: '315', productId: '93', title: 'Articulated Dragon - Red', quantity: 2, options: [{ name: 'Colour', value: 'Red' }] },
         { id: '316', productId: '94', title: 'Cable Clip Set', quantity: 3 },
         { id: '317', productId: '95', title: 'Sticker', quantity: 1 },
       ],
@@ -234,7 +235,51 @@ describe('WooCommerce webhooks', () => {
       ],
     })
 
-    expect(order).toEqual({ id: '727', number: '#727', lines: [{ id: '315', title: '315', quantity: 2 }] })
+    expect(order).toMatchObject({ id: '727', number: '#727', lines: [{ id: '315', title: '315', quantity: 2 }] })
+    expect(order?.lines[0]).not.toHaveProperty('productId')
+    expect(order?.lines).toHaveLength(1)
+  })
+
+  it('makes no buyer of an order billed without an email or a name', () => {
+    expect([
+      wooCommerceOrder({ ...updatedOrder, billing: { ...updatedOrder.billing, email: '' } }),
+      wooCommerceOrder({ ...updatedOrder, billing: { ...updatedOrder.billing, first_name: ' ', last_name: '' } }),
+      wooCommerceOrder({ ...updatedOrder, billing: null }),
+      wooCommerceOrder({ ...updatedOrder, billing: 'Jon' }),
+    ]).toEqual(Array(4).fill(expect.not.objectContaining({ buyer: expect.anything() })))
+    expect(wooCommerceOrder({ ...updatedOrder, billing: { ...updatedOrder.billing, last_name: '' } })?.buyer).toEqual({
+      name: 'Jon',
+      email: 'jon@example.com',
+    })
+  })
+
+  it('notes only the choices the buyer saw, by the names they saw', () => {
+    const order = wooCommerceOrder({
+      ...updatedOrder,
+      line_items: [
+        {
+          ...updatedOrder.line_items[0],
+          meta_data: [
+            { key: 'pa_material', value: 'petg', display_key: 'Material', display_value: ' PETG ' },
+            { key: 'Engraving', value: 'For Sam', display_value: 'For Sam' },
+            { key: '_reduced_stock', value: '2', display_key: '_reduced_stock', display_value: '2' },
+            { key: 'gift_wrap', value: { on: true }, display_key: 'Gift wrap', display_value: { on: true } },
+            { key: 'blank', value: '', display_key: 'Blank', display_value: '  ' },
+            { key: 7 },
+            null,
+          ],
+        },
+        { ...updatedOrder.line_items[1], meta_data: 'not a list' },
+      ],
+    })
+
+    expect(order?.lines.map((line) => line.options)).toEqual([
+      [
+        { name: 'Material', value: 'PETG' },
+        { name: 'Engraving', value: 'For Sam' },
+      ],
+      undefined,
+    ])
   })
 
   it('trims a product’s name and cuts a long one, so a title stays a title', () => {

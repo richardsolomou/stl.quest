@@ -24,6 +24,9 @@ async function route(pathname: string) {
     [/^\/api\/v1\/requests\/(?<id>[^/]+)\/(?<action>[^/]+)$/, () => import('../routes/api/v1/requests.$id.$action')],
     [/^\/api\/v1\/quotes$/, () => import('../routes/api/v1/quotes')],
     [/^\/api\/v1\/openapi\.json$/, () => import('../routes/api/v1/openapi[.]json')],
+    [/^\/api\/v1\/printers$/, () => import('../routes/api/v1/printers')],
+    [/^\/api\/v1\/materials$/, () => import('../routes/api/v1/materials')],
+    [/^\/api\/mcp$/, () => import('../routes/api/mcp')],
   ]
   for (const [pattern, load] of routes) {
     const match = pattern.exec(pathname)
@@ -50,6 +53,26 @@ async function call(token: string | undefined, method: string, target: string, b
   const { handlers, params } = await route(url.pathname)
   const response = await handlers[method]!({ request: new Request(url, { method, headers, body: payload }), params })
   return { status: response.status, headers: response.headers, body: response.status === 204 ? undefined : await response.json() }
+}
+
+/** An MCP client from the official SDK, talking to the /api/mcp route as an agent would over HTTP. */
+async function mcpClient(token: string) {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js')
+  const { handlers } = await route('/api/mcp')
+  const transport = new StreamableHTTPClientTransport(new URL('http://localhost/api/mcp'), {
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
+    fetch: async (input, init) => await handlers[init?.method ?? 'GET']!({ request: new Request(input, init), params: {} }),
+  })
+  const client = new Client({ name: 'stl-quest-test', version: '1.0.0' })
+  await client.connect(transport)
+  return client
+}
+
+/** A tool's error, in the API's error shape. */
+function toolError(result: Record<string, unknown>) {
+  expect(result.isError).toBe(true)
+  return JSON.parse((result.content as [{ text: string }])[0].text) as { error: { code: string; message: string } }
 }
 
 const link = (fields: Record<string, unknown> = {}) => ({
@@ -170,6 +193,22 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect(read.body).toEqual(moved.body)
   })
 
+  it('keeps the cover picture the link’s site gives', async () => {
+    const { vi } = await import('vitest')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: { print: { image: { filePath: 'media/a/cover.jpg' } } } })),
+    )
+    try {
+      const created = await call(writeToken, 'POST', '/api/v1/requests', link({ sourceUrl: 'https://www.printables.com/model/1-bracket' }))
+
+      const stored = await seeded(async (seed) => (await seed.scoped(workspaces.home)).getRequest(created.body.id))
+      expect(stored?.sourceImageUrl).toBe('https://media.printables.com/media/a/cover.jpg')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('makes a request for a workspace member', async () => {
     const created = await call(writeToken, 'POST', '/api/v1/requests', link({ requester: { kind: 'member', id: 'helper' } }))
 
@@ -278,8 +317,7 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
 
     const move = await call(writeToken, 'POST', `/api/v1/requests/${id}/copies:move`, { from: 'todo', to: 'done', count: 3 })
 
-    expect(move.status).toBeGreaterThanOrEqual(400)
-    expect(move.status).toBeLessThan(500)
+    expect({ status: move.status, code: move.body.error.code }).toEqual({ status: 409, code: 'conflict' })
     expect((await call(readToken, 'GET', `/api/v1/requests/${id}`)).body.stages.todo).toBe(2)
   })
 
@@ -365,6 +403,25 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect([await receive(declared), await receive(streamed), handled]).toEqual([413, 413, 0])
   })
 
+  it('takes a model of exactly the limit, and refuses one a byte over it', async () => {
+    const { withApiModelUpload } = await import('./api')
+    const { apiModelRequestInputSchema } = await import('./apiSchemas')
+    const limit = 1024 * 1024
+    const receive = async (size: number) =>
+      await withApiModelUpload(
+        new Request('http://localhost/api/v1/requests', {
+          method: 'POST',
+          body: modelForm('request', link(), new File([new Uint8Array(size)], 'part.stl')),
+        }),
+        'request',
+        apiModelRequestInputSchema,
+        limit,
+        async ({ file }) => file.size,
+      ).catch((error: unknown) => (error as Response).status)
+
+    expect([await receive(limit), await receive(limit + 1)]).toEqual([limit, 413])
+  })
+
   it('refuses a body that stops arriving, and frees its upload slot', async () => {
     await seeded(async (seed) =>
       (await seed.scoped(workspaces.home)).setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS),
@@ -447,7 +504,7 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect([...(await (await context()).repository.activeUploadIds(Date.now()))]).toEqual([])
   })
 
-  it('answers a full disk with its reason rather than the upload server’s', async () => {
+  it('answers a full disk as too large, with its reason rather than the upload server’s', async () => {
     const instance = await (await import('./app')).app()
     instance.staging.assertCapacity = async () => {
       throw new Response('not enough free disk space for this upload', { status: 507 })
@@ -455,7 +512,10 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
 
     const created = await call(writeToken, 'POST', '/api/v1/requests', modelForm('request', link()))
 
-    expect(created).toMatchObject({ status: 500, body: { error: { message: 'not enough free disk space for this upload' } } })
+    expect(created).toMatchObject({
+      status: 413,
+      body: { error: { code: 'payload_too_large', message: 'not enough free disk space for this upload' } },
+    })
   })
 
   it('makes a request with its model for a workspace member', async () => {
@@ -628,5 +688,148 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
         )
         .filter((pathname) => !documented.has(pathname)),
     ).toEqual([])
+  })
+
+  describe('MCP server', () => {
+    it('lists its tools, creates a request from a link, moves a copy, and reads it back through the SDK client', async () => {
+      const { app } = await import('./app')
+      const { vi } = await import('vitest')
+      const capture = vi.spyOn((await app()).telemetry, 'capture')
+      const client = await mcpClient(writeToken)
+
+      const { tools } = await client.listTools()
+      const created = await client.callTool({ name: 'create_request', arguments: link() })
+      const id = (created.structuredContent as { id: string }).id
+      const moved = await client.callTool({ name: 'move_copies', arguments: { id, from: 'todo', to: 'in_progress', count: 1 } })
+      const read = await client.callTool({ name: 'get_request', arguments: { id } })
+      await client.close()
+
+      expect(tools.map(({ name }) => name).sort()).toEqual(
+        ['create_request', 'get_request', 'list_materials', 'list_printers', 'list_requests', 'move_copies', 'quote_request'].sort(),
+      )
+      expect(tools.find(({ name }) => name === 'create_request')?.annotations).toMatchObject({ readOnlyHint: false })
+      expect(created.isError).toBeFalsy()
+      expect(apiRequestSchema.parse(read.structuredContent)).toMatchObject({
+        name: 'Bracket',
+        requester: { kind: 'contact', email: 'ada@example.com' },
+        stages: expect.objectContaining({ todo: 1, in_progress: 1 }),
+      })
+      expect(read.structuredContent).toEqual(moved.structuredContent)
+      expect(JSON.parse((read.content as [{ text: string }])[0].text)).toEqual(read.structuredContent)
+      const board = await (await context()).service.listRequests((await context()).identity)
+      expect(board.requests.find((request) => request.id === id)?.counts).toMatchObject({ todo: 1, in_progress: 1 })
+      expect(capture.mock.calls.filter(([, event]) => event === 'mcp_tool_called').map(([, , properties]) => properties)).toEqual([
+        { tool: 'create_request', workspace_id: workspaces.home },
+        { tool: 'move_copies', workspace_id: workspaces.home },
+        { tool: 'get_request', workspace_id: workspaces.home },
+      ])
+    })
+
+    it('answers the same as the REST endpoints', async () => {
+      const first = await call(writeToken, 'POST', '/api/v1/requests', link())
+      const second = await call(writeToken, 'POST', '/api/v1/requests', link({ name: 'Hinge' }))
+      const client = await mcpClient(readToken)
+
+      const listed = await client.callTool({ name: 'list_requests', arguments: { limit: 10 } })
+      const paged = await client.callTool({ name: 'list_requests', arguments: { limit: 1, offset: 1 } })
+      const printers = await client.callTool({ name: 'list_printers', arguments: {} })
+      const materials = await client.callTool({ name: 'list_materials', arguments: {} })
+      await client.close()
+
+      expect(listed.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/requests?limit=10')).body)
+      expect((listed.structuredContent as { data: { id: string }[] }).data.map(({ id }) => id)).toEqual([second.body.id, first.body.id])
+      expect(paged.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/requests?limit=1&offset=1')).body)
+      expect((paged.structuredContent as { data: { id: string }[] }).data.map(({ id }) => id)).toEqual([first.body.id])
+      expect(printers.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/printers')).body)
+      expect(materials.structuredContent).toEqual((await call(readToken, 'GET', '/api/v1/materials')).body)
+    })
+
+    it('offers a read-only token only the tools that change nothing', async () => {
+      const client = await mcpClient(readToken)
+
+      const { tools } = await client.listTools()
+      const refused = await client.callTool({ name: 'create_request', arguments: link() })
+      await client.close()
+
+      expect(tools.map(({ name }) => name).sort()).toEqual(
+        ['get_request', 'list_materials', 'list_printers', 'list_requests', 'quote_request'].sort(),
+      )
+      expect(refused.isError).toBe(true)
+      expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(0)
+    })
+
+    it('answers errors in the API’s shape and keeps every workspace to itself', async () => {
+      const created = await call(writeToken, 'POST', '/api/v1/requests', link())
+      const stranger = await mcpClient(otherToken)
+      const client = await mcpClient(writeToken)
+
+      const elsewhere = await stranger.callTool({ name: 'get_request', arguments: { id: created.body.id } })
+      const moved = await stranger.callTool({
+        name: 'move_copies',
+        arguments: { id: created.body.id, from: 'todo', to: 'done', count: 1 },
+      })
+      const unpriced = await client.callTool({ name: 'quote_request', arguments: { requestId: created.body.id } })
+      const invalid = await client.callTool({ name: 'create_request', arguments: link({ requester: undefined }) })
+      await Promise.all([stranger.close(), client.close()])
+
+      expect(toolError(elsewhere).error.code).toBe('not_found')
+      expect(toolError(moved).error.code).toBe('not_found')
+      expect(toolError(unpriced).error.code).toBe('conflict')
+      expect(invalid.isError).toBe(true)
+      expect((await call(readToken, 'GET', `/api/v1/requests/${created.body.id}`)).body.stages.todo).toBe(2)
+      expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(1)
+    })
+
+    it('refuses a call without a valid token, and the methods a stateless server has no use for', async () => {
+      const message = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+      const { handlers } = await route('/api/mcp')
+      const post = (token?: string) =>
+        handlers.POST!({
+          request: new Request('http://localhost/api/mcp', {
+            method: 'POST',
+            headers: {
+              ...(token && { authorization: `Bearer ${token}` }),
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+            },
+            body: JSON.stringify(message),
+          }),
+          params: {},
+        })
+
+      expect((await post()).status).toBe(401)
+      expect((await post(`stlq_api_${'x'.repeat(43)}`)).status).toBe(401)
+      expect((await call(readToken, 'GET', '/api/mcp')).status).toBe(405)
+      expect((await call(readToken, 'DELETE', '/api/mcp')).status).toBe(405)
+    })
+
+    it('takes one message per call, so the rate limit counts every tool call, and a body of up to 64 KB', async () => {
+      const { handlers } = await route('/api/mcp')
+      const post = async (body: string) => {
+        const response = await handlers.POST!({
+          request: new Request('http://localhost/api/mcp', {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${writeToken}`,
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+            },
+            body,
+          }),
+          params: {},
+        })
+        return { status: response.status, body: await response.json() }
+      }
+      const create = (id: number) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'create_request', arguments: link() } })
+
+      const batch = await post(JSON.stringify([create(1), create(2)]))
+      const large = await post(JSON.stringify({ ...create(3), padding: 'x'.repeat(64 * 1024) }))
+      const single = await post(JSON.stringify(create(4)))
+
+      expect(batch).toMatchObject({ status: 400, body: { error: { code: 'invalid_request' } } })
+      expect(large).toMatchObject({ status: 413, body: { error: { code: 'payload_too_large' } } })
+      expect(single).toMatchObject({ status: 200, body: { id: 4, result: { structuredContent: { name: 'Bracket' } } } })
+      expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(1)
+    })
   })
 })

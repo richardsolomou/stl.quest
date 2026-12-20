@@ -243,7 +243,7 @@ export const operations = pgTable(
     workspaceId: text('workspace_id')
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
-    kind: text({ enum: ['move', 'delete', 'upload', 'attach', 'repeat', 'guestUpload'] }).notNull(),
+    kind: text({ enum: ['move', 'delete', 'upload', 'attach', 'repeat', 'copyModel', 'guestUpload'] }).notNull(),
     requestId: text('request_id'),
     uploadId: text('upload_id'),
     payloadJson: text('payload_json').notNull(),
@@ -252,7 +252,7 @@ export const operations = pgTable(
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [
-    check('operations_kind_check', sql`${table.kind} IN ('move', 'delete', 'upload', 'attach', 'repeat', 'guestUpload')`),
+    check('operations_kind_check', sql`${table.kind} IN ('move', 'delete', 'upload', 'attach', 'repeat', 'copyModel', 'guestUpload')`),
     check('operations_state_check', sql`${table.state} IN ('prepared', 'assets_moved', 'committed')`),
     index('operations_state').on(table.state, table.createdAt),
     uniqueIndex('operations_active_request')
@@ -617,6 +617,8 @@ export const storeOrderLines = pgTable(
     title: text().notNull(),
     quantity: integer().notNull(),
     receivedAt: bigint('received_at', { mode: 'number' }).notNull(),
+    /** The request a printed line became; a line outlives its request, so a replayed delivery still makes nothing. */
+    requestId: text('request_id'),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.connectionId, table.orderId, table.lineId] }),
@@ -626,5 +628,11 @@ export const storeOrderLines = pgTable(
       foreignColumns: [storeConnections.workspaceId, storeConnections.id],
       name: 'store_order_lines_workspace_connection_fk',
     }).onDelete('cascade'),
+    index('store_order_lines_request').on(table.workspaceId, table.requestId),
+    foreignKey({
+      columns: [table.workspaceId, table.requestId],
+      foreignColumns: [requests.workspaceId, requests.id],
+      name: 'store_order_lines_workspace_request_fk',
+    }),
   ],
 )

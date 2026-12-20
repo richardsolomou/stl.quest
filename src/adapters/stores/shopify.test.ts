@@ -133,16 +133,46 @@ describe('Shopify webhooks', () => {
     expect(verifyShopifyWebhook(new Headers(), body, credentials)).toBe(false)
   })
 
-  it('reads a paid order’s products by their exact IDs', () => {
+  it('reads a paid order’s products by their exact IDs, its buyer, and what they chose', () => {
     expect(shopifyOrder(paidOrder)).toEqual({
       id: '820982911946154508',
       number: '#1001',
+      buyer: { name: 'Jon Doe', email: 'jon@example.com' },
       lines: [
-        { id: '866550311766439020', productId: '632910392', title: 'Articulated Dragon', quantity: 3 },
-        { id: '141249953214522974', productId: '921728736', title: 'Planter', quantity: 1 },
+        {
+          id: '866550311766439020',
+          productId: '632910392',
+          title: 'Articulated Dragon',
+          variantTitle: 'Red / Large',
+          quantity: 3,
+          options: [
+            { name: '', value: 'Red' },
+            { name: '', value: 'Large' },
+            { name: 'Colour', value: 'Red' },
+          ],
+        },
+        {
+          id: '141249953214522974',
+          productId: '921728736',
+          title: 'Planter',
+          quantity: 1,
+          options: [{ name: 'Engraving', value: 'For Sam' }],
+        },
         { id: '518995019', productId: '788032119', title: 'Sticker pack', quantity: 2 },
       ],
     })
+  })
+
+  it('names the buyer from the billing or shipping address, and leaves out a buyer it cannot reach', () => {
+    const { customer: _customer, ...rest } = paidOrder
+    // A gift ships to someone else; the order is billed to the buyer.
+    const guest = { ...rest, shipping_address: { first_name: 'Sam', last_name: 'Roe' } }
+    const unnamed = { ...guest, billing_address: null }
+
+    expect(shopifyOrder(guest)?.buyer).toEqual({ name: 'Jon Doe', email: 'jon@example.com' })
+    expect(shopifyOrder(unnamed)?.buyer).toEqual({ name: 'Sam Roe', email: 'jon@example.com' })
+    expect(shopifyOrder({ ...unnamed, shipping_address: 'nobody' })).not.toHaveProperty('buyer')
+    expect(shopifyOrder({ ...paidOrder, email: null, contact_email: null, customer: { first_name: 'Jon' } })).not.toHaveProperty('buyer')
   })
 
   it('reads every line of a large order', () => {

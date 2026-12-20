@@ -55,6 +55,7 @@ describe('Store webhook ingest', () => {
   beforeEach(async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-stores-'))
     process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
     const { DrizzleRepository } = await import('../db/repository')
     const { user } = await import('../db/schema')
     const { encryptSetting } = await import('./integrations')
@@ -79,6 +80,7 @@ describe('Store webhook ingest', () => {
 
   afterEach(async () => {
     delete process.env.DATA_DIR
+    delete process.env.PRINTS_DIR
     await (await import('./app')).resetApp()
     vi.resetModules()
     await fs.promises.rm(temporary, { recursive: true, force: true })
@@ -118,8 +120,53 @@ describe('Store webhook ingest', () => {
     })
   })
 
-  it('makes no requests from an order yet', async () => {
-    await receive(delivery())
+  it('makes a request of each line for the buyer, with a copy of the linked product’s model and its material', async () => {
+    const { repository, assets } = await workspace()
+    await assets.write('models/dragon.stl', new TextEncoder().encode('solid dragon'))
+    const model = await repository.createRequest({
+      name: 'Dragon master',
+      fileName: 'dragon.stl',
+      filePath: 'models/dragon.stl',
+      quantity: 1,
+      ownerUserId: owner.id,
+    })
+    await repository.changeInventory('consumables', (current) => [
+      ...current,
+      { id: 'pla-red', kind: 'filament', name: 'PLA · Red', pricePerKg: 20 },
+      { id: 'pla-blue', kind: 'filament', name: 'PLA · Blue', pricePerKg: 20 },
+    ])
+    await repository.setStoreProductLink(connectionId, { productId: '632910392', printed: true, modelRequestId: model }, Date.now())
+    await repository.setStoreProductLink(connectionId, { productId: '788032119', printed: false }, Date.now())
+
+    expect((await receive(delivery())).status).toBe(204)
+    expect((await receive(delivery())).status).toBe(204)
+
+    const storeRequests = async () =>
+      (await repository.listRequests()).filter(({ id }) => id !== model).sort((a, b) => a.name.localeCompare(b.name))
+    // The copy runs after the reply, then the copied model is queued for its previews.
+    await vi.waitFor(async () => expect(await repository.assetGenerationJobs((await storeRequests())[0]!.id)).not.toEqual([]))
+    const made = await storeRequests()
+    const contact = { name: 'Jon Doe', email: 'jon@example.com' }
+    const sourceUrl = 'https://my-shop.myshopify.com/admin/orders/820982911946154508'
+    expect(made).toMatchObject([
+      {
+        name: 'Articulated Dragon — Red / Large',
+        quantity: 3,
+        contact,
+        sourceUrl,
+        notes: 'Shopify order #1001\nColour: Red',
+        materialId: 'pla-red',
+        fileName: 'dragon.stl',
+      },
+      { name: 'Planter', quantity: 1, contact, sourceUrl, notes: 'Shopify order #1001\nEngraving: For Sam' },
+    ])
+    expect(made[1]?.filePath).toBeUndefined()
+    expect(await repository.assetGenerationJobs(made[1]!.id)).toEqual([])
+    expect(await new Response((await assets.read(made[0]!.filePath!)).stream).text()).toBe('solid dragon')
+  })
+
+  it('makes no request from a delivery it refuses', async () => {
+    await receive(delivery(paidOrder, { secret: 'someone-else' }))
     const { repository } = await workspace()
 
     expect(await repository.listRequests()).toEqual([])
@@ -300,6 +347,34 @@ describe('Store webhook ingest from WooCommerce', () => {
         { orderId: '727', lineId: '317', orderNumber: '#727', productId: '95', title: 'Sticker', quantity: 1 },
       ],
     })
+  })
+
+  it('makes a request of each line for the buyer it is billed to, linking the order on the site and picking its material', async () => {
+    const { app } = await import('./app')
+    const { repository } = (await (await app()).storeWebhookTarget(wooConnection))!.runtime
+    await repository.changeInventory('consumables', (current) => [
+      ...current,
+      { id: 'pla-red', kind: 'filament', name: 'PLA · Red', pricePerKg: 20 },
+      { id: 'pla-blue', kind: 'filament', name: 'PLA · Blue', pricePerKg: 20 },
+    ])
+    await repository.setStoreProductLink(wooConnection, { productId: '95', printed: false }, Date.now())
+
+    expect((await receive(wooDelivery())).status).toBe(204)
+    expect((await receive(wooDelivery())).status).toBe(204)
+
+    const contact = { name: 'Jon Doe', email: 'jon@example.com' }
+    const sourceUrl = 'https://shop.example.com/wp-admin/post.php?post=727&action=edit'
+    expect((await repository.listRequests()).sort((a, b) => a.name.localeCompare(b.name))).toMatchObject([
+      {
+        name: 'Articulated Dragon - Red',
+        quantity: 2,
+        contact,
+        sourceUrl,
+        notes: 'WooCommerce order #727\nColour: Red',
+        materialId: 'pla-red',
+      },
+      { name: 'Cable Clip Set', quantity: 3, contact, sourceUrl, notes: 'WooCommerce order #727' },
+    ])
   })
 
   it('records an order once, however many times it is updated after it was paid', async () => {

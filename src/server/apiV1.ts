@@ -1,4 +1,3 @@
-import { apiMaterials, apiPrinters, apiRequest, apiRequestPage } from '../core/api'
 import { modelFormat } from '../core/assetKeys'
 import { InvalidMeshError } from '../core/mesh/stl'
 import { MAX_UPLOAD_BYTES } from '../core/uploadLimits'
@@ -11,59 +10,46 @@ import {
   apiModelRequestInputSchema,
   apiRequestListQuerySchema,
   apiRequestQuoteInputSchema,
-  type apiRequesterInputSchema,
 } from './apiSchemas'
 import { SourceTooLargeError } from './assets/queue'
 import { serverMessages } from './locale'
 import { logger } from './logger'
+import * as operations from './apiOperations'
 import { apiOpenApiDocument } from './openapi'
 import { withRequestContext } from './requestContext'
-import { resolveSourceImage } from './sourcePreview'
 import { UploadRequestLimiter } from './uploadGuards'
 import { createRequestFromModel } from './uploads'
-import type { z } from 'zod'
 
-/** Models sent whole are held in memory while they are read, so only a few may arrive at once in a workspace. */
+/** Each model streams to disk and is measured or staged, so only a few may arrive at once in a workspace. */
 const modelUploads = new UploadRequestLimiter(4, 2)
 
-export const listPrinters = apiRoute('GET /api/v1/printers', 'read', async ({ service, identity }) =>
-  Response.json({ data: apiPrinters(await service.inventory('printers', identity)) }),
+export const listPrinters = apiRoute('GET /api/v1/printers', 'read', async (context) =>
+  Response.json(await operations.listPrinters(context)),
 )
 
-export const listMaterials = apiRoute('GET /api/v1/materials', 'read', async ({ service, identity }) =>
-  Response.json({ data: apiMaterials(await service.inventory('consumables', identity)) }),
+export const listMaterials = apiRoute('GET /api/v1/materials', 'read', async (context) =>
+  Response.json(await operations.listMaterials(context)),
 )
 
-export const listRequests = apiRoute('GET /api/v1/requests', 'read', async ({ service, identity }, { request }) => {
+export const listRequests = apiRoute('GET /api/v1/requests', 'read', async (context, { request }) => {
   const query = apiParse(apiRequestListQuerySchema, Object.fromEntries(new URL(request.url).searchParams))
-  const { requests } = await service.listRequests(identity, false, { archived: query.archived })
-  return Response.json(apiRequestPage(requests, query))
+  return Response.json(await operations.listRequests(context, query))
 })
 
-export const getRequest = apiRoute('GET /api/v1/requests/{id}', 'read', async ({ service, identity }, { params }) =>
-  Response.json(apiRequest(await service.listedRequest(params.id, identity))),
+export const getRequest = apiRoute('GET /api/v1/requests/{id}', 'read', async (context, { params }) =>
+  Response.json(await operations.getRequest(context, params.id)),
 )
 
 export const createRequest = apiRoute('POST /api/v1/requests', 'write', async (context, { request }) => {
-  const id = apiBodyKind(request) === 'json' ? await createLinkedRequest(context, request) : await createModelRequest(context, request)
-  return Response.json(apiRequest(await context.service.listedRequest(id, context.identity)), {
+  const created =
+    apiBodyKind(request) === 'json'
+      ? await operations.createLinkedRequest(context, await apiJson(request, apiLinkRequestInputSchema))
+      : await operations.getRequest(context, await createModelRequest(context, request))
+  return Response.json(created, {
     status: 201,
-    headers: { location: appPath(`/api/v1/requests/${encodeURIComponent(id)}`) },
+    headers: { location: appPath(`/api/v1/requests/${encodeURIComponent(created.id)}`) },
   })
 })
-
-async function createLinkedRequest({ service, identity }: ApiContext, request: Request) {
-  const { printType, requester, ...fields } = await apiJson(request, apiLinkRequestInputSchema)
-  return await service.createLinkedRequest(
-    {
-      ...fields,
-      requestedPrintType: printType,
-      requester: serviceRequester(requester),
-      sourceImageUrl: await resolveSourceImage(fields.sourceUrl),
-    },
-    identity,
-  )
-}
 
 async function createModelRequest(context: ApiContext, request: Request) {
   return await withModelUploadSlot(context, () =>
@@ -73,31 +59,21 @@ async function createModelRequest(context: ApiContext, request: Request) {
       return await createRequestFromModel(context, file, {
         ...rest,
         requestedPrintType: printType,
-        requester: serviceRequester(requester),
+        requester: operations.serviceRequester(requester),
       })
     }),
   )
 }
 
-function serviceRequester(requester: z.output<typeof apiRequesterInputSchema>) {
-  return requester.kind === 'member' ? { kind: 'member' as const, userId: requester.id } : requester
-}
-
-export const moveCopies = apiRoute(
-  'POST /api/v1/requests/{id}/copies:move',
-  'write',
-  async ({ service, identity }, { request, params }) => {
-    const move = await apiJson(request, apiCopyMoveInputSchema)
-    await service.moveCopies({ id: params.id, ...move }, identity)
-    return Response.json(apiRequest(await service.listedRequest(params.id, identity)))
-  },
+export const moveCopies = apiRoute('POST /api/v1/requests/{id}/copies:move', 'write', async (context, { request, params }) =>
+  Response.json(await operations.moveCopies(context, params.id, await apiJson(request, apiCopyMoveInputSchema))),
 )
 
 // A quote changes nothing, so a read-only token may ask for one.
 export const createQuote = apiRoute('POST /api/v1/quotes', 'read', async (context, { request }) => {
   if (apiBodyKind(request) === 'json') {
     const { requestId } = await apiJson(request, apiRequestQuoteInputSchema)
-    return Response.json(await context.service.quote({ requestId }, context.identity))
+    return Response.json(await operations.quoteRequest(context, requestId))
   }
   return await withModelUploadSlot(context, () =>
     withApiModelUpload(request, 'quote', apiModelQuoteInputSchema, MAX_UPLOAD_BYTES, async ({ file, fields }) => {

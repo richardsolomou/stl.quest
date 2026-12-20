@@ -10,7 +10,7 @@ CREATE TABLE `__new_operations` (
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`workspace_id`) REFERENCES `organization`(`id`) ON UPDATE no action ON DELETE cascade,
-	CONSTRAINT "operations_kind_check" CHECK("__new_operations"."kind" IN ('move', 'delete', 'upload', 'attach', 'repeat', 'guestUpload')),
+	CONSTRAINT "operations_kind_check" CHECK("__new_operations"."kind" IN ('move', 'delete', 'upload', 'attach', 'repeat', 'copyModel', 'guestUpload')),
 	CONSTRAINT "operations_state_check" CHECK("__new_operations"."state" IN ('prepared', 'assets_moved', 'committed'))
 );
 --> statement-breakpoint

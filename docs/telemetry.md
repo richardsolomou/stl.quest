@@ -60,12 +60,13 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 | `order_restock_recorded`          | `vendor`, `source` (`pasted` or `forwarded`), `restock_count`, `added_count`, `price_count`, `spoolman_spool_count`                                                              |
 | `pending_order_received`          | `vendor`, `line_count`                                                                                                                                                           |
 | `store_connected`                 | `provider` (`shopify` or `woocommerce`)                                                                                                                                          |
-| `store_order_received`            | `provider`, `line_count` (new order lines recorded)                                                                                                                              |
+| `store_order_received`            | `provider`, `line_count` (new order lines recorded), `request_count` (requests made from them)                                                                                   |
 | `webhook_endpoint_created`        | `event_count`                                                                                                                                                                    |
 | `webhook_delivery_completed`      | `status_class`                                                                                                                                                                   |
 | `usage_undone`                    | `event_count`                                                                                                                                                                    |
 | `api_token_created`               | `scope` (`read` or `write`)                                                                                                                                                      |
 | `api_request_completed`           | `endpoint` (the documented route, such as `GET /api/v1/printers`), `status`                                                                                                      |
+| `mcp_tool_called`                 | `tool` (the tool's name, such as `list_requests`)                                                                                                                                |
 | `spoolman_token_created`          | `replaced`                                                                                                                                                                       |
 | `spoolman_disconnected`           | —                                                                                                                                                                                |
 | `spoolman_filament_linked`        | `choice`                                                                                                                                                                         |
@@ -147,6 +148,8 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 `print_ready_push_opened` records that someone opened the STL Quest app from a print-ready notification, once the workspace it names is showing; `switched_workspace` is true when opening it moved them from another workspace. A notification for a workspace they no longer belong to opens nothing and sends nothing, and the workspace ID is never sent.
 
 `api_request_completed` records each call to a documented endpoint that a valid API token made within its rate limit, with the route as documented rather than the requested path, so no request or other ID is sent; calls without a valid token, calls the rate limit refuses, and methods an endpoint does not take send nothing.
+
+`mcp_tool_called` records each MCP tool call that succeeded, by the tool's name alone; what the agent sent and what the tool answered are never sent. The HTTP exchange it rode on is also recorded as `api_request_completed` with the endpoint `POST /api/mcp`.
 
 `interface_language_changed.locale` is `en` or `fr` for a chosen language, or `browser` when the account goes back to following the browser's languages.
 

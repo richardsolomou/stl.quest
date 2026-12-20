@@ -74,7 +74,8 @@ const ERROR_MEANINGS: Record<ApiErrorCode, string> = {
   not_found: 'The endpoint, or what it names, does not exist in the token’s workspace.',
   method_not_allowed: 'The endpoint does not take that method.',
   conflict: 'The request cannot be done as things stand: a quote before pricing is saved, or a move of more copies than a stage holds.',
-  payload_too_large: 'The model is over the upload limit or the workspace’s storage, or a JSON body is over 64 KB.',
+  payload_too_large:
+    'The model is over the upload limit, the workspace’s storage or the server’s free disk space, or a JSON body is over 64 KB.',
   unsupported_media_type: 'The body is not JSON or multipart/form-data, or the model is not .stl, .3mf, or .obj.',
   unprocessable: 'The model cannot be read, or the print has no estimate to price.',
   rate_limited: 'The token made too many requests this minute, or too many models arrive at once.',

@@ -1063,7 +1063,8 @@ export const settings: typeof en = {
     },
     products: {
       title: 'Produits',
-      description: 'Les produits apparaissent ici quand des commandes payées les nomment. Choisissez le modèle et la matière de chacun.',
+      description:
+        'Chaque ligne d’une commande payée devient une demande dans la file d’attente, et son produit apparaît ici. Choisissez le modèle et la matière de chacun.',
       empty: 'Aucune commande payée pour l’instant. Leurs produits apparaîtront ici.',
       orders: (count: number) => `${count} commande${count === 1 ? '' : 's'}`,
       notLinked: 'Pas encore choisi',
@@ -1078,7 +1079,8 @@ export const settings: typeof en = {
       printed: 'Imprimer ce produit',
       printedHint: 'Désactivez-le pour les produits que vous vendez sans les imprimer.',
       model: 'Modèle',
-      modelHint: 'Une demande dont ce produit imprime le fichier de modèle.',
+      modelHint:
+        'Une demande dont ce produit imprime le fichier de modèle. Les demandes de ses commandes encore sans modèle en reçoivent une copie.',
       modelSearch: 'Rechercher les demandes avec un modèle',
       noModels: 'Aucune demande avec un fichier de modèle ne correspond.',
       archived: 'Archivée',
