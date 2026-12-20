@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocalAssetStore } from '../adapters/filesystem'
 import { UploadStaging } from '../adapters/staging'
 import { createDatabase } from '../db'
+import { rawDatabase } from '../db/connection'
 import { and, eq } from 'drizzle-orm'
 import { DrizzleRepository } from '../db/repository'
 import { estimateJob } from '../db/repository/estimates'
@@ -276,6 +277,24 @@ describe('slicer estimates', () => {
 
     expect(await refusal(service.completeEstimate(second!.job.id, result(stored.digest), admin))).toBe(404)
     expect((await service.claimEstimate(admin))?.job.requestId).toBe(requestId)
+  })
+
+  it('answers 404 for a claim another transaction deleted after the check, as a replacement does on PostgreSQL', async () => {
+    const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+    const requestId = await request('models/a.stl')
+    const claimed = await service.claimEstimate(admin)
+    const settle = repository.finishEstimateJob.bind(repository)
+    // SQLite serializes writers, so the delete is run inside the check to stand for one that commits in between.
+    vi.spyOn(repository, 'finishEstimateJob').mockImplementation(
+      async (id, finish) =>
+        await settle(id, (job, current) => {
+          const outcome = finish(job, current)
+          rawDatabase(repository.database).delete(estimateJobs).where(eq(estimateJobs.requestId, requestId)).run()
+          return outcome
+        }),
+    )
+
+    expect(await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), admin))).toBe(404)
   })
 
   it('archives a preset whose printer has since become a resin printer', async () => {

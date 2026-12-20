@@ -4051,7 +4051,8 @@ export class DrizzleRepository implements Repository {
       const job = row && estimateJob(row)
       const outcome = finish(job, job ? await this.estimateJobState(tx, workspaceId, job) : { presets: [], printers: [] })
       if (!job) return undefined
-      const [stored] = await tx
+      // A replacement that commits between the check and here deletes the claim, on PostgreSQL where writers interleave.
+      const [stored]: (typeof estimateJobs.$inferSelect | undefined)[] = await tx
         .update(estimateJobs)
         .set(
           outcome.status === 'done'
@@ -4072,7 +4073,7 @@ export class DrizzleRepository implements Repository {
         )
         .where(named)
         .returning()
-      return estimateJob(stored)
+      return stored && estimateJob(stored)
     })
   }
 

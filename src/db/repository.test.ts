@@ -12,6 +12,7 @@ import { createDatabase, rawDatabase } from './connection'
 import type { AccountRole, NewPrintRequest, PrinterProfile, WorkspaceRole } from '../core/types'
 import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
+import { ESTIMATE_CANDIDATE_LIMIT, nextEstimateClaim } from '../core/slicerEstimates'
 import type { UsageEvent } from '../core/usage'
 import type { Consumable, ResinConsumable } from '../core/consumables'
 import type { EquipmentItem } from '../core/equipment'
@@ -96,6 +97,55 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ? await DrizzleRepository.create(PostgreSQLBackend.open(process.env.POSTGRES_TEST_URL!))
       : await DrizzleRepository.create(repository.database, { ownsDatabase: false })
   }
+
+  it('claims the oldest request past a full page of newer ones, stores its estimate, and then has nothing to claim', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_800_000_000_000 })
+    try {
+      const profiles = { machine: '{}', process: '{}', filament: '{}' }
+      await repository.changeInventory('quotingPresets', () => [{ id: 'pla', name: 'PLA', engine: 'orcaslicer', profiles, digest: 'd' }])
+      const oldest = await repository.createRequest({
+        name: 'Old',
+        fileName: 'old.stl',
+        filePath: 'models/old.stl',
+        quantity: 1,
+        ownerUserId: 'maker',
+      })
+      for (let index = 0; index < ESTIMATE_CANDIDATE_LIMIT; index++) {
+        vi.setSystemTime(Date.now() + 1000)
+        await repository.createRequest({
+          name: `New ${index}`,
+          fileName: 'new.3mf',
+          filePath: `models/new-${index}.3mf`,
+          quantity: 1,
+          ownerUserId: 'maker',
+        })
+      }
+      const now = Date.now()
+      const choose: Parameters<DrizzleRepository['claimEstimateJob']>[0] = (candidates, presets, printers) =>
+        nextEstimateClaim(candidates, presets, new Map(printers.map((printer) => [printer.id, printer.printType])), now)
+      const lease = { claimedAt: now, leaseExpiresAt: now + 60_000 }
+
+      const claimed = await repository.claimEstimateJob(choose, { id: 'claim-1', ...lease })
+      const stored = await repository.finishEstimateJob('claim-1', () => ({
+        status: 'done',
+        seconds: 60,
+        grams: 2.5,
+        engineVersion: '2.5.4',
+        completedAt: now,
+      }))
+
+      expect(claimed).toMatchObject({
+        job: { id: 'claim-1', requestId: oldest, presetDigest: 'd', modelPath: 'models/old.stl', status: 'claimed', attempts: 1 },
+        preset: { id: 'pla' },
+        abandoned: 0,
+      })
+      expect(stored).toMatchObject({ id: 'claim-1', status: 'done', seconds: 60, grams: 2.5, engineVersion: '2.5.4' })
+      expect((await repository.estimateJob('claim-1'))?.current.request).toEqual({ filePath: 'models/old.stl' })
+      expect(await repository.claimEstimateJob(choose, { id: 'claim-2', ...lease })).toEqual({ abandoned: 0 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('keeps Spoolman spools until the workspace disconnects', async () => {
     const spool = { id: 1, filamentId: 10, material: 'PLA', remainingGrams: 600, archived: true }
