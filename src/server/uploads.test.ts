@@ -65,6 +65,43 @@ describe('tus upload transport', () => {
     expect(response.status).toBe(503)
   })
 
+  it('takes a STEP model and refuses a file that is not a model', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-tus-formats-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    const { DrizzleRepository } = await import('../db/repository')
+    const repository = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    await repository.setSetting('storage', { adapter: 'local', root: path.join(temporary, 'prints') })
+    await repository.close()
+
+    const { app } = await import('./app')
+    const instance = await app()
+    const signup = await instance.auth.api.signUpEmail({
+      body: { email: 'owner@example.com', password: 'password1234', name: 'Owner' },
+      returnHeaders: true,
+    })
+    const { handleUpload } = await import('./uploads')
+    const create = async (filename: string) =>
+      await handleUpload(
+        new Request('http://print.test/api/upload', {
+          method: 'POST',
+          headers: {
+            cookie: cookies(signup.headers),
+            origin: 'http://print.test',
+            'sec-fetch-site': 'same-origin',
+            'tus-resumable': '1.0.0',
+            'upload-length': '100',
+            'upload-metadata': metadata({ filename, name: 'Bracket', quantity: '1', requestedPrintType: 'resin' }),
+          },
+        }),
+      )
+
+    expect((await create('bracket.STEP')).status).toBe(201)
+    expect((await create('bracket.stp')).status).toBe(201)
+    const refused = await create('notes.txt')
+    expect(refused.status).toBe(400)
+    expect(await refused.text()).toContain('only .stl, .3mf, .obj, .step, .stp files are accepted')
+  })
+
   it('creates, completes, and safely resumes an authenticated upload', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-tus-'))
     process.env.DATA_DIR = path.join(temporary, 'data')

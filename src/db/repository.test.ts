@@ -749,6 +749,36 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect(await repository.requestsNeedingAssets()).toEqual([])
   })
 
+  it('stores the mesh of a STEP model', async () => {
+    const id = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'bracket.step',
+      filePath: 'todo/bracket.step',
+      quantity: 1,
+      ownerUserId: 'maker',
+    })
+    await repository.setModelDimensions(id, { widthMm: 20, depthMm: 20, heightMm: 20 }, 7000, 2400)
+    await repository.startAssetGeneration(id, ['geometry', 'thumbnail', 'preview'])
+    await repository.finishAssetGeneration(id, 'geometry', { status: 'ready', path: 'meshes/bracket.stl' })
+    expect((await repository.getRequest(id))?.meshPath).toBe('meshes/bracket.stl')
+  })
+
+  it('records a stage only while it runs, so a pass over a replaced model records nothing for the new one', async () => {
+    const id = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'bracket.step',
+      filePath: 'todo/bracket.step',
+      quantity: 1,
+      ownerUserId: 'maker',
+    })
+    await repository.startAssetGeneration(id, ['geometry'])
+    await repository.requeueAssetGeneration(id, ['geometry'])
+    await repository.finishAssetGeneration(id, 'geometry', { status: 'ready', path: 'meshes/old.stl' })
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(expect.objectContaining({ stage: 'geometry', status: 'pending' }))
+    expect((await repository.getRequest(id))?.meshPath).toBeUndefined()
+  })
+
   it('requeues failed stages by failure kind, not by their error text', async () => {
     const id = await repository.createRequest({
       name: 'Failures',
@@ -3146,7 +3176,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 72 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 73 })
     await migrated.close()
   })
 

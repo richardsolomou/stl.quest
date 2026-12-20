@@ -2,8 +2,10 @@ import { Worker } from 'node:worker_threads'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
 import { slicedFileBomb, slicedPlateFile } from '../../../e2e/fixtures/slicedPlate'
+import { MAX_STEP_TRIANGLES } from '../../core/mesh/step'
 
 function gridObj(size: number) {
   const lines: string[] = []
@@ -29,12 +31,18 @@ function gridAsciiStl(size: number) {
   return new TextEncoder().encode(facets.join(''))
 }
 
-function runWorker(file: Uint8Array, job: Record<string, unknown> = { mode: 'visual', wants: { thumbnail: false, preview: false } }) {
+const stepJob = { mode: 'visual', wants: { thumbnail: false, preview: false, tessellate: true } }
+
+function runWorker(
+  file: Uint8Array,
+  job: Record<string, unknown> = { mode: 'visual', wants: { thumbnail: false, preview: false, tessellate: false } },
+  imports: string[] = [],
+) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./worker.ts', import.meta.url), {
       workerData: { file, ...job },
       transferList: [file.buffer as ArrayBuffer],
-      execArgv: ['--import', 'tsx'],
+      execArgv: ['--import', 'tsx', ...imports.flatMap((module) => ['--import', module])],
       resourceLimits: { maxOldGenerationSizeMb: 64 },
     })
     worker.once('message', resolve)
@@ -51,6 +59,45 @@ it('generates geometry for a large ASCII STL within a heap smaller than the file
     ok: true,
     modelDimensions: { widthMm: 50, depthMm: 50, heightMm: 6 },
   })
+}, 60_000)
+
+it('tessellates a STEP model and leaves a corrupt one as an invalid mesh', async () => {
+  const step = new Uint8Array(fs.readFileSync(new URL('../../../e2e/fixtures/step/assembly.step', import.meta.url)))
+  const corrupt = step.slice(0, 9_000)
+  await expect(runWorker(step, stepJob)).resolves.toMatchObject({
+    ok: true,
+    modelDimensions: { widthMm: 40, depthMm: 40, heightMm: 15 },
+    meshStl: expect.any(Uint8Array),
+  })
+  await expect(runWorker(corrupt, stepJob)).resolves.toMatchObject({ ok: false, invalidMesh: true })
+}, 60_000)
+
+it('reports a STEP model over the triangle cap as too large, apart from an unreadable one', async () => {
+  // Stands in for the tessellator with one that returns a mesh over the cap, so the worker's own reply is what is tested.
+  const hooks = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-occt-'))
+  try {
+    const kernel = `export default async () => ({ ReadStepFile: () => ({ success: true, meshes: [{ attributes: { position: { array: [] } }, index: { array: { length: ${(MAX_STEP_TRIANGLES + 1) * 3} } } }] }) })`
+    await fs.promises.writeFile(path.join(hooks, 'kernel.mjs'), kernel)
+    await fs.promises.writeFile(
+      path.join(hooks, 'hooks.mjs'),
+      `export async function resolve(specifier, context, next) {\n  return specifier === 'occt-import-js' ? { url: new URL('./kernel.mjs', import.meta.url).href, shortCircuit: true } : next(specifier, context)\n}\n`,
+    )
+    await fs.promises.writeFile(
+      path.join(hooks, 'register.mjs'),
+      "import { register } from 'node:module'\nregister('./hooks.mjs', import.meta.url)\n",
+    )
+
+    await expect(
+      runWorker(new TextEncoder().encode('ISO-10303-21;'), stepJob, [pathToFileURL(path.join(hooks, 'register.mjs')).href]),
+    ).resolves.toMatchObject({
+      ok: false,
+      invalidMesh: true,
+      meshTooLarge: true,
+      message: expect.stringContaining(`the limit is ${MAX_STEP_TRIANGLES}`),
+    })
+  } finally {
+    await fs.promises.rm(hooks, { recursive: true, force: true })
+  }
 }, 60_000)
 
 it('converts a large OBJ into a plate object within a heap smaller than the file', async () => {

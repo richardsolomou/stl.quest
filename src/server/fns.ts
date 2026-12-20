@@ -3,7 +3,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { errorMessage } from '../core/error'
 import { imageContentType } from '../core/coverImage'
-import { sourceCoverChange } from '../core/request'
+import { requestMeshPath, sourceCoverChange } from '../core/request'
 import { inviteIsActive } from '../core/invites'
 import { createServerFn } from '@tanstack/react-start'
 import { STAGE_EMAILS_SETTING, stageEmails, stageEmailSettings } from '../core/stageEmails'
@@ -2650,6 +2650,7 @@ export const createSlicerLink = createServerFn({ method: 'POST' })
     workspaceMutation(data.workspaceSlug, async (context) => {
       const request = await authorizedRequestAsset(context, data.requestId)
       if (!request?.filePath) throw new Response(serverMessages().server.access.notFound, { status: 404 })
+      if (!requestMeshPath(request)) throw new Response(serverMessages().server.request.meshNotReady, { status: 409 })
       const instance = await app()
       instance.telemetry.capture(context.identity.id, 'slicer_link_created', {
         slicer: data.slicer,

@@ -1,13 +1,13 @@
 // Keys are storage-agnostic, '/'-separated paths shared by every AssetStore.
 const baseName = (key: string) => key.split('/').pop() ?? key
-export const STORAGE_SCAFFOLD_FOLDERS = ['models', 'previews', 'thumbnails', 'covers', 'trash'] as const
+export const STORAGE_SCAFFOLD_FOLDERS = ['models', 'meshes', 'previews', 'thumbnails', 'covers', 'trash'] as const
 const STORAGE_SCAFFOLD = new Set<string>(STORAGE_SCAFFOLD_FOLDERS)
 
 export function isStorageScaffoldFolder(relativePath: string) {
   return STORAGE_SCAFFOLD.has(relativePath)
 }
 
-export const MODEL_FORMATS = ['stl', '3mf', 'obj'] as const
+export const MODEL_FORMATS = ['stl', '3mf', 'obj', 'step', 'stp'] as const
 export type ModelFormat = (typeof MODEL_FORMATS)[number]
 
 /** What a file picker or drop zone accepts as a model, by MIME type and extension. */
@@ -16,8 +16,17 @@ export const MODEL_FILE_TYPES: Record<string, string[]> = {
   'application/sla': ['.stl'],
   'application/vnd.ms-package.3dmanufacturing-3dmodel+xml': ['.3mf'],
   'model/obj': ['.obj'],
+  'model/step': ['.step', '.stp'],
 }
 const MODEL_EXTENSION = new RegExp(`\\.(${MODEL_FORMATS.join('|')})$`, 'i')
+/** The model file extensions a file picker offers, such as `.stl,.3mf`. */
+export const MODEL_FILE_EXTENSIONS = MODEL_FORMATS.map((format) => `.${format}`)
+const TESSELLATED_FORMATS = new Set<ModelFormat | undefined>(['step', 'stp'])
+
+/** CAD formats that no browser or slicer link opens: the asset worker tessellates them into an STL that stands in. */
+export function isTessellatedFormat(format: ModelFormat | undefined) {
+  return TESSELLATED_FORMATS.has(format)
+}
 
 export function modelFormat(fileName: string) {
   return fileName.match(MODEL_EXTENSION)?.[1]?.toLowerCase() as ModelFormat | undefined
@@ -54,6 +63,11 @@ export function previewKey(originalKey: string) {
   return `previews/${stripModelExtension(baseName(originalKey))}.phm`
 }
 
+/** Where the STL tessellated from a CAD model is kept, beside the model it came from. */
+export function meshKey(originalKey: string) {
+  return `meshes/${stripModelExtension(baseName(originalKey))}.stl`
+}
+
 const THUMBNAIL_EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/webp': 'webp', 'image/jpeg': 'jpg' }
 
 export function thumbnailKey(originalKey: string, mime: string) {
@@ -72,6 +86,7 @@ export function assetContentType(key: string) {
   if (extension === 'stl') return 'model/stl'
   if (extension === '3mf') return 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml'
   if (extension === 'obj') return 'model/obj'
+  if (extension === 'step' || extension === 'stp') return 'model/step'
   if (extension === 'png') return 'image/png'
   if (extension === 'webp') return 'image/webp'
   if (extension === 'jpg' || extension === 'jpeg') return 'image/jpeg'

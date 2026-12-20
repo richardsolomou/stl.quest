@@ -43,7 +43,7 @@ export const requests: typeof en = {
   validation: {
     choosePrintType: 'Choisissez résine ou filament.',
     choosePrintTypeEach: 'Choisissez résine ou filament pour chaque modèle.',
-    noFiles: 'Choisissez d’abord au moins un fichier STL, 3MF ou OBJ.',
+    noFiles: 'Choisissez d’abord au moins un fichier STL, 3MF, OBJ ou STEP.',
     enterTitle: 'Saisissez un titre.',
     titleTooLong: (max) => `Le titre doit faire moins de ${max} caractères.`,
     invalidSourceLink: 'Saisissez un lien source http(s) valide.',
@@ -102,7 +102,7 @@ export const requests: typeof en = {
   modelField: {
     chooseReplacement: 'Choisissez le modèle qui le remplace',
     chooseModel: 'Choisissez un modèle',
-    formats: '.stl, .3mf ou .obj, ou déposez-en un sur cette fenêtre',
+    formats: '.stl, .3mf, .obj, .step ou .stp, ou déposez-en un sur cette fenêtre',
     removeChosen: 'Retirer le modèle choisi',
     removeCurrent: 'Retirer le modèle actuel',
     uploadedOnSave: ' sera téléversé à l’enregistrement.',
@@ -129,6 +129,7 @@ export const requests: typeof en = {
     loadingThumbnail: 'Chargement de la miniature',
   },
   downloadModel: 'Télécharger le modèle',
+  downloadMesh: 'Télécharger le STL',
   slicer: {
     open: (slicer) => `Ouvrir dans ${slicer}`,
     download: (slicer) => `Télécharger pour ${slicer}`,
@@ -188,14 +189,15 @@ export const requests: typeof en = {
     uploadFiles: 'Téléverser des fichiers',
     addFromLink: 'Ajouter depuis un lien',
     inspecting: (count) => (count <= 1 ? `Analyse de ${count} fichier 3MF…` : `Analyse de ${count} fichiers 3MF…`),
-    dropPrompt: 'Déposez des fichiers STL, 3MF ou OBJ ici, ou cliquez pour parcourir',
+    dropPrompt: 'Déposez des fichiers STL, 3MF, OBJ ou STEP ici, ou cliquez pour parcourir',
     filesAdded: (count) =>
       count <= 1
         ? `${count} fichier — déposez-en d’autres ou cliquez pour ajouter`
         : `${count} fichiers — déposez-en d’autres ou cliquez pour ajouter`,
-    skipped: (files) => `${files} ignoré(s) — STL Quest accepte les fichiers .stl, .3mf et .obj jusqu’à la taille maximale configurée.`,
+    skipped: (files) =>
+      `${files} ignoré(s) — STL Quest accepte les fichiers .stl, .3mf, .obj, .step et .stp jusqu’à la taille maximale configurée.`,
     rejectedFile: (name, reason) => `${name} (${reason})`,
-    notModelFile: 'pas un fichier STL, 3MF ou OBJ',
+    notModelFile: 'pas un fichier STL, 3MF, OBJ ou STEP',
     overLimit: 'dépasse la limite de 1 Go',
     invalidThreeMf: '3MF non valide',
     failedTitle: (count, total) =>
@@ -279,6 +281,17 @@ export const requests: typeof en = {
     webglTitle: 'l’aperçu 3D nécessite WebGL',
     webglHint: 'votre navigateur ne peut pas afficher WebGL, ce modèle ne peut donc pas être rendu ici.',
     loadFullDetail: 'aperçu · charger tous les détails',
+    converting: 'conversion de ce modèle STEP…',
+    convertFailedTitle: 'nous n’avons pas pu convertir ce modèle STEP',
+    convertFailedHint:
+      'ses solides n’ont pas pu être transformés en maillage, il n’a donc ni aperçu ni STL. Exportez-le à nouveau ou téléversez un STL.',
+    tooLargeTitle: 'ce modèle STEP est trop volumineux pour être converti',
+    tooLargeHint:
+      'il dépasse la taille que ce serveur convertit, il n’a donc ni aperçu ni STL. Exportez-en un STL et téléversez-le à la place.',
+    storageTitle: 'nous n’avons pas encore pu lire ce modèle STEP',
+    storageHint:
+      'le stockage ne l’a pas renvoyé, il n’a donc pour l’instant ni aperçu ni STL. Il sera converti dès que le stockage sera de nouveau accessible.',
+    stagedStep: 'un modèle STEP reçoit son aperçu une fois téléversé',
   },
   archive: {
     title: 'Archives',

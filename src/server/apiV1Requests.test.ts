@@ -810,6 +810,35 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect((await call(readToken, 'GET', '/api/v1/requests')).body.total).toBe(0)
   })
 
+  it('prices a STEP model by tessellating it', async () => {
+    await seeded(async (seed) =>
+      (await seed.scoped(workspaces.home)).setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS),
+    )
+    const step = new File([fs.readFileSync(new URL('../../e2e/fixtures/step/cube-with-hole.step', import.meta.url))], 'bracket.step')
+
+    const quote = await call(readToken, 'POST', '/api/v1/quotes', modelForm('quote', { printType: 'filament' }, step))
+
+    expect(quote.status).toBe(200)
+    expect(quote.body.total.price).toBeGreaterThan(0)
+  })
+
+  it('answers a model over the size its format converts with that size, when it is under the upload limit', async () => {
+    const { vi } = await import('vitest')
+    const { AssetGenerationQueue, SourceTooLargeError } = await import('./assets/queue')
+    const measure = vi
+      .spyOn(AssetGenerationQueue.prototype, 'measureModel')
+      .mockRejectedValueOnce(new SourceTooLargeError(3 * 1024 * 1024, 1))
+    const step = new File([fs.readFileSync(new URL('../../e2e/fixtures/step/cube-with-hole.step', import.meta.url))], 'bracket.step')
+
+    const quote = await call(readToken, 'POST', '/api/v1/quotes', modelForm('quote', { printType: 'filament' }, step))
+    measure.mockRestore()
+
+    expect(quote).toMatchObject({
+      status: 413,
+      body: { error: { code: 'payload_too_large', message: 'models sent through the API can be up to 3 MB' } },
+    })
+  })
+
   it('prices an existing request as its estimate stands, and refuses one without an estimate', async () => {
     await seeded(async (seed) =>
       (await seed.scoped(workspaces.home)).setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS),

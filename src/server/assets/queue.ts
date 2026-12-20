@@ -4,12 +4,25 @@ import { type ResourceLimits, Worker } from 'node:worker_threads'
 import { fileURLToPath } from 'node:url'
 import PQueue from 'p-queue'
 import { errorMessage } from '../../core/error'
-import type { AssetGenerationFailureKind, AssetGenerationStage, AssetStore, EventBus, Repository, Telemetry } from '../../core/types'
-import { InvalidMeshError } from '../../core/mesh/stl'
+import type {
+  AssetGenerationFailureKind,
+  AssetGenerationStage,
+  AssetStore,
+  EventBus,
+  PrintRequest,
+  Repository,
+  Telemetry,
+} from '../../core/types'
+import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
 import { readSlicedFile, SlicedFileError, type SlicedPlate } from '../../core/slicedPlate'
-import { thumbnailKey } from '../../core/assetKeys'
-import { ASSET_GENERATION_MEMORY_BUDGET, ASSET_GENERATION_MEMORY_MULTIPLIER } from '../../core/uploadLimits'
-import { generateVisualAssets, type GeneratedAssets } from './pipeline'
+import { isTessellatedFormat, meshKey, modelFormat, thumbnailKey } from '../../core/assetKeys'
+import {
+  ASSET_GENERATION_MEMORY_BUDGET,
+  ASSET_GENERATION_MEMORY_MULTIPLIER,
+  assetGenerationMemoryMultiplier,
+  assetGenerationReservation,
+} from '../../core/uploadLimits'
+import { generateVisualAssets, type GeneratedAssets, type VisualAssetWants } from './pipeline'
 import { type PlateFootprint, type PlateObject, writePlateObject } from './plateObject'
 import { logger } from '../logger'
 import { acquireWorkLease, type WorkLocker, WorkLeaseLost } from '../workLock'
@@ -17,6 +30,7 @@ import { isRetryableStorageError } from '../../adapters/retryableError'
 import { isAssetMissing } from '../../adapters/missingFile'
 
 type WorkerConfig = { path: string; execArgv?: string[]; timeoutMs?: number }
+type SourceMemory = { filePath: string; bytes: number; reservation: number }
 type AssetQueueOptions = {
   concurrency?: number
   workerConfig?: WorkerConfig
@@ -50,7 +64,7 @@ export const SLICED_WORKER_HEAP_MB = 256
 class ByteBudget {
   private used = 0
   private waiters: { bytes: number; resolve: (release: () => void) => void }[] = []
-  private limit: number
+  readonly limit: number
 
   constructor(limit: number) {
     this.limit = Math.max(1, limit)
@@ -95,13 +109,14 @@ function resolveWorkerConfig(): WorkerConfig | undefined {
 export class AssetGenerationQueue {
   private queue: PQueue
   private queued = new Set<string>()
+  // Prints queued again while their pass ran, such as by a model replaced mid-pass, which run again once it ends.
+  private queuedAgain = new Set<string>()
   private workerConfig = resolveWorkerConfig()
   private updateTimer: ReturnType<typeof setTimeout> | undefined
   private updateDone: Promise<void> | undefined
   private resolveUpdate: (() => void) | undefined
   private preflight: PQueue
   private sourceBytes: ByteBudget
-  private maxSourceBytes: number
   private initialized: Promise<void>
   private workLocker?: WorkLocker
   private currentStorage: () => Promise<boolean>
@@ -132,7 +147,6 @@ export class AssetGenerationQueue {
     this.preflight = new PQueue({ concurrency })
     this.workerConfig = workerConfig
     this.sourceBytes = new ByteBudget(sourceByteBudget)
-    this.maxSourceBytes = Math.max(1, Math.floor(sourceByteBudget / ASSET_GENERATION_MEMORY_MULTIPLIER))
     this.workLocker = workLocker
     this.currentStorage = currentStorage
     this.retryDelayMs = retryDelayMs
@@ -147,14 +161,24 @@ export class AssetGenerationQueue {
   }
 
   private add(requestId: string) {
-    if (this.queued.has(requestId)) return
+    if (this.queued.has(requestId)) {
+      this.queuedAgain.add(requestId)
+      return
+    }
     this.queued.add(requestId)
     void this.preflight
       .add(() => this.schedule(requestId))
       .catch((error) => {
         this.queued.delete(requestId)
+        this.queuedAgain.delete(requestId)
         logger.error({ err: error, event: 'asset_generation_queue_failed', request_id: requestId }, 'visual asset queue job failed')
       })
+  }
+
+  /** Frees a print's slot once its pass ends, and queues it again when something asked for that while the pass ran. */
+  private settle(requestId: string) {
+    this.queued.delete(requestId)
+    if (this.queuedAgain.delete(requestId)) this.add(requestId)
   }
 
   async backfill() {
@@ -240,19 +264,19 @@ export class AssetGenerationQueue {
   private async schedule(requestId: string) {
     if (!this.workLocker) {
       // A pass in the worker queue frees the print's slot when it ends, so a pass that starts no work frees it here.
-      if (!(await this.scheduleClaimed(requestId))) this.queued.delete(requestId)
+      if (!(await this.scheduleClaimed(requestId))) this.settle(requestId)
       return
     }
     const lease = await acquireWorkLease(this.workLocker, `assets:${requestId}`, false)
     if (!lease) {
-      this.queued.delete(requestId)
+      this.settle(requestId)
       return
     }
     try {
       await this.scheduleClaimed(requestId, lease.signal)
     } finally {
       await lease.release()
-      this.queued.delete(requestId)
+      this.settle(requestId)
     }
   }
 
@@ -261,50 +285,79 @@ export class AssetGenerationQueue {
     if (!(await this.currentStorage())) return false
     const request = await this.repository.getRequest(requestId)
     if (!request?.filePath) return false
-    const size = await this.assets.stat(request.filePath).catch((error) => {
+    const memory = await this.sourceMemory(requestId, request.filePath)
+    const priority = memory ? -memory.reservation : Number.MIN_SAFE_INTEGER
+    if (!this.workLocker) {
+      void this.queue
+        .add(() => this.processWithinBudget(requestId, memory), { priority })
+        .catch((error) =>
+          logger.error({ err: error, event: 'asset_generation_queue_failed', request_id: requestId }, 'visual asset queue job failed'),
+        )
+        .finally(() => this.settle(requestId))
+      return true
+    }
+    await this.queue.add(() => this.processWithinBudget(requestId, memory, signal), { priority })
+    return true
+  }
+
+  private async sourceMemory(requestId: string, filePath: string): Promise<SourceMemory | undefined> {
+    const size = await this.assets.stat(filePath).catch((error) => {
       logger.warn(
         { err: error, event: 'asset_source_size_lookup_failed', request_id: requestId },
         'asset source size lookup failed; reserving the full generation budget',
       )
       return undefined
     })
-    const priority = size ? -size.size : Number.MIN_SAFE_INTEGER
-    if (!this.workLocker) {
-      void this.queue
-        .add(() => this.processWithinBudget(requestId, size), { priority })
-        .catch((error) =>
-          logger.error({ err: error, event: 'asset_generation_queue_failed', request_id: requestId }, 'visual asset queue job failed'),
-        )
-        .finally(() => this.queued.delete(requestId))
-      return true
-    }
-    await this.queue.add(() => this.processWithinBudget(requestId, size, signal), { priority })
-    return true
+    return (
+      size && {
+        filePath,
+        bytes: size.size,
+        reservation: assetGenerationReservation(filePath, size.size),
+      }
+    )
   }
 
-  private async processWithinBudget(requestId: string, size: { size: number } | undefined, signal?: AbortSignal) {
-    signal?.throwIfAborted()
-    const request = await this.repository.getRequest(requestId)
-    if (!request) return
-    if (size && size.size > this.maxSourceBytes) {
-      await this.failOversizedGeneration(requestId, size.size)
-      return
-    }
-    const estimatedMemory = size ? size.size * ASSET_GENERATION_MEMORY_MULTIPLIER : Number.POSITIVE_INFINITY
-    const release = await this.sourceBytes.acquire(estimatedMemory)
-    try {
-      await this.process(requestId, signal)
-    } finally {
-      release()
+  /** The largest model of this file's format that the memory budget can convert. */
+  private sourceLimit(filePath: string) {
+    return Math.max(1, Math.floor(this.sourceBytes.limit / assetGenerationMemoryMultiplier(filePath)))
+  }
+
+  /**
+   * Generating a print's assets reserves its model's share of the memory budget (see `assetGenerationReservation`).
+   * An owner can replace the model at any time, under another name or the same one, so a pass reads no more of it than
+   * its reservation covers, and a model that has outgrown the reservation sends the job back to measure and reserve again.
+   */
+  private async processWithinBudget(requestId: string, memory: SourceMemory | undefined, signal?: AbortSignal) {
+    let reserved = memory
+    for (;;) {
+      signal?.throwIfAborted()
+      if (!(await this.repository.getRequest(requestId))) return
+      const limit = reserved && this.sourceLimit(reserved.filePath)
+      if (reserved && limit !== undefined && reserved.bytes > limit) {
+        await this.failOversizedGeneration(requestId, reserved.bytes, limit)
+        return
+      }
+      const held = Math.min(reserved ? reserved.reservation : Number.POSITIVE_INFINITY, this.sourceBytes.limit)
+      const release = await this.sourceBytes.acquire(held)
+      try {
+        const request = await this.repository.getRequest(requestId)
+        if (!request?.filePath) return
+        if ((await this.process(request, request.filePath, held, signal)) !== 'outgrown') return
+      } finally {
+        release()
+      }
+      const request = await this.repository.getRequest(requestId)
+      if (!request?.filePath) return
+      const measured = await this.sourceMemory(requestId, request.filePath)
+      // A size lookup that disagrees with what storage serves would send the job round forever, so it takes the whole budget.
+      reserved = measured && reserved && measured.reservation > reserved.reservation ? measured : undefined
     }
   }
 
-  private async process(requestId: string, signal?: AbortSignal) {
+  private async process(request: PrintRequest, filePath: string, held: number, signal?: AbortSignal): Promise<'outgrown' | void> {
+    const requestId = request.id
     const startedAt = performance.now()
     const log = logger.child({ request_id: requestId })
-    const request = await this.repository.getRequest(requestId)
-    if (!request?.filePath) return
-    const filePath = request.filePath
     const printType = request.printerId
       ? (await this.repository.listInventory('printers')).find((printer) => printer.id === request.printerId)?.printType
       : request.requestedPrintType
@@ -331,14 +384,25 @@ export class AssetGenerationQueue {
     this.publishUpdate()
 
     let file: Uint8Array
+    const limit = this.sourceLimit(filePath)
+    const covered = Math.min(limit, Math.floor(held / assetGenerationMemoryMultiplier(filePath)))
     try {
-      file = await readAll(await this.assets.read(request.filePath), this.maxSourceBytes)
+      file = await readAll(await this.assets.read(filePath), covered)
     } catch (error) {
+      if (error instanceof SourceTooLargeError && covered < limit) {
+        await this.repository.requeueAssetGeneration(requestId, stages)
+        return 'outgrown'
+      }
       log.warn({ err: error, event: 'asset_source_read_failed' }, 'asset source read failed')
       if (!(await this.retry(requestId, stages, error))) {
         if (!(error instanceof SourceTooLargeError)) this.telemetry.exception(error, { action: 'assets_read', print_type: printType })
         // Only a missing or oversized source is the print's own fault; other storage faults heal once storage is healthy again.
-        await this.fail(requestId, stages, error, error instanceof SourceTooLargeError || isAssetMissing(error) ? 'permanent' : 'storage')
+        await this.fail(
+          requestId,
+          stages,
+          error,
+          error instanceof SourceTooLargeError ? 'too_large' : isAssetMissing(error) ? 'permanent' : 'storage',
+        )
       }
       this.publishUpdate()
       return
@@ -347,7 +411,8 @@ export class AssetGenerationQueue {
     await setImmediate()
     try {
       signal?.throwIfAborted()
-      const generated = await this.runPipeline(file, wants, async (thumbnailPng) => {
+      const visual = { thumbnail: wants.thumbnail, preview: wants.preview, tessellate: isTessellatedFormat(modelFormat(filePath)) }
+      const generated = await this.runPipeline(file, visual, async (thumbnailPng) => {
         signal?.throwIfAborted()
         const thumbnailPath = thumbnailKey(filePath, 'image/png')
         try {
@@ -367,12 +432,22 @@ export class AssetGenerationQueue {
         generated.modelSurfaceAreaMm2,
       )
       if (wants.geometry) {
+        const meshPath = generated.meshStl ? meshKey(filePath) : undefined
+        if (meshPath) {
+          try {
+            signal?.throwIfAborted()
+            await this.assets.write(meshPath, generated.meshStl!)
+          } catch (error) {
+            throw new AssetWriteError(error)
+          }
+          signal?.throwIfAborted()
+        }
         await this.repository.finishAssetGeneration(
           requestId,
           'geometry',
           generated.modelVolumeMm3 === undefined
-            ? { status: 'skipped', error: 'Model volume could not be calculated from this mesh.' }
-            : { status: 'ready' },
+            ? { status: 'skipped', path: meshPath, error: 'Model volume could not be calculated from this mesh.' }
+            : { status: 'ready', path: meshPath },
         )
       }
       if (wants.preview) {
@@ -416,6 +491,12 @@ export class AssetGenerationQueue {
           this.telemetry.exception(error.cause, { action: 'assets_write', print_type: printType })
           await this.fail(requestId, running, error.cause, 'storage')
         }
+      } else if (error instanceof MeshTooLargeError) {
+        log.warn(
+          { err: error, event: 'asset_generation_mesh_too_large', model_format: modelFormat(filePath) },
+          'model too complex to process',
+        )
+        await this.fail(requestId, running, error, 'too_large')
       } else if (error instanceof InvalidMeshError) {
         // Malformed or truncated mesh input is a bad upload, not a server fault: record a
         // controlled failure so retries stop, and do not report it to error tracking.
@@ -432,23 +513,26 @@ export class AssetGenerationQueue {
 
   /**
    * Measures a model that belongs to no request yet, such as a visitor's upload to a public form, in the same worker,
-   * deadline, and memory budget as a request's assets, without drawing a thumbnail or preview. The budget is reserved for
+   * deadline, and memory budget as a request's assets, without drawing a thumbnail or preview. `fileName` decides the
+   * format, so a STEP file is tessellated and reserves what a request's STEP model does. The budget is reserved for
    * `size` before `read` loads the file, so uploads finishing together wait their turn rather than all sit in memory. The
    * worker takes the buffer.
    */
   async measureModel(
+    fileName: string,
     size: number,
     read: () => Promise<Uint8Array>,
   ): Promise<Pick<GeneratedAssets, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2'>> {
-    if (size > this.maxSourceBytes) throw new SourceTooLargeError(this.maxSourceBytes, size)
-    const release = await this.sourceBytes.acquire(size * ASSET_GENERATION_MEMORY_MULTIPLIER)
+    const limit = this.sourceLimit(fileName)
+    if (size > limit) throw new SourceTooLargeError(limit, size)
+    const release = await this.sourceBytes.acquire(assetGenerationReservation(fileName, size))
     try {
       const file = await read()
       if (file.byteLength > size) throw new SourceTooLargeError(size, file.byteLength)
       await setImmediate()
       const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 } = await this.runPipeline(
         file,
-        { thumbnail: false, preview: false },
+        { thumbnail: false, preview: false, tessellate: isTessellatedFormat(modelFormat(fileName)) },
         () => undefined,
       )
       return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
@@ -462,11 +546,12 @@ export class AssetGenerationQueue {
    * deadline and memory budget as visual assets, so a plate build can't stall or exhaust the server.
    */
   async writePlateObject(path: string, object: PlateObject, xmlPath: string): Promise<PlateFootprint> {
-    const size = (await this.assets.stat(path))?.size ?? this.maxSourceBytes
-    if (size > this.maxSourceBytes) throw new SourceTooLargeError(this.maxSourceBytes, size)
+    const limit = this.sourceLimit(path)
+    const size = (await this.assets.stat(path))?.size ?? limit
+    if (size > limit) throw new SourceTooLargeError(limit, size)
     const release = await this.sourceBytes.acquire(size * ASSET_GENERATION_MEMORY_MULTIPLIER)
     try {
-      const file = await readAll(await this.assets.read(path), this.maxSourceBytes)
+      const file = await readAll(await this.assets.read(path), limit)
       await setImmediate()
       if (!this.workerConfig) return writePlateObject(file, object, xmlPath)
       let footprint: PlateFootprint | undefined
@@ -516,7 +601,7 @@ export class AssetGenerationQueue {
 
   private async runPipeline(
     file: Uint8Array,
-    wants: { thumbnail: boolean; preview: boolean },
+    wants: VisualAssetWants,
     thumbnailReady: (thumbnail: Uint8Array) => void | Promise<void>,
   ): Promise<GeneratedAssets> {
     if (!this.workerConfig) return generateVisualAssets(file, wants, thumbnailReady)
@@ -550,18 +635,26 @@ export class AssetGenerationQueue {
       let failure: unknown
       let handled = Promise.resolve()
       const deadline = setTimeout(() => {
-        failure ??= new InvalidMeshError('model processing exceeded the time limit')
+        // A CAD model that cannot be tessellated in time is too complex for this server, which exporting it again won't fix.
+        const tessellating = (workerData as { wants?: VisualAssetWants }).wants?.tessellate
+        failure ??= new (tessellating ? MeshTooLargeError : InvalidMeshError)('model processing exceeded the time limit')
         void worker.terminate()
       }, this.workerConfig!.timeoutMs ?? 120_000)
       worker.on(
         'message',
-        (reply: ({ ok: true } & Reply) | { ok: false; message: string; invalidMesh?: boolean; slicedFile?: boolean }) => {
+        (
+          reply:
+            | ({ ok: true } & Reply)
+            | { ok: false; message: string; invalidMesh?: boolean; meshTooLarge?: boolean; slicedFile?: boolean },
+        ) => {
           if (!reply.ok) {
-            failure ??= reply.invalidMesh
-              ? new InvalidMeshError(reply.message)
-              : reply.slicedFile
-                ? new SlicedFileError(reply.message)
-                : new Error(reply.message)
+            failure ??= reply.meshTooLarge
+              ? new MeshTooLargeError(reply.message)
+              : reply.invalidMesh
+                ? new InvalidMeshError(reply.message)
+                : reply.slicedFile
+                  ? new SlicedFileError(reply.message)
+                  : new Error(reply.message)
             return
           }
           handled = handled
@@ -629,20 +722,20 @@ export class AssetGenerationQueue {
     }, 150)
   }
 
-  private async failOversizedGeneration(requestId: string, sourceBytes: number) {
+  private async failOversizedGeneration(requestId: string, sourceBytes: number, maxSourceBytes: number) {
     const stages = (await this.repository.assetGenerationJobs(requestId)).filter((job) => job.status === 'pending').map((job) => job.stage)
     if (!stages.length) return
-    const error = new SourceTooLargeError(this.maxSourceBytes, sourceBytes)
+    const error = new SourceTooLargeError(maxSourceBytes, sourceBytes)
     await this.repository.startAssetGeneration(requestId, stages)
     for (const stage of stages)
-      await this.repository.finishAssetGeneration(requestId, stage, { status: 'failed', error: error.message, failureKind: 'permanent' })
+      await this.repository.finishAssetGeneration(requestId, stage, { status: 'failed', error: error.message, failureKind: 'too_large' })
     this.publishUpdate()
     logger.warn(
       {
         event: 'asset_generation_source_too_large',
         request_id: requestId,
         source_bytes: sourceBytes,
-        max_source_bytes: this.maxSourceBytes,
+        max_source_bytes: maxSourceBytes,
       },
       'asset source exceeds generation memory budget',
     )
@@ -656,7 +749,10 @@ class AssetWriteError extends Error {
 }
 
 export class SourceTooLargeError extends Error {
-  constructor(maxSourceBytes: number, sourceBytes: number) {
+  constructor(
+    readonly maxSourceBytes: number,
+    sourceBytes: number,
+  ) {
     super(`asset source is ${sourceBytes} bytes; generation limit is ${maxSourceBytes} bytes`)
   }
 }

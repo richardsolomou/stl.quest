@@ -190,6 +190,7 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
     sourceImagePath: row.sourceImagePath ?? undefined,
     thumbnailPath: row.thumbnailPath ?? undefined,
     previewPath: row.previewPath ?? undefined,
+    meshPath: row.meshPath ?? undefined,
     requestedPrintType: row.printType ?? undefined,
     printerId: row.printerId ?? undefined,
     automaticPrinterAssignment: row.automaticPrinterAssignment,

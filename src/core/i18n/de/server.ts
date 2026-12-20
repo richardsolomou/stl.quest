@@ -94,7 +94,7 @@ export const server: typeof en = {
   publicUpload: {
     formTokenRequired: 'öffnen Sie das Anfrageformular erneut, um ein Modell hochzuladen',
     tooLarge: (megabytes: number) => `über das Anfrageformular gesendete Modelle dürfen bis zu ${megabytes} MB groß sein`,
-    unsupported: 'nur .stl-, .3mf- und .obj-Dateien werden akzeptiert',
+    unsupported: 'nur .stl-, .3mf-, .obj-, .step- und .stp-Dateien werden akzeptiert',
     workspaceBusy: 'dieses Anfrageformular hat zu viele Modelle in Bearbeitung; versuchen Sie es später erneut',
     tooMany: 'zu viele Uploads von dieser Adresse; versuchen Sie es später erneut',
     expired: 'dieses Modell ist nicht mehr verfügbar; wählen Sie es erneut',
@@ -130,6 +130,7 @@ export const server: typeof en = {
     invalidUpdate: 'ungültige Änderung',
     sourceUrlRequired: 'verknüpfte Anfragen benötigen eine Quell-URL',
     invalidArchive: 'ungültige Archivierung',
+    meshNotReady: 'die aus diesem Modell umgewandelte STL ist noch nicht fertig',
     sourceModelNotFound: 'Quell-STL nicht gefunden',
     printerOrPrintType: 'wählen Sie einen Drucker oder eine Druckart, nicht beides',
     printTypeNotOffered: 'dieser Arbeitsbereich druckt diese Druckart nicht',
@@ -221,7 +222,7 @@ export const server: typeof en = {
     invalidCharge: 'gib den berechneten Betrag als Zahl ab null ein',
     printerNeeded: 'wähle den Drucker, auf dem diese Druckplatte läuft',
     onRunningPlate: (number: number) => `diese Exemplare liegen auf Druckplatte #${number}; verschiebe stattdessen die Druckplatte`,
-    noModels: 'kein Druck auf dieser Druckplatte hat eine Modelldatei',
+    noModels: 'kein Druck auf dieser Druckplatte hat eine Modelldatei oder schon eine STL',
     unconvertible: (name: string) => `${name} lässt sich nicht in die Druckplattendatei umwandeln; öffne es stattdessen einzeln`,
     tooLarge: (limit: string) =>
       `die Modelle dieser Druckplatte sind zusammen größer als ${limit}, mehr fasst eine Druckplattendatei nicht; lade sie stattdessen einzeln herunter`,

@@ -52,6 +52,7 @@ export const requests = pgTable(
     sourceImagePath: text('source_image_path'),
     thumbnailPath: text('thumbnail_path'),
     previewPath: text('preview_path'),
+    meshPath: text('mesh_path'),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
     assetsGeneratedAt: bigint('assets_generated_at', { mode: 'number' }),
