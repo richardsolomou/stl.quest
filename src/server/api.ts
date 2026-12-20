@@ -98,6 +98,13 @@ const MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 const MAX_JSON_BYTES = 64 * 1024
 /** How long a body may go without a byte arriving before it is refused, so a stalled sender frees its upload slot. */
 export const API_BODY_IDLE_MS = 30_000
+/**
+ * How long a whole model body may take to arrive, however steadily it comes, so a slow sender frees its upload slot
+ * and its room in the temp folder. Under Node's own 5-minute limit for receiving a request, so the API answers first
+ * and in its own error shape. Fixed rather than scaled to the declared length: a body sent without one holds the most
+ * room, and a longer allowance for a larger body would hold more room for longer.
+ */
+export const API_BODY_TOTAL_MS = 4 * 60_000
 
 /** A JSON body checked against `schema`; any other kind of body is refused with 415, and one over 64 KB with 413. */
 export async function apiJson<Schema extends z.ZodType>(request: Request, schema: Schema) {
@@ -122,7 +129,7 @@ export type ApiModelFile = { name: string; size: number; blob: Blob }
  * and runs `work` with them. The model streams to a temporary file as it arrives, so memory only ever holds the small
  * JSON part; the file is removed once `work` settles. A model over `maxModelBytes` is refused with 413 as soon as it
  * passes the limit, a body the temp folder has no room for with 507 before any of it is read, and a body that stops
- * arriving for `API_BODY_IDLE_MS` with 400.
+ * arriving for `API_BODY_IDLE_MS`, or is still arriving after `API_BODY_TOTAL_MS`, with 400.
  */
 export async function withApiModelUpload<Schema extends z.ZodType, T>(
   request: Request,
@@ -209,10 +216,15 @@ async function receiveMultipart(
   return await new Promise<typeof result>((resolve, reject) => {
     let settled = false
     let idle: ReturnType<typeof setTimeout> | undefined
+    const deadline = setTimeout(
+      () => finish(invalid(`the body took longer than ${API_BODY_TOTAL_MS / 60_000} minutes to arrive`)),
+      API_BODY_TOTAL_MS,
+    )
     const finish = (failure?: Response) => {
       if (settled) return
       settled = true
       clearTimeout(idle)
+      clearTimeout(deadline)
       if (!failure) return resolve(result)
       source.destroy()
       parser.destroy()
