@@ -569,6 +569,22 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect((await repository.getRequest(id))?.meshPath).toBe('meshes/bracket.stl')
   })
 
+  it('records a stage only while it runs, so a pass over a replaced model records nothing for the new one', async () => {
+    const id = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'bracket.step',
+      filePath: 'todo/bracket.step',
+      quantity: 1,
+      ownerUserId: 'maker',
+    })
+    await repository.startAssetGeneration(id, ['geometry'])
+    await repository.requeueAssetGeneration(id, ['geometry'])
+    await repository.finishAssetGeneration(id, 'geometry', { status: 'ready', path: 'meshes/old.stl' })
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(expect.objectContaining({ stage: 'geometry', status: 'pending' }))
+    expect((await repository.getRequest(id))?.meshPath).toBeUndefined()
+  })
+
   it('requeues failed stages by failure kind, not by their error text', async () => {
     const id = await repository.createRequest({
       name: 'Failures',

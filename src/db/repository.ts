@@ -2136,11 +2136,15 @@ export class DrizzleRepository implements Repository {
       .run()
   }
 
+  /**
+   * Records a running stage's outcome. A stage that is no longer running, such as one a model replaced mid-pass sent back
+   * to pending, keeps its state, so a pass over the old model cannot record its assets for the new one.
+   */
   async finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome) {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       const now = Date.now()
-      await tx
+      const finished = await tx
         .update(assetGenerationJobs)
         .set({
           status: outcome.status,
@@ -2153,9 +2157,11 @@ export class DrizzleRepository implements Repository {
             eq(assetGenerationJobs.workspaceId, workspaceId),
             eq(assetGenerationJobs.requestId, id),
             eq(assetGenerationJobs.stage, stage),
+            eq(assetGenerationJobs.status, 'running'),
           ),
         )
         .run()
+      if (finished.changes !== 1) return
       if (outcome.status !== 'failed' && outcome.path) {
         await tx
           .update(requests)

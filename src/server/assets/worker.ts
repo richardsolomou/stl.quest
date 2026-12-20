@@ -1,6 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { errorMessage } from '../../core/error'
-import { InvalidMeshError } from '../../core/mesh/stl'
+import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
 import { readSlicedFile, SlicedFileError } from '../../core/slicedPlate'
 import { generateVisualAssets, type VisualAssetWants } from './pipeline'
 import { type PlateObject, writePlateObject } from './plateObject'
@@ -19,6 +19,7 @@ const fail = (error: unknown) => {
     ok: false as const,
     message: errorMessage(error, String(error)),
     invalidMesh: error instanceof InvalidMeshError,
+    meshTooLarge: error instanceof MeshTooLargeError,
     slicedFile: error instanceof SlicedFileError,
   })
 }

@@ -11,6 +11,14 @@ export class InvalidMeshError extends Error {
   }
 }
 
+/** A model that is readable but too large or complex to process, which exporting it again does not fix. */
+export class MeshTooLargeError extends InvalidMeshError {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options)
+    this.name = 'MeshTooLargeError'
+  }
+}
+
 export function parseStl(file: Uint8Array): Float32Array {
   const binary = parseBinaryPositions(file)
   if (binary) return binary
@@ -191,10 +199,11 @@ export function boundingExtent(positions: Float32Array) {
   return box.getSize(new THREE.Vector3()).length()
 }
 
-export function exportBinaryStl(positions: Float32Array, indices: Uint32Array): Uint8Array {
+/** Writes a binary STL of a triangle list, read through `indices` when given and in order otherwise. */
+export function exportBinaryStl(positions: Float32Array, indices?: Uint32Array): Uint8Array {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+  if (indices) geometry.setIndex(new THREE.BufferAttribute(indices, 1))
   const mesh = new THREE.Mesh(geometry)
   mesh.updateMatrixWorld(true)
   const output = new STLExporter().parse(mesh, { binary: true })

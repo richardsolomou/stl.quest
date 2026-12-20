@@ -43,10 +43,11 @@ test('converts a STEP model into the STL that the viewer, downloads, and slicer 
     .poll(() => card.locator('img[src*="/api/thumbs/"]').evaluate((image: HTMLImageElement) => image.naturalWidth), { timeout: 60_000 })
     .toBeGreaterThan(0)
 
-  // A model this small gets no preview, so the viewer draws the tessellated mesh itself.
+  // A model this small gets no preview, so the viewer draws the tessellated mesh itself. The viewer can ask for it as soon
+  // as the dialog opens, so the wait starts before the click.
+  const meshLoad = page.waitForResponse((response) => response.url().includes('mesh=1') && response.status() === 200)
   await card.click()
   const requestDialog = page.getByRole('dialog', { name: 'step-bracket' })
-  const meshLoad = page.waitForResponse((response) => response.url().includes('mesh=1') && response.status() === 200)
   await expect(requestDialog.locator('.viewer canvas')).toBeVisible({ timeout: 30_000 })
   expect((await meshLoad).headers()['content-type']).toBe('model/stl')
   await expect(requestDialog.getByRole('link', { name: 'Download STL' })).toHaveAttribute('href', /mesh=1/)

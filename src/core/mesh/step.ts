@@ -1,4 +1,4 @@
-import { InvalidMeshError } from './stl'
+import { InvalidMeshError, MeshTooLargeError } from './stl'
 
 /** A STEP file (ISO 10303-21) opens with this tag, after any byte-order mark or blank lines. */
 export function isStep(file: Uint8Array) {
@@ -37,7 +37,7 @@ export function stepPositions(result: TessellatedStep): Float32Array {
   const corners = meshes.reduce((sum, mesh) => sum + mesh.index.array.length, 0)
   if (!corners) throw new InvalidMeshError('STEP file holds no solid geometry')
   if (corners / 3 > MAX_STEP_TRIANGLES)
-    throw new InvalidMeshError(`STEP model tessellates into ${corners / 3} triangles; the limit is ${MAX_STEP_TRIANGLES}`)
+    throw new MeshTooLargeError(`STEP model tessellates into ${corners / 3} triangles; the limit is ${MAX_STEP_TRIANGLES}`)
   const positions = new Float32Array(corners * 3)
   let offset = 0
   for (const mesh of meshes) {

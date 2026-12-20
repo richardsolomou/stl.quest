@@ -42,7 +42,8 @@ export async function generateVisualAssets(
     await thumbnailReady?.(thumbnail)
   }
   const geometry = meshGeometry(positions)
-  const meshStl = step ? binaryStl(positions) : undefined
+  // Browsers and slicers cannot read STEP, so its tessellation is kept whole as the STL they open instead.
+  const meshStl = step ? exportBinaryStl(positions) : undefined
   return {
     meshStl,
     previewStl: wants.preview ? await buildPreview(positions, meshStl?.byteLength ?? file.byteLength) : undefined,
@@ -122,13 +123,6 @@ async function buildPreview(positions: Float32Array, originalBytes: number): Pro
     targetTriangles = adjusted
   }
   return best
-}
-
-// Browsers and slicers cannot read STEP, so its tessellation is kept whole as the STL they open instead.
-function binaryStl(positions: Float32Array) {
-  const indices = new Uint32Array(positions.length / 3)
-  for (let index = 0; index < indices.length; index++) indices[index] = index
-  return exportBinaryStl(positions, indices)
 }
 
 async function parseMesh(file: Uint8Array): Promise<Float32Array> {

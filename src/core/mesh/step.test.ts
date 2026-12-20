@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { MAX_STEP_TRIANGLES, stepPositions } from './step'
-import { InvalidMeshError } from './stl'
+import { MeshTooLargeError } from './stl'
 
 function tessellated(triangles: number) {
   return {
@@ -19,8 +19,8 @@ it('joins the bodies of a tessellated STEP file into one triangle list', () => {
   expect(Array.from(stepPositions({ success: true, meshes: [body, body] }))).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0])
 })
 
-it('refuses a STEP model that tessellates into more triangles than memory allows', () => {
+it('refuses a STEP model that tessellates into more triangles than memory allows, as too large rather than unreadable', () => {
   // The count follows the part's size, not the file's, so it is checked before any copy of the mesh is made.
-  expect(() => stepPositions(tessellated(MAX_STEP_TRIANGLES + 1))).toThrow(InvalidMeshError)
+  expect(() => stepPositions(tessellated(MAX_STEP_TRIANGLES + 1))).toThrow(MeshTooLargeError)
   expect(() => stepPositions(tessellated(MAX_STEP_TRIANGLES + 1))).toThrow(/limit is 5000000/)
 })

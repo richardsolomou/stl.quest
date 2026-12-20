@@ -1723,6 +1723,7 @@ describe('STLQuestService crash recovery', () => {
     const original = (await repository.getRequest(requestId))!.filePath!
     await repository.queueAssetGeneration(requestId)
     await repository.setModelDimensions(requestId, { widthMm: 10, depthMm: 20, heightMm: 30 }, 400, 500)
+    await repository.startAssetGeneration(requestId, ['geometry', 'thumbnail', 'preview'])
     await repository.finishAssetGeneration(requestId, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' })
     await repository.finishAssetGeneration(requestId, 'preview', { status: 'ready', path: 'previews/bracket.phm' })
     await repository.finishAssetGeneration(requestId, 'geometry', { status: 'ready' })

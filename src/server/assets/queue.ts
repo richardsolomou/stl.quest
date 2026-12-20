@@ -13,7 +13,7 @@ import type {
   Repository,
   Telemetry,
 } from '../../core/types'
-import { InvalidMeshError } from '../../core/mesh/stl'
+import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
 import { readSlicedFile, SlicedFileError, type SlicedPlate } from '../../core/slicedPlate'
 import { isTessellatedFormat, meshKey, modelFormat, thumbnailKey } from '../../core/assetKeys'
 import {
@@ -109,13 +109,14 @@ function resolveWorkerConfig(): WorkerConfig | undefined {
 export class AssetGenerationQueue {
   private queue: PQueue
   private queued = new Set<string>()
+  // Prints queued again while their pass ran, such as by a model replaced mid-pass, which run again once it ends.
+  private queuedAgain = new Set<string>()
   private workerConfig = resolveWorkerConfig()
   private updateTimer: ReturnType<typeof setTimeout> | undefined
   private updateDone: Promise<void> | undefined
   private resolveUpdate: (() => void) | undefined
   private preflight: PQueue
   private sourceBytes: ByteBudget
-  private maxSourceBytes: number
   private initialized: Promise<void>
   private workLocker?: WorkLocker
   private currentStorage: () => Promise<boolean>
@@ -146,7 +147,6 @@ export class AssetGenerationQueue {
     this.preflight = new PQueue({ concurrency })
     this.workerConfig = workerConfig
     this.sourceBytes = new ByteBudget(sourceByteBudget)
-    this.maxSourceBytes = Math.max(1, Math.floor(sourceByteBudget / ASSET_GENERATION_MEMORY_MULTIPLIER))
     this.workLocker = workLocker
     this.currentStorage = currentStorage
     this.retryDelayMs = retryDelayMs
@@ -161,14 +161,24 @@ export class AssetGenerationQueue {
   }
 
   private add(requestId: string) {
-    if (this.queued.has(requestId)) return
+    if (this.queued.has(requestId)) {
+      this.queuedAgain.add(requestId)
+      return
+    }
     this.queued.add(requestId)
     void this.preflight
       .add(() => this.schedule(requestId))
       .catch((error) => {
         this.queued.delete(requestId)
+        this.queuedAgain.delete(requestId)
         logger.error({ err: error, event: 'asset_generation_queue_failed', request_id: requestId }, 'visual asset queue job failed')
       })
+  }
+
+  /** Frees a print's slot once its pass ends, and queues it again when something asked for that while the pass ran. */
+  private settle(requestId: string) {
+    this.queued.delete(requestId)
+    if (this.queuedAgain.delete(requestId)) this.add(requestId)
   }
 
   async backfill() {
@@ -254,19 +264,19 @@ export class AssetGenerationQueue {
   private async schedule(requestId: string) {
     if (!this.workLocker) {
       // A pass in the worker queue frees the print's slot when it ends, so a pass that starts no work frees it here.
-      if (!(await this.scheduleClaimed(requestId))) this.queued.delete(requestId)
+      if (!(await this.scheduleClaimed(requestId))) this.settle(requestId)
       return
     }
     const lease = await acquireWorkLease(this.workLocker, `assets:${requestId}`, false)
     if (!lease) {
-      this.queued.delete(requestId)
+      this.settle(requestId)
       return
     }
     try {
       await this.scheduleClaimed(requestId, lease.signal)
     } finally {
       await lease.release()
-      this.queued.delete(requestId)
+      this.settle(requestId)
     }
   }
 
@@ -276,14 +286,14 @@ export class AssetGenerationQueue {
     const request = await this.repository.getRequest(requestId)
     if (!request?.filePath) return false
     const memory = await this.sourceMemory(requestId, request.filePath)
-    const priority = memory ? -memory.bytes : Number.MIN_SAFE_INTEGER
+    const priority = memory ? -memory.reservation : Number.MIN_SAFE_INTEGER
     if (!this.workLocker) {
       void this.queue
         .add(() => this.processWithinBudget(requestId, memory), { priority })
         .catch((error) =>
           logger.error({ err: error, event: 'asset_generation_queue_failed', request_id: requestId }, 'visual asset queue job failed'),
         )
-        .finally(() => this.queued.delete(requestId))
+        .finally(() => this.settle(requestId))
       return true
     }
     await this.queue.add(() => this.processWithinBudget(requestId, memory, signal), { priority })
@@ -314,8 +324,8 @@ export class AssetGenerationQueue {
 
   /**
    * Generating a print's assets reserves its model's share of the memory budget (see `assetGenerationReservation`).
-   * An owner can replace the model while the job waits, under another name or the same one, so once the budget has
-   * room the job measures the model again, and reserves again when the reservation no longer covers it.
+   * An owner can replace the model at any time, under another name or the same one, so a pass reads no more of it than
+   * its reservation covers, and a model that has outgrown the reservation sends the job back to measure and reserve again.
    */
   private async processWithinBudget(requestId: string, memory: SourceMemory | undefined, signal?: AbortSignal) {
     let reserved = memory
@@ -327,23 +337,24 @@ export class AssetGenerationQueue {
         await this.failOversizedGeneration(requestId, reserved.bytes, limit)
         return
       }
-      const release = await this.sourceBytes.acquire(reserved ? reserved.reservation : Number.POSITIVE_INFINITY)
+      const held = Math.min(reserved ? reserved.reservation : Number.POSITIVE_INFINITY, this.sourceBytes.limit)
+      const release = await this.sourceBytes.acquire(held)
       try {
         const request = await this.repository.getRequest(requestId)
         if (!request?.filePath) return
-        const current = reserved && (await this.sourceMemory(requestId, request.filePath))
-        if (!reserved || !current || current.reservation <= reserved.reservation) {
-          await this.process(request, request.filePath, signal)
-          return
-        }
-        reserved = current
+        if ((await this.process(request, request.filePath, held, signal)) !== 'outgrown') return
       } finally {
         release()
       }
+      const request = await this.repository.getRequest(requestId)
+      if (!request?.filePath) return
+      const measured = await this.sourceMemory(requestId, request.filePath)
+      // A size lookup that disagrees with what storage serves would send the job round forever, so it takes the whole budget.
+      reserved = measured && reserved && measured.reservation > reserved.reservation ? measured : undefined
     }
   }
 
-  private async process(request: PrintRequest, filePath: string, signal?: AbortSignal) {
+  private async process(request: PrintRequest, filePath: string, held: number, signal?: AbortSignal): Promise<'outgrown' | void> {
     const requestId = request.id
     const startedAt = performance.now()
     const log = logger.child({ request_id: requestId })
@@ -373,9 +384,15 @@ export class AssetGenerationQueue {
     this.publishUpdate()
 
     let file: Uint8Array
+    const limit = this.sourceLimit(filePath)
+    const covered = Math.min(limit, Math.floor(held / assetGenerationMemoryMultiplier(filePath)))
     try {
-      file = await readAll(await this.assets.read(filePath), this.sourceLimit(filePath))
+      file = await readAll(await this.assets.read(filePath), covered)
     } catch (error) {
+      if (error instanceof SourceTooLargeError && covered < limit) {
+        await this.repository.requeueAssetGeneration(requestId, stages)
+        return 'outgrown'
+      }
       log.warn({ err: error, event: 'asset_source_read_failed' }, 'asset source read failed')
       if (!(await this.retry(requestId, stages, error))) {
         if (!(error instanceof SourceTooLargeError)) this.telemetry.exception(error, { action: 'assets_read', print_type: printType })
@@ -468,12 +485,23 @@ export class AssetGenerationQueue {
       if (error instanceof WorkLeaseLost) {
         // Losing the lease says nothing about the print, so never record it as failed.
         if (!(await this.retry(requestId, running, error))) await this.repository.requeueAssetGeneration(requestId, running)
+      } else if (error instanceof AssetWriteError && isQuotaRejection(error.cause)) {
+        // Hosted storage refused the generated files for want of quota, which no retry heals: a STEP model's mesh can be
+        // far larger than the model, and an STL of it is refused at upload, where the quota says so.
+        log.warn({ err: error.cause, event: 'asset_write_over_quota' }, 'generated asset write refused by the storage quota')
+        await this.fail(requestId, running, error.cause, 'too_large')
       } else if (error instanceof AssetWriteError) {
         log.warn({ err: error.cause, event: 'asset_write_failed' }, 'generated asset write failed')
         if (!(await this.retry(requestId, running, error.cause))) {
           this.telemetry.exception(error.cause, { action: 'assets_write', print_type: printType })
           await this.fail(requestId, running, error.cause, 'storage')
         }
+      } else if (error instanceof MeshTooLargeError) {
+        log.warn(
+          { err: error, event: 'asset_generation_mesh_too_large', model_format: modelFormat(filePath) },
+          'model too complex to process',
+        )
+        await this.fail(requestId, running, error, 'too_large')
       } else if (error instanceof InvalidMeshError) {
         // Malformed or truncated mesh input is a bad upload, not a server fault: record a
         // controlled failure so retries stop, and do not report it to error tracking.
@@ -523,11 +551,12 @@ export class AssetGenerationQueue {
    * deadline and memory budget as visual assets, so a plate build can't stall or exhaust the server.
    */
   async writePlateObject(path: string, object: PlateObject, xmlPath: string): Promise<PlateFootprint> {
-    const size = (await this.assets.stat(path))?.size ?? this.maxSourceBytes
-    if (size > this.maxSourceBytes) throw new SourceTooLargeError(this.maxSourceBytes, size)
+    const limit = this.sourceLimit(path)
+    const size = (await this.assets.stat(path))?.size ?? limit
+    if (size > limit) throw new SourceTooLargeError(limit, size)
     const release = await this.sourceBytes.acquire(size * ASSET_GENERATION_MEMORY_MULTIPLIER)
     try {
-      const file = await readAll(await this.assets.read(path), this.maxSourceBytes)
+      const file = await readAll(await this.assets.read(path), limit)
       await setImmediate()
       if (!this.workerConfig) return writePlateObject(file, object, xmlPath)
       let footprint: PlateFootprint | undefined
@@ -611,18 +640,26 @@ export class AssetGenerationQueue {
       let failure: unknown
       let handled = Promise.resolve()
       const deadline = setTimeout(() => {
-        failure ??= new InvalidMeshError('model processing exceeded the time limit')
+        // A CAD model that cannot be tessellated in time is too complex for this server, which exporting it again won't fix.
+        const tessellating = (workerData as { wants?: VisualAssetWants }).wants?.tessellate
+        failure ??= new (tessellating ? MeshTooLargeError : InvalidMeshError)('model processing exceeded the time limit')
         void worker.terminate()
       }, this.workerConfig!.timeoutMs ?? 120_000)
       worker.on(
         'message',
-        (reply: ({ ok: true } & Reply) | { ok: false; message: string; invalidMesh?: boolean; slicedFile?: boolean }) => {
+        (
+          reply:
+            | ({ ok: true } & Reply)
+            | { ok: false; message: string; invalidMesh?: boolean; meshTooLarge?: boolean; slicedFile?: boolean },
+        ) => {
           if (!reply.ok) {
-            failure ??= reply.invalidMesh
-              ? new InvalidMeshError(reply.message)
-              : reply.slicedFile
-                ? new SlicedFileError(reply.message)
-                : new Error(reply.message)
+            failure ??= reply.meshTooLarge
+              ? new MeshTooLargeError(reply.message)
+              : reply.invalidMesh
+                ? new InvalidMeshError(reply.message)
+                : reply.slicedFile
+                  ? new SlicedFileError(reply.message)
+                  : new Error(reply.message)
             return
           }
           handled = handled
@@ -723,6 +760,11 @@ export class SourceTooLargeError extends Error {
   ) {
     super(`asset source is ${sourceBytes} bytes; generation limit is ${maxSourceBytes} bytes`)
   }
+}
+
+/** Hosted storage's refusal of a write that would exceed the workspace's quota (see `QuotaAssetStore`). */
+function isQuotaRejection(error: unknown) {
+  return (error as { status?: unknown } | undefined)?.status === 413
 }
 
 async function readAll(asset: { stream: ReadableStream; size: number }, maxBytes: number): Promise<Uint8Array> {

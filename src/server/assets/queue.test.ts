@@ -331,25 +331,17 @@ describe('asset generation queue', () => {
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { concurrency: 2, sourceByteBudget: 1024 * 1024 * 1024 })
     const first = await requestWithFile(step, 'first.step')
     const second = await requestWithFile(step, 'second.step')
-    const order: string[] = []
-    const start = repository.startAssetGeneration.bind(repository)
-    const finish = repository.finishAssetGeneration.bind(repository)
-    vi.spyOn(repository, 'startAssetGeneration').mockImplementation(async (id, stages) => {
-      order.push(`start ${id}`)
-      return start(id, stages)
-    })
-    vi.spyOn(repository, 'finishAssetGeneration').mockImplementation(async (id, stage, outcome) => {
-      if (stage === 'geometry') order.push(`finish ${id}`)
-      return finish(id, stage, outcome)
-    })
 
     await queue.enqueue(first)
     await queue.enqueue(second)
     await queue.idle()
 
-    expect(order.filter((entry) => entry.startsWith('start'))).toHaveLength(2)
+    const geometry = async (id: string) => (await repository.assetGenerationJobs(id)).find((job) => job.stage === 'geometry')!
+    const [one, two] = [await geometry(first), await geometry(second)]
     // Each reserves the whole budget, so the second starts only once the first has finished.
-    expect(order[1]).toMatch(/^finish /)
+    expect([one.status, two.status]).toEqual(['ready', 'ready'])
+    const [earlier, later] = one.startedAt! <= two.startedAt! ? [one, two] : [two, one]
+    expect(later.startedAt).toBeGreaterThanOrEqual(earlier.finishedAt!)
     expect((await repository.getRequest(second))!.meshPath).toBeTruthy()
   })
 
@@ -416,6 +408,172 @@ describe('asset generation queue', () => {
       expect.objectContaining({ stage: 'geometry', status: 'failed', failureKind: 'too_large' }),
     )
     expect((await repository.getRequest(id))!.meshPath).toBeUndefined()
+  })
+
+  it('fails a model over its share of the budget without waiting for the budget', async () => {
+    const step = stepFixture('cube-with-hole.step')
+    const budget = step.byteLength * 64 - 1
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
+    const id = await requestWithFile(step, 'bracket.step')
+
+    const release = holdSourceBudget(budget)
+    await queue.enqueue(id)
+    await vi.waitFor(async () =>
+      expect(await repository.assetGenerationJobs(id)).toContainEqual(
+        expect.objectContaining({ stage: 'geometry', status: 'failed', failureKind: 'too_large' }),
+      ),
+    )
+    await release()
+    await queue.idle()
+  })
+
+  it('converts a model that outgrew its reservation only once it holds what the larger model needs', async () => {
+    const step = stepFixture('cube-with-hole.step')
+    // Under the tessellator's heap, so a STEP model reserves the whole budget, and well over what the STL needs.
+    const budget = 64 * 1024 * 1024
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
+    const id = await requestWithFile()
+
+    // The STL job waits behind a whole-budget hold, and the owner replaces the model with a STEP file meanwhile.
+    const releaseFirst = holdSourceBudget(budget)
+    await queue.enqueue(id)
+    await replaceModel(id, step, 'swapped.step')
+    // A small measurement queues for the budget behind the job.
+    let finishSecond!: () => void
+    let secondHeld!: () => void
+    const secondHolding = new Promise<void>((resolve) => (secondHeld = resolve))
+    const secondRead = new Promise<Uint8Array>((resolve) => (finishSecond = () => resolve(triangleStl())))
+    const second = queue.measureModel('second.stl', 1_000, async () => {
+      secondHeld()
+      return await secondRead
+    })
+    await releaseFirst()
+
+    // The job's STL reservation does not cover the STEP file, so it measures again and waits for the whole budget.
+    await secondHolding
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(expect.objectContaining({ stage: 'geometry', status: 'pending' }))
+    finishSecond()
+    await second
+    await queue.idle()
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(expect.objectContaining({ stage: 'geometry', status: 'ready' }))
+    expect((await repository.getRequest(id))!.meshPath).toMatch(/^meshes\//)
+  })
+
+  it('converts a model replaced while its pass ran, and never records the old model’s assets for it', async () => {
+    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'bracket.step')
+    const originalRead = assets.read.bind(assets)
+    let replaced!: () => void
+    const replacing = new Promise<void>((resolve) => (replaced = resolve))
+    let reading!: () => void
+    const passReading = new Promise<void>((resolve) => (reading = resolve))
+    const read = vi.spyOn(assets, 'read').mockImplementationOnce(async (key) => {
+      const asset = await originalRead(key)
+      reading()
+      await replacing
+      return asset
+    })
+
+    await queue.enqueue(id)
+    await passReading
+    await replaceModel(id, stepFixture('assembly.step'), 'assembly.step')
+    await queue.enqueue(id)
+    replaced()
+
+    await vi.waitFor(
+      async () => expect((await repository.getRequest(id))!.modelDimensions).toEqual({ widthMm: 40, depthMm: 40, heightMm: 15 }),
+      { timeout: 30_000 },
+    )
+    await queue.idle()
+    const request = (await repository.getRequest(id))!
+    expect(request.meshPath).toMatch(/assembly/)
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(expect.objectContaining({ stage: 'geometry', status: 'ready' }))
+    read.mockRestore()
+  }, 30_000)
+
+  it('runs a small STEP model after a larger mesh, since the STEP model needs more of the budget', async () => {
+    const stl = sphereStl(20, 16, 12)
+    const step = stepFixture('cube-with-hole.step')
+    expect(step.byteLength).toBeLessThan(stl.byteLength)
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { concurrency: 1 })
+    const blocker = await requestWithFile()
+    const stepId = await requestWithFile(step, 'bracket.step')
+    const meshId = await requestWithFile(stl)
+    const paths = new Map([
+      [(await repository.getRequest(stepId))!.filePath, 'step'],
+      [(await repository.getRequest(meshId))!.filePath, 'mesh'],
+    ])
+    const blockerPath = (await repository.getRequest(blocker))!.filePath
+    const originalRead = assets.read.bind(assets)
+    const reads: string[] = []
+    let releaseBlocker!: () => void
+    const blockerReleased = new Promise<void>((resolve) => (releaseBlocker = resolve))
+    vi.spyOn(assets, 'read').mockImplementation(async (key) => {
+      if (key === blockerPath) await blockerReleased
+      else if (paths.has(key)) reads.push(paths.get(key)!)
+      return originalRead(key)
+    })
+
+    await queue.enqueue(blocker)
+    await queue.enqueue(stepId)
+    await queue.enqueue(meshId)
+    releaseBlocker()
+    await queue.idle()
+
+    expect(reads).toEqual(['mesh', 'step'])
+  })
+
+  it('fails a STEP model whose mesh the storage quota refuses, rather than retrying it', async () => {
+    const usage = {
+      reconcileManagedStorageUsage: vi.fn(),
+      reserveManagedAssetBytes: vi.fn().mockResolvedValue(false),
+      finishManagedAssetReservation: vi.fn().mockResolvedValue(undefined),
+      beginManagedUploadFinalize: vi.fn(),
+      finishManagedUploadFinalize: vi.fn(),
+    }
+    queue = new AssetGenerationQueue(repository, new QuotaAssetStore(assets, 'workspace-id', usage), events, telemetry)
+    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'bracket.step')
+    await queue.enqueue(id)
+    await queue.idle()
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(
+      expect.objectContaining({ stage: 'geometry', status: 'failed', failureKind: 'too_large' }),
+    )
+  })
+
+  it('fails a STEP model the worker cannot tessellate in time as too large, not unreadable', async () => {
+    const worker = path.join(root, 'waiting-worker.mjs')
+    await fs.promises.writeFile(worker, 'setInterval(() => {}, 1000)')
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: { path: worker, timeoutMs: 50 } })
+    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'bracket.step')
+    await queue.enqueue(id)
+    await queue.idle()
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(
+      expect.objectContaining({
+        stage: 'geometry',
+        status: 'failed',
+        failureKind: 'too_large',
+        error: 'model processing exceeded the time limit',
+      }),
+    )
+  })
+
+  it('fails a model the worker finds too complex as too large', async () => {
+    const worker = path.join(root, 'too-large-worker.mjs')
+    await fs.promises.writeFile(
+      worker,
+      "import { parentPort } from 'node:worker_threads'\nparentPort.postMessage({ ok: false, message: 'too many triangles', invalidMesh: true, meshTooLarge: true })\n",
+    )
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: { path: worker } })
+    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'bracket.step')
+    await queue.enqueue(id)
+    await queue.idle()
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(
+      expect.objectContaining({ stage: 'geometry', status: 'failed', failureKind: 'too_large', error: 'too many triangles' }),
+    )
   })
 
   it('replaces the mesh of a STEP model when the model is replaced', async () => {
