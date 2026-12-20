@@ -170,6 +170,21 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     measure.mockRestore()
   })
 
+  it('tells a visitor the size limit of a format that converts below the upload limit, such as STEP', async () => {
+    const { create, send } = await openForm()
+    const { AssetGenerationQueue, SourceTooLargeError } = await import('./assets/queue')
+    const measure = vi.spyOn(AssetGenerationQueue.prototype, 'measureModel')
+    const bytes = boxStl('bracket', 40, 30, 20)
+
+    measure.mockRejectedValueOnce(new SourceTooLargeError(3 * 1024 * 1024, bytes.length))
+    const response = await send((await create(bytes)).headers.get('location')!, bytes)
+    expect({ status: response.status, body: await response.text() }).toEqual({
+      status: 413,
+      body: 'models sent through the request form can be up to 3 MB',
+    })
+    measure.mockRestore()
+  })
+
   it('gives the signed-out form, with a token for its uploads, only while it is open', async () => {
     const { instance, context } = await openForm()
     const { publicRequestFormFor } = await import('./fns')

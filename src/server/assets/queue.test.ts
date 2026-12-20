@@ -492,6 +492,175 @@ describe('asset generation queue', () => {
     read.mockRestore()
   }, 30_000)
 
+  it('converts a model replaced while its pass ran under another replica’s work lock too', async () => {
+    const locker = { newLock: () => ({ lock: vi.fn(), tryLock: vi.fn(async () => true), unlock: vi.fn() }) }
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workLocker: locker })
+    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'bracket.step')
+    const originalRead = assets.read.bind(assets)
+    let replaced!: () => void
+    const replacing = new Promise<void>((resolve) => (replaced = resolve))
+    let reading!: () => void
+    const passReading = new Promise<void>((resolve) => (reading = resolve))
+    const read = vi.spyOn(assets, 'read').mockImplementationOnce(async (key) => {
+      const asset = await originalRead(key)
+      reading()
+      await replacing
+      return asset
+    })
+
+    await queue.enqueue(id)
+    await passReading
+    await replaceModel(id, stepFixture('assembly.step'), 'assembly.step')
+    await queue.enqueue(id)
+    replaced()
+
+    await vi.waitFor(async () => expect((await repository.getRequest(id))!.meshPath).toMatch(/assembly/), { timeout: 30_000 })
+    await queue.idle()
+    read.mockRestore()
+  }, 30_000)
+
+  it('runs a print queued again while a pass skipped it for a storage change', async () => {
+    let checking!: () => void
+    const checked = new Promise<void>((resolve) => (checking = resolve))
+    let answer!: (current: boolean) => void
+    let first = true
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, {
+      currentStorage: async () => {
+        if (!first) return true
+        first = false
+        checking()
+        return await new Promise<boolean>((resolve) => (answer = resolve))
+      },
+    })
+    await queue.idle()
+    const id = await requestWithFile()
+
+    await queue.enqueue(id)
+    await checked
+    await queue.enqueue(id)
+    answer(false)
+
+    await vi.waitFor(async () => expect((await repository.getRequest(id))!.hasThumbnail).toBe(true))
+    await queue.idle()
+  })
+
+  it('forgets a request to run again when the pass it waited on failed to schedule, so the next pass runs once', async () => {
+    let checking!: () => void
+    const checked = new Promise<void>((resolve) => (checking = resolve))
+    let fail!: (error: Error) => void
+    let first = true
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, {
+      currentStorage: async () => {
+        if (!first) return true
+        first = false
+        checking()
+        return await new Promise<boolean>((_resolve, reject) => (fail = reject))
+      },
+    })
+    await queue.idle()
+    const id = await requestWithFile()
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined)
+
+    await queue.enqueue(id)
+    await checked
+    await queue.enqueue(id)
+    fail(new Error('storage lookup failed'))
+    await queue.idle()
+    const stat = vi.spyOn(assets, 'stat')
+    await queue.enqueue(id)
+    await vi.waitFor(async () => expect((await repository.getRequest(id))!.hasThumbnail).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    await queue.idle()
+
+    expect(stat).toHaveBeenCalledTimes(1)
+    stat.mockRestore()
+    error.mockRestore()
+  })
+
+  it('tries a print queued again while another replica held its work lock', async () => {
+    let locking!: () => void
+    const locked = new Promise<void>((resolve) => (locking = resolve))
+    let answer!: (acquired: boolean) => void
+    let first = true
+    const locker = {
+      newLock: () => ({
+        lock: vi.fn(),
+        tryLock: vi.fn(async () => {
+          if (!first) return true
+          first = false
+          locking()
+          return await new Promise<boolean>((resolve) => (answer = resolve))
+        }),
+        unlock: vi.fn(),
+      }),
+    }
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workLocker: locker })
+    await queue.idle()
+    const id = await requestWithFile()
+
+    await queue.enqueue(id)
+    await locked
+    await queue.enqueue(id)
+    answer(false)
+
+    await vi.waitFor(async () => expect((await repository.getRequest(id))!.hasThumbnail).toBe(true))
+    await queue.idle()
+  })
+
+  it('reads a model whose size it could not look up against the whole budget, and fails one over the limit as too large', async () => {
+    const file = triangleStl()
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: file.byteLength * 2 })
+    const id = await requestWithFile(file)
+    const stat = vi.spyOn(assets, 'stat').mockRejectedValue(new Error('stat unavailable'))
+
+    await queue.enqueue(id)
+    await queue.idle()
+    stat.mockRestore()
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(
+      expect.objectContaining({ stage: 'geometry', status: 'failed', failureKind: 'too_large' }),
+    )
+  })
+
+  it('names the limit a model is over in its failure and its log', async () => {
+    const file = triangleStl()
+    const limit = Math.floor((file.byteLength * 2) / ASSET_GENERATION_MEMORY_MULTIPLIER)
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: file.byteLength * 2 })
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+    const id = await requestWithFile(file)
+
+    await queue.enqueue(id)
+    await queue.idle()
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(
+      expect.objectContaining({ stage: 'geometry', error: `asset source is ${file.byteLength} bytes; generation limit is ${limit} bytes` }),
+    )
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'asset_generation_source_too_large', source_bytes: file.byteLength, max_source_bytes: limit }),
+      'asset source exceeds generation memory budget',
+    )
+    warn.mockRestore()
+  })
+
+  it('refuses a plate object over the source limit before reading it, and stops reading one whose size it could not look up', async () => {
+    const file = triangleStl()
+    await assets.write('todo/plate.stl', file)
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: file.byteLength * 2 })
+    const read = vi.spyOn(assets, 'read')
+    const xmlPath = path.join(root, 'plate.model')
+
+    await expect(queue.writePlateObject('todo/plate.stl', { id: 1, name: 'SQ-1 plate.stl' }, xmlPath)).rejects.toBeInstanceOf(
+      SourceTooLargeError,
+    )
+    expect(read).not.toHaveBeenCalled()
+
+    const stat = vi.spyOn(assets, 'stat').mockResolvedValue(undefined)
+    await expect(queue.writePlateObject('todo/plate.stl', { id: 1, name: 'SQ-1 plate.stl' }, xmlPath)).rejects.toBeInstanceOf(
+      SourceTooLargeError,
+    )
+    stat.mockRestore()
+  })
+
   it('runs a small STEP model after a larger mesh, since the STEP model needs more of the budget', async () => {
     const stl = sphereStl(20, 16, 12)
     const step = stepFixture('cube-with-hole.step')
@@ -968,6 +1137,22 @@ describe('asset generation queue', () => {
         error: expect.stringContaining('generation limit'),
       }),
     ])
+  })
+
+  it('rejects sources over the generation memory budget before reading them under a work lock too', async () => {
+    const file = triangleStl()
+    const locker = { newLock: () => ({ lock: vi.fn(), tryLock: vi.fn(async () => true), unlock: vi.fn() }) }
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: file.byteLength * 2, workLocker: locker })
+    const id = await requestWithFile(file)
+    const read = vi.spyOn(assets, 'read')
+
+    await queue.enqueue(id)
+    await queue.idle()
+
+    expect(read).not.toHaveBeenCalled()
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(
+      expect.objectContaining({ stage: 'geometry', status: 'failed', failureKind: 'too_large' }),
+    )
   })
 
   it('generates assets at the upload size limit', async () => {

@@ -1542,6 +1542,24 @@ describe('STLQuestService crash recovery', () => {
     expect(await assets.exists('meshes/bracket.stl')).toBe(true)
   })
 
+  it('counts every new print by its model format, however it was made', async () => {
+    const created = await service.createRequest(
+      { name: 'Bracket', fileName: 'bracket.STEP', filePath: 'todo/bracket.step', quantity: 1 },
+      admin,
+    )
+    const part = staging.uploadPart('step-format-upload')
+    await fs.promises.writeFile(part, 'ISO-10303-21;')
+    await repository.createUploadSession('step-format-upload', admin.id, Date.now() + 60_000, 13)
+    await service.createUploadedRequest('step-format-upload', part, { name: 'Bracket', fileName: 'bracket.stp', quantity: 1 }, admin)
+    await service.repeatRequest(await stepRequest(), 1, requester)
+
+    const formats = capture.mock.calls
+      .filter((call: unknown[]) => call[1] === 'request_created')
+      .map((call: unknown[]) => (call[2] as { model_format?: string }).model_format)
+    expect(formats).toEqual(['step', 'stp', 'step'])
+    expect(created).toBeTypeOf('string')
+  })
+
   it('surfaces an unwritable destination instead of silently dropping the upload', async () => {
     const part = staging.uploadPart('unwritable-destination-upload')
     await fs.promises.writeFile(part, 'stl')
