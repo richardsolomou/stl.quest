@@ -779,6 +779,92 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect((await repository.getRequest(id))?.meshPath).toBeUndefined()
   })
 
+  it('records a pass’s model dimensions only until one of its stages is back to pending', async () => {
+    const id = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'bracket.step',
+      filePath: 'todo/bracket.step',
+      quantity: 1,
+      ownerUserId: 'maker',
+    })
+    await repository.startAssetGeneration(id, ['geometry', 'thumbnail', 'preview'])
+    await repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' })
+    await repository.setModelDimensions(id, { widthMm: 20, depthMm: 20, heightMm: 20 }, 7000, 2400, ['geometry', 'thumbnail', 'preview'])
+    expect(await repository.getRequest(id)).toMatchObject({
+      modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 },
+      modelVolumeMm3: 7000,
+    })
+
+    await repository.requeueAssetGeneration(id, ['geometry'])
+    await repository.setModelDimensions(id, { widthMm: 40, depthMm: 40, heightMm: 15 }, 9000, 3000, ['geometry', 'thumbnail', 'preview'])
+    expect(await repository.getRequest(id)).toMatchObject({
+      modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 },
+      modelVolumeMm3: 7000,
+    })
+  })
+
+  it('records the model dimensions of a pass whose only stage finished before them', async () => {
+    const id = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'bracket.step',
+      filePath: 'todo/bracket.step',
+      quantity: 1,
+      ownerUserId: 'maker',
+    })
+    await repository.startAssetGeneration(id, ['thumbnail'])
+    await repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' })
+    await repository.setModelDimensions(id, { widthMm: 20, depthMm: 20, heightMm: 20 }, 7000, 2400, ['thumbnail'])
+
+    expect(await repository.getRequest(id)).toMatchObject({
+      modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 },
+      modelVolumeMm3: 7000,
+    })
+  })
+
+  it.runIf(backend === 'postgres')(
+    'records no dimensions over a replacement that commits while the write waits for its request',
+    async () => {
+      const id = await repository.createRequest({
+        name: 'Bracket',
+        fileName: 'bracket.step',
+        filePath: 'todo/bracket.step',
+        quantity: 1,
+        ownerUserId: 'maker',
+      })
+      await repository.startAssetGeneration(id, ['geometry'])
+      const replacing = postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined })
+      const watching = postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined })
+      try {
+        let commit!: () => void
+        const committing = new Promise<void>((resolve) => (commit = resolve))
+        let cleared!: () => void
+        const replaced = new Promise<void>((resolve) => (cleared = resolve))
+        // A replacement clears the request, then sends its stages back to pending, in one transaction, as attaching does.
+        const replacement = replacing.begin(async (tx) => {
+          await tx`UPDATE requests SET model_width_mm = NULL, updated_at = updated_at WHERE id = ${id}`
+          await tx`UPDATE asset_generation_jobs SET status = 'pending' WHERE request_id = ${id}`
+          cleared()
+          await committing
+        })
+        await replaced
+
+        const writing = repository.setModelDimensions(id, { widthMm: 20, depthMm: 20, heightMm: 20 }, 7000, 2400, ['geometry'])
+        await vi.waitFor(async () => {
+          const [waiting] = await watching`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`
+          expect(waiting.n).toBeGreaterThan(0)
+        })
+        commit()
+        await replacement
+        await writing
+
+        expect((await repository.getRequest(id))?.modelDimensions).toBeUndefined()
+      } finally {
+        await replacing.end()
+        await watching.end()
+      }
+    },
+  )
+
   it('requeues failed stages by failure kind, not by their error text', async () => {
     const id = await repository.createRequest({
       name: 'Failures',

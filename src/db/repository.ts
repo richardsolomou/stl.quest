@@ -2422,19 +2422,56 @@ export class DrizzleRepository implements Repository {
       .run()
   }
 
-  async setModelDimensions(id: string, dimensions: ModelDimensions, volumeMm3?: number, surfaceAreaMm2?: number) {
-    await this.database
-      .update(requests)
-      .set({
-        modelWidthMm: dimensions.widthMm,
-        modelDepthMm: dimensions.depthMm,
-        modelHeightMm: dimensions.heightMm,
-        modelVolumeMm3: volumeMm3 ?? null,
-        modelSurfaceAreaMm2: surfaceAreaMm2 ?? null,
-        updatedAt: Date.now(),
-      })
-      .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
-      .run()
+  async setModelDimensions(
+    id: string,
+    dimensions: ModelDimensions,
+    volumeMm3?: number,
+    surfaceAreaMm2?: number,
+    pass?: AssetGenerationStage[],
+  ) {
+    const workspaceId = await this.workspace()
+    const written = await this.database.transaction(async (tx) => {
+      const request = and(eq(requests.workspaceId, workspaceId), eq(requests.id, id))
+      // The jobs check runs as its own statement once this holds the request row, so it reads a replacement that committed
+      // while this waited; Postgres re-checks only the locked row itself, not a subquery, when a waiting update resumes.
+      if (pass)
+        await tx
+          .update(requests)
+          .set({ fileName: sql`${requests.fileName}` })
+          .where(request)
+          .run()
+      return await tx
+        .update(requests)
+        .set({
+          modelWidthMm: dimensions.widthMm,
+          modelDepthMm: dimensions.depthMm,
+          modelHeightMm: dimensions.heightMm,
+          modelVolumeMm3: volumeMm3 ?? null,
+          modelSurfaceAreaMm2: surfaceAreaMm2 ?? null,
+          updatedAt: Date.now(),
+        })
+        .where(
+          and(
+            request,
+            pass &&
+              notExists(
+                tx
+                  .select({ stage: assetGenerationJobs.stage })
+                  .from(assetGenerationJobs)
+                  .where(
+                    and(
+                      eq(assetGenerationJobs.workspaceId, workspaceId),
+                      eq(assetGenerationJobs.requestId, id),
+                      inArray(assetGenerationJobs.stage, pass),
+                      eq(assetGenerationJobs.status, 'pending'),
+                    ),
+                  ),
+              ),
+          ),
+        )
+        .run()
+    })
+    if (written.changes === 0) return
     await this.backfillAutomaticPrinterAssignments([id])
   }
 
