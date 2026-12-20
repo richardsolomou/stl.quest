@@ -44,6 +44,9 @@ export type StoreProductLink = {
   consumableId?: string
 }
 
+/** Where a request a store order made came from: the store's platform and the order's number, as the store shows it. */
+export type RequestStoreOrder = { provider: StoreProvider; orderNumber: string }
+
 /** A store connection as Settings shows it; its credentials never leave the server. */
 export type StoreConnectionView = {
   id: string

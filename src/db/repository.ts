@@ -76,7 +76,14 @@ import type { ApiToken, ApiTokenScope } from '../core/apiTokens'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
-import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView } from '../core/storeOrders'
+import type {
+  RequestStoreOrder,
+  StoreConnectionView,
+  StoreModelView,
+  StoreOrder,
+  StoreProductLink,
+  StoreProductView,
+} from '../core/storeOrders'
 import { QuantityEditRefused } from '../core/request'
 import {
   PUBLIC_SUBMISSION_WINDOW_MS,
@@ -5201,6 +5208,20 @@ export class DrizzleRepository implements Repository {
     })
   }
 
+  async requestStoreOrder(requestId: string): Promise<RequestStoreOrder | undefined> {
+    const workspaceId = await this.workspace()
+    return await this.database
+      .select({ provider: storeConnections.provider, orderNumber: storeOrderLines.orderNumber })
+      .from(storeOrderLines)
+      .innerJoin(
+        storeConnections,
+        and(eq(storeConnections.workspaceId, storeOrderLines.workspaceId), eq(storeConnections.id, storeOrderLines.connectionId)),
+      )
+      .where(and(eq(storeOrderLines.workspaceId, workspaceId), eq(storeOrderLines.requestId, requestId)))
+      .limit(1)
+      .get()
+  }
+
   async storeRequestsWaitingForModel(connectionId: string, productId: string) {
     const workspaceId = await this.workspace()
     const rows = await this.database
@@ -5650,9 +5671,9 @@ export class DrizzleRepository implements Repository {
       .run()
   }
 
-  async beginOperation(id: string, payload: OperationPayload) {
+  async beginOperation(id: string, payload: OperationPayload, at?: number) {
     if (payload.kind === 'upload') return await this.beginUploadOperation(id, payload)
-    const now = Date.now()
+    const now = at ?? Date.now()
     const workspaceId = await this.workspace()
     const request = await this.database
       .select({ id: requests.id })
@@ -5714,6 +5735,16 @@ export class DrizzleRepository implements Repository {
         .onConflictDoNothing()
         .run()
     })
+  }
+
+  async claimOperation(id: string, updatedAt: number, now: number) {
+    const claimed = await this.database
+      .update(operations)
+      // Always a new value, even within the millisecond it was read, so a second claim of the same read fails.
+      .set({ updatedAt: Math.max(now, updatedAt + 1) })
+      .where(and(eq(operations.workspaceId, await this.workspace()), eq(operations.id, id), eq(operations.updatedAt, updatedAt)))
+      .run()
+    return claimed.changes > 0
   }
 
   async markOperationAssetsMoved(id: string) {
@@ -5930,18 +5961,24 @@ export class DrizzleRepository implements Repository {
     return { state: operation.state, payload: payload as Extract<OperationPayload, { kind: K }> }
   }
 
-  async listOperations() {
+  async listOperations(updatedBefore?: number) {
+    const workspaceId = await this.workspace()
     return (
       await this.database
-        .select({ id: operations.id, state: operations.state, payloadJson: operations.payloadJson })
+        .select({ id: operations.id, state: operations.state, payloadJson: operations.payloadJson, updatedAt: operations.updatedAt })
         .from(operations)
-        .where(eq(operations.workspaceId, await this.workspace()))
+        .where(
+          updatedBefore === undefined
+            ? eq(operations.workspaceId, workspaceId)
+            : and(eq(operations.workspaceId, workspaceId), lt(operations.updatedAt, updatedBefore)),
+        )
         .orderBy(operations.createdAt)
         .all()
     ).map((row) => ({
       id: row.id,
       state: row.state,
       payload: parseOperationPayload(row.payloadJson),
+      updatedAt: row.updatedAt,
     }))
   }
 

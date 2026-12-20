@@ -73,8 +73,11 @@ test('turns a paid store order into a request for its buyer, which gets its prod
   await expect(details.getByText('No account · sam.buyer@example.com')).toBeVisible()
   await expect(details.getByText('Shopify order #2001\nEngraving: For Sam')).toBeVisible()
   await expect(details.getByText('hidden')).toHaveCount(0)
-  await expect(details.getByRole('link', { name: 'Open source link' })).toHaveAttribute('href', `https://${shop}/admin/orders/4401`)
-  await expect(details.getByText('Link only — no model file is stored.')).toBeVisible()
+  const source = details.getByRole('link', { name: 'Open source link' })
+  await expect(source).toHaveAttribute('href', `https://${shop}/admin/orders/4401`)
+  await expect(source).toHaveText('Shopify order #2001')
+  await expect(details.getByText('Waiting for this product’s model, which is copied here once the product is linked to one.')).toBeVisible()
+  await expect(details.getByText('Link only — no model file is stored.')).toHaveCount(0)
   await screenshot(page, 'store-order-request')
   await page.keyboard.press('Escape')
 
@@ -92,8 +95,10 @@ test('turns a paid store order into a request for its buyer, which gets its prod
 
   await page.goto('/')
   await card.click()
-  await expect(details.getByRole('link', { name: 'Open source link' })).toBeVisible()
-  await expect(details.getByText('Link only — no model file is stored.')).toHaveCount(0)
+  await expect(source).toHaveText('Shopify order #2001')
+  await expect(details.getByText('Waiting for this product’s model, which is copied here once the product is linked to one.')).toHaveCount(
+    0,
+  )
   await screenshot(page, 'store-order-request-modelled')
   await page.keyboard.press('Escape')
 

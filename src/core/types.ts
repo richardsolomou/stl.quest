@@ -24,7 +24,15 @@ import type { PendingOrder, ReceivedOrder } from './orders/pendingOrders'
 import type { SlicerId } from './slicers'
 import type { Consumable } from './consumables'
 import type { Store } from './stores'
-import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView, StoreProvider } from './storeOrders'
+import type {
+  RequestStoreOrder,
+  StoreConnectionView,
+  StoreModelView,
+  StoreOrder,
+  StoreProductLink,
+  StoreProductView,
+  StoreProvider,
+} from './storeOrders'
 import type { NewWebhookEndpoint, WebhookDeliveryLogEntry, WebhookEndpoint, WebhookEventType, WebhookTestData } from './webhooks'
 
 export type Role = 'admin' | 'requester'
@@ -480,7 +488,13 @@ export type OperationPayload =
   | RepeatOperation
   | CopyModelOperation
   | GuestUploadOperation
-export type PendingOperation = { id: string; state: 'prepared' | 'assets_moved' | 'committed'; payload: OperationPayload }
+export type PendingOperation = {
+  id: string
+  state: 'prepared' | 'assets_moved' | 'committed'
+  payload: OperationPayload
+  /** When the journal row last changed, as it was read; a run claims the row by changing it from this value. */
+  updatedAt?: number
+}
 
 export type NewPlate = {
   id: string
@@ -763,6 +777,8 @@ interface RepositoryShape {
   ): { lineId: string; requestId?: string }[]
   /** Requests made from the product's order lines that still have no model, oldest first. */
   storeRequestsWaitingForModel(connectionId: string, productId: string): string[]
+  /** The store and order number a request's order line came from, when a store order made it. */
+  requestStoreOrder(requestId: string): RequestStoreOrder | undefined
   /** Orders received after `since` that wait to be confirmed, newest first. */
   listPendingOrders(since: number): PendingOrder[]
   /** Stores an order to confirm; false, storing nothing, when the workspace already has one from the same message. */
@@ -896,7 +912,13 @@ interface RepositoryShape {
   }
   maintain(): { integrity: string; checkedAt: number }
   backup(destination: string): Promise<{ totalPages: number }>
-  beginOperation(id: string, payload: OperationPayload): void
+  /** Journals an operation at `at`, or now. */
+  beginOperation(id: string, payload: OperationPayload, at?: number): void
+  /**
+   * Takes a journaled operation for one run: true when its row still changed last at `updatedAt`, which it moves on,
+   * so a second run that read the same row gets false.
+   */
+  claimOperation(id: string, updatedAt: number, now: number): boolean
   beginUploadOperation(id: string, payload: UploadOperation | AttachOperation): void
   markOperationAssetsMoved(id: string): void
   completeMoveOperation(
@@ -909,7 +931,8 @@ interface RepositoryShape {
   completeRepeatOperation(id: string, payload: RepeatOperation): string
   /** Puts the copied model on the request unless it has one by now; false when it had. */
   completeCopyModelOperation(id: string, payload: CopyModelOperation): boolean
-  listOperations(): PendingOperation[]
+  /** Every unfinished operation, oldest first; with `updatedBefore`, only those that last moved on before then. */
+  listOperations(updatedBefore?: number): PendingOperation[]
   finishOperation(id: string): void
   abandonOperation(id: string): void
 }
