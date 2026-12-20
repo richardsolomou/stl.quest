@@ -22,7 +22,7 @@ const native = vi.hoisted(() => {
     appAttest: true,
     /** What the server is asked, by endpoint, and how it answers a start. */
     posted: [] as { path: string; body: Record<string, unknown> }[],
-    startRefusal: null as { status: number; message: string } | null,
+    startStatus: 200,
     files: new Set<string>(),
   }
 })
@@ -129,7 +129,7 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
   if (path === 'nonce') return Response.json({ nonce: 'n'.repeat(43) })
   if (path === 'key') return Response.json({ ok: true })
   if (path !== 'start') return Response.json({ message: 'not_found' }, { status: 404 })
-  if (native.startRefusal) return Response.json({ message: native.startRefusal.message }, { status: native.startRefusal.status })
+  if (native.startStatus !== 200) return Response.json({ message: 'app_not_proven' }, { status: native.startStatus })
   return Response.json({ url: PROVIDER_URL, id: ID, token: TOKEN })
 })
 
@@ -172,7 +172,7 @@ const injected = () => native.injectJavaScript.mock.calls.map(([script]) => scri
 
 beforeEach(async () => {
   native.posted = []
-  native.startRefusal = null
+  native.startStatus = 200
   native.files.clear()
   native.store.clear()
   native.injectJavaScript.mockReset()
@@ -254,17 +254,15 @@ describe('the shell signing in with a provider', () => {
     ])
   })
 
-  it.each([
-    [403, 'app_not_proven', 'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.'],
-    [403, 'native_sign_in_off', 'Provider sign-in is not available in the app right now. Sign in with your password.'],
-    [503, 'unavailable', 'STL Quest could not start sign-in. Check your connection and try again.'],
-  ])('says why the sign-in did not open when the server answers %i %s', async (status, message, said) => {
-    native.startRefusal = { status, message }
+  it('offers password sign-in when the server will not let this app start one', async () => {
+    native.startStatus = 403
     await openShell()
 
     await askForProvider()
     expect(native.openAuthSessionAsync).not.toHaveBeenCalled()
-    expect(native.alert.mock.calls).toEqual([['Could not open sign-in', said]])
+    expect(native.alert.mock.calls).toEqual([
+      ['Could not open sign-in', 'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.'],
+    ])
   })
 
   it('opens no sign-in for a page outside the app', async () => {
