@@ -4,7 +4,7 @@ import { parseModelPositions } from '../../core/mesh/model'
 import { rasterize } from '../../core/mesh/rasterize'
 import { exportBinaryStl } from '../../core/mesh/stl'
 import { encodePng } from './png'
-import { type TessellationMemory, tessellateStep } from './step'
+import { sampleTessellationPeak, type TessellationMemory, tessellateStep } from './step'
 import type { ModelDimensions } from '../../core/types'
 
 const THUMB_SIZE = 256
@@ -46,9 +46,13 @@ export async function generateVisualAssets(
   const geometry = meshGeometry(positions)
   // Browsers and slicers cannot read STEP, so its tessellation is kept whole as the STL they open instead.
   const meshStl = step ? exportBinaryStl(positions) : undefined
+  if (memory) sampleTessellationPeak(memory)
+  const previewStl = wants.preview ? await buildPreview(positions, meshStl?.byteLength ?? file.byteLength) : undefined
+  // The simplifier's WebAssembly heap keeps its largest size, so the preview's peak still shows once it returns.
+  if (memory) sampleTessellationPeak(memory)
   return {
     meshStl,
-    previewStl: wants.preview ? await buildPreview(positions, meshStl?.byteLength ?? file.byteLength) : undefined,
+    previewStl,
     modelDimensions: geometry.dimensions,
     modelVolumeMm3: geometry.volumeMm3,
     modelSurfaceAreaMm2: geometry.surfaceAreaMm2,

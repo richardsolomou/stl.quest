@@ -69,7 +69,12 @@ it('tessellates a STEP model and leaves a corrupt one as an invalid mesh', async
     modelDimensions: { widthMm: 40, depthMm: 40, heightMm: 15 },
     meshStl: expect.any(Uint8Array),
     // What the conversion held, for the queue to log against its reservation.
-    tessellation: { triangles: expect.any(Number), converterHeapBytes: expect.any(Number), jsHeapBytes: expect.any(Number) },
+    tessellation: {
+      triangles: expect.any(Number),
+      converterHeapBytes: expect.any(Number),
+      jsHeapBytes: expect.any(Number),
+      peakBytes: expect.any(Number),
+    },
   })
   await expect(runWorker(corrupt, stepJob)).resolves.toMatchObject({ ok: false, invalidMesh: true })
 }, 60_000)

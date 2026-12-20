@@ -855,6 +855,7 @@ describe('asset generation queue', () => {
         triangles: expect.any(Number),
         converter_heap_bytes: expect.any(Number),
         js_heap_bytes: expect.any(Number),
+        peak_bytes: expect.any(Number),
         reserved_bytes: assetGenerationReservation('bracket.step', step.byteLength),
       }),
       'STEP conversion memory',
@@ -865,21 +866,21 @@ describe('asset generation queue', () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
     onTestFinished(() => warn.mockRestore())
     const worker = path.join(root, 'heavy-worker.mjs')
-    const converterHeapBytes = assetGenerationReservation('bracket.step', 1)
+    const step = stepFixture('cube-with-hole.step')
+    const peakBytes = assetGenerationReservation('Bracket.step', step.byteLength) + 1
     await fs.promises.writeFile(
       worker,
       `import { parentPort } from 'node:worker_threads'
-      parentPort.postMessage({ ok: true, stage: 'complete', modelDimensions: { widthMm: 1, depthMm: 1, heightMm: 1 }, tessellation: { triangles: 1, converterHeapBytes: ${converterHeapBytes}, jsHeapBytes: 1 } })`,
+      parentPort.postMessage({ ok: true, stage: 'complete', modelDimensions: { widthMm: 1, depthMm: 1, heightMm: 1 }, tessellation: { triangles: 1, converterHeapBytes: 1, jsHeapBytes: 1, peakBytes: ${peakBytes} } })`,
     )
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: { path: worker } })
-    const step = stepFixture('cube-with-hole.step')
 
     await queue.measureModel('Bracket.step', step.byteLength, async () => step.slice())
 
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'asset_step_memory_over_reservation',
-        converter_heap_bytes: converterHeapBytes,
+        peak_bytes: peakBytes,
         reserved_bytes: assetGenerationReservation('Bracket.step', step.byteLength),
       }),
       'STEP conversion held more memory than it reserved',
@@ -1218,7 +1219,7 @@ describe('asset generation queue', () => {
   it('leaves the rest of the default budget to other models while a large STEP model converts', async () => {
     const MB = 1024 * 1024
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { measureWaitMs: 60_000 })
-    // A 48 MB STEP file holds the bound on what a conversion can hold, about 2.8 GiB, not 48 MB times the STEP multiplier.
+    // A 48 MB STEP file holds the bound on what a conversion can hold, about 3.2 GiB, not 48 MB times the STEP multiplier.
     let finishStep!: () => void
     const stepRead = new Promise<Uint8Array>((resolve) => (finishStep = () => resolve(stepFixture('cube-with-hole.step'))))
     let stepHolding!: () => void
@@ -1229,9 +1230,9 @@ describe('asset generation queue', () => {
     })
     await holding
 
-    // A mesh that needs 1 GiB fits beside it, so it is measured while the STEP model still holds its reservation.
+    // A mesh that needs 512 MiB fits beside it, so it is measured while the STEP model still holds its reservation.
     const mesh = triangleStl(10, 20, 5)
-    expect(await queue.measureModel('model.stl', 256 * MB, async () => mesh.slice())).toMatchObject({
+    expect(await queue.measureModel('model.stl', 128 * MB, async () => mesh.slice())).toMatchObject({
       modelDimensions: { widthMm: 10, depthMm: 20, heightMm: 5 },
     })
     finishStep()

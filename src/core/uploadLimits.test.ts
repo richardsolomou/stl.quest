@@ -10,9 +10,11 @@ import {
 
 const MB = 1024 * 1024
 
-it('reserves for a CAD model all a conversion can hold: the tessellator’s heap, its worker’s heap, and the triangle list', () => {
-  // The worker's heap holds the mesh arrays the tessellator returns; the triangle list at the limit and the file sit beside it.
-  const bound = (bytes: number) => TESSELLATION_HEAP_BYTES + TESSELLATION_MESH_HEAP_MB * MB + MAX_STEP_TRIANGLES * 9 * 4 + bytes
+it('reserves for a CAD model what a conversion can hold: the tessellator’s heap, its worker’s heap, the triangle list, and the STL', () => {
+  // The worker's heap holds the mesh arrays the tessellator returns; the triangle list and binary STL at the limit and the
+  // file sit beside it.
+  const stl = 84 + MAX_STEP_TRIANGLES * 50
+  const bound = (bytes: number) => TESSELLATION_HEAP_BYTES + TESSELLATION_MESH_HEAP_MB * MB + MAX_STEP_TRIANGLES * 9 * 4 + stl + bytes
   for (const name of ['models/a__part.step', 'models/a__part.STP']) {
     for (const bytes of [1000, 32 * MB, 48 * MB, 64 * MB]) {
       expect(assetGenerationReservation(name, bytes), `${name} at ${bytes} bytes`).toBeGreaterThanOrEqual(bound(bytes))

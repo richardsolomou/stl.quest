@@ -3,13 +3,29 @@ import { errorMessage } from '../../core/error'
 import { STEP_TESSELLATION, stepPositions } from '../../core/mesh/step'
 import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
 
-/** What a STEP conversion held at its peak, once the tessellator returned the mesh, for the queue to log. */
+/** What a STEP conversion held, for the queue to log against its reservation. */
 export type TessellationMemory = {
   triangles: number
-  /** The tessellator's WebAssembly heap, which only grows, so its size then is its peak. */
+  /** The tessellator's WebAssembly heap, which only grows, so its size once it returned is its peak. */
   converterHeapBytes: number
-  /** The JavaScript heap in use with the mesh arrays the tessellator returned, their largest. In a worker, only its own. */
+  /** The JavaScript heap in use with the mesh arrays the tessellator returned, which the worker's heap limit bounds. */
   jsHeapBytes: number
+  /**
+   * The most the conversion was seen holding, its JavaScript heap and every buffer outside it together, sampled after
+   * each large allocation through the outputs built from the mesh. In a worker, only its own; in-process, the server's.
+   */
+  peakBytes: number
+}
+
+/** The JavaScript heap and the buffers outside it, the WebAssembly heaps included, that this thread holds now. */
+function heldBytes() {
+  const { heapUsed, external } = process.memoryUsage()
+  return heapUsed + external
+}
+
+/** Raises a conversion's peak to what its thread holds now, after an allocation that may have made a new one. */
+export function sampleTessellationPeak(memory: TessellationMemory) {
+  memory.peakBytes = Math.max(memory.peakBytes, heldBytes())
 }
 
 /** Tessellates a STEP file with Open CASCADE into one triangle list in millimetres, every assembly body included. */
@@ -27,7 +43,8 @@ export async function tessellateStep(file: Uint8Array): Promise<{ positions: Flo
     const converterHeapBytes = occt.HEAP8.buffer.byteLength
     const jsHeapBytes = getHeapStatistics().used_heap_size
     const positions = stepPositions(tessellated)
-    return { positions, memory: { triangles: positions.length / 9, converterHeapBytes, jsHeapBytes } }
+    // The tessellator's heap, its mesh arrays, and the triangle list are all alive here, before any can be collected.
+    return { positions, memory: { triangles: positions.length / 9, converterHeapBytes, jsHeapBytes, peakBytes: heldBytes() } }
   } catch (error) {
     // A model over the triangle cap read fine; it is too large, not broken, and the queue says so.
     if (error instanceof MeshTooLargeError) throw error

@@ -15,16 +15,20 @@ export const TESSELLATION_HEAP_BYTES = 2 * 1024 * 1024 * 1024
 
 /**
  * The JavaScript heap a STEP conversion's worker may grow to. The mesh the tessellator returns lives there as JavaScript
- * arrays, which took about 100 bytes a triangle for dense parts, so this fits a model at the triangle limit. A
- * conversion whose mesh outgrows it stops as too large rather than holding more than it reserved.
+ * arrays, whose size follows the vertices: about 100 bytes a triangle where curved surfaces share them, and 140 where
+ * strips such as cylinder walls give each triangle about one, the most a file within the size limit can reach millions
+ * of triangles with. This fits the latter at the triangle limit with room to spare. A conversion whose mesh outgrows it
+ * stops as too large rather than holding more than it reserved.
  */
-export const TESSELLATION_MESH_HEAP_MB = 576
+export const TESSELLATION_MESH_HEAP_MB = 832
 
 /**
- * All a STEP conversion can hold besides its file: the tessellator's heap, its worker's heap with the mesh arrays, and
- * the triangle list it builds from them, whose size the triangle limit bounds before it is allocated.
+ * What a STEP conversion can hold besides its file: the tessellator's heap, its worker's heap with the mesh arrays, and
+ * the triangle list and STL built from them, whose sizes the triangle limit bounds before they are allocated. The
+ * preview's simplification is not counted: it costs every format's mesh alike, and none of their reservations hold it.
  */
-const TESSELLATION_BOUND_BYTES = TESSELLATION_HEAP_BYTES + TESSELLATION_MESH_HEAP_MB * 1024 * 1024 + MAX_STEP_TRIANGLES * 9 * 4
+const TESSELLATION_BOUND_BYTES =
+  TESSELLATION_HEAP_BYTES + TESSELLATION_MESH_HEAP_MB * 1024 * 1024 + MAX_STEP_TRIANGLES * 9 * 4 + 84 + MAX_STEP_TRIANGLES * 50
 
 /** How many bytes of the generation memory budget may hold a model of this format, which sets its size limit. */
 export function assetGenerationMemoryMultiplier(filePath: string) {

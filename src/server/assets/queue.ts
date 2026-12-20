@@ -533,7 +533,6 @@ export class AssetGenerationQueue {
       return
     }
 
-    const fileBytes = file.byteLength
     await setImmediate()
     try {
       signal?.throwIfAborted()
@@ -551,7 +550,7 @@ export class AssetGenerationQueue {
         this.publishUpdate()
       })
       signal?.throwIfAborted()
-      logTessellationMemory(log, generated.tessellation, fileBytes, held)
+      logTessellationMemory(log, generated.tessellation, held)
       await this.repository.setModelDimensions(
         requestId,
         generated.modelDimensions,
@@ -673,7 +672,7 @@ export class AssetGenerationQueue {
             { wait: signal },
             () => undefined,
           )
-          logTessellationMemory(logger, tessellation, size, reservation)
+          logTessellationMemory(logger, tessellation, Math.min(reservation, this.sourceBytes.limit))
           return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
         },
         { error: () => new TessellationBusyError(), event: 'asset_measure_slot_busy', reason: 'the STEP slot' },
@@ -948,27 +947,19 @@ export class AssetGenerationQueue {
 }
 
 /**
- * Logs what a STEP conversion held at its peak beside what its pass reserved, and warns when it held more, so a
- * reservation that falls short shows up. The peak counts the tessellator's heap, the JavaScript heap with its mesh
- * arrays, the triangle list built from them, and the file.
+ * Logs the most a STEP conversion was seen holding beside what its pass held of the budget, and warns when it held
+ * more, so a reservation that falls short shows up.
  */
-function logTessellationMemory(
-  log: Pick<typeof logger, 'info' | 'warn'>,
-  memory: TessellationMemory | undefined,
-  fileBytes: number,
-  reserved: number,
-) {
+function logTessellationMemory(log: Pick<typeof logger, 'info' | 'warn'>, memory: TessellationMemory | undefined, reserved: number) {
   if (!memory) return
-  const peakBytes = memory.converterHeapBytes + memory.jsHeapBytes + memory.triangles * 9 * 4 + fileBytes
   const fields = {
     triangles: memory.triangles,
     converter_heap_bytes: memory.converterHeapBytes,
     js_heap_bytes: memory.jsHeapBytes,
-    file_bytes: fileBytes,
-    peak_bytes: peakBytes,
+    peak_bytes: memory.peakBytes,
     reserved_bytes: reserved,
   }
-  if (peakBytes > reserved)
+  if (memory.peakBytes > reserved)
     log.warn({ event: 'asset_step_memory_over_reservation', ...fields }, 'STEP conversion held more memory than it reserved')
   else log.info({ event: 'asset_step_memory', ...fields }, 'STEP conversion memory')
 }
