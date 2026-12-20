@@ -5,6 +5,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
 import type { z } from 'zod'
+import { holdFolderRoom, NOT_ENOUGH_SPACE } from '../adapters/filesystemCapacity'
 import { API_TOKEN_PREFIX, apiScopeAllows, type ApiTokenScope } from '../core/apiTokens'
 import { API_ERROR_CODES, apiErrorCode, type ApiErrorCode } from '../core/api'
 import { app, hashToken } from './app'
@@ -120,7 +121,8 @@ export type ApiModelFile = { name: string; size: number; blob: Blob }
  * Receives a multipart body with a model in its `file` part and JSON in its `field` part, checked against `schema`,
  * and runs `work` with them. The model streams to a temporary file as it arrives, so memory only ever holds the small
  * JSON part; the file is removed once `work` settles. A model over `maxModelBytes` is refused with 413 as soon as it
- * passes the limit, and a body that stops arriving for `API_BODY_IDLE_MS` with 400.
+ * passes the limit, a body the temp folder has no room for with 507 before any of it is read, and a body that stops
+ * arriving for `API_BODY_IDLE_MS` with 400.
  */
 export async function withApiModelUpload<Schema extends z.ZodType, T>(
   request: Request,
@@ -130,9 +132,13 @@ export async function withApiModelUpload<Schema extends z.ZodType, T>(
   work: (upload: { file: ApiModelFile; fields: z.output<Schema> }) => Promise<T>,
 ): Promise<T> {
   const text = serverMessages().server.api
-  const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-api-model-'))
+  const room = await holdTemporaryRoom(request, maxModelBytes)
+  const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-api-model-')).catch((error: unknown) => {
+    room.release()
+    throw error
+  })
   try {
-    const received = await receiveMultipart(request, field, maxModelBytes, path.join(directory, 'model'))
+    const received = await receiveMultipart(request, field, maxModelBytes, path.join(directory, 'model'), room.landed)
     const blob = received.file && (await fs.openAsBlob(received.file.path))
     if (!received.file || !blob?.size) throw new Response(text.invalidBody('file: send the model in a part named file'), { status: 400 })
     if (received.fields === undefined)
@@ -146,19 +152,45 @@ export async function withApiModelUpload<Schema extends z.ZodType, T>(
     const fields = apiParse(schema, parsed)
     return await work({ file: { name: received.file.name, size: blob.size, blob }, fields })
   } finally {
+    room.release()
     await fs.promises.rm(directory, { recursive: true, force: true })
   }
 }
 
-/** Streams a multipart body: its `file` part to `target`, its `field` part into memory, and every other part away. */
-async function receiveMultipart(request: Request, field: string, maxModelBytes: number, target: string) {
-  const text = serverMessages().server.api
-  const tooLarge = () => new Response(text.modelTooLarge(maxModelBytes / 1024 / 1024), { status: 413 })
-  const invalid = (detail: string) => new Response(text.invalidBody(detail), { status: 400 })
-  if (Number(request.headers.get('content-length')) > maxModelBytes + MULTIPART_OVERHEAD_BYTES) {
+/**
+ * Holds room in the temp folder for the body before any of it is read: as much as it declares, or, when it declares
+ * nothing, what room there is up to the most a model may be. A body over the limit is refused with 413, one there is
+ * no room for with 507, and one that outgrows the room it holds with 507 as it streams.
+ */
+async function holdTemporaryRoom(request: Request, maxModelBytes: number) {
+  const mostBytes = maxModelBytes + MULTIPART_OVERHEAD_BYTES
+  const declared = Number(request.headers.get('content-length') || Number.NaN)
+  try {
+    if (declared > mostBytes) throw modelTooLarge(maxModelBytes)
+    return await holdFolderRoom(os.tmpdir(), Number.isSafeInteger(declared) && declared >= 0 ? declared : undefined, mostBytes)
+  } catch (error) {
     await request.body?.cancel()
-    throw tooLarge()
+    throw error
   }
+}
+
+const modelTooLarge = (maxModelBytes: number) =>
+  new Response(serverMessages().server.api.modelTooLarge(maxModelBytes / 1024 / 1024), { status: 413 })
+
+/**
+ * Streams a multipart body: its `file` part to `target`, its `field` part into memory, and every other part away.
+ * `received` hears of each chunk of the body as it arrives, and refuses the body with 507 by answering false.
+ */
+async function receiveMultipart(
+  request: Request,
+  field: string,
+  maxModelBytes: number,
+  target: string,
+  received: (bytes: number) => boolean,
+) {
+  const text = serverMessages().server.api
+  const tooLarge = () => modelTooLarge(maxModelBytes)
+  const invalid = (detail: string) => new Response(text.invalidBody(detail), { status: 400 })
   if (!request.body) throw invalid('file: send the model in a part named file')
   let parser: Busboy
   try {
@@ -191,7 +223,10 @@ async function receiveMultipart(request: Request, field: string, maxModelBytes: 
       idle = setTimeout(() => finish(invalid('the body stopped arriving')), API_BODY_IDLE_MS)
     }
     stillArriving()
-    source.on('data', stillArriving)
+    source.on('data', (chunk: Buffer) => {
+      if (!received(chunk.length)) return finish(new Response(NOT_ENOUGH_SPACE, { status: 507 }))
+      stillArriving()
+    })
     source.on('error', () => finish(invalid('the body could not be read')))
     parser.on('error', () => finish(invalid('the multipart body is malformed')))
     parser.on('partsLimit', () => finish(invalid('the multipart body has too many parts')))

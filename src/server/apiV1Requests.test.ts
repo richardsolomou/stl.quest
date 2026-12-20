@@ -106,6 +106,71 @@ async function context() {
   return (await (await app()).apiWorkspace(hashToken(writeToken)))!
 }
 
+const MB = 1024 * 1024
+
+/**
+ * Points the temp folder at an empty one on a disk of `totalBytes`, as `statfs` reports it: what is written into the
+ * folder takes from its room. Other folders report as they are.
+ */
+async function tempDisk(totalBytes: number) {
+  const { vi } = await import('vitest')
+  const folder = path.join(temporary, 'tmp')
+  await fs.promises.mkdir(folder, { recursive: true })
+  process.env.TMPDIR = folder
+  const written = async () => {
+    const files = (await fs.promises.readdir(folder, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+    const sizes = await Promise.all(files.map(async (file) => (await fs.promises.stat(path.join(file.parentPath, file.name))).size))
+    return sizes.reduce((total, size) => total + size, 0)
+  }
+  const statfs = fs.promises.statfs.bind(fs.promises)
+  vi.spyOn(fs.promises, 'statfs').mockImplementation((async (target: string, options?: { bigint?: boolean }) =>
+    path.resolve(target) === folder
+      ? {
+          ...(await statfs(folder, { bigint: true })),
+          blocks: BigInt(totalBytes),
+          bavail: BigInt(totalBytes - (await written())),
+          bsize: 1n,
+        }
+      : await statfs(target, options as { bigint: true })) as typeof fs.promises.statfs)
+  return { entries: async () => await fs.promises.readdir(folder) }
+}
+
+/** A multipart model body of about `bytes`, with the content type that names its boundary. */
+async function modelBody(bytes: number) {
+  const encoded = new Response(modelForm('request', link(), new File([new Uint8Array(bytes)], 'part.stl')))
+  return { type: encoded.headers.get('content-type')!, body: new Uint8Array(await encoded.arrayBuffer()) }
+}
+
+/** Receives a model straight through `withApiModelUpload`, answering what `work` does or the refusal's status. */
+async function receiveModel(
+  { type, body }: { type: string; body: ReadableStream<Uint8Array> | Uint8Array },
+  options: { length?: number; work?: (file: { size: number }) => Promise<unknown> } = {},
+) {
+  const { withApiModelUpload } = await import('./api')
+  const { apiModelRequestInputSchema } = await import('./apiSchemas')
+  return await withApiModelUpload(
+    new Request('http://localhost/api/v1/requests', {
+      method: 'POST',
+      headers: { 'content-type': type, ...(options.length !== undefined && { 'content-length': String(options.length) }) },
+      body,
+      duplex: 'half',
+    } as RequestInit),
+    'request',
+    apiModelRequestInputSchema,
+    1024 * MB,
+    async ({ file }) => await (options.work ?? (async ({ size }) => size))(file),
+  ).catch((error: unknown) => (error as Response).status)
+}
+
+/** A body sent in 64 KB chunks with no length declared, as a streamed upload arrives. */
+const chunked = (bytes: Uint8Array) =>
+  new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let at = 0; at < bytes.length; at += 64 * 1024) controller.enqueue(bytes.subarray(at, at + 64 * 1024))
+      controller.close()
+    },
+  })
+
 // Each test starts the whole application, and the model tests also warm up the mesh pipeline.
 describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
   beforeEach(async () => {
@@ -157,8 +222,10 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
 
   afterEach(async () => {
     delete process.env.DATA_DIR
+    delete process.env.TMPDIR
     await (await import('./app')).resetApp()
     const { vi } = await import('vitest')
+    vi.restoreAllMocks()
     vi.resetModules()
     await fs.promises.rm(temporary, { recursive: true, force: true })
   })
@@ -261,6 +328,37 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     const listed = await call(otherToken, 'GET', '/api/v1/requests')
 
     expect([read.status, move.status, quote.status, listed.body.total]).toEqual([404, 404, 404, 0])
+  })
+
+  it('reads, moves, and prices one request without loading the rest of the board', async () => {
+    await seeded(async (seed) =>
+      (await seed.scoped(workspaces.home)).setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS),
+    )
+    const id = (await call(writeToken, 'POST', '/api/v1/requests', link())).body.id as string
+    const archived = (await call(writeToken, 'POST', '/api/v1/requests', link({ name: 'Archived' }))).body.id as string
+    await seeded(async (seed) => (await seed.scoped(workspaces.home)).setRequestsArchived([archived], Date.now()))
+    const { vi } = await import('vitest')
+    const { DrizzleRepository } = await import('../db/repository')
+    const boardReads = [vi.spyOn(DrizzleRepository.prototype, 'queryRequests'), vi.spyOn(DrizzleRepository.prototype, 'listRequests')]
+
+    const read = await call(readToken, 'GET', `/api/v1/requests/${id}`)
+    const readArchived = await call(readToken, 'GET', `/api/v1/requests/${archived}`)
+    const moved = await call(writeToken, 'POST', `/api/v1/requests/${id}/copies:move`, { from: 'todo', to: 'up_next', count: 1 })
+    const quoted = await call(readToken, 'POST', '/api/v1/quotes', { requestId: id })
+    const loaded = boardReads.reduce((calls, spy) => calls + spy.mock.calls.length, 0)
+    for (const spy of boardReads) spy.mockRestore()
+
+    expect({ statuses: [read.status, readArchived.status, moved.status, quoted.status], loaded }).toEqual({
+      statuses: [200, 200, 200, 422],
+      loaded: 0,
+    })
+    // Each reads as the board lists it.
+    const board = async (archive: boolean) =>
+      (await call(readToken, 'GET', `/api/v1/requests${archive ? '?archived=true' : ''}`)).body.data as { id: string }[]
+    expect([readArchived.body, moved.body]).toEqual([
+      (await board(true)).find((request) => request.id === archived),
+      (await board(false)).find((request) => request.id === id),
+    ])
   })
 
   it('pages requests newest first, filtered by stage and by archive', async () => {
@@ -401,6 +499,105 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
       )
 
     expect([await receive(declared), await receive(streamed), handled]).toEqual([413, 413, 0])
+  })
+
+  it('refuses a model the temp folder has no room for before it reads or writes any of it', async () => {
+    // The 256 MB tmpfs the container ships with keeps a margin of a twentieth, so a 250 MB body does not fit.
+    const temp = await tempDisk(256 * MB)
+    const encoded = new Response(modelForm('request', link()))
+    let read = false
+    const { handlers } = await route('/api/v1/requests')
+
+    const response = await handlers.POST!({
+      request: new Request('http://localhost/api/v1/requests', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${writeToken}`,
+          'content-type': encoded.headers.get('content-type')!,
+          'content-length': String(250 * MB),
+        },
+        body: new ReadableStream({ pull: () => void (read = true) }, { highWaterMark: 0 }),
+        duplex: 'half',
+      } as RequestInit),
+      params: {},
+    })
+
+    expect({ status: response.status, body: await response.json(), read, written: await temp.entries() }).toEqual({
+      status: 413,
+      body: { error: { code: 'payload_too_large', message: 'not enough free disk space for this upload' } },
+      read: false,
+      written: [],
+    })
+  })
+
+  it('takes models into the 256 MB temp folder the container ships with, with or without a declared length', async () => {
+    await tempDisk(256 * MB)
+    const model = await modelBody(2 * MB)
+
+    const declared = await receiveModel(model, { length: model.body.length })
+    const streamed = await receiveModel({ type: model.type, body: chunked(model.body) })
+
+    expect([declared, streamed]).toEqual([2 * MB, 2 * MB])
+  })
+
+  it('refuses a body of no declared length once it outgrows the room it holds, and leaves nothing behind', async () => {
+    const temp = await tempDisk(3 * MB)
+    const model = await modelBody(4 * MB)
+
+    const streamed = await receiveModel({ type: model.type, body: chunked(model.body) })
+
+    expect({ streamed, written: await temp.entries() }).toEqual({ streamed: 507, written: [] })
+  })
+
+  it('counts the models still arriving against the temp folder’s room, so two that each fit alone cannot fill it together', async () => {
+    // Room for one 2 MB model next to the folder's margin, but not for two.
+    const temp = await tempDisk(3 * MB)
+    const model = await modelBody(2 * MB)
+    const whole = () => new ReadableStream<Uint8Array>({ start: (controller) => (controller.enqueue(model.body), controller.close()) })
+    let sender!: ReadableStreamDefaultController<Uint8Array>
+    const first = receiveModel(
+      { type: model.type, body: new ReadableStream({ start: (controller) => void (sender = controller) }) },
+      { length: model.body.length },
+    )
+    const { vi } = await import('vitest')
+    await vi.waitFor(async () => expect(await temp.entries()).toHaveLength(1))
+
+    const second = await receiveModel({ type: model.type, body: whole() }, { length: model.body.length })
+    sender.enqueue(model.body)
+    sender.close()
+
+    expect({
+      second,
+      first: await first,
+      afterwards: await receiveModel({ type: model.type, body: whole() }, { length: model.body.length }),
+    }).toEqual({
+      second: 507,
+      first: 2 * MB,
+      afterwards: 2 * MB,
+    })
+  })
+
+  it('stops holding room for a model’s bytes once they are on disk, so a model still being handled is not counted twice', async () => {
+    // Room for two 2 MB models next to the folder's margin, only if the first one's bytes count once.
+    await tempDisk(5 * MB)
+    const model = await modelBody(2 * MB)
+    let handled!: () => void
+    let handling!: () => void
+    const started = new Promise<void>((resolve) => (handling = resolve))
+    const first = receiveModel(model, {
+      length: model.body.length,
+      work: async () => {
+        handling()
+        await new Promise<void>((resolve) => (handled = resolve))
+        return 'first'
+      },
+    })
+    await started
+
+    const second = await receiveModel(model, { length: model.body.length, work: async () => 'second' })
+    handled()
+
+    expect([await first, second]).toEqual(['first', 'second'])
   })
 
   it('takes a model of exactly the limit, and refuses one a byte over it', async () => {
