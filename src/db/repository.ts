@@ -1019,7 +1019,7 @@ export class DrizzleRepository implements Repository {
       .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.confirmationTokenHash, tokenHash)))
       .returning({ id: requests.id })
       .all()
-    return confirmed.length > 0
+    return confirmed[0]?.id
   }
 
   async forgetPublicConfirmation(requestId: string) {

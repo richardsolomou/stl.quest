@@ -414,8 +414,9 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect(await repository.createPublicRequest(linked('ada@example.com'), now, 5)).toEqual({ status: 'unconfirmed' })
       expect(await repository.createPublicRequest(linked('grace@example.com'), now, 5)).toMatchObject({ status: 'created' })
       expect(await repository.requestForConfirmationToken(first.publicIntake.confirmationTokenHash)).toBeDefined()
-      expect(await repository.confirmPublicRequest(first.publicIntake.confirmationTokenHash, now)).toBe(true)
-      expect(await repository.confirmPublicRequest(first.publicIntake.confirmationTokenHash, now)).toBe(false)
+      const created = await repository.requestForConfirmationToken(first.publicIntake.confirmationTokenHash)
+      expect(await repository.confirmPublicRequest(first.publicIntake.confirmationTokenHash, now)).toBe(created?.requestId)
+      expect(await repository.confirmPublicRequest(first.publicIntake.confirmationTokenHash, now)).toBeUndefined()
       expect(await repository.requestForConfirmationToken(first.publicIntake.confirmationTokenHash)).toBeUndefined()
       const next = linked('ada@example.com')
       const again = await repository.createPublicRequest(next, now, 5)
@@ -537,7 +538,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect(
         await other.createPublicRequest({ ...linked('ada@example.com'), publicIntake: { confirmationTokenHash: 'other-hash' } }, now, 1),
       ).toMatchObject({ status: 'created' })
-      expect(await other.confirmPublicRequest(mine.publicIntake.confirmationTokenHash, now)).toBe(false)
+      expect(await other.confirmPublicRequest(mine.publicIntake.confirmationTokenHash, now)).toBeUndefined()
       expect(await repository.publicAdmission('grace@example.com', now, 1)).toEqual({ status: 'dailyLimit' })
       expect(await repository.requestForConfirmationToken('other-hash')).toMatchObject({ workspace: { name: 'Second farm' } })
     })

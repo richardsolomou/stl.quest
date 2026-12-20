@@ -3603,12 +3603,14 @@ export class STLQuestService {
 
   /** Marks the public request a confirmation link's token hash names confirmed; false once it is confirmed or gone. */
   async confirmPublicRequest(tokenHash: string, now = Date.now()) {
-    const confirmed = await this.repository.confirmPublicRequest(tokenHash, now)
-    if (confirmed) {
-      this.changed('request.updated')
-      this.capture('server', 'public_request_confirmed', {})
-    }
-    return confirmed
+    const requestId = await this.repository.confirmPublicRequest(tokenHash, now)
+    if (!requestId) return false
+    this.changed('request.updated')
+    this.capture('server', 'public_request_confirmed', {})
+    // Like every new request, it emails its requester, here the contact, that it arrived, with its tracking link. That
+    // waits for the confirmation, so a visitor can make the workspace mail only an address its owner opened a link at.
+    await this.notifyStages({ stage: 'received', requestIds: [requestId] }, undefined)
+    return true
   }
 
   /** Lets a public request's address send another once its confirmation email could not go out. */
@@ -3618,8 +3620,6 @@ export class STLQuestService {
 
   private async submittedPublicRequest(requestId: string, submission: PublicSubmission, quoteShown: boolean) {
     this.changed('request.created')
-    // Like every new request, it emails its requester, here the contact, that it arrived, with its tracking link.
-    await this.notifyStages({ stage: 'received', requestIds: [requestId] }, undefined)
     this.capture('server', 'public_request_submitted', {
       has_upload: 'uploadId' in submission.model,
       print_type: submission.printType,

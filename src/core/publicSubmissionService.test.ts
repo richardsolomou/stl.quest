@@ -171,7 +171,7 @@ describe('requests sent through the public form', () => {
     })
   })
 
-  it('emails the contact the received email, like every new request, with a tracking link that opens it', async () => {
+  it('emails the contact the received email with a tracking link that opens it once they confirm their address', async () => {
     const emails: EmailMessage[] = []
     const deliveries = deliveryTracker()
     const notified = new STLQuestService(
@@ -200,6 +200,12 @@ describe('requests sent through the public form', () => {
     )
 
     const result = await notified.submitPublicRequest(linked(), 'hash', stage, 2)
+    expect(await deliveries.drain(5_000)).toBe(true)
+    // Nothing goes to an address nobody confirmed beyond the confirmation email the form sends itself.
+    expect(emails).toEqual([])
+
+    expect(await notified.confirmPublicRequest('hash')).toBe(true)
+    expect(await notified.confirmPublicRequest('hash')).toBe(false)
     expect(await deliveries.drain(5_000)).toBe(true)
 
     expect(emails.map(({ to, subject }) => ({ to, subject }))).toEqual([

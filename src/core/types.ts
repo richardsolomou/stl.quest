@@ -568,8 +568,8 @@ interface RepositoryShape {
   ): { status: 'begun' } | { status: 'expired' } | Exclude<PublicAdmission, { status: 'admitted' }>
   /** Stores the journaled public request; `forgetConfirmation` stores it without its token hash, since no email went out. */
   completeGuestUploadOperation(id: string, options?: { forgetConfirmation?: boolean }): string
-  /** Marks a public request's contact confirmed and forgets its token; false when no unconfirmed request holds that hash. */
-  confirmPublicRequest(tokenHash: string, now: number): boolean
+  /** Marks a public request's contact confirmed and forgets its token, answering its id; undefined when no unconfirmed request holds that hash. */
+  confirmPublicRequest(tokenHash: string, now: number): string | undefined
   /** Forgets a public request's token hash once its confirmation email could not go out, so it holds its address no longer. */
   forgetPublicConfirmation(requestId: string): void
   activeUploadIds(now: number): Set<string>
