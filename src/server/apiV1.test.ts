@@ -140,6 +140,22 @@ describe('API v1', () => {
     expect(response.status).toBe(401)
   })
 
+  it('refuses a token whose creator holds a workspace role this release does not know', async () => {
+    const { and, eq } = await import('drizzle-orm')
+    const { member } = await import('../db/schema')
+    await seeded(async (seed) => {
+      await seed.database
+        .update(member)
+        .set({ role: 'auditor' as 'member' })
+        .where(and(eq(member.organizationId, workspaces.home), eq(member.userId, 'helper')))
+        .run()
+    })
+
+    const response = await printers(writeToken)
+
+    expect(response.status).toBe(401)
+  })
+
   it('refuses a read-only token on a write endpoint', async () => {
     const { apiRoute } = await import('./api')
     const write = apiRoute('POST /api/v1/example', 'write', async () => new Response(null, { status: 204 }))
