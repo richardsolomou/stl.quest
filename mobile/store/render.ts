@@ -124,6 +124,9 @@ async function render(browser: Browser, html: string, name: string, size: { widt
   const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.scale })
   await page.goto(fileUrl(htmlFile))
   await settle(page)
+  // A missing or unreadable capture still renders a frame of the right size, so stop before it overwrites a good one.
+  const broken = await page.evaluate(() => [...document.images].filter((image) => image.naturalWidth === 0).map((image) => image.src))
+  if (broken.length) throw new Error(`${name}: images failed to load: ${broken.join(', ')}`)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   await page.screenshot({ path: file })
   await page.close()
