@@ -92,7 +92,7 @@ import { cancelStripeSubscriptionNow } from './billing'
 import { basePath } from '../basePath'
 import { signSlicerLink, verifySlicerLink, type SlicerLinkClaims } from './slicerLinks'
 import { guestClientKey, signPublicFormToken, verifyPublicFormToken } from './publicRequestForm'
-import { quotingRequestForm } from '../core/requestForm'
+import { openRequestForm } from '../core/requestForm'
 import { normalizeBasePath } from '../core/basePath'
 
 const workflowVersion = workflow.statuses.map((status) => status.id).join(':')
@@ -807,6 +807,12 @@ async function createApp() {
       return runtime(found)
     }
 
+    /** The public request a confirmation link's token hash opens and its workspace's runtime, or undefined once it was used. */
+    const confirmationWorkspace = async (tokenHash: string) => {
+      const found = await repository!.requestForConfirmationToken(tokenHash)
+      return found && { ...(await runtime(found.workspace)), workspace: found.workspace, requestId: found.requestId }
+    }
+
     /** The request a tracking link opens and its workspace's runtime, or undefined for a wrong or rotated token. */
     const trackingWorkspace = async (token: string) => {
       const found = await repository!.requestForTrackingToken(token)
@@ -814,12 +820,12 @@ async function createApp() {
     }
 
     /**
-     * The workspace at `slug` while its public form quotes visitors, else undefined. It checks the form before building
+     * The workspace at `slug` while its public form is open, else undefined. It checks the form before building
      * the workspace's runtime, so a guessed slug, or a workspace whose form is closed, builds nothing.
      */
     const publicFormBySlug = async (slug: string) => {
       const found = await repository!.workspaceBySlug(slug)
-      if (!found || !(await quotingRequestForm(await repository!.scoped(found.id)))) return undefined
+      if (!found || !(await openRequestForm(await repository!.scoped(found.id)))) return undefined
       return { ...(await runtime(found)), workspace: found }
     }
 
@@ -999,6 +1005,7 @@ async function createApp() {
       guestClientKey: (address: string) => guestClientKey(authSecret, address),
       publicFormWorkspace,
       publicFormBySlug,
+      confirmationWorkspace,
       spoolmanWorkspace,
       storeWebhookTarget,
       apiWorkspace,

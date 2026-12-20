@@ -13,6 +13,12 @@ export const email = {
     templateSubject: (workspaceName: string) => `Your prints are ready in ${workspaceName}`,
     templateIntro: (name: string, workspaceName: string) => `Hi ${name}, your prints are ready to collect in ${workspaceName}:`,
   },
+  requestConfirmation: {
+    subject: (workspaceName: string) => `Confirm your print request to ${workspaceName}`,
+    intro: (workspaceName: string) => `Confirm your email so ${workspaceName} can take your print request.`,
+    action: 'Confirm your request',
+    note: 'If you did not ask for this print, you can ignore this email.',
+  },
   stage: {
     names: { received: 'Received', printing: 'Printing', finishing: 'Finishing', ready: 'Ready', archived: 'Archived' },
     received: {

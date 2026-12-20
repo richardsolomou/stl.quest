@@ -8,6 +8,7 @@ import {
   getPublicRequestForm,
   quotePublicRequest,
   getRequestFormSettings,
+  getRequestFormCaptcha,
   getConsumables,
   getEquipment,
   getInventoryReferences,
@@ -264,6 +265,9 @@ export const priceCalculatorSettingsQuery = (workspaceSlug: string) =>
   })
 export const requestFormSettingsQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['request-form-settings', workspaceSlug], queryFn: () => getRequestFormSettings({ data: { workspaceSlug } }) })
+/** The site key of the form's Turnstile check, or null without one; the secret key never leaves the server. */
+export const requestFormCaptchaQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['request-form-captcha', workspaceSlug], queryFn: () => getRequestFormCaptcha({ data: { workspaceSlug } }) })
 /** The signed-out request form of the workspace whose slug is in its link, which the visitor need not belong to. */
 export const publicRequestFormQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['public-request-form', workspaceSlug], queryFn: () => getPublicRequestForm({ data: { workspaceSlug } }) })
@@ -362,7 +366,7 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
     case 'pricing':
       return [prefetch(priceCalculatorSettingsQuery(workspaceSlug)), prefetch(estimateCalibrationQuery(workspaceSlug))]
     case 'request-form':
-      return [prefetch(requestFormSettingsQuery(workspaceSlug))]
+      return [prefetch(requestFormSettingsQuery(workspaceSlug)), prefetch(requestFormCaptchaQuery(workspaceSlug))]
     case 'users':
       return [prefetch(usersQuery(workspaceSlug)), prefetch(invitesQuery(workspaceSlug))]
     case 'notifications':

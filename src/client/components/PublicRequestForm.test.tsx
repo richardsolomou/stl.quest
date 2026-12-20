@@ -8,6 +8,8 @@ const form: PublicRequestFormView = {
   workspaceName: 'Shop farm',
   formToken: 'token',
   printTypes: ['filament'],
+  showPrices: true,
+  captchaSiteKey: null,
   materials: [],
   priceNote: '',
   accentColor: '',

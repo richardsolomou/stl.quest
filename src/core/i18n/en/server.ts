@@ -87,7 +87,7 @@ export const server = {
   publicUpload: {
     formTokenRequired: 'open the request form again to upload a model',
     tooLarge: (megabytes: number) => `models sent through the request form can be up to ${megabytes} MB`,
-    unsupported: 'only .stl, .3mf, and .obj files are accepted',
+    unsupported: 'only .stl, .3mf, .obj, .step, and .stp files are accepted',
     workspaceBusy: 'this request form has too many models in progress; try again later',
     tooMany: 'too many uploads from this address; try again later',
     expired: 'this model is no longer available; choose it again',
@@ -95,6 +95,9 @@ export const server = {
   },
   requestForm: {
     invalidSettings: 'invalid request form settings',
+    invalidSubmission: 'check the request form and try again',
+    materialNotOffered: 'this form does not offer that material',
+    storageFull: 'this workspace has no room for another model right now; try again later',
   },
   request: {
     invalidContact: 'enter a name and a valid email for the contact',
@@ -120,6 +123,7 @@ export const server = {
     invalidUpdate: 'invalid update',
     sourceUrlRequired: 'linked requests require a source URL',
     invalidArchive: 'invalid archive',
+    meshNotReady: 'the STL converted from this model is not ready yet',
     sourceModelNotFound: 'source STL not found',
     printerOrPrintType: 'choose a printer or print type, not both',
     printTypeNotOffered: 'this workspace does not print that type',
@@ -209,7 +213,7 @@ export const server = {
     invalidCharge: 'enter what was charged as an amount of zero or more',
     printerNeeded: 'choose the printer this plate runs on',
     onRunningPlate: (number: number) => `these copies are on plate #${number}; move the plate instead`,
-    noModels: 'no print on this plate has a model file',
+    noModels: 'no print on this plate has a model file or an STL yet',
     unconvertible: (name: string) => `${name} can’t be converted for the plate file; open it on its own instead`,
     tooLarge: (limit: string) =>
       `this plate’s models add up to more than ${limit}, the most one plate file holds; download them one at a time instead`,

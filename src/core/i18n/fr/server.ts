@@ -92,7 +92,7 @@ export const server: typeof en = {
   publicUpload: {
     formTokenRequired: 'ouvrez de nouveau le formulaire de demande pour téléverser un modèle',
     tooLarge: (megabytes: number) => `les modèles envoyés par le formulaire de demande peuvent faire jusqu’à ${megabytes} Mo`,
-    unsupported: 'seuls les fichiers .stl, .3mf et .obj sont acceptés',
+    unsupported: 'seuls les fichiers .stl, .3mf, .obj, .step et .stp sont acceptés',
     workspaceBusy: 'ce formulaire de demande a trop de modèles en cours ; réessayez plus tard',
     tooMany: 'trop de téléversements depuis cette adresse ; réessayez plus tard',
     expired: 'ce modèle n’est plus disponible ; choisissez-le de nouveau',
@@ -100,6 +100,9 @@ export const server: typeof en = {
   },
   requestForm: {
     invalidSettings: 'réglages du formulaire de demande invalides',
+    invalidSubmission: 'vérifiez le formulaire de demande et réessayez',
+    materialNotOffered: 'ce formulaire ne propose pas ce matériau',
+    storageFull: 'cet espace de travail n’a plus de place pour un autre modèle pour le moment ; réessayez plus tard',
   },
   request: {
     invalidContact: 'saisissez un nom et une adresse e-mail valide pour le contact',
@@ -125,6 +128,7 @@ export const server: typeof en = {
     invalidUpdate: 'modification invalide',
     sourceUrlRequired: 'les demandes liées nécessitent une URL source',
     invalidArchive: 'archivage invalide',
+    meshNotReady: 'le STL converti à partir de ce modèle n’est pas encore prêt',
     sourceModelNotFound: 'STL source introuvable',
     printerOrPrintType: 'choisissez une imprimante ou un type d’impression, pas les deux',
     printTypeNotOffered: 'cet espace de travail n’imprime pas ce type',
@@ -214,7 +218,7 @@ export const server: typeof en = {
     invalidCharge: 'saisissez le montant facturé, zéro ou plus',
     printerNeeded: 'choisissez l’imprimante sur laquelle ce plateau tourne',
     onRunningPlate: (number: number) => `ces exemplaires sont sur le plateau n° ${number} ; déplacez plutôt le plateau`,
-    noModels: 'aucune impression de ce plateau n’a de fichier de modèle',
+    noModels: 'aucune impression de ce plateau n’a de fichier de modèle ou déjà un STL',
     unconvertible: (name: string) => `${name} ne peut pas être converti pour le fichier du plateau ; ouvrez-le plutôt seul`,
     tooLarge: (limit: string) =>
       `les modèles de ce plateau dépassent ${limit} au total, le maximum d’un fichier de plateau ; téléchargez-les plutôt un par un`,

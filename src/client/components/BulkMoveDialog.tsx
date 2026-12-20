@@ -28,7 +28,7 @@ export function BulkMoveDialog({
   destination?: StatusId
   destinations?: MoveDestination[]
   pending: boolean
-  error?: string
+  error?: Error | string
   onConfirm: (counts: Record<string, number>, destination: StatusId) => void
   onCancel: () => void
 }) {

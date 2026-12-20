@@ -11,6 +11,12 @@ export const PUBLIC_QUOTES_PER_WORKSPACE_PER_MINUTE = 300
 
 export type PublicLimit = { allowed: true } | { allowed: false; retryAfterSeconds: number }
 
+/** Requests one visitor address may submit in ten minutes, across every form: a few corrections, never a flood. */
+export const PUBLIC_SUBMISSIONS_PER_CLIENT = 5
+/** Requests one workspace's form takes in ten minutes from everyone together, ahead of its own daily limit. */
+export const PUBLIC_SUBMISSIONS_PER_WORKSPACE = 30
+const SUBMISSION_WINDOW_MS = 10 * 60_000
+
 /**
  * Limits the public form per visitor address and per workspace. It counts in memory, so each replica holds its own
  * share; a visitor over its limit does not use up the workspace's.
@@ -22,6 +28,32 @@ export function publicFormLimiter(now: () => number = Date.now) {
     const byClient = perClient(client)
     return byClient.allowed ? perWorkspace(workspaceId) : byClient
   }
+}
+
+/**
+ * Limits submissions to public forms per visitor address, and per workspace separately, so a submission spends the
+ * workspace's share only once it passed the honeypot and the captcha.
+ */
+export function publicSubmissionLimiter(now: () => number = Date.now) {
+  return {
+    client: fixedWindowLimiter(PUBLIC_SUBMISSIONS_PER_CLIENT, SUBMISSION_WINDOW_MS, now),
+    workspace: fixedWindowLimiter(PUBLIC_SUBMISSIONS_PER_WORKSPACE, SUBMISSION_WINDOW_MS, now),
+  }
+}
+
+/** Where a Turnstile widget's token is checked, from the server, with the workspace's secret key. */
+export const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
+
+/** Whether a captcha token a visitor's widget produced is genuine and unused, checked with the workspace's secret key. */
+export type CaptchaVerifier = (secretKey: string, token: string, remoteIp: string) => Promise<boolean>
+
+export const turnstileVerifier: CaptchaVerifier = async (secretKey, token, remoteIp) => {
+  const body = new URLSearchParams({ secret: secretKey, response: token })
+  if (remoteIp !== 'unknown') body.set('remoteip', remoteIp)
+  const response = await fetch(TURNSTILE_VERIFY_URL, { method: 'POST', body, signal: AbortSignal.timeout(10_000) })
+  if (!response.ok) return false
+  const result = (await response.json().catch(() => undefined)) as { success?: unknown } | undefined
+  return result?.success === true
 }
 
 /**

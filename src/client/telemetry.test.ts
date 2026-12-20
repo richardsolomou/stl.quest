@@ -164,6 +164,10 @@ describe('dropTrackingPages', () => {
     expect(dropTrackingPages(pageview('https://print.example/track/abc'))).toBeNull()
   })
 
+  it('drops anything captured on a confirmation page, whose URL holds its token too', () => {
+    expect(dropTrackingPages(pageview('https://print.example/confirm/abc'))).toBeNull()
+  })
+
   it("drops anything captured on an unsubscribe page, whose URL can stop a contact's emails", () => {
     expect(dropTrackingPages(pageview('https://print.example/unsubscribe/abc.def'))).toBeNull()
   })

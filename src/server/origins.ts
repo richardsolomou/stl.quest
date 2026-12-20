@@ -42,6 +42,15 @@ export function publicUrl(request: Request, path: string) {
   return `${publicOrigin(request)}${appPath(path)}`
 }
 
+/**
+ * An absolute link to an application path at `BETTER_AUTH_URL` alone, or undefined while it is unset. Links that a
+ * signed-out visitor makes the application email use it, so a forged `Host` or forwarded header cannot point them elsewhere.
+ */
+export function configuredUrl(path: string) {
+  const origin = configuredOrigin()
+  return origin && `${origin}${appPath(path)}`
+}
+
 /** The extra origins Better Auth's `trustedOrigins` callback should accept for this request. */
 export function trustedOrigins(request?: Request) {
   return request ? acceptedOrigins(request).filter((origin) => origin !== new URL(request.url).origin) : []

@@ -1,4 +1,6 @@
 import { getRequest } from '@tanstack/react-start/server'
+import { RequestRefusal } from '../core/error'
+import { decodesRefusals } from '../refusalMarker'
 import { observeRpc } from './optionalTelemetry'
 import { withRequestLocale } from './locale'
 import { logger } from './logger'
@@ -31,13 +33,21 @@ async function run<T>(work: () => Promise<T> | T, request: Request | undefined):
       return await work()
     } catch (thrown) {
       const status = thrown instanceof Response ? thrown.status : undefined
-      const error =
-        thrown instanceof Response ? new Error((await thrown.text()) || `request failed (${thrown.status})`, { cause: thrown }) : thrown
+      const error = thrown instanceof Response ? await responseError(thrown, request) : thrown
       // A 4xx answer is the caller's to fix; a 5xx one, such as an unreachable upstream, is the server's.
       if (status === undefined || status >= 500) reportFailure(error, failureContext(request, status))
       throw error
     }
   })
+}
+
+// A 4xx answer travels to the client as a refusal, so it shows the server's words without advice about the connection,
+// unless the call came from a tab whose bundle predates the refusal and could not decode it.
+async function responseError(response: Response, request: Request | undefined) {
+  const message = (await response.text()) || `request failed (${response.status})`
+  const refused = response.status >= 400 && response.status < 500
+  if (refused && decodesRefusals(request)) return new RequestRefusal(message, response.status, { cause: response })
+  return new Error(message, { cause: response })
 }
 
 function reportFailure(error: unknown, context: RpcErrorContext) {

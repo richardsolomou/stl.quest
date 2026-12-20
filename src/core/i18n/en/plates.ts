@@ -31,7 +31,7 @@ export const plates = {
     opensPlate:
       'The plate opens as its own project with each copy as an object named by its request’s SQ tag. The slicer asks first when a plate is already loaded.',
     skipped: (count: number) =>
-      `${count} ${count === 1 ? 'print has' : 'prints have'} no model file, so ${count === 1 ? 'it is' : 'they are'} not in it.`,
+      `${count} ${count === 1 ? 'print has' : 'prints have'} no model file or no STL yet, so ${count === 1 ? 'it is' : 'they are'} not in it.`,
   },
   plan: {
     description: (prints: number, copies: number) =>

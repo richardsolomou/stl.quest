@@ -43,7 +43,7 @@ export const requests: typeof en = {
   validation: {
     choosePrintType: 'Wählen Sie Harz oder Filament.',
     choosePrintTypeEach: 'Wählen Sie für jedes Modell Harz oder Filament.',
-    noFiles: 'Wählen Sie zuerst mindestens eine STL-, 3MF- oder OBJ-Datei.',
+    noFiles: 'Wählen Sie zuerst mindestens eine STL-, 3MF-, OBJ- oder STEP-Datei.',
     enterTitle: 'Geben Sie einen Titel ein.',
     titleTooLong: (max) => `Der Titel muss kürzer als ${max} Zeichen sein.`,
     invalidSourceLink: 'Geben Sie einen gültigen http(s)-Quelllink ein.',
@@ -91,6 +91,13 @@ export const requests: typeof en = {
     copyCount: (count: number) => `${count} ${count === 1 ? 'Exemplar' : 'Exemplare'}`,
     openSourceLink: 'Quelllink öffnen',
     linkOnly: 'Nur Link – es ist keine Modelldatei gespeichert.',
+    fromForm: 'Über das Anfrageformular gesendet',
+    emailConfirmed: 'E-Mail-Adresse bestätigt',
+    emailUnconfirmed: 'E-Mail-Adresse noch nicht bestätigt',
+    formQuote: 'Schätzung im Formular',
+    formQuoteValue: (total: string, quantity: number, perCopy: string) =>
+      `${total} für ${quantity} ${quantity === 1 ? 'Exemplar' : 'Exemplare'} (${perCopy} pro Stück)`,
+    formQuoteMinimum: 'Der Mindestbestellwert hat diese Summe bestimmt.',
     storeOrder: (store: string, number: string) => `${store}-Bestellung ${number}`,
     waitingForStoreModel:
       'Wartet auf das Modell dieses Produkts. Es wird hierher kopiert, sobald das Produkt mit einem Modell verknüpft ist.',
@@ -98,7 +105,7 @@ export const requests: typeof en = {
   modelField: {
     chooseReplacement: 'Ersatzmodell auswählen',
     chooseModel: 'Modell auswählen',
-    formats: '.stl, .3mf oder .obj, oder ziehen Sie eine Datei in diesen Dialog',
+    formats: '.stl, .3mf, .obj, .step oder .stp, oder ziehen Sie eine Datei in diesen Dialog',
     removeChosen: 'Ausgewähltes Modell entfernen',
     removeCurrent: 'Aktuelles Modell entfernen',
     uploadedOnSave: ' wird beim Speichern hochgeladen.',
@@ -125,6 +132,7 @@ export const requests: typeof en = {
     loadingThumbnail: 'Vorschaubild wird geladen',
   },
   downloadModel: 'Modell herunterladen',
+  downloadMesh: 'STL herunterladen',
   slicer: {
     open: (slicer) => `In ${slicer} öffnen`,
     download: (slicer) => `Für ${slicer} herunterladen`,
@@ -185,15 +193,15 @@ export const requests: typeof en = {
     uploadFiles: 'Dateien hochladen',
     addFromLink: 'Über Link hinzufügen',
     inspecting: (count) => (count === 1 ? `${count} 3MF-Datei wird geprüft…` : `${count} 3MF-Dateien werden geprüft…`),
-    dropPrompt: 'STL-, 3MF- oder OBJ-Dateien hier ablegen oder zum Durchsuchen klicken',
+    dropPrompt: 'STL-, 3MF-, OBJ- oder STEP-Dateien hier ablegen oder zum Durchsuchen klicken',
     filesAdded: (count) =>
       count === 1
         ? `${count} Datei – weitere ablegen oder zum Hinzufügen klicken`
         : `${count} Dateien – weitere ablegen oder zum Hinzufügen klicken`,
     skipped: (files) =>
-      `${files} übersprungen – STL Quest akzeptiert .stl-, .3mf- und .obj-Dateien bis zur konfigurierten Größenbeschränkung.`,
+      `${files} übersprungen – STL Quest akzeptiert .stl-, .3mf-, .obj-, .step- und .stp-Dateien bis zur konfigurierten Größenbeschränkung.`,
     rejectedFile: (name, reason) => `${name} (${reason})`,
-    notModelFile: 'keine STL-, 3MF- oder OBJ-Datei',
+    notModelFile: 'keine STL-, 3MF-, OBJ- oder STEP-Datei',
     overLimit: 'über der Grenze von 1 GB',
     invalidThreeMf: 'ungültige 3MF-Datei',
     failedTitle: (count, total) =>
@@ -278,6 +286,17 @@ export const requests: typeof en = {
     webglTitle: 'die 3D-Vorschau benötigt WebGL',
     webglHint: 'Ihr Browser unterstützt kein WebGL, daher kann dieses Modell hier nicht dargestellt werden.',
     loadFullDetail: 'Vorschau · volle Details laden',
+    converting: 'dieses STEP-Modell wird umgewandelt…',
+    convertFailedTitle: 'dieses STEP-Modell konnte nicht umgewandelt werden',
+    convertFailedHint:
+      'seine Volumenkörper ließen sich nicht in ein Netz umwandeln, daher hat es weder Vorschau noch STL. Exportieren Sie es erneut oder laden Sie eine STL hoch.',
+    tooLargeTitle: 'dieses STEP-Modell ist zu groß zum Umwandeln',
+    tooLargeHint:
+      'es ist größer, als dieser Server umwandelt, daher hat es weder Vorschau noch STL. Exportieren Sie daraus eine STL und laden Sie diese stattdessen hoch.',
+    storageTitle: 'dieses STEP-Modell konnte noch nicht gelesen werden',
+    storageHint:
+      'der Speicher hat es nicht geliefert, daher hat es vorerst weder Vorschau noch STL. Es wird umgewandelt, sobald der Speicher wieder erreichbar ist.',
+    stagedStep: 'ein STEP-Modell erhält seine Vorschau nach dem Hochladen',
   },
   archive: {
     title: 'Archiv',

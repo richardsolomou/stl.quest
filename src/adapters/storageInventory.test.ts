@@ -23,6 +23,13 @@ describe('StorageInventoryBuilder', () => {
     })
   })
 
+  it('counts the folder of meshes tessellated from STEP models as scaffold, not as the storage owner’s', () => {
+    const inventory = new StorageInventoryBuilder()
+    inventory.addFolder('meshes')
+
+    expect(inventory.result()).toMatchObject({ folders: 0, entries: [] })
+  })
+
   it('caps returned entries while preserving totals', () => {
     const inventory = new StorageInventoryBuilder()
     for (let index = 0; index < 101; index++) inventory.addFile(`models/${index}.stl`, index)
