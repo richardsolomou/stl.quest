@@ -71,7 +71,8 @@ export type Identity = {
   locale?: Locale
   /**
    * Set on the identity a slicer worker's token acts with: only the estimate methods of `STLQuestService` take it, and
-   * every other method refuses it.
+   * every other method it is passed to refuses it. A method that takes no identity cannot tell, so the estimate scope of
+   * the routes still decides what a worker reaches.
    */
   estimateWorker?: true
 }

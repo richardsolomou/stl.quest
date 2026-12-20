@@ -2289,7 +2289,10 @@ export class STLQuestService {
     return await this.repository.listApiTokens()
   }
 
-  /** Stores the hash of a new API token that acts as the admin who creates it; the secret itself is never stored. */
+  /**
+   * Stores the hash of a new API token, which acts as the admin who creates it, or only as a slicer worker for an estimate
+   * token; the secret itself is never stored.
+   */
   async createApiToken(input: { name: string; scope: ApiTokenScope }, tokenHash: string, identity: Identity) {
     this.requireAdmin(identity)
     // A token outlives the session that made it, so impersonating an admin must not leave one behind in their name.
@@ -4407,8 +4410,9 @@ export class STLQuestService {
   }
 
   /**
-   * A slicer worker's token acts for the admin who made it, so every method refuses a worker's identity but the ones in
-   * `ESTIMATE_WORKER_METHODS`: a method added later stays closed to workers until it is listed there.
+   * A slicer worker's token is made by an admin, but its identity must never act as one: every method that is passed a
+   * worker's identity refuses it but the ones in `ESTIMATE_WORKER_METHODS`, so a method added later stays closed to
+   * workers until it is listed there. A method that takes no identity cannot tell who calls it.
    */
   static {
     const prototype = this.prototype as unknown as Record<string, unknown>

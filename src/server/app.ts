@@ -852,8 +852,9 @@ async function createApp() {
     }
 
     /**
-     * The workspace an API token opens, as the admin who created it, or undefined once the token is revoked or that
-     * member is no longer an owner or admin there. Records the token's use, at most once a minute.
+     * The workspace an API token opens, as the admin who created it or, for a slicer worker's token, only as a worker; or
+     * undefined once the token is revoked, its scope or prefix is not one this release accepts, or its creator is no
+     * longer an owner or admin there. Records the token's use, at most once a minute.
      */
     const apiWorkspace = async (token: string) => {
       const found = await repository!.apiTokenForHash(hashToken(token))
