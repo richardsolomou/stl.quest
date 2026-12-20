@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.42.0
+
+### Minor Changes
+
+- b5b43fd: Let the hosted service check, with App Attest on iPhone and Play Integrity on Android, that a provider sign-in started in the mobile app comes from the real STL Quest app, return it over https instead of the `stlquest://native-auth` link any app could claim, and turn provider sign-in in the app off on upgrade so that a super admin turns it back on only once that check is configured.
+
+### Patch Changes
+
+- 857716a: Keep a replaced model's measurements off its request when the replacement fails to convert, so that the request never shows the old part's size.
+
 ## 2.41.5
 
 ### Patch Changes
