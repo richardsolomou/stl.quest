@@ -855,8 +855,8 @@ async function createApp() {
      * The workspace an API token opens, as the admin who created it, or undefined once the token is revoked or that
      * member is no longer an owner or admin there. Records the token's use, at most once a minute.
      */
-    const apiWorkspace = async (tokenHash: string) => {
-      const found = await repository!.apiTokenForHash(tokenHash)
+    const apiWorkspace = async (token: string) => {
+      const found = await repository!.apiTokenForHash(hashToken(token))
       if (!found || identityRole(found.role) !== 'admin') return undefined
       const now = Date.now()
       if (apiTokenUseDue(found.lastUsedAt ?? undefined, now)) await repository!.recordApiTokenUse(found.workspace.id, found.id, now)

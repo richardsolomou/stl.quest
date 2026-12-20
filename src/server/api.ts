@@ -42,7 +42,7 @@ export async function apiWorkspace(request: Request) {
     logger.warn({ event: 'api_rate_limited' }, 'API token rate limited')
     return apiError('rate_limited', text.rateLimited, { 'Retry-After': String(limit.retryAfterSeconds) })
   }
-  const context = await (await app()).apiWorkspace(tokenHash)
+  const context = await (await app()).apiWorkspace(token)
   // A token's prefix names its kind, so a slicer worker's token is never taken for another and the reverse.
   return context && token.startsWith(apiTokenPrefix(context.token.scope)) ? context : unauthorized
 }

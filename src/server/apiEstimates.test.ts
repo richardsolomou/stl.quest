@@ -105,7 +105,7 @@ describe('slicer estimate API', () => {
       await seed.close()
     }
     const { app } = await import('./app')
-    const context = await (await app()).apiWorkspace(hashToken(estimateToken))
+    const context = await (await app()).apiWorkspace(estimateToken)
     await context!.assets.write(modelPath, model)
     storedModel = modelPath
     // The first test also loads the app and migrates a fresh database, which a busy machine can take past the default.
@@ -178,11 +178,11 @@ describe('slicer estimate API', () => {
   })
 
   it('answers a claim whose model is gone from storage with 404, and logs no path or file name', async () => {
-    const { app, hashToken } = await import('./app')
+    const { app } = await import('./app')
     const { logger } = await import('./logger')
     const warn = vi.spyOn(logger, 'warn')
     const job = await (await claim(estimateToken)).json()
-    await (await (await app()).apiWorkspace(hashToken(estimateToken)))!.assets.remove(storedModel)
+    await (await (await app()).apiWorkspace(estimateToken))!.assets.remove(storedModel)
 
     const download = await action(estimateToken, job.id, 'model')
 

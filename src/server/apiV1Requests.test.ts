@@ -104,8 +104,8 @@ async function seeded<T>(work: (seed: import('../db/repository').DrizzleReposito
 }
 
 async function context() {
-  const { app, hashToken } = await import('./app')
-  return (await (await app()).apiWorkspace(hashToken(writeToken)))!
+  const { app } = await import('./app')
+  return (await (await app()).apiWorkspace(writeToken))!
 }
 
 const MB = 1024 * 1024
