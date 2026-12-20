@@ -2,13 +2,14 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import { useLocation, useRouter } from '@tanstack/react-router'
+import { Smartphone, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { OIDC_DEFAULT_SCOPES, OIDC_NAME_MAX_LENGTH, type PublicIntegrationConfig, type SocialAuthProvider } from '../../../core/auth'
-import { saveSocialProvider, updatePasswordAuth, updateSocialProviderEnabled } from '../../../server/fns'
+import { saveSocialProvider, updateNativeSocialSignIn, updatePasswordAuth, updateSocialProviderEnabled } from '../../../server/fns'
 import {
   socialProviderTestErrorCode,
   socialProviderTestFailure,
@@ -39,7 +40,7 @@ export function AuthenticationSettings({
   data,
   onConfigure,
 }: {
-  data: PublicIntegrationConfig
+  data: PublicIntegrationConfig & { nativeSocialSignIn: boolean }
   onConfigure: (provider: SocialAuthProvider) => void
 }) {
   const queryClient = useQueryClient()
@@ -70,8 +71,44 @@ export function AuthenticationSettings({
         {SOCIAL_PROVIDER_OPTIONS.map((item) => (
           <ProviderRow key={item.id} item={item} config={data.providers[item.id]} onConfigure={() => onConfigure(item.id)} />
         ))}
+        <NativeSocialSignInRow enabled={data.nativeSocialSignIn} />
       </div>
     </SettingsSection>
+  )
+}
+
+/** Provider sign-in from the mobile app, off by default until the app can prove to the server that it is STL Quest. */
+function NativeSocialSignInRow({ enabled }: { enabled: boolean }) {
+  const queryClient = useQueryClient()
+  const mutation = useMutation({
+    mutationFn: useServerFn(updateNativeSocialSignIn),
+    onSuccess: () => refreshIntegrationSettings(queryClient),
+  })
+  const copy = useI18n().t.settings.signIn
+  return (
+    <SettingRow
+      icon={<Smartphone aria-hidden="true" />}
+      name={copy.native.name}
+      status={{ label: enabled ? copy.status.enabled : copy.status.disabled, tone: enabled ? 'on' : 'off' }}
+      detail={
+        <>
+          {copy.native.detail}
+          <span className="mt-1 flex items-start gap-1.5">
+            <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-(--tag-amber)" />
+            {copy.native.warning}
+          </span>
+        </>
+      }
+      problem={mutation.error?.message}
+      actions={
+        <Switch
+          aria-label={copy.native.toggle}
+          checked={enabled}
+          disabled={mutation.isPending}
+          onCheckedChange={(checked) => mutation.mutate({ data: { enabled: checked } })}
+        />
+      }
+    />
   )
 }
 

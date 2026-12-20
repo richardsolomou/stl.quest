@@ -31,6 +31,10 @@ The shell names itself in its web view's user agent as `STLQuestNative/<version>
 - Capability names are fixed at build time and the same for every user. posthog-js drops every event from a user agent that contains a substring of its bot list, such as `bot` or `prerender`. The token builder refuses the commonest, and `src/contracts/nativeBridge.test.ts` checks every shipped name against the installed SDK's list.
 - The first capability also adds an `onMessage` handler to the web view. Until then the page has no `window.ReactNativeWebView`, so `supportsNative()` is false.
 
+## Provider sign-in
+
+The `auth-session` capability hands a provider's sign-in to the system browser, which returns its answer through `stlquest://native-auth`. Any installed app can claim that scheme and start a sign-in with a verifier of its own, so the server keeps native social sign-in off until a super admin turns on **Provider sign-in in the mobile app** under Admin → Integrations. While it is off, `/native-auth-token/start`, the provider callback, `exchange` and `consume` all refuse, and the server leaves providers out of the sign-in and account pages it serves to a request whose user agent names the app's platform, so shells of every version show password sign-in only, and on a deployment that turned password sign-in off, a note to ask the administrator. It stays off until the app can prove to the server that it is STL Quest.
+
 ## Push notifications
 
 The `push` capability lets the page ask the shell for this phone's Expo push token. The page asks only after someone turns on **Notify this phone** in the account's notification settings, the one path that shows the system prompt; afterwards each visit binds the phone to the signed-in session again without a prompt, because signing out forgets the device. A tapped notification opens its app-relative destination inside the web view, once, and the page switches to the workspace it names when the server agrees the person may still see it.

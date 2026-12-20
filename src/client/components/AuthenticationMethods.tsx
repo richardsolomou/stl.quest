@@ -23,6 +23,7 @@ import { useI18n } from '../i18n'
 import { askShellForProvider } from '../nativeAuth'
 import { hasSocialSignInError, socialSignInErrorCode, startSocialSignIn } from '../socialSignIn'
 import { AuthMethodIcon } from './AuthMethodIcon'
+import { NoSignInMethod } from './NoSignInMethod'
 import { PasswordAuthDivider } from './PasswordAuthDivider'
 import { TwoFactorSignInForm } from './TwoFactorSignInForm'
 import { appPath } from '../../basePath'
@@ -235,6 +236,7 @@ export function AuthenticationMethods({
         </form>
       )}
       {auth.password && twoFactorPending && <TwoFactorSignInForm onBack={() => setTwoFactorPending(false)} />}
+      <NoSignInMethod auth={auth} />
       {!auth.password && failure}
     </CardContent>
   )

@@ -47,6 +47,7 @@ export const auth: typeof en = {
     resetEmailFailed: 'Impossible d’envoyer l’e-mail de réinitialisation du mot de passe.',
     forgotPassword: 'Mot de passe oublié ?',
     askAdministrator: 'Mot de passe oublié ? Demandez à votre administrateur de le réinitialiser.',
+    noMethods: 'Ce serveur ne propose ici aucun moyen de se connecter. Contactez votre administrateur.',
     resetSent: 'Si ce compte existe, un lien de réinitialisation a été envoyé.',
     newAccount: 'Nouveau sur STL Quest ? Créez un compte',
   },

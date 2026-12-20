@@ -39,7 +39,9 @@ import {
   hashToken,
   memberSeesOnlyOwnRequests,
   resetApp,
+  NATIVE_SOCIAL_SIGN_IN_SETTING,
   resolveBoardConfig,
+  resolveNativeSocialSignInConfig,
   resolveSelfSignupConfig,
   resolveStorageConfig,
   resolveTelemetryConfig,
@@ -54,11 +56,13 @@ import { activeItems } from '../core/inventory'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, PRICE_CALCULATOR_SETTING } from '../core/priceCalculator'
 import {
   cloudStorageProviderName,
+  offeredSocialProviders,
   oidcDisplayName,
   parseOidcScopes,
   SOCIAL_AUTH_PROVIDERS,
   type SmtpEmailConfig,
   type SignInCapabilities,
+  type SocialAuthProvider,
   socialProviderCredentialsChanged,
   socialProviderNeedsRetest,
 } from '../core/auth'
@@ -160,6 +164,7 @@ import {
   cloudProviderEnabledSchema,
   telemetrySettingsSchema,
   selfSignupSettingsSchema,
+  nativeSocialSignInSettingsSchema,
   priceCalculatorSettingsSchema,
   publicQuoteSchema,
   publicUploadSchema,
@@ -228,13 +233,23 @@ const superAdmin = async (instance: Awaited<ReturnType<typeof app>>) => {
   return identity
 }
 
+/**
+ * The providers this request's page may offer. The app's web view names its platform in every request's user agent, server
+ * rendering included, and every shell version does, so a shell built before this check still gets no provider it can't use.
+ */
+async function socialProvidersHere(instance: Awaited<ReturnType<typeof app>>, providers: SocialAuthProvider[]) {
+  const nativeApp = nativePlatformFromUserAgent(getRequest().headers.get('user-agent')) !== null
+  const nativeSocialSignIn = nativeApp && (await resolveNativeSocialSignInConfig(deploymentSettings(instance.repository))).enabled
+  return offeredSocialProviders(providers, { nativeApp, nativeSocialSignIn })
+}
+
 async function currentAuthCapabilities(instance: Awaited<ReturnType<typeof app>>): Promise<SignInCapabilities> {
   const settings = deploymentSettings(instance.repository)
   const auth = resolveAuthAdapterConfig(await getStoredIntegrationConfig(settings))
   return {
     password: auth.password,
     passwordReset: auth.password && instance.authCapabilities.emailLinks,
-    socialProviders: auth.socialProviders,
+    socialProviders: await socialProvidersHere(instance, auth.socialProviders),
     oidcName: auth.oidcName,
     selfSignup: (await resolveSelfSignupConfig(settings)).enabled,
   }
@@ -586,6 +601,8 @@ export const getAccountMethods = createServerFn({ method: 'GET' }).handler(async
     return {
       linked,
       availableProviders: instance.authCapabilities.socialProviders,
+      // Linking runs the same native sign-in, so the app offers it only where it may sign in.
+      linkableProviders: await socialProvidersHere(instance, instance.authCapabilities.socialProviders),
       oidcName: instance.authCapabilities.oidcName,
       passwordAvailable: instance.authCapabilities.password,
     }
@@ -656,9 +673,23 @@ export const getIntegrationSettings = createServerFn({ method: 'GET' }).handler(
     for (const provider of SOCIAL_AUTH_PROVIDERS) {
       settings.providers[provider].linked = linked.includes(provider)
     }
-    return { ...settings }
+    const nativeSocialSignIn = (await resolveNativeSocialSignInConfig(deploymentSettings(instance.repository))).enabled
+    return { ...settings, nativeSocialSignIn }
   }),
 )
+
+export const updateNativeSocialSignIn = createServerFn({ method: 'POST' })
+  .validator(nativeSocialSignInSettingsSchema)
+  .handler(async ({ data }) =>
+    mutationRpc(async () => {
+      const instance = await app()
+      const identity = await superAdmin(instance)
+      const config = { enabled: data.enabled }
+      await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, config)
+      instance.telemetry.capture(identity.id, 'native_sign_in_configured', { enabled: data.enabled })
+      return config
+    }),
+  )
 
 export const updatePasswordAuth = createServerFn({ method: 'POST' })
   .validator(passwordAuthSettingsSchema)

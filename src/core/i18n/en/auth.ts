@@ -44,6 +44,7 @@ export const auth = {
     resetEmailFailed: 'Could not send a password reset email.',
     forgotPassword: 'Forgot password?',
     askAdministrator: 'Forgot your password? Ask your administrator to reset it for you.',
+    noMethods: 'This server offers no way to sign in here. Ask your administrator.',
     resetSent: 'If that account exists, a reset link has been sent.',
     newAccount: 'New to STL Quest? Create an account',
   },
