@@ -42,10 +42,11 @@ export default defineConfig(({ mode }) => {
         plugins: ['./src/server/basePath.ts', './src/server/shutdown.ts'],
         // The server bundle inlines React Query, whose `'use client'` directives mean nothing on the server.
         rolldownConfig: { checks: { moduleLevelDirective: false } },
-        // A tracking page is public but private to whoever holds its link, so search engines must not keep it either.
+        // Tracking and unsubscribe pages are public but private to whoever holds their link, so search engines must not keep them either.
         routeRules: {
           '/api/**': { headers: { 'X-Robots-Tag': 'noindex, nofollow' } },
           '/track/**': { headers: { 'X-Robots-Tag': 'noindex, nofollow' } },
+          '/unsubscribe/**': { headers: { 'X-Robots-Tag': 'noindex, nofollow' } },
         },
       }),
       viteReact(),

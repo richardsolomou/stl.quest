@@ -69,6 +69,7 @@ import {
   MAX_EMAIL_TEMPLATE_SUBJECT_LENGTH,
   type EmailTemplateKind,
 } from '../core/email'
+import { stageEmails, type StageEmail } from '../core/stageEmails'
 
 const purchaseDate = z.iso.date().refine((date) => isPastPurchaseDate(date, Date.now()), 'purchase date is in the future')
 
@@ -108,6 +109,7 @@ export const requestContactSchema = z.object({
   name: z.string().trim().min(1).max(MAX_USER_NAME_LENGTH),
   email: z.email().max(MAX_EMAIL_ADDRESS_LENGTH).transform(normalizeEmail),
 })
+export const requestContactUpdateSchema = requestContactSchema.extend({ id })
 /** Who a new request is for, when not the person making it; see `Requester`. */
 export const requesterSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('member'), userId: id }),
@@ -265,6 +267,10 @@ export const emailTemplateSchema = z.object({
     )
     .nullable(),
 })
+/** Every stage email's switch, saved together like the rest of a settings form. */
+export const stageEmailSettingsSchema = z.strictObject(
+  Object.fromEntries(stageEmails.map((stage) => [stage.id, z.boolean()])) as Record<StageEmail, z.ZodBoolean>,
+)
 export const notificationPreferenceSchema = z.object({
   kind: z.enum(notificationKinds.map((kind) => kind.id) as [NotificationKind, ...NotificationKind[]]),
   enabled: z.boolean(),

@@ -12,7 +12,7 @@ describe('SQLiteBackend', () => {
     expect({
       foreignKeys: (await backend.database.get<{ foreign_keys: number }>(sql`PRAGMA foreign_keys`))?.foreign_keys,
       migrations: (await backend.database.get<{ count: number }>(sql`SELECT count(*) count FROM __drizzle_migrations`))?.count,
-    }).toEqual({ foreignKeys: 1, migrations: 69 })
+    }).toEqual({ foreignKeys: 1, migrations: 70 })
     backend.close()
   })
 
@@ -58,7 +58,7 @@ describe('SQLiteBackend', () => {
 
   it('keeps every store order line and unfinished operation when order lines learn their requests', async () => {
     const backend = new SQLiteBackend(createDatabase(':memory:'))
-    await backend.migrateSchema('woocommerce_stores')
+    await backend.migrateSchema('stage_emails')
     // Raw SQL, as the release before order requests stored them.
     await backend.database.run(sql`INSERT INTO organization (id, name, slug, "createdAt") VALUES ('farm', 'Farm', 'farm', '2026-12-01')`)
     await backend.database.run(sql`

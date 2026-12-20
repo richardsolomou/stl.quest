@@ -104,6 +104,8 @@ export const server: typeof en = {
     invalidSettings: 'ungültige Einstellungen des Anfrageformulars',
   },
   request: {
+    invalidContact: 'geben Sie einen Namen und eine gültige E-Mail-Adresse für den Kontakt ein',
+    notContactRequest: 'dieser Druck gehört einem Mitglied und hat daher keinen Kontakt zum Ändern',
     coverTooLarge: (megabytes: number) => `das Titelbild ist größer als ${megabytes} MB`,
     coverNotImage: 'das Titelbild muss ein PNG-, JPEG-, GIF-, WebP- oder AVIF-Bild sein',
     coverHasModel: 'dieser Druck hat ein Modell, daher dient sein Vorschaubild als Bild',

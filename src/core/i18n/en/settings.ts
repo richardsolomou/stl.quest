@@ -92,6 +92,7 @@ export const settings = {
     pricing: 'Pricing',
     users: 'Members',
     'request-form': 'Request form',
+    notifications: 'Notifications',
     email: 'Email',
     storage: 'Storage',
     spoolman: 'Spoolman',
@@ -1059,6 +1060,29 @@ export const settings = {
       materialsFailed: 'Couldn’t load the materials.',
     },
   },
+  notifications: {
+    title: 'Notifications',
+    description: 'Choose when requesters hear from this workspace by email.',
+    loading: 'Loading notification settings…',
+    loadError: 'Could not load notification settings',
+    stages: {
+      title: 'Emails to requesters',
+      description:
+        'Each email links the request’s tracking page. A request sends each email at most once every 10 minutes, however many copies move.',
+      recipients:
+        'Members get them unless they turn off My requests in their account settings. Someone without an account gets them at the address entered for them, with a link to stop them.',
+      kinds: {
+        received: { name: 'Request received', description: 'When a request is made, by any route.' },
+        printing: { name: 'Printing', description: 'When copies move to Printing.' },
+        finishing: { name: 'Finishing', description: 'When copies move to Finishing.' },
+        ready: { name: 'Copies ready', description: 'When copies move to Ready.' },
+        archived: { name: 'Request archived', description: 'When the request is archived.' },
+      },
+    },
+    notConfigured: 'Email delivery is not set up yet, so these emails wait until it is.',
+    templatesNone: 'Connect your own mail server to write these emails yourself.',
+    emailSettings: 'Email settings',
+  },
   webhooks: {
     title: 'Webhooks',
     description:
@@ -1134,7 +1158,7 @@ export const settings = {
   },
   email: {
     title: 'Email',
-    description: 'Choose how the invitations and print-ready emails from this workspace look and who they come from.',
+    description: 'Choose how the emails from this workspace look and who they come from.',
     loading: 'Loading email settings…',
     loadError: 'Could not load email settings',
     sample: { name: 'Maya', firstPrint: 'Bracket', secondPrint: 'Cable clip' },
@@ -1194,14 +1218,24 @@ export const settings = {
       descriptionOwnServer: 'Write the subject and HTML yourself. The plain-text version keeps the standard wording.',
       descriptionSaved: 'Your saved templates are used again once you connect your own mail server.',
       descriptionNone: 'Connect your own mail server to write your own email templates.',
-      kinds: { 'print-ready': 'Prints ready', invite: 'Invitation' },
+      kinds: {
+        'request-received': 'Request received',
+        'request-printing': 'Printing',
+        'request-finishing': 'Finishing',
+        'print-ready': 'Copies ready',
+        'request-archived': 'Request archived',
+        invite: 'Invitation',
+      },
       placeholderDescriptions: {
         name: 'the requester’s name',
         workspace: 'this workspace’s name',
-        prints: 'the list of ready prints',
-        link: 'the link back to STL Quest',
+        prints: 'the request and how many copies are ready',
+        link: 'the link back to STL Quest, or the tracking page for someone without an account',
+        trackingLink: 'the request’s tracking page',
+        stage: 'the stage’s name, such as Printing',
         logo: 'your logo, or the workspace name without one',
       },
+      inviteTitle: 'Invitation template',
       kindLabel: 'Email',
       subjectLabel: 'Subject',
       htmlLabel: 'HTML',
@@ -1217,7 +1251,7 @@ export const settings = {
   },
   smtp: {
     title: 'Outbound email',
-    description: 'Optional. SMTP delivers workspace invitations, self-service password resets, and print-ready emails.',
+    description: 'Optional. SMTP delivers workspace invitations, self-service password resets, and emails to requesters.',
     sending: 'Sending',
     notSetUp: 'Not set up',
     sentFrom: (from: string) => `Messages are sent from ${from}.`,

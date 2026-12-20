@@ -8,11 +8,42 @@ export const email = {
         ? `A copy of your requests is ready to collect in ${workspaceName}:`
         : `${copies} copies of your requests are ready to collect in ${workspaceName}:`,
     item: (name: string, copies: number) => `${name} (${copies} ${copies === 1 ? 'copy' : 'copies'})`,
-    more: (requests: number) => `and ${requests} more ${requests === 1 ? 'request' : 'requests'}`,
-    action: 'View your requests',
+    partialItem: (name: string, copies: number, quantity: number) => `${name} (${copies} of ${quantity} copies)`,
     note: 'You can turn these emails off from your STL Quest account settings.',
     templateSubject: (workspaceName: string) => `Your prints are ready in ${workspaceName}`,
     templateIntro: (name: string, workspaceName: string) => `Hi ${name}, your prints are ready to collect in ${workspaceName}:`,
+  },
+  stage: {
+    names: { received: 'Received', printing: 'Printing', finishing: 'Finishing', ready: 'Ready', archived: 'Archived' },
+    received: {
+      subject: (request: string, workspaceName: string) => `${workspaceName} received your request for ${request}`,
+      intro: (request: string, workspaceName: string) => `${workspaceName} received your request for ${request} and added it to the queue.`,
+      templateSubject: (workspaceName: string) => `${workspaceName} received your request`,
+      templateIntro: (name: string, workspaceName: string) =>
+        `Hi ${name}, ${workspaceName} received your request and added it to the queue:`,
+    },
+    printing: {
+      subject: (request: string) => `${request} is printing`,
+      intro: (request: string, workspaceName: string) => `${workspaceName} started printing ${request}.`,
+      templateSubject: (workspaceName: string) => `Your request is printing at ${workspaceName}`,
+      templateIntro: (name: string, workspaceName: string) => `Hi ${name}, ${workspaceName} started printing your request:`,
+    },
+    finishing: {
+      subject: (request: string) => `${request} is being finished`,
+      intro: (request: string, workspaceName: string) =>
+        `${workspaceName} printed ${request} and is finishing it, so it will be ready soon.`,
+      templateSubject: (workspaceName: string) => `Your request is being finished at ${workspaceName}`,
+      templateIntro: (name: string, workspaceName: string) => `Hi ${name}, ${workspaceName} is finishing your request:`,
+    },
+    archived: {
+      subject: (request: string) => `${request} is closed`,
+      intro: (request: string, workspaceName: string) => `${workspaceName} closed your request for ${request}.`,
+      templateSubject: (workspaceName: string) => `Your request at ${workspaceName} is closed`,
+      templateIntro: (name: string, workspaceName: string) => `Hi ${name}, ${workspaceName} closed your request:`,
+    },
+    action: 'Follow your request',
+    contactNote: (workspaceName: string) => `You get these emails because ${workspaceName} took a print request from you.`,
+    unsubscribe: 'Stop emails about this request',
   },
   invite: {
     subject: (workspaceName: string) => `You are invited to ${workspaceName} on STL Quest`,
@@ -30,7 +61,7 @@ export const email = {
   mailServerTest: {
     subject: (workspaceName: string) => `${workspaceName} can send email from your mail server`,
     intro: (workspaceName: string) =>
-      `STL Quest signed in to your mail server and sent this message, so invitations and print-ready emails from ${workspaceName} now come from it.`,
+      `STL Quest signed in to your mail server and sent this message, so invitations and emails to requesters from ${workspaceName} now come from it.`,
     note: 'You can change or remove the mail server from the Email settings in STL Quest.',
   },
   auth: {

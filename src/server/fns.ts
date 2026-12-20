@@ -6,6 +6,7 @@ import { imageContentType } from '../core/coverImage'
 import { sourceCoverChange } from '../core/request'
 import { inviteIsActive } from '../core/invites'
 import { createServerFn } from '@tanstack/react-start'
+import { STAGE_EMAILS_SETTING, stageEmails, stageEmailSettings } from '../core/stageEmails'
 import { getRequest } from '@tanstack/react-start/server'
 import { resolveAuthAdapterConfig, socialProviderSetByEnvironment } from '../adapters/auth'
 import {
@@ -100,6 +101,8 @@ import {
   emailLogoSchema,
   emailSenderSchema,
   emailTemplateSchema,
+  stageEmailSettingsSchema,
+  requestContactUpdateSchema,
   deletePrintGroupSchema,
   deleteRequestsSchema,
   idSchema,
@@ -1428,8 +1431,26 @@ export const getEmailBranding = createServerFn({ method: 'GET' })
         logo: logo ?? null,
         sender: sender ?? {},
         templates: templates ?? {},
+        stageEmails: stageEmailSettings(await context.repository.getSetting(STAGE_EMAILS_SETTING)),
         smtp: publicSmtpConfig(await readWorkspaceSmtp(context.repository)),
       }
+    }),
+  )
+
+export const saveStageEmails = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(stageEmailSettingsSchema))
+  .handler(async ({ data }) =>
+    mutationRpc(async () => {
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
+      const { workspaceSlug: _, ...next } = data
+      const current = stageEmailSettings(await context.repository.getSetting(STAGE_EMAILS_SETTING))
+      await context.repository.setSetting(STAGE_EMAILS_SETTING, next)
+      context.events.publish('settings.changed')
+      for (const { id } of stageEmails)
+        if (current[id] !== next[id])
+          instance.telemetry.capture(context.identity.id, 'stage_email_toggled', { stage: id, enabled: next[id] })
+      return { stageEmails: next }
     }),
   )
 
@@ -2374,6 +2395,14 @@ export const rotateTrackingLink = createServerFn({ method: 'POST' })
   .validator(inWorkspace(idSchema))
   .handler(async ({ data }) =>
     workspaceMutation(data.workspaceSlug, (context) => context.service.rotateTrackingToken(data.id, context.identity)),
+  )
+
+export const setRequestContact = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(requestContactUpdateSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) =>
+      context.service.setRequestContact(data.id, { name: data.name, email: data.email }, context.identity),
+    ),
   )
 
 export const setRequestCharge = createServerFn({ method: 'POST' })
