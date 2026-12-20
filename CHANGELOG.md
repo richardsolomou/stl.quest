@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.39.5
+
+### Patch Changes
+
+- 8262b95: Show only the server's reason when it refuses a save on purpose, and keep the "check your connection" hint for network or server faults, so that a refused print edit no longer suggests a connection problem.
+
 ## 2.39.4
 
 ### Patch Changes
