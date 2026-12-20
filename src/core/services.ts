@@ -115,6 +115,7 @@ import {
   MAX_REQUEST_NAME_LENGTH,
   MAX_BULK_CARDS,
   MAX_REQUEST_NOTES_LENGTH,
+  QuantityEditRefused,
   requestAssetPaths,
   requestTag,
   validRequestQuantity,
@@ -1146,15 +1147,20 @@ export class STLQuestService {
         : printTypeChanged && request.materialId
           ? null
           : undefined
-    await this.repository.updateRequest(id, {
-      ...fields,
-      materialId,
-      name: fields.name?.trim(),
-      notes: fields.notes?.trim(),
-      sourceUrl: fields.sourceUrl?.trim(),
-      sourceImageUrl: fields.sourceImageUrl,
-      automaticPrinterAssignment,
-    })
+    try {
+      await this.repository.updateRequest(id, {
+        ...fields,
+        materialId,
+        name: fields.name?.trim(),
+        notes: fields.notes?.trim(),
+        sourceUrl: fields.sourceUrl?.trim(),
+        sourceImageUrl: fields.sourceImageUrl,
+        automaticPrinterAssignment,
+      })
+    } catch (error) {
+      if (error instanceof QuantityEditRefused) throw new Response(this.text.request[error.reason], { status: 409 })
+      throw error
+    }
     if (fields.sourceImageUrl !== undefined && fields.sourceImageUrl !== request.sourceImageUrl) {
       await this.discardCachedSourceImage(request)
     }

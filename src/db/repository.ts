@@ -76,6 +76,7 @@ import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolm
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
 import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView } from '../core/storeOrders'
+import { QuantityEditRefused } from '../core/request'
 import {
   PUBLIC_SUBMISSION_WINDOW_MS,
   type GuestUpload,
@@ -1821,7 +1822,7 @@ export class DrizzleRepository implements Repository {
       if (!request) throw new Error('not found')
       if (fields.quantity !== undefined) {
         const started = workflow.statuses.slice(1).reduce((sum, status) => sum + (request.counts[status.id] ?? 0), 0)
-        if (fields.quantity < Math.max(started, 1)) throw new Response('cannot reduce below started copies', { status: 409 })
+        if (fields.quantity < Math.max(started, 1)) throw new QuantityEditRefused('quantityBelowStarted')
         const initialQuantity = fields.quantity - started
         const cut = (request.counts[initialStatus().id] ?? 0) - initialQuantity
         if (cut > 0) await this.logCopyStageChange(tx, { requestId: id, from: initialStatus().id, copies: cut, at: Date.now() })
@@ -1854,7 +1855,7 @@ export class DrizzleRepository implements Repository {
             ),
           )
           .run()
-        if (waiting.changes !== 1) throw new Response('copies moved while the quantity changed', { status: 409 })
+        if (waiting.changes !== 1) throw new QuantityEditRefused('copiesMovedDuringQuantityChange')
       }
       await tx
         .update(requests)

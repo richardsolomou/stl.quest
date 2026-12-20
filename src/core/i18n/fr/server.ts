@@ -113,6 +113,8 @@ export const server: typeof en = {
     invalidLinkedRequest: 'demande liée invalide',
     changeStillFinishing: 'une autre modification de cette impression est encore en cours',
     invalidQuantity: 'quantité invalide',
+    quantityBelowStarted: 'impossible de descendre sous le nombre de copies déjà commencées',
+    copiesMovedDuringQuantityChange: 'des copies ont été déplacées pendant le changement de quantité',
     invalidGroup: 'groupe invalide',
     groupNotFound: 'groupe introuvable',
     tagNotFound: 'étiquette introuvable',
