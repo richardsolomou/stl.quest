@@ -222,8 +222,6 @@ type InventoryTable = typeof printers
 const MANAGED_STORAGE_DELETION_QUEUE = 'managed-storage-deletion-queue'
 const MANAGED_STORAGE_HOLDER_ATTEMPTS = 5
 const USAGE_INSERT_BATCH = 500
-/** Request IDs per estimate read, under SQLite's limit on bound parameters. */
-const ESTIMATE_JOB_BATCH = 500
 /** Store order lines inserted per statement, well under either dialect's limit on bound parameters. */
 const STORE_LINES_PER_STATEMENT = 500
 /** The usage-event column that names an item of each kind. */
@@ -3962,30 +3960,50 @@ export class DrizzleRepository implements Repository {
       await this.lockWorkspace(tx, workspaceId)
       const presets = await this.inventoryWith(tx, 'quotingPresets')
       if (!activeItems(presets).length) return { abandoned: 0 }
-      const rows = await tx
-        .select({
-          requestId: requests.id,
-          filePath: requests.filePath,
-          meshPath: requests.meshPath,
-          printerId: requests.printerId,
-          printType: requests.printType,
-          job: estimateJobs,
-        })
-        .from(requests)
-        .leftJoin(estimateJobs, and(eq(estimateJobs.workspaceId, requests.workspaceId), eq(estimateJobs.requestId, requests.id)))
-        .where(and(eq(requests.workspaceId, workspaceId), isNull(requests.archivedAt), isNotNull(requests.filePath)))
-        .orderBy(desc(requests.createdAt), desc(requests.id))
-        .limit(ESTIMATE_CANDIDATE_LIMIT)
-        .all()
-      const candidates: EstimateCandidate[] = rows.map((row) => ({
-        requestId: row.requestId,
-        ...(row.filePath !== null && { filePath: row.filePath }),
-        ...(row.meshPath !== null && { meshPath: row.meshPath }),
-        ...(row.printerId !== null && { printerId: row.printerId }),
-        ...(row.printType !== null && { requestedPrintType: row.printType }),
-        ...(row.job && { job: estimateJob(row.job) }),
-      }))
-      const chosen = choose(candidates, presets, await this.inventoryWith(tx, 'printers'))
+      const printers = await this.inventoryWith(tx, 'printers')
+      // Page through the open requests, newest first, until one needs estimating, so requests with nothing to do never
+      // keep older ones from their turn.
+      const chosen: { claim?: EstimateClaim; abandoned: string[] } = { abandoned: [] }
+      let after: { createdAt: number; id: string } | undefined
+      for (;;) {
+        const rows = await tx
+          .select({
+            requestId: requests.id,
+            createdAt: requests.createdAt,
+            filePath: requests.filePath,
+            meshPath: requests.meshPath,
+            printerId: requests.printerId,
+            printType: requests.printType,
+            job: estimateJobs,
+          })
+          .from(requests)
+          .leftJoin(estimateJobs, and(eq(estimateJobs.workspaceId, requests.workspaceId), eq(estimateJobs.requestId, requests.id)))
+          .where(
+            and(
+              eq(requests.workspaceId, workspaceId),
+              isNull(requests.archivedAt),
+              isNotNull(requests.filePath),
+              after && or(lt(requests.createdAt, after.createdAt), and(eq(requests.createdAt, after.createdAt), lt(requests.id, after.id))),
+            ),
+          )
+          .orderBy(desc(requests.createdAt), desc(requests.id))
+          .limit(ESTIMATE_CANDIDATE_LIMIT)
+          .all()
+        const candidates: EstimateCandidate[] = rows.map((row) => ({
+          requestId: row.requestId,
+          ...(row.filePath !== null && { filePath: row.filePath }),
+          ...(row.meshPath !== null && { meshPath: row.meshPath }),
+          ...(row.printerId !== null && { printerId: row.printerId }),
+          ...(row.printType !== null && { requestedPrintType: row.printType }),
+          ...(row.job && { job: estimateJob(row.job) }),
+        }))
+        const page = choose(candidates, presets, printers)
+        chosen.abandoned.push(...page.abandoned)
+        chosen.claim = page.claim
+        const last = rows.at(-1)
+        if (page.claim || !last || rows.length < ESTIMATE_CANDIDATE_LIMIT) break
+        after = { createdAt: last.createdAt, id: last.requestId }
+      }
       if (chosen.abandoned.length)
         await tx
           .update(estimateJobs)
@@ -4021,21 +4039,6 @@ export class DrizzleRepository implements Repository {
     return row && estimateJob(row)
   }
 
-  async estimateJobs(requestIds: string[]) {
-    if (!requestIds.length) return []
-    const workspaceId = await this.workspace()
-    const rows = []
-    for (const ids of chunks(requestIds, ESTIMATE_JOB_BATCH))
-      rows.push(
-        ...(await this.database
-          .select()
-          .from(estimateJobs)
-          .where(and(eq(estimateJobs.workspaceId, workspaceId), inArray(estimateJobs.requestId, ids)))
-          .all()),
-      )
-    return rows.map(estimateJob)
-  }
-
   async finishEstimateJob(id: string, finish: (job: EstimateJob | undefined, current: EstimateJobState) => EstimateOutcome) {
     const workspaceId = await this.workspace()
     return await this.database.transaction(async (tx) => {
@@ -4059,10 +4062,6 @@ export class DrizzleRepository implements Repository {
         preset,
       })
       if (!job) return undefined
-      if (outcome.status === 'stale') {
-        await tx.delete(estimateJobs).where(named).run()
-        return undefined
-      }
       const [stored] = await tx
         .update(estimateJobs)
         .set(

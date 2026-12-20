@@ -135,11 +135,6 @@ export function apiHandlers(handlers: Partial<Record<(typeof API_METHODS)[number
 export const apiNotFound = ({ request }: { request: Request }) =>
   withRequestContext(request, async () => apiError('not_found', serverMessages().server.api.notFound))
 
-/** The handlers of a request's actions, such as `copies:move`; an action that does not exist is a path that does not. */
-export function requestActionHandlers(action: string, handlers: Partial<Record<(typeof API_METHODS)[number], ApiEndpointHandler>>) {
-  return actionHandlers({ [action]: handlers })
-}
-
 /** The handlers of each action under one path parameter named `action`; an action that does not exist is a path that does not. */
 export function actionHandlers(actions: Record<string, Partial<Record<(typeof API_METHODS)[number], ApiEndpointHandler>>>) {
   const known = new Map(Object.entries(actions).map(([action, handlers]) => [action, apiHandlers(handlers)]))

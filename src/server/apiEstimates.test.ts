@@ -162,6 +162,18 @@ describe('slicer estimate API', () => {
     expect((await claim(estimateToken)).status).toBe(204)
   })
 
+  it('records a claim that found work, never a poll that found none', async () => {
+    const { app } = await import('./app')
+    const capture = vi.spyOn((await app()).telemetry, 'capture')
+
+    const statuses = [(await claim(estimateToken)).status, (await claim(estimateToken)).status]
+
+    expect(statuses).toEqual([201, 204])
+    expect(capture.mock.calls.filter(([, event]) => event === 'api_request_completed').map(([, , properties]) => properties)).toEqual([
+      { endpoint: 'POST /api/v1/estimate-jobs', status: 201, workspace_id: expect.any(String) },
+    ])
+  })
+
   it('stores a worker’s failure with its code', async () => {
     const job = await (await claim(estimateToken)).json()
 

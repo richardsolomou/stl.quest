@@ -1003,7 +1003,6 @@ export type Repository = Omit<AsyncRepositoryShape, 'getSetting'> & {
   ): Promise<{ job?: EstimateJob; preset?: QuotingPreset; abandoned: number }>
   estimateJob(id: string): Promise<EstimateJob | undefined>
   /** The estimate rows of the given requests. */
-  estimateJobs(requestIds: string[]): Promise<EstimateJob[]>
   /**
    * Under the workspace lock, hands `finish` the claim named `id` with its request's current model and preset, and
    * stores what it returns: the claim done or failed, or dropped as stale so the request is claimed again. `finish`
@@ -1021,7 +1020,6 @@ export type EstimateJobState = { open: boolean; modelPath?: string; preset?: Quo
 export type EstimateOutcome =
   | { status: 'done'; seconds: number; grams: number; engineVersion: string; completedAt: number }
   | { status: 'failed'; failureCode: EstimateFailureCode; failureDetail?: string; engineVersion?: string; completedAt: number }
-  | { status: 'stale' }
 
 // Final print-file storage. Keys are '/'-separated paths from core/assetKeys;
 // implementations must honor the operation journal's idempotency contract

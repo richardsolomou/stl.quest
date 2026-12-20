@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocalAssetStore } from '../adapters/filesystem'
 import { UploadStaging } from '../adapters/staging'
 import { createDatabase } from '../db'
+import { and, eq } from 'drizzle-orm'
 import { DrizzleRepository } from '../db/repository'
-import { user } from '../db/schema'
+import { estimateJob } from '../db/repository/estimates'
+import { estimateJobs, user } from '../db/schema'
 import type { QuotingPreset } from './quotingPresets'
-import { ESTIMATE_LEASE_MS, MAX_ESTIMATE_ATTEMPTS } from './slicerEstimates'
+import { ESTIMATE_CANDIDATE_LIMIT, ESTIMATE_LEASE_MS, MAX_ESTIMATE_ATTEMPTS } from './slicerEstimates'
 import { STLQuestService } from './services'
 import type { Identity } from './types'
 
@@ -28,6 +30,7 @@ describe('slicer estimates', () => {
   let root: string
   let database: DrizzleRepository
   let repository: DrizzleRepository
+  let workspaceId: string
   let service: STLQuestService
   const capture = vi.fn()
   const publish = vi.fn()
@@ -50,7 +53,14 @@ describe('slicer estimates', () => {
       ownerUserId: admin.id,
       ...extra,
     })
-  const status = async (requestId: string) => (await repository.estimateJobs([requestId]))[0]
+  const status = async (requestId: string) => {
+    const row = await database.database
+      .select()
+      .from(estimateJobs)
+      .where(and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.requestId, requestId)))
+      .get()
+    return row && estimateJob(row)
+  }
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1_800_000_000_000 })
@@ -62,6 +72,7 @@ describe('slicer estimates', () => {
       .values({ ...admin, emailVerified: true, createdAt: now, updatedAt: now, role: 'requester' })
       .run()
     const workspace = await database.createWorkspace({ id: admin.id }, 'Home')
+    workspaceId = workspace.id
     repository = await database.scoped(workspace.id)
     await repository.changeInventory('printers', () => [
       { id: 'mk4', name: 'MK4', printType: 'filament' },
@@ -147,7 +158,7 @@ describe('slicer estimates', () => {
     expect((await status(requestId))?.status).toBe('claimed')
   })
 
-  it('drops a result once the preset changed since the claim, and claims the request again', async () => {
+  it('refuses a result once the preset changed since the claim, and claims the request again', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
     const claimed = await service.claimEstimate(admin)
@@ -156,11 +167,10 @@ describe('slicer estimates', () => {
     const refused = await service.completeEstimate(claimed!.job.id, result(stored.digest), admin).catch((error: Response) => error.status)
 
     expect(refused).toBe(409)
-    expect(await status(requestId)).toBeUndefined()
     expect((await service.claimEstimate(admin))?.job).toMatchObject({ requestId, presetDigest: changed.digest, attempts: 1 })
   })
 
-  it('drops a result for a request archived since the claim', async () => {
+  it('refuses a result for a request archived since the claim', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
     const claimed = await service.claimEstimate(admin)
@@ -184,6 +194,26 @@ describe('slicer estimates', () => {
 
     expect([refused, model, second?.job.attempts]).toEqual([404, 404, 2])
     expect((await status(requestId))?.id).toBe(second?.job.id)
+  })
+
+  it('serves no model for a claim already finished', async () => {
+    const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+    await request('models/a.stl')
+    const claimed = await service.claimEstimate(admin)
+    await service.completeEstimate(claimed!.job.id, result(stored.digest), admin)
+
+    expect(await service.estimateModel(claimed!.job.id, admin).catch((error: Response) => error.status)).toBe(409)
+  })
+
+  it('reaches an older request past a full page of newer ones with nothing to estimate', async () => {
+    await service.createInventoryItem('quotingPresets', preset(), admin)
+    const oldest = await request('models/old.stl')
+    for (let index = 0; index < ESTIMATE_CANDIDATE_LIMIT; index++) {
+      vi.setSystemTime(Date.now() + 1000)
+      await request(`models/new-${index}.3mf`)
+    }
+
+    expect((await service.claimEstimate(admin))?.job.requestId).toBe(oldest)
   })
 
   it('serves a claim’s model only while its lease holds', async () => {

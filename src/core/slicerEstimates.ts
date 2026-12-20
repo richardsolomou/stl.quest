@@ -13,7 +13,7 @@ import type { PrintType } from './types'
 export const ESTIMATE_LEASE_MS = 10 * 60_000
 /** Claims whose lease ran out before a request is given up as `abandoned` for its current model and preset. */
 export const MAX_ESTIMATE_ATTEMPTS = 3
-/** How many of the newest open requests a claim looks through, so its cost stays bounded however many a workspace holds. */
+/** How many open requests a claim reads at a time, newest first, as it looks for one that needs estimating. */
 export const ESTIMATE_CANDIDATE_LIMIT = 200
 
 /** Why a worker could not estimate; each is final for that model and preset. */

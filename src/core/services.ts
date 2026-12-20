@@ -151,7 +151,14 @@ import { dailyUse, USAGE_RATE_DAYS } from './shopping'
 import { landedConsumables, movedToStore, pricedStoreItems, type ShippingTakenOut, type Store } from './stores'
 import { canDeleteInventoryItem, deletedItemKind } from './inventoryDeletion'
 import { quotingPresetDigest, type QuotingPreset, type SlicerEngine } from './quotingPresets'
-import { ESTIMATE_LEASE_MS, nextEstimateClaim, type EstimateFailure, type EstimateJob, type EstimateResult } from './slicerEstimates'
+import {
+  ESTIMATE_LEASE_MS,
+  estimateIsCurrent,
+  nextEstimateClaim,
+  type EstimateFailure,
+  type EstimateJob,
+  type EstimateResult,
+} from './slicerEstimates'
 import {
   MAX_WEBHOOK_ENDPOINTS,
   WEBHOOK_DELIVERY_LOG_LIMIT,
@@ -2322,7 +2329,7 @@ export class STLQuestService {
 
   /**
    * Stores a worker's estimate for its claim. A claim that was superseded is gone; one whose request was archived, or
-   * whose model or preset changed since, is dropped so the request is claimed again with what it has now.
+   * whose model or preset changed since, is refused, and the next claim takes the request again with what it has now.
    */
   async completeEstimate(jobId: string, result: EstimateResult, identity: Identity) {
     this.requireAdmin(identity)
@@ -2351,13 +2358,13 @@ export class STLQuestService {
     const stored = await this.repository.finishEstimateJob(jobId, (job, current) => {
       if (!job) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
       if (job.status !== 'claimed') throw new Response(this.text.api.estimateJobFinished, { status: 409 })
-      const { preset } = current
-      if (!current.open || current.modelPath !== job.modelPath || !preset || preset.archived || preset.digest !== job.presetDigest)
-        return { status: 'stale' }
+      const { open, modelPath, preset } = current
+      if (!open || !modelPath || !preset || preset.archived || !estimateIsCurrent(job, preset, modelPath))
+        throw new Response(this.text.api.estimateStale, { status: 409 })
       engine = preset.engine
       return outcome(job)
     })
-    if (!stored || !engine) throw new Response(this.text.api.estimateStale, { status: 409 })
+    if (!stored || !engine) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
     this.changed('estimate.changed')
     return { ...stored, engine }
   }
