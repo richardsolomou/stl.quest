@@ -139,6 +139,17 @@ describe('slicer estimates', () => {
     expect(refusals).toEqual([403, 403, 403, 403, 403, 403])
   })
 
+  it('refuses a slicer worker at once from a method that answers without waiting', () => {
+    let refused: unknown
+    try {
+      service.mcpToolCalled(worker, 'list_requests')
+    } catch (error) {
+      refused = error
+    }
+
+    expect({ status: (refused as Response | undefined)?.status, captured: capture.mock.calls }).toEqual({ status: 403, captured: [] })
+  })
+
   it('claims a request, takes its estimate, and has nothing more to claim', async () => {
     const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
     const requestId = await request('models/a.stl')
