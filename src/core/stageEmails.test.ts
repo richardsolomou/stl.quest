@@ -59,6 +59,15 @@ describe('stage email recipient', () => {
     expect(stageEmailRecipient({ ...contactRequest, contactUnsubscribedAt: 1 }, 'admin')).toBeUndefined()
   })
 
+  it('is nobody while a public-form contact has not confirmed their address', () => {
+    expect(stageEmailRecipient({ ...contactRequest, contactConfirmed: false }, 'admin')).toBeUndefined()
+    expect(stageEmailRecipient({ ...contactRequest, contactConfirmed: true }, 'admin')).toEqual({
+      kind: 'contact',
+      email: 'casey@example.com',
+      name: 'Casey',
+    })
+  })
+
   it('is nobody for a request with neither', () => {
     expect(stageEmailRecipient({ ...contactRequest, contact: null }, undefined)).toBeUndefined()
   })

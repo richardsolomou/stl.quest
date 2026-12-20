@@ -3860,8 +3860,9 @@ export class STLQuestService {
     if (!requestId) return false
     this.changed('request.updated')
     this.capture('server', 'public_request_confirmed', {})
-    // Like every new request, it emails its requester, here the contact, that it arrived, with its tracking link. That
-    // waits for the confirmation, so a visitor can make the workspace mail only an address its owner opened a link at.
+    // Its stage emails wait for this confirmation (see `stageEmailRecipient`), so a visitor can make the workspace mail
+    // only an address its owner opened a link at. The received email goes now, with its tracking link; a stage the
+    // request reached before the confirmation sends nothing, and the stages it reaches from here on email as usual.
     await this.notifyStages({ stage: 'received', requestIds: [requestId] }, undefined)
     return true
   }

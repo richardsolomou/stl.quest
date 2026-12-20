@@ -10,6 +10,8 @@ import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
 import { user } from '../db/schema'
 import { deliveryTracker, emailNotifier } from '../server/notifications'
+import { PRINT_TYPE_SETTING } from './printTypes'
+import { DEFAULT_REQUEST_FORM_SETTINGS, REQUEST_FORM_SETTING } from './requestForm'
 import { STLQuestService } from './services'
 import { STAGE_EMAIL_WINDOW_MS, STAGE_EMAILS_SETTING } from './stageEmails'
 import { USAGE_TRACKING_SETTING } from './usageTracking'
@@ -238,6 +240,47 @@ describe('request stage emails', () => {
     sent.mockClear()
 
     await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('holds a public-form request’s stage emails until its contact confirms, then sends only the later ones', async () => {
+    await enable({ printing: true, archived: true })
+    await repository.setSetting(PRINT_TYPE_SETTING, 'filament')
+    await repository.setSetting(REQUEST_FORM_SETTING, { ...DEFAULT_REQUEST_FORM_SETTINGS, enabled: true })
+    const submitted = await service.submitPublicRequest(
+      { model: { sourceUrl: link.sourceUrl }, printType: 'filament', quantity: 3, contact: customer },
+      'hash',
+      async () => undefined,
+    )
+    const id = (submitted as { requestId: string }).requestId
+
+    await service.moveCopies({ id, from: 'todo', to: 'in_progress', count: 1 }, admin)
+    await service.moveCopies({ id, from: 'in_progress', to: 'done', count: 1 }, admin)
+    expect(sent).not.toHaveBeenCalled()
+
+    expect(await service.confirmPublicRequest('hash')).toBe(true)
+    await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+    await service.archiveRequests([id], admin)
+
+    expect(sent.mock.calls.map(([email]) => ({ stage: email.stage, to: email.recipient.email }))).toEqual([
+      { stage: 'received', to: customer.email },
+      { stage: 'ready', to: customer.email },
+      { stage: 'archived', to: customer.email },
+    ])
+  })
+
+  it('holds the archived email of a public-form request whose contact never confirmed', async () => {
+    await enable({ archived: true })
+    await repository.setSetting(PRINT_TYPE_SETTING, 'filament')
+    await repository.setSetting(REQUEST_FORM_SETTING, { ...DEFAULT_REQUEST_FORM_SETTINGS, enabled: true })
+    const submitted = await service.submitPublicRequest(
+      { model: { sourceUrl: link.sourceUrl }, printType: 'filament', quantity: 1, contact: customer },
+      'hash',
+      async () => undefined,
+    )
+
+    await service.archiveRequests([(submitted as { requestId: string }).requestId], admin)
 
     expect(sent).not.toHaveBeenCalled()
   })
