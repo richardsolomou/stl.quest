@@ -13,13 +13,14 @@ function updates(config: ConfigContext['config']): ExpoConfig['updates'] {
 
 /**
  * `app.json` with the app's identity and verified links, from the contract the hosted service's association files read,
- * so the app claims exactly the paths the server vouches for. It also points updates at the Expo project in `app.json`
- * and names the channel a delivery build listens on.
+ * so the app claims exactly the paths the server vouches for. `webcredentials` lets an iOS authentication session take a
+ * provider sign-in's https return on that host. It also points updates at the Expo project in `app.json` and names the
+ * channel a delivery build listens on.
  */
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...(config as ExpoConfig),
   updates: updates(config),
-  ios: { ...config.ios, bundleIdentifier: mobileAppId, associatedDomains: [`applinks:${appLinkHost}`] },
+  ios: { ...config.ios, bundleIdentifier: mobileAppId, associatedDomains: [`applinks:${appLinkHost}`, `webcredentials:${appLinkHost}`] },
   android: {
     ...config.android,
     package: mobileAppId,

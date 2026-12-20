@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@expo/app-integrity": "~58.0.2",
     "expo": "~58.1.3",
     "expo-application": "~58.1.2",
     "expo-crypto": "~58.0.9",

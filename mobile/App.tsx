@@ -60,11 +60,15 @@ import {
   nativeAuthConsumeScript,
   nativeAuthExchangeScript,
   nativeAuthLanding,
+  parseAuthSessionMessage,
   parsePendingNativeAuth,
   PENDING_AUTH_KEY,
+  type AuthSessionRequest,
   type NativeAuthAnswer,
 } from './src/nativeAuth'
 import { shellUserAgent } from './src/shell'
+import { signInWithProvider } from './src/verifiedAuth'
+import { VERIFIED_AUTH, verifiedAuthDevice } from './src/verifiedAuthDevice'
 
 /** The web application's `--background` in each theme, so the safe areas continue its header and the splash hands over to it. */
 const COLORS = {
@@ -74,7 +78,7 @@ const COLORS = {
 
 type Colors = (typeof COLORS)[keyof typeof COLORS]
 
-const USER_AGENT = shellUserAgent(Platform.OS, nativeApplicationVersion ?? packageMetadata.version)
+const USER_AGENT = shellUserAgent(Platform.OS, nativeApplicationVersion ?? packageMetadata.version, VERIFIED_AUTH)
 // Only iOS turns 'normal' into a number; Android's web view declares the prop numeric and crashes on launch given the word.
 const WEB_DECELERATION = Platform.OS === 'ios' ? 'normal' : undefined
 /** The splash image's width in `app.json`, so the opening screen holds it still as the splash hands over. */
@@ -180,6 +184,7 @@ function AppShell() {
   const loadDrainTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** The answer the web view is collecting, until the page it lands on says how that went. */
   const collecting = useRef<NativeAuthAnswer | null>(null)
+  const authSessionOpen = useRef(false)
 
   const commit = useCallback((state: AppShellState) => {
     const shouldRender = appShellRenderChanged(shellRef.current, state)
@@ -202,6 +207,26 @@ function AppShell() {
     [commit, deliver],
   )
 
+  /**
+   * Runs a provider's sign-in in the system browser, since providers refuse an embedded web view, one at a time. The
+   * answer is stored before the web view collects it, so a shell the system stops in between collects it on its next launch.
+   */
+  const openAuthSession = async (request: AuthSessionRequest) => {
+    if (!VERIFIED_AUTH || authSessionOpen.current) return
+    authSessionOpen.current = true
+    try {
+      const outcome = await signInWithProvider(request, verifiedAuthDevice)
+      if (outcome.kind === 'refused') return signInDidNotFinish(outcome.error)
+      if (outcome.kind === 'closed') return
+      await SecureStore.setItemAsync(PENDING_AUTH_KEY, JSON.stringify(outcome.pending)).catch(() => undefined)
+      commitAndDrain(authReceived(shellRef.current, outcome.pending.answer))
+    } catch {
+      Alert.alert('Could not open sign-in', 'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.')
+    } finally {
+      authSessionOpen.current = false
+    }
+  }
+
   /** Settles an answer on the first page that loads after its form post: spends it, or says the server refused it. */
   const settleCollecting = (url: string) => {
     const answer = collecting.current
@@ -213,8 +238,7 @@ function AppShell() {
     else signInDidNotFinish('authentication_failed')
   }
 
-  // An answer stored before the system stopped the app is collected once it opens again. Starting a sign-in waits for the
-  // app-bound start (richardsolomou-hedge#274); the shell no longer takes answers on a custom scheme any app could claim.
+  // An answer stored before the system stopped the app is collected once it opens again.
   useEffect(() => {
     let active = true
     void storedSignIn()
@@ -342,6 +366,8 @@ function AppShell() {
         onMessage={({ nativeEvent }) => {
           // Only the app's own pages may ask, never a page outside it that the web view happens to show.
           if (classifyNavigation(nativeEvent.url).kind !== 'internal') return
+          const request = parseAuthSessionMessage(nativeEvent.data)
+          if (request) return void openAuthSession(request)
           answerPushMessage(nativeEvent.url, nativeEvent.data, (script) => webView.current?.injectJavaScript(script))
         }}
         onError={failWebLoad}
