@@ -7296,13 +7296,11 @@ describe('STLQuestService crash recovery', () => {
 
     it('fails an order whose request hits a unique key, recording none of it, rather than taking it for a replay', async () => {
       const id = await connected()
-      const duplicate = await repository
-        .createStoreConnection({ id, provider: 'shopify', shop: 'other.myshopify.com', ...registered }, Date.now())
-        .catch((error: unknown) => error)
-      expect(duplicate).toBeInstanceOf(Error)
-      vi.spyOn(repository as unknown as { insertRequest: () => Promise<void> }, 'insertRequest').mockRejectedValueOnce(duplicate)
+      await request()
+      // Rewinding the counter makes the order's request take a number the workspace already used.
+      await repository.database.update(organization).set({ lastRequestNumber: 0 }).where(eq(organization.id, 'test-workspace')).run()
 
-      await expect(service.receiveStoreOrder(id, 'shopify', { ...order, buyer })).rejects.toBe(duplicate)
+      await expect(service.receiveStoreOrder(id, 'shopify', { ...order, buyer })).rejects.toThrow(/UNIQUE/)
 
       expect(await repository.recordStoreOrder(id, order, new Map(), Date.now())).toEqual([{ lineId: 'line-1' }])
     })

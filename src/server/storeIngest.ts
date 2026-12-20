@@ -12,10 +12,12 @@ import { storeCredentials } from './stores'
 /** A store order with hundreds of lines stays well under this. */
 const MAX_ORDER_BYTES = 2 * 1024 * 1024
 /**
- * Only refused deliveries count against a connection's limit, and only refusals are turned away once it is reached. A
- * signed delivery comes from the store and records each line once, so it is never turned away, however many unsigned
- * ones someone with the URL sends: WooCommerce does not retry a refused delivery, and turns the webhook off after a few
- * refusals in a row.
+ * Only refused deliveries count against a connection's limit, and once it is reached a refusal answers 429 with
+ * `Retry-After` in place of its own status. A delivery is known to be signed only after its connection is looked up,
+ * its body read and its signature checked, so a refusal still costs that work: the limit tells a misbehaving sender to
+ * back off, and does not save the work. A signed delivery comes from the store and records each line once, so it is
+ * never limited, however many unsigned ones someone with the URL sends: WooCommerce does not retry a refused delivery,
+ * and turns the webhook off after a few refusals in a row.
  */
 const refusedDeliveries = failureWindowLimiter(120, 60_000)
 
@@ -51,7 +53,8 @@ export async function receiveStoreWebhook(request: Request, provider: string, co
   try {
     json = JSON.parse(new TextDecoder().decode(body))
   } catch {
-    return refuse(400, text.invalid)
+    // Signed, so it came from the store: answered as it is, never limited.
+    return ingestProblem(400, text.invalid)
   }
   if (!adapter.paid(request.headers, json)) return new Response(null, { status: 204 })
   const order = adapter.order(json)

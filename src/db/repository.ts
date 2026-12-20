@@ -187,7 +187,7 @@ type InventoryTable = typeof printers
 const MANAGED_STORAGE_DELETION_QUEUE = 'managed-storage-deletion-queue'
 const MANAGED_STORAGE_HOLDER_ATTEMPTS = 5
 const USAGE_INSERT_BATCH = 500
-/** Store order lines read or written per statement, well under either dialect's limit on bound parameters. */
+/** Store order lines inserted per statement, well under either dialect's limit on bound parameters. */
 const STORE_LINES_PER_STATEMENT = 500
 /** The usage-event column that names an item of each kind. */
 const usageInventoryFields = { printers: 'printerId', equipment: 'equipmentId', consumables: 'consumableId' } as const

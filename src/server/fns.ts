@@ -502,8 +502,11 @@ export const setInventoryItemArchived = createServerFn({ method: 'POST' })
     }),
   )
 
-/** What deleting whole requests unlinks, which the confirmation before deleting them states. */
-export const getRequestReferences = createServerFn({ method: 'GET' })
+/**
+ * What deleting whole requests unlinks, which the confirmation before deleting them states. A POST, as a bulk delete
+ * can name hundreds of requests, more than a GET's URL carries.
+ */
+export const getRequestReferences = createServerFn({ method: 'POST' })
   .validator(inWorkspace(requestReferencesSchema))
   .handler(async ({ data: { workspaceSlug, ids } }) =>
     rpc(async () => {
