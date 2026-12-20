@@ -45,7 +45,7 @@ export async function apiWorkspace(request: Request) {
 }
 
 /** Answers an error the service threw as a plain-text Response in the API's error shape. */
-async function apiProblem(error: unknown) {
+export async function apiProblem(error: unknown) {
   if (!(error instanceof Response)) {
     logger.error({ err: error, event: 'api_request_failed' }, 'API request failed')
     return apiError('internal', serverMessages().server.unknownError)
@@ -164,7 +164,8 @@ async function receiveMultipart(request: Request, field: string, maxModelBytes: 
   try {
     parser = busboy({
       headers: { 'content-type': request.headers.get('content-type') ?? '' },
-      limits: { fileSize: maxModelBytes, fieldSize: MAX_JSON_BYTES, files: 4, fields: 4, parts: 8 },
+      // Busboy stops a file when it reaches `fileSize`, so a model of exactly the limit needs one byte more.
+      limits: { fileSize: maxModelBytes + 1, fieldSize: MAX_JSON_BYTES, files: 4, fields: 4, parts: 8 },
     })
   } catch {
     await request.body.cancel()

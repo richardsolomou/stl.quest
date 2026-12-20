@@ -37,8 +37,9 @@ describe('llmsText', () => {
     expect(OUTSIDE_THE_PRODUCT.every(({ clause }) => llmsText().includes(clause))).toBe(true)
   })
 
-  it('describes the API as far as it ships and links its guide', () => {
+  it('describes the API and its MCP server as far as they ship and links their guide', () => {
     expect(llmsText()).toContain('move its copies between stages, and price a model or a request without creating one')
+    expect(llmsText()).toContain('an MCP server at `/api/mcp` offers an AI agent the same operations as tools')
     expect(llmsText()).toMatch(/\[API guide\]\(https:\/\/\S+\/api\.md\)/)
   })
 
