@@ -946,7 +946,7 @@ export const settings: typeof en = {
       namePlaceholder: 'Formulaire de commande du site',
       scopeLabel: 'Accès',
       scopeHint:
-        'Choisissez la lecture seule, sauf si l’outil doit faire des modifications. Un jeton de worker de découpe ne prend que des estimations de découpe.',
+        'Choisissez la lecture seule, sauf si l’outil doit faire des modifications. Un jeton de worker de découpe ne prend que des estimations de découpe, et peut pour cela télécharger les modèles des demandes ouvertes de l’espace de travail.',
       submit: 'Créer le jeton',
       error: 'Le jeton n’a pas pu être créé.',
       createdTitle: 'Copiez votre jeton',

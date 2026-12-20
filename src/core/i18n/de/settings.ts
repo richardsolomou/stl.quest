@@ -941,7 +941,7 @@ export const settings: typeof en = {
       namePlaceholder: 'Bestellformular der Website',
       scopeLabel: 'Zugriff',
       scopeHint:
-        'Wählen Sie „Nur lesen“, außer das Werkzeug muss Änderungen vornehmen. Ein Slicer-Worker-Token holt nur Slicer-Schätzungen ab.',
+        'Wählen Sie „Nur lesen“, außer das Werkzeug muss Änderungen vornehmen. Ein Slicer-Worker-Token holt nur Slicer-Schätzungen ab und kann dafür die Modelle der offenen Anfragen des Arbeitsbereichs herunterladen.',
       submit: 'Token erstellen',
       error: 'Das Token konnte nicht erstellt werden.',
       createdTitle: 'Token kopieren',

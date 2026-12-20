@@ -6,7 +6,7 @@ import { Readable } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
 import type { z } from 'zod'
 import { holdFolderRoom, NOT_ENOUGH_SPACE } from '../adapters/filesystemCapacity'
-import { apiScopeAllows, apiTokenPrefix, hasApiTokenPrefix, type ApiTokenScope } from '../core/apiTokens'
+import { apiScopeAllows, hasApiTokenPrefix, type ApiTokenScope } from '../core/apiTokens'
 import { API_ERROR_CODES, apiErrorCode, type ApiErrorCode } from '../core/api'
 import { app, hashToken } from './app'
 import { serverMessages } from './locale'
@@ -42,9 +42,7 @@ export async function apiWorkspace(request: Request) {
     logger.warn({ event: 'api_rate_limited' }, 'API token rate limited')
     return apiError('rate_limited', text.rateLimited, { 'Retry-After': String(limit.retryAfterSeconds) })
   }
-  const context = await (await app()).apiWorkspace(token)
-  // A token's prefix names its kind, so a slicer worker's token is never taken for another and the reverse.
-  return context && token.startsWith(apiTokenPrefix(context.token.scope)) ? context : unauthorized
+  return (await (await app()).apiWorkspace(token)) ?? unauthorized
 }
 
 /** Answers an error the service threw as a plain-text Response in the API's error shape. */

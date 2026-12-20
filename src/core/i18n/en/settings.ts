@@ -919,7 +919,8 @@ export const settings = {
       nameLabel: 'Name',
       namePlaceholder: 'Website order form',
       scopeLabel: 'Access',
-      scopeHint: 'Choose read only unless the tool needs to make changes. A slicer worker token only claims slicer estimates.',
+      scopeHint:
+        'Choose read only unless the tool needs to make changes. A slicer worker token only claims slicer estimates, and can download the models of the workspace’s open requests to slice them.',
       submit: 'Create token',
       error: 'The token could not be created.',
       createdTitle: 'Copy your token',

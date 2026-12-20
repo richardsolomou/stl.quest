@@ -17,7 +17,7 @@ import { OptionalPostHogTelemetry, setRpcTelemetry, withTelemetryContext } from 
 import { resolveAuthAdapterConfig } from '../adapters/auth'
 import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../adapters/email'
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
-import { apiTokenUseDue } from '../core/apiTokens'
+import { apiTokenScopeFor, apiTokenUseDue } from '../core/apiTokens'
 import { errorMessage } from '../core/error'
 import { oneAtATime, STALE_MODEL_COPY_MS, STLQuestService, type Serial } from '../core/services'
 import { normalizeBoardConfig, seesOnlyOwnRequests } from '../core/visibility'
@@ -857,18 +857,19 @@ async function createApp() {
      */
     const apiWorkspace = async (token: string) => {
       const found = await repository!.apiTokenForHash(hashToken(token))
-      if (!found || identityRole(found.role) !== 'admin') return undefined
+      // Checked before anything is recorded, so a token that opens nothing is never counted as used.
+      const scope = found && apiTokenScopeFor(token, found.scope)
+      if (!found || !scope || identityRole(found.role) !== 'admin') return undefined
       const now = Date.now()
       if (apiTokenUseDue(found.lastUsedAt ?? undefined, now)) await repository!.recordApiTokenUse(found.workspace.id, found.id, now)
-      const apiIdentity: Identity = {
-        ...found.user,
-        role: 'admin',
-        workspaceRole: found.role,
-        workspaceId: found.workspace.id,
-        workspaceSlug: found.workspace.slug,
-      }
+      const workspace = { workspaceId: found.workspace.id, workspaceSlug: found.workspace.slug }
+      // A slicer worker acts as no member of the workspace: only the estimate methods take its identity.
+      const apiIdentity: Identity =
+        scope === 'estimate'
+          ? { ...found.user, ...workspace, role: 'requester', estimateWorker: true }
+          : { ...found.user, ...workspace, role: 'admin', workspaceRole: found.role }
       setRequestIdentity(apiIdentity)
-      return { ...(await runtime(found.workspace)), workspace: found.workspace, identity: apiIdentity, token: { scope: found.scope } }
+      return { ...(await runtime(found.workspace)), workspace: found.workspace, identity: apiIdentity, token: { scope } }
     }
 
     const defaultWorkspaceRuntime = async () => {

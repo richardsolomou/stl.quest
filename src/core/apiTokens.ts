@@ -27,10 +27,22 @@ export type ApiToken = {
   lastUsedAt?: number
 }
 
-/** Whether a token of `scope` may do what `needed` names: a write token can also read; an estimate token does only estimates. */
+/**
+ * Whether a token of `scope` may do what `needed` names: a write token can also read; an estimate token does only
+ * estimates; any other scope does nothing.
+ */
 export function apiScopeAllows(scope: ApiTokenScope, needed: ApiTokenScope) {
   if (scope === 'estimate' || needed === 'estimate') return scope === needed
-  return scope === 'write' || needed === 'read'
+  return scope === 'write' || (scope === 'read' && needed === 'read')
+}
+
+/**
+ * The scope `token` acts with, from the scope stored for it: none when the stored scope is not one this release knows,
+ * such as one a later release added, or when the token's prefix names another kind of token.
+ */
+export function apiTokenScopeFor(token: string, stored: string): ApiTokenScope | undefined {
+  const scope = API_TOKEN_SCOPES.find((known) => known === stored)
+  return scope && token.startsWith(apiTokenPrefix(scope)) ? scope : undefined
 }
 
 /** The prefix a new token of `scope` starts with. */

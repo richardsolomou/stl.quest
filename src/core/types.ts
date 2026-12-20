@@ -69,6 +69,11 @@ export type Identity = {
   superAdmin?: boolean
   /** The user's chosen interface language; undefined follows the browser. */
   locale?: Locale
+  /**
+   * Set on the identity a slicer worker's token acts with: only the estimate methods of `STLQuestService` take it, and
+   * every other method refuses it.
+   */
+  estimateWorker?: true
 }
 
 export type Account = Pick<Identity, 'id' | 'email' | 'name' | 'image'> & {

@@ -8,7 +8,7 @@ STL Quest has a token-authenticated HTTP API for one workspace, so your website,
 2. Name it after what will use it, and choose its access:
    - **Read only** can call every `GET` endpoint and ask for quotes, which change nothing.
    - **Read and write** can also create requests and move their copies.
-   - **Slicer worker** can only call the [slicer estimate endpoints](#slicer-estimates), and nothing else can. Give it to a slicer worker alone.
+   - **Slicer worker** can only call the [slicer estimate endpoints](#slicer-estimates), and nothing else can. Those endpoints let it download the model of any open request it claims, so give it to a slicer worker alone and keep it as secret as a write token.
 3. Copy the token. It starts with `stlq_api_`, or `stlq_slicer_` for a slicer worker, and is shown once; STL Quest keeps only a hash of it.
 
 Send the token as a Bearer token on every request:
@@ -202,7 +202,7 @@ The workspace's filaments and then its resins in use, each in the order **Settin
 
 ## Slicer estimates
 
-An optional slicer worker estimates print time and material with a real slicer engine and the quoting presets an operator approved. It only estimates: it never makes the files you print, which stay in your own slicer, and it never talks to printers. It connects out with a **Slicer worker** token and asks for work; STL Quest never calls it.
+An optional slicer worker estimates print time and material with a real slicer engine and the quoting presets an operator approved. It only estimates: it never makes the files you print, which stay in your own slicer, and it never talks to printers. It connects out with a **Slicer worker** token and asks for work; STL Quest never calls it. The token can download the model of every open request the worker claims, which can be any open request in the workspace that it can estimate, so run the worker where you would keep those files. It can read and change nothing else, even though it was made by an admin.
 
 A request is estimated when it is not archived, does not print in resin, has an STL or OBJ model (a STEP model is estimated from the STL STL Quest made from it; 3MF is not estimated), and has a quoting preset: the first active one bound to its printer, else the first active one bound to no printer. Its estimate goes stale, and the request is claimed again, when its model changes, it moves to a printer with another preset, or its preset's profiles change.
 
