@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.44.0
+
+### Minor Changes
+
+- 4b1f8b9: Add quoting presets and a slicer worker API token, so that an optional slicer worker can estimate print time and filament for open requests.
+
+### Patch Changes
+
+- 3f43202: Count a model preview's simplification in the asset memory budget, and weld a mesh before simplifying it, so that a large model no longer holds more memory than it reserved while its preview is made.
+- 23c75c1: Take in a Bambuddy sliced file for a workspace with no filament set up, recording the print's hours without grams, so that the bridge stops getting a server error and sending the file again for a day.
+
 ## 2.43.5
 
 ### Patch Changes
