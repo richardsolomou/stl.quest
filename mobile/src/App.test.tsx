@@ -2,7 +2,6 @@
 import { act, createElement, forwardRef, useImperativeHandle, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nativeAuthCallback } from '../../src/contracts/nativeAuth.ts'
 import { NATIVE_EVENTS } from '../../src/contracts/nativeBridge.ts'
 import { APP_URL } from './navigation'
 import { PENDING_AUTH_KEY, type PendingNativeAuth } from './nativeAuth'
@@ -116,11 +115,14 @@ const stored = () => {
   const value = native.store.get(PENDING_AUTH_KEY)
   return value ? (JSON.parse(value) as PendingNativeAuth) : undefined
 }
-/** The system browser hands back the answer to whatever sign-in is stored. */
-const answering = (answer: { id: string; token: string } | { error: string }) => async () => ({
-  type: 'success',
-  url: nativeAuthCallback(stored()!, answer),
-})
+/** An answer the shell stored before the system stopped it, which it collects once it opens again. */
+function storeAnswer() {
+  const pending = { ...request, challenge: 'c'.repeat(43), verifier: 'v'.repeat(43), expiresAt: Date.now() + 60_000 }
+  native.store.set(
+    PENDING_AUTH_KEY,
+    JSON.stringify({ ...pending, answer: { id: ID, token: TOKEN, verifier: pending.verifier, next: '/' } }),
+  )
+}
 const injected = () => native.injectJavaScript.mock.calls.map(([script]) => script)
 
 beforeEach(async () => {
@@ -141,27 +143,22 @@ async function openShell() {
 }
 
 describe('the shell signing in with a provider', () => {
-  it('tells the page it runs auth sessions', async () => {
+  it('tells the page it runs no provider sign-in until the app-bound start ships', async () => {
     await openShell()
-    expect(native.webView.props.applicationNameForUserAgent).toContain('auth-session')
+    expect(native.webView.props.applicationNameForUserAgent).not.toContain('auth-session')
   })
 
-  it('opens the provider in the system browser, collects the answer, then spends it on the page it lands on', async () => {
-    native.openAuthSessionAsync.mockImplementation(answering({ id: ID, token: TOKEN }))
+  it.each([APP_URL, 'https://evil.example/'])('opens no sign-in on a custom scheme when %s asks for a provider', async (from) => {
     await openShell()
+    await askForProvider(from)
+    expect([native.openAuthSessionAsync.mock.calls, stored(), injected()]).toEqual([[], undefined, []])
+  })
 
-    await askForProvider()
-    const [startUrl, redirect] = native.openAuthSessionAsync.mock.calls[0]!
-    const start = new URL(startUrl)
-    expect([start.pathname.endsWith('/native-auth'), start.searchParams.get('provider'), redirect]).toEqual([
-      true,
-      'google',
-      'stlquest://native-auth',
-    ])
-    expect(start.searchParams.get('challenge')).toBe(stored()!.challenge)
-    expect(stored()!.answer).toEqual({ id: ID, token: TOKEN, verifier: stored()!.verifier, next: '/' })
+  it('collects a stored answer, then spends it on the page it lands on', async () => {
+    storeAnswer()
+    await openShell()
     expect(injected()).toEqual([expect.stringContaining('native-auth-token/exchange')])
-    expect(injected()[0]).toContain(stored()!.verifier)
+    expect(injected()[0]).toContain('v'.repeat(43))
 
     // The board the sign-in lands on may have redirected, dropping the outcome from its address.
     await loadPage(APP_URL)
@@ -173,37 +170,11 @@ describe('the shell signing in with a provider', () => {
   })
 
   it('drops a refused answer with an alert, and spends nothing', async () => {
-    native.openAuthSessionAsync.mockImplementation(answering({ id: ID, token: TOKEN }))
+    storeAnswer()
     await openShell()
-    await askForProvider()
 
     await loadPage(new URL(`sign-in?__native_auth_error=${ID}`, APP_URL).href)
     expect([injected().length, stored(), native.alert.mock.calls.length]).toEqual([1, undefined, 1])
-  })
-
-  it('leaves a sign-in the person cancelled without a word', async () => {
-    native.openAuthSessionAsync.mockResolvedValue({ type: 'cancel' })
-    await openShell()
-    await askForProvider()
-    expect([stored(), injected(), native.alert.mock.calls]).toEqual([undefined, [], []])
-  })
-
-  it('says nothing when the person declines at the provider, and alerts for any other refusal', async () => {
-    native.openAuthSessionAsync.mockImplementationOnce(answering({ error: 'access_denied' }))
-    native.openAuthSessionAsync.mockImplementationOnce(answering({ error: 'server_error' }))
-    await openShell()
-
-    await askForProvider()
-    expect([stored(), native.alert.mock.calls.length]).toEqual([undefined, 0])
-    await askForProvider()
-    expect([stored(), native.alert.mock.calls.length, injected()]).toEqual([undefined, 1, []])
-  })
-
-  it('says the window could not open, and keeps no sign-in', async () => {
-    native.openAuthSessionAsync.mockRejectedValue(new Error('no browser'))
-    await openShell()
-    await askForProvider()
-    expect([stored(), native.alert.mock.calls[0]?.[0]]).toEqual([undefined, 'Could not open sign-in'])
   })
 
   it('still answers the page asking for push', async () => {
@@ -213,13 +184,6 @@ describe('the shell signing in with a provider', () => {
     )
     await settle()
     expect(injected()).toEqual([expect.stringContaining(NATIVE_EVENTS.push)])
-    expect(native.openAuthSessionAsync).not.toHaveBeenCalled()
-  })
-
-  it('ignores a page outside the app asking for a provider', async () => {
-    await openShell()
-    await askForProvider('https://evil.example/')
-    expect(native.openAuthSessionAsync).not.toHaveBeenCalled()
   })
 
   it.each<[string, () => void]>([
@@ -243,9 +207,8 @@ describe('the shell signing in with a provider', () => {
       },
     ],
   ])('posts the answer again after a retry when %s during the post, and spends nothing meanwhile', async (_, fail) => {
-    native.openAuthSessionAsync.mockImplementation(answering({ id: ID, token: TOKEN }))
+    storeAnswer()
     await openShell()
-    await askForProvider()
 
     act(fail)
     await settle()
@@ -259,9 +222,8 @@ describe('the shell signing in with a provider', () => {
   })
 
   it('spends the answer once when the page it lands on fails, however the shell recovers', async () => {
-    native.openAuthSessionAsync.mockImplementation(answering({ id: ID, token: TOKEN }))
+    storeAnswer()
     await openShell()
-    await askForProvider()
 
     act(() => {
       native.webView.props.onLoadStart?.({ nativeEvent: { url: APP_URL, loading: true, navigationType: 'other' } })
@@ -277,22 +239,13 @@ describe('the shell signing in with a provider', () => {
     ])
   })
 
-  it('collects an answer stored before the system stopped the app, once the page loads', async () => {
-    const pending = { ...request, challenge: 'c'.repeat(43), verifier: 'v'.repeat(43), expiresAt: Date.now() + 60_000 }
+  it('takes no answer from the custom scheme any app on the phone could claim', async () => {
     native.store.set(
       PENDING_AUTH_KEY,
-      JSON.stringify({ ...pending, answer: { id: ID, token: TOKEN, verifier: pending.verifier, next: '/' } }),
+      JSON.stringify({ ...request, challenge: 'c'.repeat(43), verifier: 'v'.repeat(43), expiresAt: Date.now() + 60_000 }),
     )
+    native.initialUrl = `stlquest://native-auth?${new URLSearchParams({ ...request, requestSignUp: 'false', challenge: 'c'.repeat(43), id: ID, token: TOKEN })}`
     await openShell()
-    expect(injected()).toEqual([expect.stringContaining('native-auth-token/exchange')])
-  })
-
-  it('says nothing about an old answer Android hands over again on a later launch', async () => {
-    native.initialUrl = nativeAuthCallback(
-      { ...request, action: 'sign-in', provider: 'google', challenge: 'c'.repeat(43) },
-      { id: ID, token: TOKEN },
-    )
-    await openShell()
-    expect([native.alert.mock.calls, injected()]).toEqual([[], []])
+    expect([native.alert.mock.calls, injected(), stored()?.answer]).toEqual([[], [], undefined])
   })
 })

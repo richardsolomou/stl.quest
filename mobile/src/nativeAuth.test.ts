@@ -1,20 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { nativeAuthCallback } from '../../src/contracts/nativeAuth.ts'
 import {
   base64url,
-  isNativeAuthCallback,
   isNativeAuthExchange,
   nativeAuthConsumeScript,
   nativeAuthExchangeScript,
   nativeAuthLanding,
-  nativeAuthStartUrl,
   parseAuthSessionMessage,
   parsePendingNativeAuth,
   pendingNativeAuth,
-  readNativeAuthCallback,
   type AuthSessionRequest,
-  type PendingNativeAuth,
 } from './nativeAuth'
 
 const request: AuthSessionRequest = { action: 'sign-in', provider: 'google', next: '/invite/abc', requestSignUp: true }
@@ -27,7 +22,6 @@ const reference = (bytes: Uint8Array) =>
     .replaceAll('/', '_')
     .replace(/=+$/, '')
 const pending = () => pendingNativeAuth(request, randomBytes, sha256, 1_000)
-const answerFor = (started: PendingNativeAuth) => nativeAuthCallback(started, { id: 'i'.repeat(32), token: 't'.repeat(43) })
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -68,87 +62,13 @@ describe('the PKCE pair', () => {
   })
 })
 
-describe('the page the system browser opens', () => {
-  it('asks for what the page asked for, with the challenge and never the verifier', async () => {
-    const started = await pending()
-    const url = new URL(nativeAuthStartUrl(started, 'https://stl.quest/'))
-    expect([url.origin + url.pathname, Object.fromEntries(url.searchParams)]).toEqual([
-      'https://stl.quest/native-auth',
-      { action: 'sign-in', challenge: started.challenge, next: '/invite/abc', provider: 'google', requestSignUp: 'true' },
-    ])
-  })
-
-  it('stays under the base path and leaves sign-up out unless asked', async () => {
-    const started = { ...(await pending()), requestSignUp: false }
-    const url = new URL(nativeAuthStartUrl(started, 'https://print.example/stlquest/'))
-    expect([url.pathname, url.searchParams.has('requestSignUp')]).toEqual(['/stlquest/native-auth', false])
-  })
-})
-
-describe('the system browser answering', () => {
-  it('takes the answer that repeats the sign-in in flight, and keeps it only as long as the server does', async () => {
-    const started = await pending()
-    const read = readNativeAuthCallback(answerFor(started), started, 5_000)
-    expect(read).toEqual({
-      kind: 'answer',
-      pending: {
-        ...started,
-        answer: { id: 'i'.repeat(32), token: 't'.repeat(43), verifier: started.verifier, next: '/invite/abc' },
-        expiresAt: 5_000 + 3 * 60 * 1000,
-      },
-    })
-  })
-
-  it.each<[string, (started: PendingNativeAuth) => PendingNativeAuth]>([
-    ['another provider', (started) => ({ ...started, provider: 'discord' })],
-    ['another action', (started) => ({ ...started, action: 'link' })],
-    ['another destination', (started) => ({ ...started, next: '/plan' })],
-  ])('refuses an answer to the sign-in in flight with %s', async (_, other) => {
-    const started = await pending()
-    expect(readNativeAuthCallback(answerFor(other(started)), started)).toEqual({ kind: 'refused', error: 'authentication_failed' })
-  })
-
-  it('ignores an answer when no sign-in is in flight, such as one Android hands over again on a later launch', async () => {
-    expect(readNativeAuthCallback(answerFor(await pending()), null)).toEqual({ kind: 'ignored' })
-  })
-
-  it('ignores an answer to another sign-in, so it leaves the one in flight alone', async () => {
-    const started = await pending()
-    const other = { ...started, challenge: 'c'.repeat(43) }
-    expect([
-      readNativeAuthCallback(answerFor(other), started),
-      readNativeAuthCallback(nativeAuthCallback(other, { error: 'access_denied' }), started),
-    ]).toEqual([{ kind: 'ignored' }, { kind: 'ignored' }])
-  })
-
-  it('passes on the reason the provider gave', async () => {
-    const started = await pending()
-    expect(readNativeAuthCallback(nativeAuthCallback(started, { error: 'access_denied' }), started)).toEqual({
-      kind: 'refused',
-      error: 'access_denied',
-    })
-  })
-
-  it.each(['stlquest://native-auth?x=1', 'stlquest://native-auth/?x=1'])('knows its own callback: %s', (url) => {
-    expect(isNativeAuthCallback(url)).toBe(url === 'stlquest://native-auth?x=1')
-  })
-
-  it.each(['https://stl.quest/native-auth', 'other://native-auth', 'stlquest://other'])(
-    'knows another address is not its callback: %s',
-    (url) => {
-      expect(isNativeAuthCallback(url)).toBe(false)
-    },
-  )
-})
-
 describe('the sign-in kept in SecureStore', () => {
   it('comes back as it was stored, before and after its answer', async () => {
     const started = await pending()
-    const read = readNativeAuthCallback(answerFor(started), started, 2_000)
-    if (read.kind !== 'answer') throw new Error('expected an answer')
-    expect([parsePendingNativeAuth(JSON.stringify(started), 2_000), parsePendingNativeAuth(JSON.stringify(read.pending), 2_000)]).toEqual([
+    const answered = { ...started, answer: { id: 'i'.repeat(32), token: 't'.repeat(43), verifier: started.verifier, next: started.next } }
+    expect([parsePendingNativeAuth(JSON.stringify(started), 2_000), parsePendingNativeAuth(JSON.stringify(answered), 2_000)]).toEqual([
       started,
-      read.pending,
+      answered,
     ])
   })
 

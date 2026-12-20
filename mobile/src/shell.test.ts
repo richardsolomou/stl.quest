@@ -22,8 +22,8 @@ describe('shellUserAgent', () => {
     expect(SHELL_CAPABILITIES).toContain('push-question-ids')
   })
 
-  it('tells the page it runs Sign in with Apple, which older shells drop', () => {
-    expect(SHELL_CAPABILITIES).toContain('auth-session-apple')
+  it('offers no provider sign-in until the shell runs the app-bound start', () => {
+    expect(SHELL_CAPABILITIES).not.toContain('verified-auth-session')
   })
 
   it('refuses a platform the app does not ship on', () => {

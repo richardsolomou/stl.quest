@@ -4,6 +4,7 @@ import { devices, type Page } from '@playwright/test'
 import { nativeUserAgent } from '../src/contracts/nativeBridge'
 import { expect, test } from './fixtures/test'
 import { boxStl } from './fixtures/stl'
+import { expectPagesAskShellForProvider } from './fixtures/nativeShell'
 
 const captureScreenshots = process.env.CAPTURE_E2E_SCREENSHOTS === '1'
 const screenshots = path.join(process.cwd(), 'test-results/manual-inspection')
@@ -192,6 +193,15 @@ test('lets a hosted user find the public deletion page and delete their own acco
   await page.getByLabel('Password').fill('correct-horse-battery-staple')
   await page.getByLabel('Password').press('Enter')
   await expect(page.getByText('Email or password is incorrect.')).toBeVisible()
+})
+
+test('lets a super admin allow provider sign-in in the app on a platform the server can check', async ({ browser, baseURL, page }) => {
+  await page.goto('/sign-in')
+  await page.getByLabel('Email').fill('hosted-owner@example.com')
+  await page.getByLabel('Password').fill('correct-horse-battery-staple')
+  await page.getByLabel('Password').press('Enter')
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toHaveCount(0)
+  await expectPagesAskShellForProvider(browser, page, baseURL!, 'hosted-owner@example.com', 'correct-horse-battery-staple')
 })
 
 test.describe('inside the native app', () => {
