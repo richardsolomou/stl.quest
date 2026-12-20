@@ -1057,6 +1057,7 @@ export const settings = {
       defaultMaterial: 'Default material of its print type',
       materialUnavailable: 'Material no longer in use',
       materialsLoading: 'Loading materials…',
+      materialNotLoaded: 'Material not loaded',
       materialsFailed: 'Couldn’t load the materials.',
     },
   },
