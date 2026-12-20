@@ -150,6 +150,8 @@ export const server: typeof en = {
     full: (limit: number) => `ein Arbeitsbereich kann bis zu ${limit} davon gleichzeitig nutzen; archivieren Sie zuerst einen`,
     notArchived: 'archivieren Sie diesen Eintrag, bevor Sie ihn löschen',
     storeMissing: 'dieser Shop existiert nicht mehr; laden Sie die Seite neu und wählen Sie einen anderen',
+    presetPrinter:
+      'eine Angebotsvorlage kann nur an einen noch vorhandenen Filamentdrucker gebunden werden; laden Sie die Seite neu und wählen Sie einen anderen',
   },
   usage: {
     unknownConsumable: 'unbekanntes Verbrauchsmaterial',
@@ -186,6 +188,13 @@ export const server: typeof en = {
       'beenden Sie den Identitätswechsel, um ein API-Token zu erstellen; ein jetzt erstelltes Token würde diese Sitzung überdauern',
     unauthorized: 'senden Sie ein gültiges STL-Quest-API-Token als Bearer-Token',
     readOnly: 'dieses Token kann nur lesen; erstellen Sie ein Token zum Lesen und Schreiben, um etwas zu ändern',
+    estimateOnly: 'dieses Token gehört einem Slicer-Worker und kann nur Slicer-Schätzungen abholen',
+    notEstimateToken: 'nur ein Slicer-Worker-Token kann Slicer-Schätzungen abholen; erstellen Sie eines unter Einstellungen → API',
+    estimateJobNotFound: 'diesen Schätzauftrag gibt es nicht; ein neuerer Abruf hat seinen Auftrag vielleicht übernommen',
+    estimateJobFinished: 'dieser Schätzauftrag ist bereits abgeschlossen',
+    estimateLeaseExpired: 'die Frist dieses Abrufs ist abgelaufen; rufen Sie erneut ab',
+    estimateStale: 'das Modell oder die Angebotsvorlage des Auftrags hat sich seit dem Abruf geändert; rufen Sie erneut ab',
+    estimateDigestMismatch: 'der Vorlagen-Digest passt nicht zum Abruf; slicen Sie mit den Profilen, die der Abruf geliefert hat',
     rateLimited: 'zu viele Anfragen mit diesem Token; warten Sie eine Minute und versuchen Sie es erneut',
     notFound: 'diesen Endpunkt gibt es nicht',
     methodNotAllowed: 'dieser Endpunkt nimmt diese Methode nicht an',

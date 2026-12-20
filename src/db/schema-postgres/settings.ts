@@ -70,7 +70,7 @@ export const apiTokens = pgTable(
       .references(() => organization.id, { onDelete: 'cascade' }),
     id: text().notNull(),
     name: text().notNull(),
-    scope: text({ enum: ['read', 'write'] }).notNull(),
+    scope: text({ enum: ['read', 'write', 'estimate'] }).notNull(),
     tokenHash: text('token_hash').notNull().unique(),
     createdBy: text('created_by').notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),

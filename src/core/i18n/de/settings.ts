@@ -921,7 +921,7 @@ export const settings: typeof en = {
       description:
         'Senden Sie ein Token als Bearer-Token. Ein Token nur zum Lesen kann nur ansehen; ein Token zum Lesen und Schreiben kann auch Änderungen vornehmen.',
       empty: 'Noch keine Tokens.',
-      scopes: { read: 'Nur lesen', write: 'Lesen und schreiben' },
+      scopes: { read: 'Nur lesen', write: 'Lesen und schreiben', estimate: 'Slicer-Worker' },
       created: (name, date) => `Erstellt von ${name} am ${date}`,
       lastUsed: (date) => `Zuletzt verwendet am ${date}`,
       neverUsed: 'Nie verwendet',
@@ -940,7 +940,8 @@ export const settings: typeof en = {
       nameLabel: 'Name',
       namePlaceholder: 'Bestellformular der Website',
       scopeLabel: 'Zugriff',
-      scopeHint: 'Wählen Sie „Nur lesen“, außer das Werkzeug muss Änderungen vornehmen.',
+      scopeHint:
+        'Wählen Sie „Nur lesen“, außer das Werkzeug muss Änderungen vornehmen. Ein Slicer-Worker-Token holt nur Slicer-Schätzungen ab.',
       submit: 'Token erstellen',
       error: 'Das Token konnte nicht erstellt werden.',
       createdTitle: 'Token kopieren',
@@ -1608,6 +1609,11 @@ export const settings: typeof en = {
     bought: (count: number) => `${count} ${count === 1 ? 'Verbrauchsmaterial nennt' : 'Verbrauchsmaterialien nennen'} keinen Shop mehr`,
     storeProducts: (count: number) =>
       `${count} ${count === 1 ? 'Onlineshop-Produkt druckt stattdessen im Standardmaterial seiner' : 'Onlineshop-Produkte drucken stattdessen im Standardmaterial ihrer'} Druckart`,
+    quotingPresets: (count: number) =>
+      count === 1
+        ? `${count} Angebotsprofil wird archiviert und nennt keinen Drucker mehr`
+        : `${count} Angebotsprofile werden archiviert und nennen keinen Drucker mehr`,
+    estimates: (count: number) => (count === 1 ? `${count} Slicer-Schätzung wird gelöscht` : `${count} Slicer-Schätzungen werden gelöscht`),
     pending: 'Wird gelöscht…',
     failed: 'Nicht gelöscht',
     failedHint: 'Es wurde nichts gelöscht. Versuchen Sie es erneut.',

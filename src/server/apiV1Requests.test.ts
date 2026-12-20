@@ -970,26 +970,37 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     )
     expect(operations.sort()).toEqual(
       [
+        'GET /api/v1/estimate-jobs/{id}/model',
         'GET /api/v1/materials',
         'GET /api/v1/openapi.json',
         'GET /api/v1/printers',
         'GET /api/v1/requests',
         'GET /api/v1/requests/{id}',
+        'POST /api/v1/estimate-jobs',
+        'POST /api/v1/estimate-jobs/{id}/failure',
+        'POST /api/v1/estimate-jobs/{id}/result',
         'POST /api/v1/quotes',
         'POST /api/v1/requests',
         'POST /api/v1/requests/{id}/copies:move',
       ].sort(),
     )
     const routeFiles = (await fs.promises.readdir(path.join(import.meta.dirname, '../routes/api/v1'))).filter((file) => file !== '$.ts')
-    const documented = new Set(Object.keys(document.body.paths))
+    const documented = Object.keys(document.body.paths)
+    // A `$action` route serves every action documented under its path, and must serve at least one.
     expect(
       routeFiles
         .map((file) =>
-          `/api/v1/${file.replace(/\.ts$/, '').replaceAll('[.]', '\u0000').replaceAll('.', '/').replaceAll('\u0000', '.')}`
-            .replace('$id', '{id}')
-            .replace('$action', 'copies:move'),
+          `/api/v1/${file.replace(/\.ts$/, '').replaceAll('[.]', '\u0000').replaceAll('.', '/').replaceAll('\u0000', '.')}`.replace(
+            '$id',
+            '{id}',
+          ),
         )
-        .filter((pathname) => !documented.has(pathname)),
+        .filter((pathname) => {
+          const [prefix, action] = pathname.split('$action')
+          return !documented.some((served) =>
+            action === undefined ? served === prefix : served.startsWith(prefix) && !served.slice(prefix.length).includes('/'),
+          )
+        }),
     ).toEqual([])
   })
 

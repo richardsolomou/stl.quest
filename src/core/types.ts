@@ -8,6 +8,8 @@ import type { Locale } from './i18n/locales'
 import type { MaintenanceTotals } from './maintenance'
 import type { StockTotal, UsageEvent, UsageFilters } from './usage'
 import type { InventoryItems, InventoryKind } from './inventory'
+import type { QuotingPreset } from './quotingPresets'
+import type { EstimateCandidate, EstimateClaim, EstimateFailureCode, EstimateJob } from './slicerEstimates'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
 import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation, PublicAdmission, StoredQuote } from './requestForm'
@@ -986,7 +988,40 @@ export type Repository = Omit<AsyncRepositoryShape, 'getSetting'> & {
     /** What a consumable bought from a deleted store becomes, before it loses the store. */
     leaveStore?: (consumable: Consumable, store: Store) => Consumable,
   ): Promise<{ item: InventoryItems[Kind]; references: InventoryReferences; items: InventoryItems[Kind][] }>
+  /**
+   * Under the workspace lock, hands `choose` the newest open requests that have a model, each with its estimate row,
+   * beside the quoting presets and printers; writes the claim it picks as a new row named `claim.id` in place of the
+   * request's old one, and gives up the claims it names as `abandoned`. Returns the claim and its preset, if any.
+   */
+  claimEstimateJob(
+    choose: (
+      candidates: EstimateCandidate[],
+      presets: QuotingPreset[],
+      printers: PrinterProfile[],
+    ) => { claim?: EstimateClaim; abandoned: string[] },
+    claim: { id: string; claimedAt: number; leaseExpiresAt: number },
+  ): Promise<{ job?: EstimateJob; preset?: QuotingPreset; abandoned: number }>
+  estimateJob(id: string): Promise<EstimateJob | undefined>
+  /** The estimate rows of the given requests. */
+  estimateJobs(requestIds: string[]): Promise<EstimateJob[]>
+  /**
+   * Under the workspace lock, hands `finish` the claim named `id` with its request's current model and preset, and
+   * stores what it returns: the claim done or failed, or dropped as stale so the request is claimed again. `finish`
+   * may throw a `Response`, which writes nothing.
+   */
+  finishEstimateJob(
+    id: string,
+    finish: (job: EstimateJob | undefined, current: EstimateJobState) => EstimateOutcome,
+  ): Promise<EstimateJob | undefined>
 }
+
+/** What a claimed request is now: whether it is open, the model a worker would slice, and the preset the claim named. */
+export type EstimateJobState = { open: boolean; modelPath?: string; preset?: QuotingPreset }
+
+export type EstimateOutcome =
+  | { status: 'done'; seconds: number; grams: number; engineVersion: string; completedAt: number }
+  | { status: 'failed'; failureCode: EstimateFailureCode; failureDetail?: string; engineVersion?: string; completedAt: number }
+  | { status: 'stale' }
 
 // Final print-file storage. Keys are '/'-separated paths from core/assetKeys;
 // implementations must honor the operation journal's idempotency contract
@@ -1119,6 +1154,7 @@ export type AppEvent =
   | 'spoolman.restocksChanged'
   | 'orders.pendingChanged'
   | 'stores.changed'
+  | 'estimate.changed'
 
 export interface EventBus {
   publish(event: AppEvent): void

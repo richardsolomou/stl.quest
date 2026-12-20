@@ -926,7 +926,7 @@ export const settings: typeof en = {
       description:
         'Envoyez un jeton comme jeton Bearer. Un jeton en lecture seule peut seulement consulter ; un jeton en lecture et écriture peut aussi modifier.',
       empty: 'Aucun jeton pour l’instant.',
-      scopes: { read: 'Lecture seule', write: 'Lecture et écriture' },
+      scopes: { read: 'Lecture seule', write: 'Lecture et écriture', estimate: 'Worker de découpe' },
       created: (name, date) => `Créé par ${name} le ${date}`,
       lastUsed: (date) => `Dernière utilisation le ${date}`,
       neverUsed: 'Jamais utilisé',
@@ -945,7 +945,8 @@ export const settings: typeof en = {
       nameLabel: 'Nom',
       namePlaceholder: 'Formulaire de commande du site',
       scopeLabel: 'Accès',
-      scopeHint: 'Choisissez la lecture seule, sauf si l’outil doit faire des modifications.',
+      scopeHint:
+        'Choisissez la lecture seule, sauf si l’outil doit faire des modifications. Un jeton de worker de découpe ne prend que des estimations de découpe.',
       submit: 'Créer le jeton',
       error: 'Le jeton n’a pas pu être créé.',
       createdTitle: 'Copiez votre jeton',
@@ -1604,6 +1605,14 @@ export const settings: typeof en = {
     bought: (count: number) => `${count} ${count === 1 ? 'consommable ne nomme' : 'consommables ne nomment'} plus de boutique`,
     storeProducts: (count: number) =>
       `${count} ${count === 1 ? 'produit de boutique en ligne s’imprime plutôt dans la matière par défaut de son' : 'produits de boutique en ligne s’impriment plutôt dans la matière par défaut de leur'} type d’impression`,
+    quotingPresets: (count: number) =>
+      count <= 1
+        ? `${count} préréglage de devis est archivé et ne nomme plus d’imprimante`
+        : `${count} préréglages de devis sont archivés et ne nomment plus d’imprimante`,
+    estimates: (count: number) =>
+      count <= 1
+        ? `${count} estimation du logiciel de découpe est supprimée`
+        : `${count} estimations du logiciel de découpe sont supprimées`,
     pending: 'Suppression…',
     failed: 'Non supprimé',
     failedHint: 'Rien n’a été supprimé. Réessayez.',

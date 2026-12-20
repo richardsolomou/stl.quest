@@ -3,11 +3,12 @@ import type { EquipmentItem } from '../../core/equipment'
 import type { InventoryItems, InventoryKind } from '../../core/inventory'
 import type { PriceCalculatorCurrency } from '../../core/priceCalculator'
 import { normalizePrinterProfile } from '../../core/printers'
+import type { QuotingPreset } from '../../core/quotingPresets'
 import type { Store } from '../../core/stores'
 import type { SlicerId } from '../../core/slicers'
-import { consumables, equipment, printers, stores } from '../schema'
+import { consumables, equipment, printers, quotingPresets, stores } from '../schema'
 
-export const inventoryTables = { printers, equipment, consumables, stores }
+export const inventoryTables = { printers, equipment, consumables, stores, quotingPresets }
 
 type Tables = typeof inventoryTables
 type Owned = 'workspaceId' | 'id' | 'position' | 'archivedAt' | 'createdAt' | 'updatedAt'
@@ -71,6 +72,18 @@ export function inventoryItem<Kind extends InventoryKind>(kind: Kind, row: Row<K
       ...(store.url !== null && { url: store.url }),
       ...archived,
     } satisfies Store as InventoryItems[Kind]
+  }
+  if (kind === 'quotingPresets') {
+    const preset = row as Row<'quotingPresets'>
+    return {
+      id: preset.id,
+      name: preset.name,
+      ...(preset.printerId !== null && { printerId: preset.printerId }),
+      engine: preset.engine,
+      profiles: { machine: preset.machineProfile, process: preset.processProfile, filament: preset.filamentProfile },
+      digest: preset.digest,
+      ...archived,
+    } satisfies QuotingPreset as InventoryItems[Kind]
   }
   return consumable(row as Row<'consumables'>, archived) as InventoryItems[Kind]
 }
@@ -166,6 +179,18 @@ export function inventoryColumns<Kind extends InventoryKind>(kind: Kind, item: I
       usualOrder: store.usualOrder ?? null,
       url: store.url ?? null,
     } satisfies InventoryColumns<'stores'> as unknown as InventoryColumns<Kind>
+  }
+  if (kind === 'quotingPresets') {
+    const preset = item as QuotingPreset
+    return {
+      name: preset.name,
+      printerId: preset.printerId ?? null,
+      engine: preset.engine,
+      machineProfile: preset.profiles.machine,
+      processProfile: preset.profiles.process,
+      filamentProfile: preset.profiles.filament,
+      digest: preset.digest,
+    } satisfies InventoryColumns<'quotingPresets'> as unknown as InventoryColumns<Kind>
   }
   const library = item as Consumable
   const unset = {

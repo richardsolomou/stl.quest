@@ -5,6 +5,10 @@ import { appPath } from '../basePath'
 import {
   apiCopyMoveInputSchema,
   apiErrorSchema,
+  apiEstimateFailureInputSchema,
+  apiEstimateJobSchema,
+  apiEstimateResultInputSchema,
+  apiEstimateSchema,
   apiLinkRequestInputSchema,
   apiMaterialSchema,
   apiModelQuoteInputSchema,
@@ -37,6 +41,10 @@ const components = {
   CopyMoveInput: jsonSchema(apiCopyMoveInputSchema, 'input'),
   RequestQuoteInput: jsonSchema(apiRequestQuoteInputSchema, 'input'),
   ModelQuoteInput: jsonSchema(apiModelQuoteInputSchema, 'input'),
+  EstimateJob: jsonSchema(apiEstimateJobSchema, 'output'),
+  Estimate: jsonSchema(apiEstimateSchema, 'output'),
+  EstimateResultInput: jsonSchema(apiEstimateResultInputSchema, 'input'),
+  EstimateFailureInput: jsonSchema(apiEstimateFailureInputSchema, 'input'),
 }
 type Component = keyof typeof components
 
@@ -70,10 +78,12 @@ function modelUpload(field: string, input: Component) {
 const ERROR_MEANINGS: Record<ApiErrorCode, string> = {
   invalid_request: 'The request is malformed or a field is invalid.',
   unauthorized: 'The token is missing, unknown, or revoked.',
-  forbidden: 'A read-only token called an endpoint that changes things.',
+  forbidden:
+    'A read-only token called an endpoint that changes things, a slicer worker token called any other endpoint, or another token called a slicer worker endpoint.',
   not_found: 'The endpoint, or what it names, does not exist in the token’s workspace.',
   method_not_allowed: 'The endpoint does not take that method.',
-  conflict: 'The request cannot be done as things stand: a quote before pricing is saved, or a move of more copies than a stage holds.',
+  conflict:
+    'The request cannot be done as things stand: a quote before pricing is saved, a move of more copies than a stage holds, or an estimate for a claim that finished, ran out, or whose model or preset changed.',
   payload_too_large:
     'The model is over the upload limit, the workspace’s storage or the server’s free disk space, or a JSON body is over 64 KB.',
   unsupported_media_type: 'The body is not JSON or multipart/form-data, or the model is not .stl, .3mf, .obj, .step, or .stp.',
@@ -116,7 +126,11 @@ export function apiOpenApiDocument() {
     security: [{ bearer: [] }],
     components: {
       securitySchemes: {
-        bearer: { type: 'http', scheme: 'bearer', description: 'A token from Settings → API; it starts with `stlq_api_`.' },
+        bearer: {
+          type: 'http',
+          scheme: 'bearer',
+          description: 'A token from Settings → API; it starts with `stlq_api_`, or `stlq_slicer_` for a slicer worker.',
+        },
       },
       schemas: components,
     },
@@ -199,6 +213,75 @@ export function apiOpenApiDocument() {
             { 200: { description: 'Filaments, then resins, each in the workspace’s order.', content: list('Material') } },
             [],
           ),
+        },
+      },
+      '/api/v1/estimate-jobs': {
+        post: {
+          operationId: 'claimEstimateJob',
+          summary: 'Claim the next request for a slicer worker to estimate',
+          description:
+            'Needs a slicer worker token. Claims the newest open request whose slicer estimate is missing or stale, with the quoting preset to slice it with. Answers 204 when there is nothing to estimate.',
+          responses: responses(
+            {
+              201: { description: 'The claim.', content: json('EstimateJob') },
+              204: { description: 'Nothing needs estimating; ask again later.' },
+            },
+            ['forbidden'],
+          ),
+        },
+      },
+      '/api/v1/estimate-jobs/{id}/model': {
+        get: {
+          operationId: 'getEstimateModel',
+          summary: 'Fetch a claimed model',
+          description: 'Needs a slicer worker token, and the claim’s lease must still hold. An STL or OBJ model.',
+          parameters: [idParameter],
+          responses: responses(
+            {
+              200: {
+                description: 'The model.',
+                content: {
+                  'model/stl': { schema: { type: 'string', contentMediaType: 'model/stl' } },
+                  'model/obj': { schema: { type: 'string' } },
+                },
+              },
+            },
+            ['forbidden', 'not_found', 'conflict'],
+          ),
+        },
+      },
+      '/api/v1/estimate-jobs/{id}/result': {
+        post: {
+          operationId: 'postEstimateResult',
+          summary: 'Post what the engine estimated for a claim',
+          description: 'Needs a slicer worker token. Estimates only: never send print files.',
+          parameters: [idParameter],
+          requestBody: { required: true, content: json('EstimateResultInput') },
+          responses: responses({ 200: { description: 'The stored estimate.', content: json('Estimate') } }, [
+            'invalid_request',
+            'forbidden',
+            'not_found',
+            'conflict',
+            'payload_too_large',
+            'unsupported_media_type',
+          ]),
+        },
+      },
+      '/api/v1/estimate-jobs/{id}/failure': {
+        post: {
+          operationId: 'postEstimateFailure',
+          summary: 'Post why a claim could not be estimated',
+          description: 'Needs a slicer worker token. A failure is final until the request’s model or preset changes.',
+          parameters: [idParameter],
+          requestBody: { required: true, content: json('EstimateFailureInput') },
+          responses: responses({ 200: { description: 'The stored failure.', content: json('Estimate') } }, [
+            'invalid_request',
+            'forbidden',
+            'not_found',
+            'conflict',
+            'payload_too_large',
+            'unsupported_media_type',
+          ]),
         },
       },
       '/api/v1/openapi.json': {

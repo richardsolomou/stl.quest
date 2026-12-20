@@ -137,12 +137,17 @@ export const apiNotFound = ({ request }: { request: Request }) =>
 
 /** The handlers of a request's actions, such as `copies:move`; an action that does not exist is a path that does not. */
 export function requestActionHandlers(action: string, handlers: Partial<Record<(typeof API_METHODS)[number], ApiEndpointHandler>>) {
-  const known = apiHandlers(handlers)
+  return actionHandlers({ [action]: handlers })
+}
+
+/** The handlers of each action under one path parameter named `action`; an action that does not exist is a path that does not. */
+export function actionHandlers(actions: Record<string, Partial<Record<(typeof API_METHODS)[number], ApiEndpointHandler>>>) {
+  const known = new Map(Object.entries(actions).map(([action, handlers]) => [action, apiHandlers(handlers)]))
   return Object.fromEntries(
     API_METHODS.map((method) => [
       method,
       (context: { request: Request; params: Record<string, string> }) =>
-        context.params.action === action ? known[method](context) : apiNotFound(context),
+        known.get(context.params.action)?.[method](context) ?? apiNotFound(context),
     ]),
   )
 }

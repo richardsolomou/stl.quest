@@ -407,6 +407,13 @@
       "when": 1797746136763,
       "tag": "0058_native_app_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797781838997,
+      "tag": "0059_slicer_estimates",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 import type { Consumable } from './consumables'
 import type { EquipmentItem } from './equipment'
-import type { InventoryItems, InventoryKind } from './inventory'
+import type { InventoryItems, InventoryKind, UsageInventoryKind } from './inventory'
 import type { DeletedItemKind, UsageEvent } from './usage'
 
 /**
@@ -9,7 +9,8 @@ import type { DeletedItemKind, UsageEvent } from './usage'
  * and stock movements keep their cost under the item's name (see `keepsDeletedName`), equipment stops using a deleted
  * supply, wear parts bound to a deleted custom printer stay in the library, grouped under a printer that is gone, and
  * consumables bought from a deleted store name no store, and online store products printing in a deleted material print
- * in their print type's default material instead.
+ * in their print type's default material instead. Quoting presets bound to a deleted printer are archived and unbound,
+ * so they never start estimating for every printer, and a deleted preset's slicer estimates go with it.
  */
 export type InventoryReferences = {
   /** Prints assigned to the printer. */
@@ -29,6 +30,10 @@ export type InventoryReferences = {
   bought: number
   /** Online store products that print in the material. */
   storeProducts: number
+  /** Quoting presets bound to the printer, which are archived and unbound with it. */
+  quotingPresets: number
+  /** Slicer estimates made with the quoting preset, which go with it. */
+  estimates: number
 }
 
 export const NO_REFERENCES: InventoryReferences = {
@@ -41,6 +46,8 @@ export const NO_REFERENCES: InventoryReferences = {
   parts: 0,
   bought: 0,
   storeProducts: 0,
+  quotingPresets: 0,
+  estimates: 0,
 }
 
 /** Only an archived item can be deleted, so deleting is always a second step after archiving, which can be undone. */
@@ -52,8 +59,8 @@ export function referenceCount(references: InventoryReferences) {
   return Object.values(references).reduce((total, count) => total + count, 0)
 }
 
-/** What usage keeps of a deleted item it used; no usage names a store. */
-export function deletedItemKind(kind: Exclude<InventoryKind, 'stores'>, item: InventoryItems[InventoryKind]): DeletedItemKind {
+/** What usage keeps of a deleted item it used; no usage names a store or a quoting preset. */
+export function deletedItemKind(kind: UsageInventoryKind, item: InventoryItems[InventoryKind]): DeletedItemKind {
   if (kind === 'printers') return 'printer'
   if (kind === 'equipment') return 'equipment'
   return (item as Consumable).kind

@@ -13,13 +13,25 @@ import {
   shareFilamentPrice,
   updateInventoryItem,
 } from '../server/fns'
-import { consumablesQuery, equipmentQuery, printersQuery, storesQuery } from './queries'
+import { consumablesQuery, equipmentQuery, printersQuery, quotingPresetsQuery, storesQuery } from './queries'
 import { invalidateQueries } from './queryState'
 import { useWorkspaceSlug } from './workspace'
 
-const queries = { printers: printersQuery, equipment: equipmentQuery, consumables: consumablesQuery, stores: storesQuery }
+const queries = {
+  printers: printersQuery,
+  equipment: equipmentQuery,
+  consumables: consumablesQuery,
+  stores: storesQuery,
+  quotingPresets: quotingPresetsQuery,
+}
 /** Where each kind's list sits in what its query returns. */
-const listField = { printers: 'profiles', equipment: 'equipment', consumables: 'consumables', stores: 'stores' } as const
+const listField = {
+  printers: 'profiles',
+  equipment: 'equipment',
+  consumables: 'consumables',
+  stores: 'stores',
+  quotingPresets: 'quotingPresets',
+} as const
 
 /** Puts a changed list in its query's cache, keeping whatever else the query returned (a printer's runs). */
 export function storeInventory(queryClient: QueryClient, workspaceSlug: string, kind: InventoryKind, items: InventoryItem[]) {

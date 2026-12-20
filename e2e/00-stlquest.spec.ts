@@ -2229,6 +2229,23 @@ test('prints, stocks, and connects the queue, then opens a second workspace', as
   await page.getByRole('alertdialog', { name: 'Revoke “Order form”?' }).getByRole('button', { name: 'Revoke token' }).click()
   await expect(page.getByText('No tokens yet.')).toBeVisible()
   expect((await listPrinters()).status()).toBe(401)
+  // A slicer worker token claims estimate jobs and reads nothing else; with no quoting preset there is nothing to claim.
+  await page.getByRole('button', { name: 'New token' }).click()
+  await tokenDialog.getByLabel('Name').fill('Slicer worker')
+  await tokenDialog.getByLabel('Access').click()
+  await page.getByRole('option', { name: 'Slicer worker' }).click()
+  await tokenDialog.getByRole('button', { name: 'Create token' }).click()
+  const workerToken = (await page
+    .getByRole('dialog', { name: 'Copy your token' })
+    .getByText(/^stlq_slicer_/)
+    .textContent())!
+  await page.getByRole('dialog', { name: 'Copy your token' }).getByRole('button', { name: 'Done' }).click()
+  const worker = { authorization: `Bearer ${workerToken}` }
+  expect((await page.request.post('/api/v1/estimate-jobs', { headers: worker })).status()).toBe(204)
+  expect((await page.request.get('/api/v1/printers', { headers: worker })).status()).toBe(403)
+  await page.getByRole('button', { name: 'Revoke', exact: true }).click()
+  await page.getByRole('alertdialog', { name: 'Revoke “Slicer worker”?' }).getByRole('button', { name: 'Revoke token' }).click()
+  await expect(page.getByText('No tokens yet.')).toBeVisible()
   // Spoolman sends its spools with a write-only token, and a filament they match takes its stock from them.
   await page.goto('/settings/spoolman')
   await page.getByRole('button', { name: 'Create token' }).click()

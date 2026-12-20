@@ -48,6 +48,7 @@ import {
   getPendingOrders,
   getPrinterLifetimes,
   getStores,
+  getQuotingPresets,
   getStoreConnections,
   getPrintJobs,
   getUsagePrefills,
@@ -176,6 +177,8 @@ export const equipmentQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['equipment', workspaceSlug], queryFn: () => getEquipment({ data: { workspaceSlug } }) })
 export const storesQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['stores', workspaceSlug], queryFn: () => getStores({ data: { workspaceSlug } }) })
+export const quotingPresetsQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['quoting-presets', workspaceSlug], queryFn: () => getQuotingPresets({ data: { workspaceSlug } }) })
 export const inventoryReferencesQuery = (workspaceSlug: string, inventory: InventoryKind, id: string) =>
   queryOptions({
     queryKey: ['inventoryReferences', workspaceSlug, inventory, id],
