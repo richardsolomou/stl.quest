@@ -12,6 +12,8 @@ const estimateAsApi = `stlq_api_${'x'.repeat(43)}`
 const writeAsSlicer = `stlq_slicer_${'y'.repeat(43)}`
 const model = new TextEncoder().encode('solid cube\nendsolid cube\n')
 let temporary: string
+/** The cube's key in storage, which a test removes to stand for a model lost from it. */
+let storedModel: string
 let digest: string
 
 function call(token: string, url: string, init: { method?: string; body?: unknown } = {}) {
@@ -105,6 +107,7 @@ describe('slicer estimate API', () => {
     const { app } = await import('./app')
     const context = await (await app()).apiWorkspace(hashToken(estimateToken))
     await context!.assets.write(modelPath, model)
+    storedModel = modelPath
     // The first test also loads the app and migrates a fresh database, which a busy machine can take past the default.
   }, 30_000)
 
@@ -172,6 +175,22 @@ describe('slicer estimate API', () => {
     expect(capture.mock.calls.filter(([, event]) => event === 'api_request_completed').map(([, , properties]) => properties)).toEqual([
       { endpoint: 'POST /api/v1/estimate-jobs', status: 201, workspace_id: expect.any(String) },
     ])
+  })
+
+  it('answers a claim whose model is gone from storage with 404, and logs no path or file name', async () => {
+    const { app, hashToken } = await import('./app')
+    const { logger } = await import('./logger')
+    const warn = vi.spyOn(logger, 'warn')
+    const job = await (await claim(estimateToken)).json()
+    await (await (await app()).apiWorkspace(hashToken(estimateToken)))!.assets.remove(storedModel)
+
+    const download = await action(estimateToken, job.id, 'model')
+
+    expect(download.status).toBe(404)
+    expect(warn).toHaveBeenCalledWith(
+      { event: 'estimate_model_missing', outcome: 'error', code: 'ENOENT' },
+      'estimate model missing in storage',
+    )
   })
 
   it('stores a worker’s failure with its code', async () => {

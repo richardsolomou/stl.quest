@@ -1610,9 +1610,7 @@ export const settings: typeof en = {
         ? `${count} préréglage de devis est archivé et ne nomme plus d’imprimante`
         : `${count} préréglages de devis sont archivés et ne nomment plus d’imprimante`,
     estimates: (count: number) =>
-      count <= 1
-        ? `${count} estimation du logiciel de découpe est supprimée`
-        : `${count} estimations du logiciel de découpe sont supprimées`,
+      count <= 1 ? `${count} estimation de découpe est supprimée` : `${count} estimations de découpe sont supprimées`,
     pending: 'Suppression…',
     failed: 'Non supprimé',
     failedHint: 'Rien n’a été supprimé. Réessayez.',

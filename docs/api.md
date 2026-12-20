@@ -204,7 +204,7 @@ The workspace's filaments and then its resins in use, each in the order **Settin
 
 An optional slicer worker estimates print time and material with a real slicer engine and the quoting presets an operator approved. It only estimates: it never makes the files you print, which stay in your own slicer, and it never talks to printers. It connects out with a **Slicer worker** token and asks for work; STL Quest never calls it.
 
-A request is estimated when it is not archived, does not print in resin, has an STL or OBJ model (a STEP model is estimated from the STL STL Quest made from it; 3MF is not estimated), and has a quoting preset: the first active one bound to its printer, else the first active one bound to no printer. Its estimate goes stale, and the request is claimed again, when its model or its preset's profiles change.
+A request is estimated when it is not archived, does not print in resin, has an STL or OBJ model (a STEP model is estimated from the STL STL Quest made from it; 3MF is not estimated), and has a quoting preset: the first active one bound to its printer, else the first active one bound to no printer. Its estimate goes stale, and the request is claimed again, when its model changes, it moves to a printer with another preset, or its preset's profiles change.
 
 ### `POST /api/v1/estimate-jobs`
 
@@ -234,11 +234,11 @@ The claimed model, while the claim's lease holds.
 
 ### `POST /api/v1/estimate-jobs/{id}/result`
 
-Stores the engine's estimate for one copy: `{ "seconds": 2430, "grams": 24.9, "engineVersion": "2.5.4", "presetDigest": "9b2e…" }`, with the digest the claim returned. Answers `409` when the claim is finished or was replaced by a newer one, or when the request was archived or its model or preset changed since the claim, which drops the claim so the request is claimed again.
+Stores the engine's estimate for one copy: `{ "seconds": 2430, "grams": 24.9, "engineVersion": "2.5.4", "presetDigest": "9b2e…" }`, with the digest the claim returned. Answers `404` when a newer claim replaced this one, and `409` when the claim is finished or its lease ran out, or when the request was archived or would now be estimated with another model or preset. The next claim then takes the request again with what it has now.
 
 ### `POST /api/v1/estimate-jobs/{id}/failure`
 
-Stores why the worker could not estimate: `{ "code": "timeout", "detail": "…" }`, where `code` is `unsupported_model`, `invalid_preset`, `timeout`, `out_of_memory`, or `engine_error`. A failure is final until the request's model or preset changes.
+Stores why the worker could not estimate: `{ "code": "timeout", "detail": "…" }`, where `code` is `unsupported_model`, `invalid_preset`, `timeout`, `out_of_memory`, or `engine_error`. It answers `404` and `409` as a result does. A failure is final until the request's model or preset changes.
 
 ## MCP
 

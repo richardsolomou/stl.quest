@@ -26,6 +26,8 @@ async function route(pathname: string) {
     [/^\/api\/v1\/openapi\.json$/, () => import('../routes/api/v1/openapi[.]json')],
     [/^\/api\/v1\/printers$/, () => import('../routes/api/v1/printers')],
     [/^\/api\/v1\/materials$/, () => import('../routes/api/v1/materials')],
+    [/^\/api\/v1\/estimate-jobs$/, () => import('../routes/api/v1/estimate-jobs')],
+    [/^\/api\/v1\/estimate-jobs\/(?<id>[^/]+)\/(?<action>[^/]+)$/, () => import('../routes/api/v1/estimate-jobs.$id.$action')],
     [/^\/api\/mcp$/, () => import('../routes/api/mcp')],
   ]
   for (const [pattern, load] of routes) {
@@ -986,7 +988,8 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     )
     const routeFiles = (await fs.promises.readdir(path.join(import.meta.dirname, '../routes/api/v1'))).filter((file) => file !== '$.ts')
     const documented = Object.keys(document.body.paths)
-    // A `$action` route serves every action documented under its path, and must serve at least one.
+    // Every route file is documented, and every documented operation is served: without a token, a served one asks
+    // for it, where a path or action with no handler answers 404 and a method with none 405.
     expect(
       routeFiles
         .map((file) =>
@@ -1002,6 +1005,13 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
           )
         }),
     ).toEqual([])
+    const answers = await Promise.all(
+      operations.map(async (operation) => {
+        const [method, pathname] = operation.split(' ')
+        return `${operation} ${(await call(undefined, method, pathname.replace('{id}', 'unknown'))).status}`
+      }),
+    )
+    expect(answers).toEqual(operations.map((operation) => `${operation} ${operation.endsWith('/openapi.json') ? 200 : 401}`))
   })
 
   describe('MCP server', () => {

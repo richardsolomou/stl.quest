@@ -109,7 +109,8 @@ async function seedQuotingPreset(printerName: string) {
     "const printer=db.prepare('SELECT id FROM printers WHERE workspace_id=? AND name=?').get(workspace.id,printerName)",
     "if(!printer)throw new Error('no printer named '+printerName)",
     'const profiles={machine:\'{"printer_model":"E2E"}\',process:\'{"layer_height":"0.2"}\',filament:\'{}\'}',
-    "const digest=crypto.createHash('sha256').update(JSON.stringify({engine:'orcaslicer',profiles})).digest('hex')",
+    // The profiles are already canonical, so this is the digest `quotingPresetDigest` gives.
+    "const digest=crypto.createHash('sha256').update(['orcaslicer',profiles.machine,profiles.process,profiles.filament].join('\\n')).digest('hex')",
     'const now=Date.now()',
     "db.prepare('INSERT INTO quoting_presets (workspace_id,id,position,name,printer_id,engine,machine_profile,process_profile,filament_profile,digest,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(workspace.id,crypto.randomUUID(),0,'E2E preset',printer.id,'orcaslicer',profiles.machine,profiles.process,profiles.filament,digest,now,now)",
   ].join(';')

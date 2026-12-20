@@ -51,7 +51,9 @@ export const getEstimateModel = apiRoute('GET /api/v1/estimate-jobs/{id}/model',
   try {
     asset = await context.assets.read(modelPath)
   } catch (error) {
-    logger.warn({ err: error, event: 'estimate_model_missing', outcome: 'error' }, 'estimate model missing in storage')
+    // The error names the stored path, which carries the requester's file name, so only its code is logged.
+    const code = (error as NodeJS.ErrnoException).code
+    logger.warn({ event: 'estimate_model_missing', outcome: 'error', ...(code && { code }) }, 'estimate model missing in storage')
     return apiError('not_found', serverMessages().server.api.estimateJobNotFound)
   }
   const headers = new Headers({ 'Content-Type': assetContentType(modelPath), 'Cache-Control': 'private, no-store' })

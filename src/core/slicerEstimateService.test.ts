@@ -32,6 +32,8 @@ describe('slicer estimates', () => {
   let repository: DrizzleRepository
   let workspaceId: string
   let service: STLQuestService
+  let staging: UploadStaging
+  let uploads = 0
   const capture = vi.fn()
   const publish = vi.fn()
 
@@ -39,7 +41,7 @@ describe('slicer estimates', () => {
     new STLQuestService(
       scoped,
       new LocalAssetStore(path.join(root, 'assets')),
-      new UploadStaging(path.join(root, 'staging')),
+      staging,
       { publish },
       { capture, exception: async () => undefined },
       { remove: async () => undefined },
@@ -53,6 +55,15 @@ describe('slicer estimates', () => {
       ownerUserId: admin.id,
       ...extra,
     })
+  /** Uploads `contents` as the request's model, as the request page does; a second upload under the same name replaces it. */
+  const attach = async (requestId: string, fileName: string, contents: string) => {
+    const uploadId = `estimate-upload-${(uploads += 1)}`
+    const part = staging.uploadPart(uploadId)
+    await fs.promises.writeFile(part, contents)
+    await repository.createUploadSession(uploadId, admin.id, Date.now() + 60_000, contents.length)
+    await service.attachModel(uploadId, part, requestId, fileName, admin)
+  }
+  const refusal = async (pending: Promise<unknown>) => await pending.then(() => 200).catch((error: Response) => error.status)
   const status = async (requestId: string) => {
     const row = await database.database
       .select()
@@ -65,6 +76,8 @@ describe('slicer estimates', () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: 1_800_000_000_000 })
     root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-estimates-'))
+    staging = new UploadStaging(path.join(root, 'staging'))
+    await staging.initialize()
     database = await DrizzleRepository.create(createDatabase(':memory:'))
     const now = new Date()
     await database.database
@@ -77,6 +90,7 @@ describe('slicer estimates', () => {
     await repository.changeInventory('printers', () => [
       { id: 'mk4', name: 'MK4', printType: 'filament' },
       { id: 'sla', name: 'Form', printType: 'resin' },
+      { id: 'x1', name: 'X1', printType: 'filament' },
     ])
     capture.mockClear()
     publish.mockClear()
@@ -194,6 +208,98 @@ describe('slicer estimates', () => {
 
     expect([refused, model, second?.job.attempts]).toEqual([404, 404, 2])
     expect((await status(requestId))?.id).toBe(second?.job.id)
+  })
+
+  it('refuses a result or a failure once the lease ran out, before another claim takes the request', async () => {
+    const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+    const requestId = await request('models/a.stl')
+    const claimed = await service.claimEstimate(admin)
+    vi.setSystemTime(claimed!.job.leaseExpiresAt)
+
+    const late = [
+      await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), admin)),
+      await refusal(service.failEstimate(claimed!.job.id, { code: 'timeout' }, admin)),
+    ]
+
+    expect(late).toEqual([409, 409])
+    expect((await status(requestId))?.status).toBe('claimed')
+  })
+
+  it('refuses a claim once its request moves to a printer with a preset of its own, and claims it again with that one', async () => {
+    const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+    await service.createInventoryItem('quotingPresets', preset({ id: 'x1-pla', name: 'X1 PLA', printerId: 'x1' }), admin)
+    const requestId = await request('models/a.stl', { printerId: 'mk4' })
+    const claimed = await service.claimEstimate(admin)
+    expect(claimed?.job.presetId).toBe('pla')
+    await repository.updateRequest(requestId, { printerId: 'x1' })
+
+    const refused = [
+      await refusal(service.estimateModel(claimed!.job.id, admin)),
+      await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), admin)),
+    ]
+
+    expect(refused).toEqual([409, 409])
+    expect((await service.claimEstimate(admin))?.job).toMatchObject({ requestId, presetId: 'x1-pla', attempts: 1 })
+  })
+
+  it('refuses a claim once its request moves to a resin printer', async () => {
+    const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+    const requestId = await request('models/a.stl', { printerId: 'mk4' })
+    const claimed = await service.claimEstimate(admin)
+    await repository.updateRequest(requestId, { printerId: 'sla' })
+
+    const refused = [
+      await refusal(service.estimateModel(claimed!.job.id, admin)),
+      await refusal(service.completeEstimate(claimed!.job.id, result(stored.digest), admin)),
+      await refusal(service.failEstimate(claimed!.job.id, { code: 'engine_error' }, admin)),
+    ]
+
+    expect(refused).toEqual([409, 409, 409])
+    expect((await status(requestId))?.status).toBe('claimed')
+  })
+
+  it('estimates a model again once it is replaced under the same file name, and refuses a claim on the old one', async () => {
+    const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+    const requestId = await service.createLinkedRequest(
+      { name: 'Bracket', quantity: 1, sourceUrl: 'https://makerworld.com/models/bracket', requestedPrintType: 'filament' },
+      admin,
+    )
+    await attach(requestId, 'bracket.stl', 'solid first')
+    const first = await service.claimEstimate(admin)
+    await service.completeEstimate(first!.job.id, result(stored.digest), admin)
+    expect(await service.claimEstimate(admin)).toBeUndefined()
+
+    await attach(requestId, 'bracket.stl', 'solid second')
+    const second = await service.claimEstimate(admin)
+    expect(second?.job).toMatchObject({ requestId, modelPath: first!.job.modelPath, attempts: 1 })
+    await attach(requestId, 'bracket.stl', 'solid third')
+
+    expect(await refusal(service.completeEstimate(second!.job.id, result(stored.digest), admin))).toBe(404)
+    expect((await service.claimEstimate(admin))?.job.requestId).toBe(requestId)
+  })
+
+  it('archives a preset whose printer has since become a resin printer', async () => {
+    await service.createInventoryItem('quotingPresets', preset({ printerId: 'mk4' }), admin)
+    await repository.changeInventory('printers', (printers) =>
+      printers.map((printer) => (printer.id === 'mk4' ? { ...printer, printType: 'resin' as const } : printer)),
+    )
+
+    await service.setInventoryItemArchived('quotingPresets', 'pla', true, admin)
+
+    expect(await repository.listInventory('quotingPresets')).toMatchObject([{ id: 'pla', archived: true, printerId: 'mk4' }])
+  })
+
+  it('takes no workspace lock for a claim that finds nothing to do', async () => {
+    await service.createInventoryItem('quotingPresets', preset(), admin)
+    await request('models/a.stl', { printerId: 'sla' })
+    // The lock is a write, so an idle worker's polls would otherwise each write a row and hold off every other writer.
+    const lock = vi.spyOn(repository as unknown as { lockWorkspace: () => Promise<void> }, 'lockWorkspace')
+
+    expect(await service.claimEstimate(admin)).toBeUndefined()
+    expect(lock).not.toHaveBeenCalled()
+    await request('models/b.stl')
+    expect(await service.claimEstimate(admin)).toBeDefined()
+    expect(lock).toHaveBeenCalledTimes(1)
   })
 
   it('serves no model for a claim already finished', async () => {

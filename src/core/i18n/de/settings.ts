@@ -1611,8 +1611,8 @@ export const settings: typeof en = {
       `${count} ${count === 1 ? 'Onlineshop-Produkt druckt stattdessen im Standardmaterial seiner' : 'Onlineshop-Produkte drucken stattdessen im Standardmaterial ihrer'} Druckart`,
     quotingPresets: (count: number) =>
       count === 1
-        ? `${count} Angebotsprofil wird archiviert und nennt keinen Drucker mehr`
-        : `${count} Angebotsprofile werden archiviert und nennen keinen Drucker mehr`,
+        ? `${count} Angebotsvorlage wird archiviert und nennt keinen Drucker mehr`
+        : `${count} Angebotsvorlagen werden archiviert und nennen keinen Drucker mehr`,
     estimates: (count: number) => (count === 1 ? `${count} Slicer-Schätzung wird gelöscht` : `${count} Slicer-Schätzungen werden gelöscht`),
     pending: 'Wird gelöscht…',
     failed: 'Nicht gelöscht',

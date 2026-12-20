@@ -38,7 +38,7 @@ export type EstimateJob = {
   presetId: string
   /** The preset's digest at the claim; the estimate is stale once the preset's profiles change. */
   presetDigest: string
-  /** The model asset sliced; the estimate is stale once the request's model changes. */
+  /** The model asset sliced; the estimate is stale once the model moves, and is deleted when it is replaced in place. */
   modelPath: string
   status: EstimateJobStatus
   attempts: number
@@ -78,10 +78,26 @@ export function estimateIsCurrent(job: EstimateJob, preset: Pick<QuotingPreset, 
 export type EstimateClaim = { requestId: string; presetId: string; presetDigest: string; modelPath: string; attempts: number }
 
 /**
+ * What a request is estimated with as it stands: the model a worker slices and the preset it is sliced with. Undefined
+ * when it prints in resin, has no model a worker slices, or has no preset. A filament or unknown print type is
+ * estimated: presets are for filament printers, and a workspace with one prints filament.
+ */
+export function estimateTarget(
+  request: Omit<EstimateCandidate, 'requestId' | 'job'>,
+  presets: QuotingPreset[],
+  printTypes: Map<string, PrintType>,
+): { modelPath: string; preset: QuotingPreset } | undefined {
+  const printType = (request.printerId && printTypes.get(request.printerId)) || request.requestedPrintType
+  if (printType === 'resin') return undefined
+  const modelPath = estimateModelPath(request)
+  const preset = modelPath && quotingPresetFor(request, presets)
+  return modelPath && preset ? { modelPath, preset } : undefined
+}
+
+/**
  * The next request to estimate, newest first, and the claims that ran out of attempts, which are given up as
- * `abandoned`. A request is skipped when it prints in resin, has no model a worker slices, has no preset, or has a
- * current estimate that is done, failed, or still held by a live claim. A filament or unknown print type is estimated:
- * presets are for filament printers, and a workspace with one prints filament.
+ * `abandoned`. A request is skipped when it has nothing to estimate with (see `estimateTarget`), or has a current
+ * estimate that is done, failed, or still held by a live claim.
  */
 export function nextEstimateClaim(
   candidates: EstimateCandidate[],
@@ -91,11 +107,9 @@ export function nextEstimateClaim(
 ): { claim?: EstimateClaim; abandoned: string[] } {
   const abandoned: string[] = []
   for (const candidate of candidates) {
-    const printType = (candidate.printerId && printTypes.get(candidate.printerId)) || candidate.requestedPrintType
-    if (printType === 'resin') continue
-    const modelPath = estimateModelPath(candidate)
-    const preset = modelPath && quotingPresetFor(candidate, presets)
-    if (!modelPath || !preset) continue
+    const target = estimateTarget(candidate, presets, printTypes)
+    if (!target) continue
+    const { modelPath, preset } = target
     const { job } = candidate
     const current = job && estimateIsCurrent(job, preset, modelPath)
     let attempts = 1

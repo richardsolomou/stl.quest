@@ -72,13 +72,7 @@ import { automaticallyAssignedPrinter, outstandingCopies } from '../core/printer
 import { normalizeBoardConfig } from '../core/visibility'
 import { activeItems, type InventoryItems, type InventoryKind, type UsageInventoryKind } from '../core/inventory'
 import type { QuotingPreset } from '../core/quotingPresets'
-import {
-  ESTIMATE_CANDIDATE_LIMIT,
-  estimateModelPath,
-  type EstimateCandidate,
-  type EstimateClaim,
-  type EstimateJob,
-} from '../core/slicerEstimates'
+import { ESTIMATE_CANDIDATE_LIMIT, type EstimateCandidate, type EstimateClaim, type EstimateJob } from '../core/slicerEstimates'
 import type { Consumable } from '../core/consumables'
 import type { Store } from '../core/stores'
 import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type InventoryReferences } from '../core/inventoryDeletion'
@@ -181,7 +175,7 @@ import type { CopyStageChange } from '../core/report'
 import type { PriceCalculatorCurrency } from '../core/priceCalculator'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from '../core/plates'
 import { MAX_PRINT_JOBS, type PrintJob, type PrintJobChanges, type PrintSkips } from '../core/printJobs'
-import { estimateJob } from './repository/estimates'
+import { estimateJob, estimateRequest, estimateRequestColumns } from './repository/estimates'
 import { inventoryColumns, inventoryItem, inventoryTables } from './repository/inventory'
 import { requestConditions, requestOrderBy, requestSelection, type RequestFilterOptions } from './repository/requestQuery'
 import { newTrackingToken, type RequestContact } from '../core/tracking'
@@ -3956,54 +3950,12 @@ export class DrizzleRepository implements Repository {
     claim: { id: string; claimedAt: number; leaseExpiresAt: number },
   ) {
     const workspaceId = await this.workspace()
+    // An idle worker asks every few seconds, so a scan that finds nothing to write takes no lock: the lock is a write.
+    const unlocked = await this.scanEstimateCandidates(this.database, workspaceId, choose)
+    if (!unlocked.claim && !unlocked.abandoned.length) return { abandoned: 0 }
     return await this.database.transaction(async (tx) => {
       await this.lockWorkspace(tx, workspaceId)
-      const presets = await this.inventoryWith(tx, 'quotingPresets')
-      if (!activeItems(presets).length) return { abandoned: 0 }
-      const printerProfiles = await this.inventoryWith(tx, 'printers')
-      // Page through the open requests, newest first, until one needs estimating, so requests with nothing to do never
-      // keep older ones from their turn.
-      const chosen: { claim?: EstimateClaim; abandoned: string[] } = { abandoned: [] }
-      let after: { createdAt: number; id: string } | undefined
-      for (;;) {
-        const rows = await tx
-          .select({
-            requestId: requests.id,
-            createdAt: requests.createdAt,
-            filePath: requests.filePath,
-            meshPath: requests.meshPath,
-            printerId: requests.printerId,
-            printType: requests.printType,
-            job: estimateJobs,
-          })
-          .from(requests)
-          .leftJoin(estimateJobs, and(eq(estimateJobs.workspaceId, requests.workspaceId), eq(estimateJobs.requestId, requests.id)))
-          .where(
-            and(
-              eq(requests.workspaceId, workspaceId),
-              isNull(requests.archivedAt),
-              isNotNull(requests.filePath),
-              after && or(lt(requests.createdAt, after.createdAt), and(eq(requests.createdAt, after.createdAt), lt(requests.id, after.id))),
-            ),
-          )
-          .orderBy(desc(requests.createdAt), desc(requests.id))
-          .limit(ESTIMATE_CANDIDATE_LIMIT)
-          .all()
-        const candidates: EstimateCandidate[] = rows.map((row) => ({
-          requestId: row.requestId,
-          ...(row.filePath !== null && { filePath: row.filePath }),
-          ...(row.meshPath !== null && { meshPath: row.meshPath }),
-          ...(row.printerId !== null && { printerId: row.printerId }),
-          ...(row.printType !== null && { requestedPrintType: row.printType }),
-          ...(row.job && { job: estimateJob(row.job) }),
-        }))
-        const page = choose(candidates, presets, printerProfiles)
-        chosen.abandoned.push(...page.abandoned)
-        chosen.claim = page.claim
-        const last = rows.at(-1)
-        if (page.claim || !last || rows.length < ESTIMATE_CANDIDATE_LIMIT) break
-        after = { createdAt: last.createdAt, id: last.requestId }
-      }
+      const chosen = await this.scanEstimateCandidates(tx, workspaceId, choose)
       if (chosen.abandoned.length)
         await tx
           .update(estimateJobs)
@@ -4024,19 +3976,70 @@ export class DrizzleRepository implements Repository {
         .returning()
       return {
         job: estimateJob(row),
-        preset: presets.find(({ id }) => id === presetId),
+        preset: chosen.presets.find(({ id }) => id === presetId),
         abandoned: chosen.abandoned.length,
       }
     })
   }
 
+  /**
+   * Pages through the open requests, newest first, until `choose` picks one, so requests with nothing to do never keep
+   * older ones from their turn. The claims it gives up on the way are gathered from every page it read.
+   */
+  private async scanEstimateCandidates(
+    database: DatabaseExecutor,
+    workspaceId: string,
+    choose: (
+      candidates: EstimateCandidate[],
+      presets: QuotingPreset[],
+      printers: PrinterProfile[],
+    ) => { claim?: EstimateClaim; abandoned: string[] },
+  ) {
+    const presets = await this.inventoryWith(database, 'quotingPresets')
+    const chosen: { claim?: EstimateClaim; abandoned: string[]; presets: QuotingPreset[] } = { abandoned: [], presets }
+    if (!activeItems(presets).length) return chosen
+    const printerProfiles = await this.inventoryWith(database, 'printers')
+    let after: { createdAt: number; id: string } | undefined
+    for (;;) {
+      const rows = await database
+        .select({ ...estimateRequestColumns, createdAt: requests.createdAt, job: estimateJobs })
+        .from(requests)
+        .leftJoin(estimateJobs, and(eq(estimateJobs.workspaceId, requests.workspaceId), eq(estimateJobs.requestId, requests.id)))
+        .where(
+          and(
+            eq(requests.workspaceId, workspaceId),
+            isNull(requests.archivedAt),
+            isNotNull(requests.filePath),
+            after && or(lt(requests.createdAt, after.createdAt), and(eq(requests.createdAt, after.createdAt), lt(requests.id, after.id))),
+          ),
+        )
+        .orderBy(desc(requests.createdAt), desc(requests.id))
+        .limit(ESTIMATE_CANDIDATE_LIMIT)
+        .all()
+      const candidates: EstimateCandidate[] = rows.map((row) => ({
+        requestId: row.requestId,
+        ...estimateRequest(row),
+        ...(row.job && { job: estimateJob(row.job) }),
+      }))
+      const page = choose(candidates, presets, printerProfiles)
+      chosen.abandoned.push(...page.abandoned)
+      chosen.claim = page.claim
+      const last = rows.at(-1)
+      if (page.claim || !last || rows.length < ESTIMATE_CANDIDATE_LIMIT) return chosen
+      after = { createdAt: last.createdAt, id: last.requestId }
+    }
+  }
+
   async estimateJob(id: string) {
+    const workspaceId = await this.workspace()
     const row = await this.database
       .select()
       .from(estimateJobs)
-      .where(and(eq(estimateJobs.workspaceId, await this.workspace()), eq(estimateJobs.id, id)))
+      .where(and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.id, id)))
       .get()
-    return row && estimateJob(row)
+    if (!row) return undefined
+    const job = estimateJob(row)
+    return { job, current: await this.estimateJobState(this.database, workspaceId, job) }
   }
 
   async finishEstimateJob(id: string, finish: (job: EstimateJob | undefined, current: EstimateJobState) => EstimateOutcome) {
@@ -4046,21 +4049,7 @@ export class DrizzleRepository implements Repository {
       const named = and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.id, id))
       const row = await tx.select().from(estimateJobs).where(named).get()
       const job = row && estimateJob(row)
-      const request =
-        job &&
-        (await tx
-          .select({ archivedAt: requests.archivedAt, filePath: requests.filePath, meshPath: requests.meshPath })
-          .from(requests)
-          .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, job.requestId)))
-          .get())
-      const preset = job && (await this.inventoryWith(tx, 'quotingPresets')).find(({ id: presetId }) => presetId === job.presetId)
-      const outcome = finish(job, {
-        open: !!request && request.archivedAt === null,
-        modelPath: request
-          ? estimateModelPath({ filePath: request.filePath ?? undefined, meshPath: request.meshPath ?? undefined })
-          : undefined,
-        preset,
-      })
+      const outcome = finish(job, job ? await this.estimateJobState(tx, workspaceId, job) : { presets: [], printers: [] })
       if (!job) return undefined
       const [stored] = await tx
         .update(estimateJobs)
@@ -4085,6 +4074,20 @@ export class DrizzleRepository implements Repository {
         .returning()
       return estimateJob(stored)
     })
+  }
+
+  /** A claimed request as it stands, with what a new claim would weigh it against. */
+  private async estimateJobState(database: DatabaseExecutor, workspaceId: string, job: EstimateJob): Promise<EstimateJobState> {
+    const request = await database
+      .select(estimateRequestColumns)
+      .from(requests)
+      .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, job.requestId), isNull(requests.archivedAt)))
+      .get()
+    return {
+      ...(request && { request: estimateRequest(request) }),
+      presets: await this.inventoryWith(database, 'quotingPresets'),
+      printers: await this.inventoryWith(database, 'printers'),
+    }
   }
 
   /** Usage that named a deleted item keeps its name and kind where the item was what it used, and loses the link. */
@@ -6082,6 +6085,12 @@ export class DrizzleRepository implements Repository {
         .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, operation.payload.requestId)))
         .run()
       if (replacing) {
+        // A replacement under the same file name keeps the model's key, so its estimate, and any claim out on the old
+        // bytes, goes with the old model here rather than staying current.
+        await tx
+          .delete(estimateJobs)
+          .where(and(eq(estimateJobs.workspaceId, await this.workspace()), eq(estimateJobs.requestId, operation.payload.requestId)))
+          .run()
         await tx
           .update(assetGenerationJobs)
           .set({ status: 'pending', error: null, failureKind: null, queuedAt: now, startedAt: null, finishedAt: null })

@@ -10,6 +10,7 @@ import type {
   BoardConfig,
   CopyTagEdit,
   DeleteOperation,
+  EstimateJobState,
   EstimateOutcome,
   EventBus,
   Identity,
@@ -154,6 +155,7 @@ import { quotingPresetDigest, type QuotingPreset, type SlicerEngine } from './qu
 import {
   ESTIMATE_LEASE_MS,
   estimateIsCurrent,
+  estimateTarget,
   nextEstimateClaim,
   type EstimateFailure,
   type EstimateJob,
@@ -2320,16 +2322,16 @@ export class STLQuestService {
   /** The model asset a claim slices, while the claim still holds its request. */
   async estimateModel(jobId: string, identity: Identity) {
     this.requireAdmin(identity)
-    const job = await this.repository.estimateJob(jobId)
-    if (!job) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
-    if (job.status !== 'claimed') throw new Response(this.text.api.estimateJobFinished, { status: 409 })
-    if (job.leaseExpiresAt <= Date.now()) throw new Response(this.text.api.estimateLeaseExpired, { status: 409 })
-    return job.modelPath
+    const claimed = await this.repository.estimateJob(jobId)
+    if (!claimed) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
+    this.heldEstimateClaim(claimed.job, claimed.current)
+    return claimed.job.modelPath
   }
 
   /**
-   * Stores a worker's estimate for its claim. A claim that was superseded is gone; one whose request was archived, or
-   * whose model or preset changed since, is refused, and the next claim takes the request again with what it has now.
+   * Stores a worker's estimate for its claim. A claim that was superseded is gone; one whose lease ran out, or whose
+   * request was archived or would now be estimated with another model or preset, is refused, and the next claim takes
+   * the request again with what it has now.
    */
   async completeEstimate(jobId: string, result: EstimateResult, identity: Identity) {
     this.requireAdmin(identity)
@@ -2357,16 +2359,26 @@ export class STLQuestService {
     let engine: SlicerEngine | undefined
     const stored = await this.repository.finishEstimateJob(jobId, (job, current) => {
       if (!job) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
-      if (job.status !== 'claimed') throw new Response(this.text.api.estimateJobFinished, { status: 409 })
-      const { open, modelPath, preset } = current
-      if (!open || !modelPath || !preset || preset.archived || !estimateIsCurrent(job, preset, modelPath))
-        throw new Response(this.text.api.estimateStale, { status: 409 })
-      engine = preset.engine
+      engine = this.heldEstimateClaim(job, current).engine
       return outcome(job)
     })
     if (!stored || !engine) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
     this.changed('estimate.changed')
     return { ...stored, engine }
+  }
+
+  /**
+   * The preset a claim slices with, while the claim still holds its request: it is the request's latest, its lease
+   * holds, and a new claim would pick the same model and preset. Throws the `Response` that says why not otherwise.
+   */
+  private heldEstimateClaim(job: EstimateJob, current: EstimateJobState) {
+    if (job.status !== 'claimed') throw new Response(this.text.api.estimateJobFinished, { status: 409 })
+    if (job.leaseExpiresAt <= Date.now()) throw new Response(this.text.api.estimateLeaseExpired, { status: 409 })
+    const printTypes = new Map(current.printers.map((printer) => [printer.id, printer.printType]))
+    const target = current.request && estimateTarget(current.request, current.presets, printTypes)
+    if (!target || !estimateIsCurrent(job, target.preset, target.modelPath))
+      throw new Response(this.text.api.estimateStale, { status: 409 })
+    return target.preset
   }
 
   /** Records an MCP tool call that succeeded, by the tool's name alone. */
@@ -3724,10 +3736,12 @@ export class STLQuestService {
     }
     if (stores && (changed as Consumable[]).some(({ storeId }) => storeId !== undefined && !stores.has(storeId)))
       throw new Response(this.text.inventory.storeMissing, { status: 409 })
-    // A preset slices for a filament printer; binding one to a resin printer, or to one that is gone, is refused.
+    // An active preset slices for a filament printer; binding one to a resin printer, or to one that is gone, is
+    // refused. An archived one slices nothing, so a printer that became a resin printer never keeps it from archiving.
     if (printers) {
       const filament = new Set(printers.filter((printer) => printer.printType === 'filament').map(({ id }) => id))
-      if ((changed as QuotingPreset[]).some(({ printerId }) => printerId !== undefined && !filament.has(printerId)))
+      const slicing = (changed as QuotingPreset[]).filter((preset) => !preset.archived)
+      if (slicing.some(({ printerId }) => printerId !== undefined && !filament.has(printerId)))
         throw new Response(this.text.inventory.presetPrinter, { status: 409 })
     }
   }

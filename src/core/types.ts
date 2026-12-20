@@ -1001,12 +1001,11 @@ export type Repository = Omit<AsyncRepositoryShape, 'getSetting'> & {
     ) => { claim?: EstimateClaim; abandoned: string[] },
     claim: { id: string; claimedAt: number; leaseExpiresAt: number },
   ): Promise<{ job?: EstimateJob; preset?: QuotingPreset; abandoned: number }>
-  estimateJob(id: string): Promise<EstimateJob | undefined>
-  /** The estimate rows of the given requests. */
+  /** The claim named `id` with its request as it stands, so a caller can tell whether the claim still holds. */
+  estimateJob(id: string): Promise<{ job: EstimateJob; current: EstimateJobState } | undefined>
   /**
-   * Under the workspace lock, hands `finish` the claim named `id` with its request's current model and preset, and
-   * stores what it returns: the claim done or failed, or dropped as stale so the request is claimed again. `finish`
-   * may throw a `Response`, which writes nothing.
+   * Under the workspace lock, hands `finish` the claim named `id` with its request as it stands, and stores the outcome
+   * it returns as the claim's estimate. `finish` may throw a `Response`, which writes nothing.
    */
   finishEstimateJob(
     id: string,
@@ -1014,8 +1013,15 @@ export type Repository = Omit<AsyncRepositoryShape, 'getSetting'> & {
   ): Promise<EstimateJob | undefined>
 }
 
-/** What a claimed request is now: whether it is open, the model a worker would slice, and the preset the claim named. */
-export type EstimateJobState = { open: boolean; modelPath?: string; preset?: QuotingPreset }
+/**
+ * A claimed request as it stands, beside the workspace's quoting presets and printers, so a claim can be held against
+ * what a new claim would pick. `request` is undefined once the request is archived or gone.
+ */
+export type EstimateJobState = {
+  request?: Omit<EstimateCandidate, 'requestId' | 'job'>
+  presets: QuotingPreset[]
+  printers: PrinterProfile[]
+}
 
 export type EstimateOutcome =
   | { status: 'done'; seconds: number; grams: number; engineVersion: string; completedAt: number }
