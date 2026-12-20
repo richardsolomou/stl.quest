@@ -10,9 +10,6 @@ export const NATIVE_AUTH_ERROR_QUERY = '__native_auth_error'
 /** A refusal as the shell is told it: a short machine-readable code, such as a provider's `access_denied`. */
 export const NATIVE_AUTH_ERROR_CODE = /^[a-z0-9_]{1,100}$/
 
-/** A sign-in attempt's id or token, as the start hands them to the shell: random bytes in base64url. */
-export const NATIVE_AUTH_ATTEMPT_VALUE = /^[\w-]{32,128}$/
-
 const NEXT_MAX_LENGTH = 2048
 const PROBE_ORIGIN = 'https://native-auth.invalid'
 
