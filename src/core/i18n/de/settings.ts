@@ -1299,7 +1299,7 @@ export const settings: typeof en = {
     native: {
       name: 'Anbieter-Anmeldung in der mobilen App',
       detail:
-        'Lässt die STL Quest-App Personen über den Browser des Telefons mit den oben genannten Anbietern anmelden. Die Anmeldung mit Passwort funktioniert in der App so oder so.',
+        'Lässt die STL Quest-App Personen über den Browser des Telefons mit den oben genannten Anbietern anmelden. Solange es aus ist, bietet die App nur die Anmeldung mit Passwort an. Lassen Sie die Passwort-Anmeldung also für alle eingeschaltet, die die App nutzen.',
       warning:
         'Derzeit unsicher: Eine andere App auf demselben Telefon könnte diese Anmeldung übernehmen. Lassen Sie es aus, bis die App nachweisen kann, dass sie STL Quest ist.',
       toggle: 'Anbieter-Anmeldung in der mobilen App erlauben',
