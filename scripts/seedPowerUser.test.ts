@@ -12,10 +12,12 @@ const adminUrl = process.env.POSTGRES_TEST_URL
 // SQLite stores, such as a fractional timestamp in a bigint column, fails here and not only on an operator's machine.
 describe.skipIf(!adminUrl)('seedPowerUser on PostgreSQL', () => {
   const database = `stlquest_seed_${process.pid}`
-  const databaseUrl = Object.assign(new URL(adminUrl!), { pathname: `/${database}` }).href
+  let databaseUrl: string
   let root: string
 
+  // Vitest runs this body while collecting even when the suite is skipped, so the URL is built only once it runs.
   beforeAll(async () => {
+    databaseUrl = Object.assign(new URL(adminUrl!), { pathname: `/${database}` }).href
     root = mkdtempSync(path.join(os.tmpdir(), 'stlquest-seed-power-'))
     await admin((client) => client.unsafe(`CREATE DATABASE ${database}`))
   })
