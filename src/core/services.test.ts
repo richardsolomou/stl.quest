@@ -10,7 +10,7 @@ import { DrizzleRepository } from '../db/repository'
 import { messagesFor } from './i18n'
 import { member, operations, organization, requests, requestStatuses, user } from '../db/schema'
 import type { CopyModelOperation, EventBus, Identity, Notifier, PrinterProfile, Telemetry } from './types'
-import { STLQuestService } from './services'
+import { STALE_MODEL_COPY_MS, STLQuestService } from './services'
 import { SLICED_FILE_WAIT_MS } from './printJobs'
 import { consumablePrice, consumablesOfKind, MAX_CONSUMABLES, type Consumable } from './consumables'
 import type { Store } from './stores'
@@ -7256,6 +7256,73 @@ describe('STLQuestService crash recovery', () => {
 
       expect(await service.copyStoreModels(copies)).toEqual([waiting!.id])
       expect(await repository.listOperations()).toEqual([])
+    })
+
+    it('spreads an order’s lines across printers, counting each line toward its printer before placing the next', async () => {
+      const twin = { ...slaPrinter, id: 'twin-printer', name: 'Twin printer' }
+      await stock('printers', [slaPrinter, twin])
+      await repository.setSetting(PRINT_TYPE_SETTING, 'resin')
+      const id = await connected()
+
+      await service.receiveStoreOrder(id, 'shopify', {
+        ...order,
+        buyer,
+        lines: [order.lines[0]!, { id: 'line-2', productId: 'knight', title: 'Knight', quantity: 2 }],
+      })
+
+      const placed = await storeRequests()
+      expect(placed).toHaveLength(2)
+      expect(new Set(placed.map(({ printerId }) => printerId))).toEqual(new Set([slaPrinter.id, twin.id]))
+    })
+
+    it('saves a product’s link when a request waiting for its model was deleted since they were listed', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      await service.receiveStoreOrder(id, 'shopify', { ...order, id: 'order-2', number: '#1002', buyer })
+      const [waiting, deleted] = await storeRequests()
+      const listed = await repository.storeRequestsWaitingForModel(id, 'dragon')
+      expect(listed.toSorted()).toEqual([waiting!.id, deleted!.id].toSorted())
+      await repository.deleteRequest(deleted!.id)
+      vi.spyOn(repository, 'storeRequestsWaitingForModel').mockResolvedValueOnce(listed)
+
+      const copies = await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+
+      expect(copies.map(({ payload }) => (payload as CopyModelOperation).requestId)).toEqual([waiting!.id])
+      expect(await service.copyStoreModels(copies)).toEqual([waiting!.id])
+    })
+
+    it('finishes a copy left journaled by a failure once it has sat idle, without waiting for a restart', async () => {
+      const exception = vi.spyOn(telemetry, 'exception').mockImplementation(() => {})
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const requestId = (copy!.payload as CopyModelOperation).requestId
+      vi.spyOn(repository, 'completeCopyModelOperation').mockRejectedValueOnce(new Error('database locked'))
+      expect(await service.copyStoreModels([copy!])).toEqual([])
+      exception.mockRestore()
+
+      expect(await service.recoverStoreModelCopies(Date.now())).toEqual([])
+      expect(await repository.listOperations()).toHaveLength(1)
+
+      expect(await service.recoverStoreModelCopies(Date.now() + STALE_MODEL_COPY_MS + 1)).toEqual([requestId])
+      expect(await repository.getRequest(requestId)).toMatchObject({ fileName: 'model.stl' })
+      expect(await repository.listOperations()).toEqual([])
+    })
+
+    it('names the store order a request came from to anyone who sees the request, and nothing for any other request', async () => {
+      const id = await connected()
+      await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const [made] = await storeRequests()
+      const other = await request()
+
+      expect(await service.requestStoreOrder(made!.id, admin)).toEqual({ provider: 'shopify', orderNumber: '#1001' })
+      expect(await service.requestStoreOrder(made!.id, requester)).toEqual({ provider: 'shopify', orderNumber: '#1001' })
+      expect(await service.requestStoreOrder(other, admin)).toBeNull()
+      await expect(service.requestStoreOrder('missing', admin)).rejects.toMatchObject({ status: 404 })
+      await expect(service.requestStoreOrder(made!.id, requester, true)).rejects.toMatchObject({ status: 404 })
+      expect(await service.requestStoreOrder(made!.id, admin, true)).toEqual({ provider: 'shopify', orderNumber: '#1001' })
     })
 
     it('only clears the journal of a copy a restart interrupted after the request took it', async () => {

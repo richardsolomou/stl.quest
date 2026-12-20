@@ -1265,6 +1265,17 @@ export class STLQuestService {
     return { storeProducts: await this.repository.countStoreProductsWithModel(ids) }
   }
 
+  /**
+   * The store order a request came from, for anyone who sees the request, since its notes already name the order. A
+   * member who sees only their own requests gets a not-found for anyone else's, as the board leaves it out for them.
+   */
+  async requestStoreOrder(id: string, identity: Identity, ownRequestsOnly = false) {
+    const request = await this.requiredRequest(id)
+    if (identity.role !== 'admin' && ownRequestsOnly && request.ownerUserId !== identity.id)
+      throw new Response(this.text.access.notFound, { status: 404 })
+    return (await this.repository.requestStoreOrder(id)) ?? null
+  }
+
   async remove(id: string, identity: Identity) {
     const request = await this.repository.getRequest(id)
     if (!request) return
@@ -1523,13 +1534,14 @@ export class STLQuestService {
   async receiveStoreOrder(connectionId: string, provider: StoreProvider, order: StoreOrder) {
     const connection = await this.repository.storeConnection(connectionId)
     if (!connection) return []
-    const [links, consumables, offered, requester] = await Promise.all([
+    const [links, consumables, offered, requester, pickPrinter] = await Promise.all([
       Promise.all(
         order.lines.map(async (line) => line.productId && (await this.repository.storeProductLink(connectionId, line.productId))),
       ),
       this.consumables(),
       storedWorkspacePrintTypes(this.repository),
       this.storeRequester(order),
+      this.printerPicker(),
     ])
     const orderUrl = storeOrderUrl(provider, connection.shop, order.id)
     const requests = new Map<string, NewPrintRequest>()
@@ -1538,11 +1550,9 @@ export class STLQuestService {
       const link = links[index] || undefined
       // A line without a product, such as a custom item, never shows among the products to link, so it is only recorded.
       if (!line.productId || (link && !link.printed)) continue
-      requests.set(line.id, {
-        ...lineRequest(provider, order, line, orderUrl, this.text.stores),
-        ...requester,
-        ...(await this.storeLineTarget(line, link?.consumableId, consumables, offered)),
-      })
+      const request = lineRequest(provider, order, line, orderUrl, this.text.stores)
+      const { printType, materialId } = storeLineTarget(line, link?.consumableId, consumables, offered)
+      requests.set(line.id, { ...request, ...requester, ...pickPrinter(printType, request.quantity), materialId })
       if (link?.modelRequestId) models.set(line.id, link.modelRequestId)
     }
     const recorded = await this.repository.recordStoreOrder(connectionId, order, requests, Date.now())
@@ -1568,21 +1578,6 @@ export class STLQuestService {
     return requesterColumns({ kind: 'member', userId: owner })
   }
 
-  /**
-   * What a store line prints on: the product's material, or else the one its options name, with that material's print
-   * type, or the workspace's only print type. A material the workspace no longer prints with is left out, never refused,
-   * since a refused delivery only comes back.
-   */
-  private async storeLineTarget(line: StoreOrderLine, consumableId: string | undefined, consumables: Consumable[], offered: PrintType[]) {
-    const usable = consumables.filter(
-      (consumable): consumable is typeof consumable & { kind: PrintType } =>
-        !consumable.archived && isPrintType(consumable.kind) && offered.includes(consumable.kind),
-    )
-    const material = usable.find(({ id }) => id === consumableId) ?? lineMaterial(line, usable)
-    const printType = material?.kind ?? (offered.length === 1 ? offered[0] : undefined)
-    return { ...(await this.resolveTarget(printType)), materialId: material?.id }
-  }
-
   /** Journals a copy of the model request's model for each request, so a restart finishes the ones it interrupts. */
   private async beginModelCopies(modelRequestId: string, requestIds: string[]) {
     const model = await this.repository.getRequest(modelRequestId)
@@ -1601,8 +1596,9 @@ export class STLQuestService {
       try {
         await this.repository.beginOperation(id, payload)
       } catch (error) {
-        // Another change to the request began meanwhile, such as the same copy from a second save: it settles the model.
-        if (error instanceof Response && error.status === 409) continue
+        // Another change to the request began meanwhile, such as the same copy from a second save, and settles the model;
+        // or the request was deleted since the list, and needs none.
+        if (error instanceof Response && (error.status === 409 || error.status === 404)) continue
         throw error
       }
       copies.push({ id, state: 'prepared', payload })
@@ -1626,6 +1622,16 @@ export class STLQuestService {
     }
     if (copied.length) this.changed('request.updated')
     return copied
+  }
+
+  /**
+   * Finishes the store model copies a failure left journaled, such as a database error once the file was written, so
+   * their requests are not locked until the next start. Only copies idle for `STALE_MODEL_COPY_MS` are taken, so one
+   * still running is left alone. Returns the requests that got their model.
+   */
+  async recoverStoreModelCopies(now: number) {
+    const stale = await this.repository.listOperations(now - STALE_MODEL_COPY_MS)
+    return await this.copyStoreModels(stale.filter((operation) => operation.payload.kind === 'copyModel'))
   }
 
   async recoverOperations() {
@@ -3896,19 +3902,31 @@ export class STLQuestService {
       return { requestedPrintType: undefined, printerId: printerId ?? undefined, automaticPrinterAssignment: false }
     }
     if (normalizeBoardConfig(await this.repository.getSetting<Partial<BoardConfig>>('board')).manualPrinterAssignment) {
-      return { requestedPrintType, printerId: undefined, automaticPrinterAssignment: true }
+      return printerTarget(requestedPrintType, true, [], [])
     }
-    const profiles = await this.repository.listInventory('printers')
-    const automatic = automaticallyAssignedPrinter(
-      profiles,
-      await this.repository.listRequests(),
-      requestedPrintType,
-      excludeRequestId,
-      modelDimensions,
-    )
-    return automatic
-      ? { requestedPrintType: undefined, printerId: automatic.id, automaticPrinterAssignment: true }
-      : { requestedPrintType, printerId: undefined, automaticPrinterAssignment: true }
+    const [profiles, requests] = await Promise.all([this.repository.listInventory('printers'), this.repository.listRequests()])
+    return printerTarget(requestedPrintType, false, profiles, requests, excludeRequestId, modelDimensions)
+  }
+
+  /**
+   * Places a batch of new requests, such as a store order's lines, as `resolveTarget` places one: the board, printers
+   * and requests are read once, and each placement counts toward its printer's load before the next, so the batch spreads
+   * across printers instead of all landing on the one least loaded before it.
+   */
+  private async printerPicker() {
+    const [board, profiles, requests] = await Promise.all([
+      this.repository.getSetting<Partial<BoardConfig>>('board'),
+      this.repository.listInventory('printers'),
+      this.repository.listRequests(),
+    ])
+    const manual = normalizeBoardConfig(board).manualPrinterAssignment === true
+    const load: Pick<PrintRequest, 'id' | 'printerId' | 'counts'>[] = [...requests]
+    return (printType: PrintType | undefined, copies: number) => {
+      const target = printerTarget(printType, manual, profiles, load)
+      if (target.printerId)
+        load.push({ id: `placed-${load.length}`, printerId: target.printerId, counts: { [initialStatus().id]: copies } })
+      return target
+    }
   }
 
   private async validateTarget(requestedPrintType?: PrintType | null, printerId?: string | null, currentPrintType?: PrintType) {
@@ -4055,4 +4073,40 @@ function effectiveEstimate(request: PublicPrintRequest, field: 'material' | 'tim
   return field === 'material'
     ? (request.estimatedMaterialOverride ?? request.automaticEstimatedMaterial ?? Number.POSITIVE_INFINITY)
     : (request.estimatedPrintMinutesOverride ?? request.automaticEstimatedPrintMinutes ?? Number.POSITIVE_INFINITY)
+}
+
+/** How long a store model copy sits unchanged before a sweep takes it as abandoned rather than running. */
+export const STALE_MODEL_COPY_MS = 15 * 60_000
+
+/**
+ * Where a new request without a chosen printer goes: unassigned without a print type, waiting for an admin when the
+ * board assigns printers by hand, else on the least-loaded printer of its type that fits, or unassigned when none does.
+ */
+function printerTarget(
+  printType: PrintType | undefined,
+  manual: boolean,
+  profiles: PrinterProfile[],
+  requests: Pick<PrintRequest, 'id' | 'printerId' | 'counts'>[],
+  excludeRequestId?: string,
+  modelDimensions?: import('./types').ModelDimensions,
+) {
+  if (!printType) return { requestedPrintType: undefined, printerId: undefined, automaticPrinterAssignment: false }
+  const automatic = manual ? undefined : automaticallyAssignedPrinter(profiles, requests, printType, excludeRequestId, modelDimensions)
+  return automatic
+    ? { requestedPrintType: undefined, printerId: automatic.id, automaticPrinterAssignment: true }
+    : { requestedPrintType: printType, printerId: undefined, automaticPrinterAssignment: true }
+}
+
+/**
+ * What a store line prints on: the product's material, or else the one its options name, with that material's print
+ * type, or the workspace's only print type. A material the workspace no longer prints with is left out, never refused,
+ * since a refused delivery only comes back.
+ */
+function storeLineTarget(line: StoreOrderLine, consumableId: string | undefined, consumables: Consumable[], offered: PrintType[]) {
+  const usable = consumables.filter(
+    (consumable): consumable is typeof consumable & { kind: PrintType } =>
+      !consumable.archived && isPrintType(consumable.kind) && offered.includes(consumable.kind),
+  )
+  const material = usable.find(({ id }) => id === consumableId) ?? lineMaterial(line, usable)
+  return { printType: material?.kind ?? (offered.length === 1 ? offered[0] : undefined), materialId: material?.id }
 }

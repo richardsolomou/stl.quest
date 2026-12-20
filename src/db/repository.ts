@@ -74,7 +74,14 @@ import type { ApiToken, ApiTokenScope } from '../core/apiTokens'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
-import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView } from '../core/storeOrders'
+import type {
+  RequestStoreOrder,
+  StoreConnectionView,
+  StoreModelView,
+  StoreOrder,
+  StoreProductLink,
+  StoreProductView,
+} from '../core/storeOrders'
 import { QuantityEditRefused } from '../core/request'
 import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from '../core/requestForm'
 import { supportsDatabaseBackup, type DatabaseBackend } from './backend'
@@ -5033,6 +5040,20 @@ export class DrizzleRepository implements Repository {
     })
   }
 
+  async requestStoreOrder(requestId: string): Promise<RequestStoreOrder | undefined> {
+    const workspaceId = await this.workspace()
+    return await this.database
+      .select({ provider: storeConnections.provider, orderNumber: storeOrderLines.orderNumber })
+      .from(storeOrderLines)
+      .innerJoin(
+        storeConnections,
+        and(eq(storeConnections.workspaceId, storeOrderLines.workspaceId), eq(storeConnections.id, storeOrderLines.connectionId)),
+      )
+      .where(and(eq(storeOrderLines.workspaceId, workspaceId), eq(storeOrderLines.requestId, requestId)))
+      .limit(1)
+      .get()
+  }
+
   async storeRequestsWaitingForModel(connectionId: string, productId: string) {
     const workspaceId = await this.workspace()
     const rows = await this.database
@@ -5761,12 +5782,17 @@ export class DrizzleRepository implements Repository {
     return { state: operation.state, payload: payload as Extract<OperationPayload, { kind: K }> }
   }
 
-  async listOperations() {
+  async listOperations(updatedBefore?: number) {
+    const workspaceId = await this.workspace()
     return (
       await this.database
         .select({ id: operations.id, state: operations.state, payloadJson: operations.payloadJson })
         .from(operations)
-        .where(eq(operations.workspaceId, await this.workspace()))
+        .where(
+          updatedBefore === undefined
+            ? eq(operations.workspaceId, workspaceId)
+            : and(eq(operations.workspaceId, workspaceId), lt(operations.updatedAt, updatedBefore)),
+        )
         .orderBy(operations.createdAt)
         .all()
     ).map((row) => ({

@@ -89,6 +89,8 @@ export const requests = {
     copyCount: (count: number) => `${count} ${count === 1 ? 'copy' : 'copies'}`,
     openSourceLink: 'Open source link',
     linkOnly: 'Link only — no model file is stored.',
+    storeOrder: (store: string, number: string) => `${store} order ${number}`,
+    waitingForStoreModel: 'Waiting for this product’s model, which is copied here once the product is linked to one.',
   },
   modelField: {
     chooseReplacement: 'Choose the model that replaces it',

@@ -91,6 +91,8 @@ export const requests: typeof en = {
     copyCount: (count: number) => `${count} ${count === 1 ? 'copie' : 'copies'}`,
     openSourceLink: 'Ouvrir le lien source',
     linkOnly: 'Lien uniquement — aucun fichier de modèle n’est stocké.',
+    storeOrder: (store: string, number: string) => `Commande ${store} ${number}`,
+    waitingForStoreModel: 'En attente du modèle de ce produit, qui est copié ici dès que le produit est associé à un modèle.',
   },
   modelField: {
     chooseReplacement: 'Choisissez le modèle qui le remplace',

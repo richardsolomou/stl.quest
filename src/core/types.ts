@@ -24,7 +24,15 @@ import type { PendingOrder, ReceivedOrder } from './orders/pendingOrders'
 import type { SlicerId } from './slicers'
 import type { Consumable } from './consumables'
 import type { Store } from './stores'
-import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView, StoreProvider } from './storeOrders'
+import type {
+  RequestStoreOrder,
+  StoreConnectionView,
+  StoreModelView,
+  StoreOrder,
+  StoreProductLink,
+  StoreProductView,
+  StoreProvider,
+} from './storeOrders'
 import type { NewWebhookEndpoint, WebhookDeliveryLogEntry, WebhookEndpoint, WebhookEventType, WebhookTestData } from './webhooks'
 
 export type Role = 'admin' | 'requester'
@@ -692,6 +700,8 @@ interface RepositoryShape {
   ): { lineId: string; requestId?: string }[]
   /** Requests made from the product's order lines that still have no model, oldest first. */
   storeRequestsWaitingForModel(connectionId: string, productId: string): string[]
+  /** The store and order number a request's order line came from, when a store order made it. */
+  requestStoreOrder(requestId: string): RequestStoreOrder | undefined
   /** Orders received after `since` that wait to be confirmed, newest first. */
   listPendingOrders(since: number): PendingOrder[]
   /** Stores an order to confirm; false, storing nothing, when the workspace already has one from the same message. */
@@ -838,7 +848,8 @@ interface RepositoryShape {
   completeRepeatOperation(id: string, payload: RepeatOperation): string
   /** Puts the copied model on the request unless it has one by now; false when it had. */
   completeCopyModelOperation(id: string, payload: CopyModelOperation): boolean
-  listOperations(): PendingOperation[]
+  /** Every unfinished operation, oldest first; with `updatedBefore`, only those that last moved on before then. */
+  listOperations(updatedBefore?: number): PendingOperation[]
   finishOperation(id: string): void
   abandonOperation(id: string): void
 }

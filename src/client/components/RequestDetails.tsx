@@ -1,5 +1,6 @@
 import type { PublicPrintRequest } from '../../core/types'
 import { Badge } from '@/components/ui/badge'
+import { cn } from '@/lib/utils'
 import { requesterColor, requesterLabel } from '../requester'
 import { DetailRow } from './DetailRow'
 import { PrintTypeBadge } from './PrintType'
@@ -10,13 +11,16 @@ import { RequestActualCost } from './RequestActualCost'
 import { RequestCharge } from './RequestCharge'
 import { RequestPlates } from './plates/RequestPlates'
 import { ExternalLink } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { requestStoreOrderQuery } from '../queries'
+import { STORE_PROVIDER_NAMES } from '../../core/storeOrders'
 import { useI18n } from '../i18n'
 import { statusText } from '../../core/i18n'
 import { workflow } from '../../core/workflow'
 import { CopyCells } from './CopyCells'
 import { StatusDot } from './StatusDot'
 import { AgeStamp } from './AgeStamp'
-import { useUsageTracking } from '../workspace'
+import { useUsageTracking, useWorkspaceSlug } from '../workspace'
 import { RequestTrackingLink } from './RequestTrackingLink'
 import { RequestContact } from './RequestContact'
 
@@ -103,23 +107,39 @@ export function RequestDetails({
             )}
           </>
         )}
-        {request.sourceUrl && (
-          <DetailRow label={t.requests.fields.source}>
-            <a
-              className="inline-flex max-w-full items-center gap-1.5 break-all font-medium text-foreground underline decoration-primary decoration-2 underline-offset-4 hover:decoration-foreground"
-              href={request.sourceUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={t.requests.details.openSourceLink}
-            >
-              {sourceLabel(request.sourceUrl)}
-              <ExternalLink className="size-3.5 shrink-0" />
-            </a>
-            {!request.hasFile && <p className="mt-0.5 text-xs text-muted-foreground">{t.requests.details.linkOnly}</p>}
-          </DetailRow>
-        )}
+        {request.sourceUrl && <RequestSource request={request} sourceUrl={request.sourceUrl} />}
       </dl>
     </div>
+  )
+}
+
+/** A store order's request names its order, and says it waits for the product's model rather than being link only. */
+function RequestSource({ request, sourceUrl }: { request: PublicPrintRequest; sourceUrl: string }) {
+  const { t } = useI18n()
+  const workspaceSlug = useWorkspaceSlug()
+  const order = useQuery(requestStoreOrderQuery(workspaceSlug, request.id)).data
+  return (
+    <DetailRow label={t.requests.fields.source}>
+      <a
+        className={cn(
+          'inline-flex max-w-full items-center gap-1.5 font-medium text-foreground underline decoration-primary decoration-2 underline-offset-4 hover:decoration-foreground',
+          // A link breaks anywhere, as a long address must; an order's name breaks between words.
+          order ? 'break-words' : 'break-all',
+        )}
+        href={sourceUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={t.requests.details.openSourceLink}
+      >
+        {order ? t.requests.details.storeOrder(STORE_PROVIDER_NAMES[order.provider], order.orderNumber) : sourceLabel(sourceUrl)}
+        <ExternalLink className="size-3.5 shrink-0" />
+      </a>
+      {!request.hasFile && (
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {order ? t.requests.details.waitingForStoreModel : t.requests.details.linkOnly}
+        </p>
+      )}
+    </DetailRow>
   )
 }
 
