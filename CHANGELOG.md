@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.41.0
+
+### Minor Changes
+
+- 812c1f7: Accept STEP and STP models wherever models upload, so that a CAD part gets a thumbnail, an interactive preview, a volume estimate, and an STL that slicers and plates use, while its original stays downloadable.
+
 ## 2.40.0
 
 ### Minor Changes
