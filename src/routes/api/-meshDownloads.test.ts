@@ -1,21 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PrintRequest } from '../../core/types'
+import { AssetMemoryBusyError } from '../../server/assets/queue'
 
 // Both routes hand out the mesh behind a request; for a STEP model that is the STL the asset worker tessellated from it.
 const read = vi.fn(async (relativePath: string) => ({ stream: new Blob([relativePath]).stream(), size: relativePath.length }))
 let printRequest: PrintRequest | undefined
+let link: { requestId: string } | { plateId: string } = { requestId: 'request' }
+const openPlate = vi.fn()
 
 const context = {
   identity: { id: 'admin', role: 'admin' },
-  assets: { read },
+  assets: { read, stat: async () => ({ size: 1 }) },
   repository: { listInventory: async () => [] },
-  service: { getRequest: async () => printRequest },
+  service: {
+    getRequest: async () => printRequest,
+    plateModels: async () => ({
+      plate: { number: 3 },
+      models: [{ requestId: 'request', name: 'SQ-7 bracket.stl', path: 'models/a__bracket.stl', copies: 1, updatedAt: 0 }],
+      skipped: 0,
+    }),
+  },
+  plateFiles: { open: openPlate },
 }
 
 vi.mock('../../server/app', () => ({
   app: async () => ({
     workspace: async () => context,
-    slicerLinkWorkspace: async () => ({ ...context, link: { requestId: 'request' } }),
+    slicerLinkWorkspace: async () => ({ ...context, link }),
     telemetry: { capture: () => {} },
   }),
   memberSeesOnlyOwnRequests: async () => false,
@@ -41,6 +52,7 @@ const stepRequest = (meshPath?: string) =>
 
 beforeEach(() => {
   read.mockClear()
+  link = { requestId: 'request' }
 })
 
 describe('model downloads', () => {
@@ -106,6 +118,16 @@ describe('slicer links', () => {
 
     expect(read).toHaveBeenCalledWith('models/a__bracket.3mf')
     expect(response.headers.get('content-disposition')).toBe('attachment; filename="SQ-7 bracket.3mf"')
+  })
+
+  it('tells a slicer to try a plate again later when its build waited too long for memory', async () => {
+    link = { plateId: 'plate' }
+    openPlate.mockRejectedValueOnce(new AssetMemoryBusyError())
+    const response = await fetchModel()
+
+    expect(response.status).toBe(429)
+    expect(response.headers.get('retry-after')).toBe('60')
+    expect(await response.text()).toMatch(/try again in a minute/)
   })
 
   it('refuses a STEP model that has no tessellated STL yet', async () => {

@@ -3,6 +3,7 @@ import { assetContentType } from '../../core/assetKeys'
 import { plateFileName } from '../../core/plates'
 import { requestMeshFileName, requestMeshPath, taggedFileName } from '../../core/request'
 import { app } from '../../server/app'
+import { ASSET_MEMORY_BUSY_RETRY_SECONDS, AssetMemoryBusyError } from '../../server/assets/queue'
 import { assetResponse, attachmentDisposition } from '../../server/assetDownloads'
 import { authorizedRequestAsset, requestPrintType } from '../../server/requestAssetAccess'
 import { withRequestContext } from '../../server/requestContext'
@@ -26,6 +27,11 @@ async function plateFile(instance: App, context: NonNullable<Awaited<ReturnType<
   } catch (error) {
     if (error instanceof PlateModelError)
       return new Response(serverMessages().server.plates.unconvertible(error.model.name), { status: 422 })
+    if (error instanceof AssetMemoryBusyError)
+      return new Response(serverMessages().server.publicUpload.processingBusy, {
+        status: 429,
+        headers: { 'Retry-After': ASSET_MEMORY_BUSY_RETRY_SECONDS },
+      })
     throw error
   }
   instance.telemetry.capture(context.identity.id, 'slicer_plate_served', {

@@ -1,4 +1,5 @@
 import { bambuddyReport, MAX_PRINT_EVENT_BODY_BYTES, MAX_SLICED_FILE_BYTES } from '../core/printJobs'
+import { ASSET_MEMORY_BUSY_RETRY_SECONDS, AssetMemoryBusyError } from './assets/queue'
 import { ingestProblem, ingestWorkspace, readIngest, readIngestBytes } from './ingest'
 import { serverMessages } from './locale'
 import { fixedWindowLimiter } from './rateLimit'
@@ -76,7 +77,14 @@ export async function receiveSlicedFileRequest(request: Request) {
   if (read instanceof Response) return read
   if (!query.success) return ingestProblem(400, invalid)
   const { assetQueue, service } = read.context
-  await service.receivePrintSlicedFile(query.data, (stoppedAt) => assetQueue.readSlicedFile(read.body, stoppedAt))
+  try {
+    await service.receivePrintSlicedFile(query.data, (stoppedAt) => assetQueue.readSlicedFile(read.body, stoppedAt))
+  } catch (error) {
+    // The file waited too long for room in the asset memory budget, so the bridge sends it again rather than skip it.
+    if (error instanceof AssetMemoryBusyError)
+      return ingestProblem(429, serverMessages().server.publicUpload.processingBusy, { 'Retry-After': ASSET_MEMORY_BUSY_RETRY_SECONDS })
+    throw error
+  }
   return new Response(null, { status: 204 })
 }
 
