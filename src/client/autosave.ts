@@ -5,6 +5,8 @@ export type AutosaveState = { status: AutosaveStatus; error?: unknown }
 
 type Timers = { set: (callback: () => void, ms: number) => unknown; clear: (handle: unknown) => void }
 
+const INVALID = Symbol('invalid')
+
 const globalTimers: Timers = {
   set: (callback, ms) => setTimeout(callback, ms),
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -29,8 +31,8 @@ export function createAutosaver<T>({
   timers?: Timers
 }) {
   let saved = JSON.stringify(initial)
-  // What is on screen, undefined while it is invalid.
-  let edited: string | undefined = saved
+  // What is on screen, or INVALID: a cleared value's key is undefined too, so it needs its own mark.
+  let edited: string | undefined | typeof INVALID = saved
   // The newest valid value that is not stored yet, kept after a failure so a retry can send it.
   let next: { value: T; key: string } | undefined
   let timer: unknown
@@ -52,7 +54,7 @@ export function createAutosaver<T>({
 
   function change(value: T, valid = true) {
     if (!valid) {
-      edited = undefined
+      edited = INVALID
       next = undefined
       cancel()
       if (!running) settle()
