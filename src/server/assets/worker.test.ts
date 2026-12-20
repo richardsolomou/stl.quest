@@ -71,6 +71,17 @@ it('measures a mesh pass’s peak in its own worker, counting at least the file 
   expect(reply.meshMemory.peakBytes).toBeGreaterThan(fileBytes)
 }, 60_000)
 
+it('stops a mesh pass that would hold more than it reserved, and says what its triangles need', async () => {
+  const file = gridObj(400)
+  const reply = (await runWorker(file, {
+    mode: 'visual',
+    wants: { thumbnail: true, preview: false, tessellate: false },
+    reservedBytes: file.byteLength,
+  })) as { ok: boolean; demand: { bytes: number; triangles: number } }
+  expect(reply).toMatchObject({ ok: false, demand: { triangles: 400 * 400 * 2 } })
+  expect(reply.demand.bytes).toBeGreaterThan(file.byteLength)
+}, 60_000)
+
 it('tessellates a STEP model and leaves a corrupt one as an invalid mesh', async () => {
   const step = new Uint8Array(fs.readFileSync(new URL('../../../e2e/fixtures/step/assembly.step', import.meta.url)))
   const corrupt = step.slice(0, 9_000)

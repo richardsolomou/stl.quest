@@ -5,6 +5,7 @@ import {
   ASSET_GENERATION_MEMORY_MULTIPLIER,
   assetGenerationCoverage,
   assetGenerationReservation,
+  meshPassBytes,
   PREVIEW_ENCODING_BYTES,
   PREVIEW_MIN_BYTES,
   PREVIEW_MIN_TRIANGLES,
@@ -46,6 +47,20 @@ it('reserves a preview’s encoding only for a mesh that may get one', () => {
     1000 * ASSET_GENERATION_MEMORY_MULTIPLIER + PREVIEW_ENCODING_BYTES,
     1000 * ASSET_GENERATION_MEMORY_MULTIPLIER + PREVIEW_ENCODING_BYTES,
   ])
+})
+
+it('holds for a mesh pass what its parse said, or its triangle list and its preview, whichever is more', () => {
+  const triangles = PREVIEW_MIN_TRIANGLES + 1
+  const listed = MB + triangles * 36
+  const previewed = listed + triangles * PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE + PREVIEW_ENCODING_BYTES
+  expect(meshPassBytes(MB, { triangles, bytes: 0 }, true)).toBe(previewed)
+  expect(meshPassBytes(MB, { triangles, bytes: 0 }, false)).toBe(listed)
+  expect(meshPassBytes(MB, { triangles, bytes: previewed + 1 }, true)).toBe(previewed + 1)
+  // A small mesh of few triangles gets no preview, so it holds none of one, as `generateVisualAssets` decides.
+  expect(meshPassBytes(MB, { triangles: PREVIEW_MIN_TRIANGLES, bytes: 0 }, true)).toBe(MB + PREVIEW_MIN_TRIANGLES * 36)
+  expect(meshPassBytes(PREVIEW_MIN_BYTES + 1, { triangles: 1, bytes: 0 }, true)).toBe(
+    PREVIEW_MIN_BYTES + 1 + 36 + PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE + PREVIEW_ENCODING_BYTES,
+  )
 })
 
 it('reserves for a binary STL its file, its triangle list, and its preview’s simplification', () => {

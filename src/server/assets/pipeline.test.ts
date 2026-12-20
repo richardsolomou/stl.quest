@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { generateVisualAssets } from './pipeline'
+import { MeshDemandRefused } from '../../core/mesh/demand'
 import { decodePreviewMesh } from '../../core/mesh/previewMesh'
+import { assetGenerationReservation, meshPassBytes, PREVIEW_ENCODING_BYTES } from '../../core/uploadLimits'
+import { denseThreeMf, gridObj, previewFormatMesh } from '../../../e2e/fixtures/denseMesh'
 import { exportBinaryStl, InvalidMeshError, parseStl } from '../../core/mesh/stl'
 import { zipSync, strToU8 } from 'fflate'
 import fs from 'node:fs'
@@ -195,6 +198,61 @@ endsolid probe`)
     },
     60_000,
   )
+
+  describe('a mesh denser than its reservation covers', () => {
+    // Each pass reserves what its file's size covers, then what each refusal says, until one goes through.
+    async function reservedUntilDone(file: Uint8Array, name: string, preview: boolean) {
+      const thumbnails: Uint8Array[] = []
+      const refusals: MeshDemandRefused[] = []
+      let reserved = assetGenerationReservation(name, file.byteLength, preview)
+      for (;;) {
+        try {
+          const generated = await generateVisualAssets(
+            file.slice(),
+            { thumbnail: true, preview, tessellate: false },
+            (thumbnail) => void thumbnails.push(thumbnail),
+            reserved,
+          )
+          return { generated, reserved, refusals, thumbnails }
+        } catch (error) {
+          if (!(error instanceof MeshDemandRefused)) throw error
+          // A refusal comes before the pass draws its thumbnail, and asks for more than it held.
+          expect(thumbnails).toHaveLength(0)
+          expect(error.bytes).toBeGreaterThan(reserved)
+          refusals.push(error)
+          reserved = error.bytes
+        }
+      }
+    }
+
+    it.each([
+      ['a 3MF placing its grid many times', 'dense.3mf', () => denseThreeMf(40, 160), 3200 * 160, [true, false]],
+      ['an OBJ of quads', 'grid.obj', () => gridObj(460), 460 * 460 * 2, [true, false]],
+      ['a .stl holding the preview format', 'model.stl', () => previewFormatMesh(460), 460 * 460 * 2, [true, false]],
+    ])(
+      'stops %s before it holds more than it reserved, and goes through holding what its triangles need',
+      async (_, name, make, triangles, previews) => {
+        for (const preview of previews) {
+          const file = await make()
+          const { generated, reserved, refusals, thumbnails } = await reservedUntilDone(file, name, preview)
+          expect(refusals.length, `${name} preview ${preview}`).toBeGreaterThan(0)
+          expect(refusals.at(-1)!.triangles).toBe(triangles)
+          expect(generated.meshMemory?.triangles).toBe(triangles)
+          expect(reserved).toBeGreaterThanOrEqual(meshPassBytes(file.byteLength, { triangles, bytes: 0 }, preview))
+          expect(Boolean(generated.previewStl)).toBe(preview)
+          expect(thumbnails).toHaveLength(1)
+        }
+      },
+      60_000,
+    )
+
+    it('reserves a preview’s encoding for a .stl holding the preview format, whose name says it gets none', async () => {
+      const file = await previewFormatMesh(460)
+      expect(assetGenerationReservation('model.stl', file.byteLength)).toBeLessThan(PREVIEW_ENCODING_BYTES)
+      const { reserved } = await reservedUntilDone(file, 'model.stl', true)
+      expect(reserved).toBeGreaterThan(PREVIEW_ENCODING_BYTES)
+    }, 60_000)
+  })
 
   it('leaves a mesh pass’s peak unknown on the main thread, which it shares with requests and other passes', async () => {
     const { meshMemory } = await generateVisualAssets(sphereStl(24, 32), { thumbnail: true, preview: false, tessellate: false })

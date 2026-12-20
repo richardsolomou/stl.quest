@@ -1,3 +1,4 @@
+import type { MeshDemandCheck } from './demand'
 import { InvalidMeshError } from './stl'
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer'
 
@@ -74,7 +75,8 @@ export async function encodePreviewMesh(positions: Float32Array, indices: Uint32
   return output
 }
 
-export async function decodePreviewMesh(file: Uint8Array): Promise<Float32Array | undefined> {
+/** Reads a preview mesh, or undefined when `file` holds none. `check` learns what it holds from its header first. */
+export async function decodePreviewMesh(file: Uint8Array, check?: MeshDemandCheck): Promise<Float32Array | undefined> {
   if (file.byteLength < HEADER_BYTES) return undefined
   const view = new DataView(file.buffer, file.byteOffset, file.byteLength)
   const magic = view.getUint32(0)
@@ -90,6 +92,9 @@ export async function decodePreviewMesh(file: Uint8Array): Promise<Float32Array 
     throw new Error('invalid preview mesh length')
   }
   const bounds = previewBounds(view, 20)
+  // The decoder copies the file in and the vertices and indices out of its WebAssembly heap, beside the triangle list.
+  const decoded = vertexCount * VERTEX_STRIDE + triangleCount * 3 * 4
+  check?.({ triangles: triangleCount, bytes: file.byteLength * 2 + decoded * 2 + triangleCount * 9 * 4 })
   const vertices = new Uint8Array(vertexCount * VERTEX_STRIDE)
   const indices = new Uint8Array(triangleCount * 3 * 4)
   await MeshoptDecoder.ready

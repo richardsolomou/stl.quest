@@ -1,4 +1,5 @@
 import { ASSET_GENERATION_MEMORY_MULTIPLIER } from '../uploadLimits'
+import type { MeshDemandCheck } from './demand'
 import { InvalidMeshError } from './stl'
 
 // Decoding a whole OBJ into one string (as three-stdlib's OBJLoader does) costs about 20x the
@@ -30,14 +31,26 @@ function afterLeadingComments(file: Uint8Array) {
   return index
 }
 
-export function parseObj(file: Uint8Array): Float32Array {
-  let vertices = new Float32Array(3 * 1024)
-  let corners = new Uint32Array(3 * 1024)
-  let vertexCount = 0
-  let cornerCount = 0
+/**
+ * Parses an OBJ into a triangle list. Its vertices and faces are counted first, so `check` learns what the parse holds
+ * before it allocates, and the arrays are allocated once at their size rather than grown.
+ */
+export function parseObj(file: Uint8Array, check?: MeshDemandCheck): Float32Array {
+  const count = countObj(file)
   const maxCorners =
     3 *
     Math.floor(Math.max(file.byteLength * (ASSET_GENERATION_MEMORY_MULTIPLIER - 2), MIN_POSITION_BYTES) / (3 * POSITION_BYTES_PER_CORNER))
+  const cornerCapacity = Math.min(count.triangles * 3, maxCorners)
+  check?.({
+    triangles: cornerCapacity / 3,
+    // Reading the text a chunk at a time leaves about one more file of it behind before it is collected, measured in
+    // resident memory at 0.8 bytes a byte on an OBJ of 2 million triangles.
+    bytes: file.byteLength * 2 + count.vertices * 12 + cornerCapacity * (4 + POSITION_BYTES_PER_CORNER),
+  })
+  const vertices = new Float32Array(count.vertices * 3)
+  const corners = new Uint32Array(cornerCapacity)
+  let vertexCount = 0
+  let cornerCount = 0
   const resolve = (reference: string) => {
     const index = Number.parseInt(reference, 10)
     const resolved = index > 0 ? index - 1 : vertexCount + index
@@ -47,7 +60,7 @@ export function parseObj(file: Uint8Array): Float32Array {
   }
   for (const fields of objRecords(file)) {
     if (fields[0] === 'v') {
-      if (vertexCount * 3 === vertices.length) vertices = grow(vertices)
+      if (vertexCount === count.vertices) throw new Error('OBJ holds more vertices than were counted')
       vertices[vertexCount * 3] = Number.parseFloat(fields[1])
       vertices[vertexCount * 3 + 1] = Number.parseFloat(fields[2])
       vertices[vertexCount * 3 + 2] = Number.parseFloat(fields[3])
@@ -58,7 +71,7 @@ export function parseObj(file: Uint8Array): Float32Array {
       for (let corner = 3; corner < fields.length; corner++) {
         const current = resolve(fields[corner])
         if (cornerCount === maxCorners) throw new InvalidMeshError('OBJ faces exceed the memory budget')
-        if (cornerCount === corners.length) corners = grow(corners)
+        if (cornerCount === corners.length) throw new Error('OBJ holds more faces than were counted')
         corners[cornerCount++] = first
         corners[cornerCount++] = previous
         corners[cornerCount++] = current
@@ -82,10 +95,42 @@ export function parseObj(file: Uint8Array): Float32Array {
   return positions
 }
 
-function grow<T extends Float32Array | Uint32Array>(values: T): T {
-  const next = new (values.constructor as new (length: number) => T)(values.length * 2)
-  next.set(values)
-  return next
+/**
+ * The most vertices and triangles `objRecords` can yield, counted from the bytes without decoding them. Every byte
+ * outside ASCII counts as a separator, so the count never falls below the records' own, which split on Unicode spaces
+ * too: a byte that is not one only splits a field the records keep whole, and adds a corner they lack.
+ */
+export function countObj(file: Uint8Array) {
+  let vertices = 0
+  let triangles = 0
+  let fields = 0
+  let first = 0
+  let field = false
+  const endLine = () => {
+    if (first === 0x76) vertices++
+    else if (first === 0x66 && fields > 3) triangles += fields - 3
+    fields = 0
+    first = 0
+    field = false
+  }
+  for (let index = 0; index < file.length; index++) {
+    const byte = file[index]
+    if (byte === BACKSLASH && (file[index + 1] === LINE_FEED || file[index + 1] === CARRIAGE_RETURN)) {
+      // A continued line goes on past its break, which reads as a space.
+      index += file[index + 1] === CARRIAGE_RETURN && file[index + 2] === LINE_FEED ? 2 : 1
+      field = false
+    } else if (byte === LINE_FEED || byte === CARRIAGE_RETURN) endLine()
+    else if (byte === 0x20 || (byte >= 0x09 && byte <= 0x0c) || byte >= 0x80) field = false
+    else if (field) {
+      // A first field longer than one byte names no vertex or face.
+      if (fields === 1) first = -1
+    } else {
+      field = true
+      if (++fields === 1) first = byte
+    }
+  }
+  endLine()
+  return { vertices, triangles }
 }
 
 function* objRecords(file: Uint8Array): Generator<string[]> {

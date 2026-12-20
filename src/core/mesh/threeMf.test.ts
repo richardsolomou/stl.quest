@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { strToU8, zipSync } from 'fflate'
+import { denseThreeMf } from '../../../e2e/fixtures/denseMesh'
+import { type MeshDemand, MeshDemandRefused } from './demand'
 import { InvalidMeshError } from './stl'
-import { modelXml, readThreeMfArchive, isModelPart } from './threeMfArchive'
-import { parseThreeMf } from './threeMf'
+import { modelXml, readThreeMfArchive, isModelPart, scanModelXml } from './threeMfArchive'
+import { parseThreeMf, THREE_MF_TAG_BYTES, THREE_MF_PARSER_BYTES } from './threeMf'
 
 describe('parseThreeMf failures', () => {
   it('names the unzip stage and keeps the cause when the archive is not a zip', () => {
@@ -40,5 +42,55 @@ describe('parseThreeMf failures', () => {
   it('keeps a precise message for a well-formed archive that holds no model', () => {
     const archive = zipSync({ '[Content_Types].xml': strToU8('<Types/>') })
     expect(() => parseThreeMf(archive)).toThrow(new InvalidMeshError('3MF does not contain a model'))
+  })
+})
+
+describe('3MF demand', () => {
+  it('counts a part’s tags and its triangles, not the list that holds them', () => {
+    const xml =
+      '<model><mesh><triangles><triangle v1="0" v2="1" v3="2"/><triangle\tv1="0" v2="2" v3="1"></triangle></triangles></mesh></model>'
+    expect(scanModelXml(strToU8(xml))).toEqual({ xml, tags: 9, triangles: 2 })
+  })
+
+  it('tells what the parse holds before inflating, before building the XML, and before writing what the build places', () => {
+    // A 20 × 20 grid of 800 triangles, placed three times through components.
+    const file = denseThreeMf(20, 3)
+    const inflated = Object.values(readThreeMfArchive(file, isModelPart)).reduce((total, part) => total + part.byteLength, 0)
+    const { tags } = scanModelXml(readThreeMfArchive(file, isModelPart)['3D/3dmodel.model'])
+    const demands: MeshDemand[] = []
+    const positions = parseThreeMf(file, (demand) => void demands.push(demand))
+
+    expect(positions.length / 9).toBe(2400)
+    const parsed = file.byteLength + inflated * 3 + THREE_MF_PARSER_BYTES + tags * THREE_MF_TAG_BYTES
+    expect(demands).toEqual([
+      // Its tags foretold from its size, before it is inflated.
+      { triangles: 0, bytes: expect.any(Number) },
+      { triangles: 800, bytes: parsed },
+      // The triangle list, and the placed mesh's 441 vertices in double precision.
+      { triangles: 2400, bytes: parsed + 2400 * 36 + 441 * 24 },
+    ])
+    // Inflating holds its text, which the forecast covers whatever the tags turn out to be.
+    expect(demands[0].bytes).toBeGreaterThanOrEqual(file.byteLength + inflated * 3)
+  })
+
+  it.each([0, 1, 2])('lets a refusal at demand %i through, rather than calling the file invalid', (refusedAt) => {
+    const refused = new MeshDemandRefused(1, 0)
+    let demand = 0
+    expect(() =>
+      parseThreeMf(denseThreeMf(4, 2), () => {
+        if (demand++ === refusedAt) throw refused
+      }),
+    ).toThrow(refused)
+  })
+
+  it('inflates no more than the directory declared for a caller that learns it, and as before for one that does not', () => {
+    const file = zipSync({ '3D/model.model': strToU8('<model/>'.repeat(64)) })
+    const directory = new DataView(file.buffer, file.byteOffset).getUint32(file.length - 6, true)
+    // The directory's record of the model's inflated size, under what its member holds.
+    new DataView(file.buffer, file.byteOffset).setUint32(directory + 24, 8, true)
+    const declared: number[] = []
+    expect(() => readThreeMfArchive(file, isModelPart, (bytes) => void declared.push(bytes))).toThrow('3MF exceeds the extraction budget')
+    expect(declared).toEqual([8])
+    expect(Object.keys(readThreeMfArchive(file, isModelPart))).toEqual(['3D/model.model'])
   })
 })
