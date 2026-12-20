@@ -7405,6 +7405,46 @@ describe('STLQuestService crash recovery', () => {
       expect(await repository.listOperations()).toEqual([])
     })
 
+    it('leaves a copy another instance’s sweep is running to it when an instance starts, and takes it once idle', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const requestId = (copy!.payload as CopyModelOperation).requestId
+      // The sweep on another instance claims the copy and is still writing it.
+      expect(await repository.claimOperation(copy!.id, copy!.updatedAt!, Date.now())).toBe(true)
+
+      await service.recoverOperations({ copiesIdleBefore: Date.now() - STALE_MODEL_COPY_MS })
+
+      expect(await repository.listOperations()).toHaveLength(1)
+      expect((await repository.getRequest(requestId))?.filePath).toBeUndefined()
+
+      await service.recoverOperations({ copiesIdleBefore: Date.now() + STALE_MODEL_COPY_MS })
+
+      expect(await repository.getRequest(requestId)).toMatchObject({ fileName: 'model.stl' })
+      expect(await repository.listOperations()).toEqual([])
+    })
+
+    it('leaves a copy another run claimed after a start read the journal to that run', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const requestId = (copy!.payload as CopyModelOperation).requestId
+      const read = repository.listOperations.bind(repository)
+      vi.spyOn(repository, 'listOperations').mockImplementationOnce(async (updatedBefore) => {
+        const listed = await read(updatedBefore)
+        // Another run claims the copy between the start's read and its own claim, and is still writing it.
+        expect(await repository.claimOperation(copy!.id, copy!.updatedAt!, Date.now())).toBe(true)
+        return listed
+      })
+
+      await service.recoverOperations()
+
+      expect((await repository.getRequest(requestId))?.filePath).toBeUndefined()
+      expect(await repository.listOperations()).toHaveLength(1)
+    })
+
     it('leaves an idle copy journaled while a storage migration pauses assets, and finishes it after', async () => {
       const exception = vi.spyOn(telemetry, 'exception').mockImplementation(() => {})
       const id = await connected()

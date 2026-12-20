@@ -1648,7 +1648,7 @@ export class STLQuestService {
       try {
         // A copy another run took since this list was read, such as the sweep taking one a long batch had not reached
         // yet, is that run's to finish.
-        if (copy.updatedAt !== undefined && !(await this.repository.claimOperation(copy.id, copy.updatedAt, Date.now()))) continue
+        if (!(await this.claimCopy(copy))) continue
         const requestId = await this.resumeOperation(copy)
         if (requestId) copied.push(requestId)
       } catch (error) {
@@ -1685,8 +1685,24 @@ export class STLQuestService {
     await this.assets.remove(destinationPath).catch(() => undefined)
   }
 
-  async recoverOperations() {
-    for (const operation of await this.repository.listOperations()) await this.resumeOperation(operation)
+  /**
+   * Replays the journal after a start. Each store model copy is claimed first, as the sweep claims it, so one another run
+   * took since the list was read stays that run's. With other instances about, `copiesIdleBefore` leaves a copy changed
+   * since then to the sweep: it may still be running on another instance, and the sweep takes it once it sits idle.
+   */
+  async recoverOperations({ copiesIdleBefore }: { copiesIdleBefore?: number } = {}) {
+    for (const operation of await this.repository.listOperations()) {
+      if (operation.payload.kind === 'copyModel') {
+        if (copiesIdleBefore !== undefined && (operation.updatedAt ?? 0) >= copiesIdleBefore) continue
+        if (!(await this.claimCopy(operation))) continue
+      }
+      await this.resumeOperation(operation)
+    }
+  }
+
+  /** Takes a journaled copy for this run, unless another run changed it since it was read. */
+  private async claimCopy(copy: PendingOperation) {
+    return copy.updatedAt === undefined || (await this.repository.claimOperation(copy.id, copy.updatedAt, Date.now()))
   }
 
   /** `live` while a visitor waits on the operation, rather than replaying it after a restart. */
