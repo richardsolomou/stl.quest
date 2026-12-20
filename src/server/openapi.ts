@@ -78,7 +78,7 @@ const ERROR_MEANINGS: Record<ApiErrorCode, string> = {
     'The model is over the upload limit, the workspace’s storage or the server’s free disk space, or a JSON body is over 64 KB.',
   unsupported_media_type: 'The body is not JSON or multipart/form-data, or the model is not .stl, .3mf, .obj, .step, or .stp.',
   unprocessable: 'The model cannot be read, or the print has no estimate to price.',
-  rate_limited: 'The token made too many requests this minute, or too many models arrive at once.',
+  rate_limited: 'The token made too many requests this minute, too many models arrive at once, or a STEP model waited too long to convert.',
   internal: 'Something went wrong in STL Quest.',
   unavailable: 'Storage is not ready, or uploads are paused while it moves.',
 }

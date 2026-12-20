@@ -839,6 +839,21 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     })
   })
 
+  it('answers a STEP quote that waited too long for the conversion slot as busy, to try again', async () => {
+    const { vi } = await import('vitest')
+    const { AssetGenerationQueue, TessellationBusyError } = await import('./assets/queue')
+    const measure = vi.spyOn(AssetGenerationQueue.prototype, 'measureModel').mockRejectedValueOnce(new TessellationBusyError())
+    const step = new File([fs.readFileSync(new URL('../../e2e/fixtures/step/cube-with-hole.step', import.meta.url))], 'bracket.step')
+
+    const quote = await call(readToken, 'POST', '/api/v1/quotes', modelForm('quote', { printType: 'filament' }, step))
+    measure.mockRestore()
+
+    expect(quote).toMatchObject({
+      status: 429,
+      body: { error: { code: 'rate_limited', message: 'other STEP models are converting right now; try again in a minute' } },
+    })
+  })
+
   it('prices an existing request as its estimate stands, and refuses one without an estimate', async () => {
     await seeded(async (seed) =>
       (await seed.scoped(workspaces.home)).setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS),

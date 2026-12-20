@@ -99,6 +99,7 @@ export const server: typeof en = {
     tooMany: 'trop de téléversements depuis cette adresse ; réessayez plus tard',
     expired: 'ce modèle n’est plus disponible ; choisissez-le de nouveau',
     unreadable: 'ce modèle n’a pas pu être lu ni mesuré',
+    conversionsBusy: 'd’autres modèles STEP sont en cours de conversion ; réessayez dans une minute',
   },
   requestForm: {
     invalidSettings: 'réglages du formulaire de demande invalides',

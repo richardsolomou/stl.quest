@@ -185,6 +185,23 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     measure.mockRestore()
   })
 
+  it('tells a visitor to try again when their STEP model waited too long for the conversion slot', async () => {
+    const { context, create, send } = await openForm()
+    const { AssetGenerationQueue, TessellationBusyError } = await import('./assets/queue')
+    const measure = vi.spyOn(AssetGenerationQueue.prototype, 'measureModel').mockRejectedValueOnce(new TessellationBusyError())
+    const bytes = boxStl('bracket', 40, 30, 20)
+
+    const location = (await create(bytes)).headers.get('location')!
+    const response = await send(location, bytes)
+    measure.mockRestore()
+
+    expect({ status: response.status, body: await response.text() }).toEqual({
+      status: 429,
+      body: 'other STEP models are converting right now; try again in a minute',
+    })
+    expect(await context.repository.guestUpload(location.split('/').at(-1)!, Date.now())).toBeUndefined()
+  })
+
   it('gives the signed-out form, with a token for its uploads, only while it is open', async () => {
     const { instance, context } = await openForm()
     const { publicRequestFormFor } = await import('./fns')
