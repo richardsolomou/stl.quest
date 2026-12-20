@@ -64,7 +64,7 @@ export const SLICED_WORKER_HEAP_MB = 256
 class ByteBudget {
   private used = 0
   private waiters: { bytes: number; resolve: (release: () => void) => void }[] = []
-  private limit: number
+  readonly limit: number
 
   constructor(limit: number) {
     this.limit = Math.max(1, limit)
@@ -116,7 +116,6 @@ export class AssetGenerationQueue {
   private preflight: PQueue
   private sourceBytes: ByteBudget
   private maxSourceBytes: number
-  private sourceByteBudget: number
   private initialized: Promise<void>
   private workLocker?: WorkLocker
   private currentStorage: () => Promise<boolean>
@@ -147,7 +146,6 @@ export class AssetGenerationQueue {
     this.preflight = new PQueue({ concurrency })
     this.workerConfig = workerConfig
     this.sourceBytes = new ByteBudget(sourceByteBudget)
-    this.sourceByteBudget = Math.max(1, sourceByteBudget)
     this.maxSourceBytes = Math.max(1, Math.floor(sourceByteBudget / ASSET_GENERATION_MEMORY_MULTIPLIER))
     this.workLocker = workLocker
     this.currentStorage = currentStorage
@@ -311,13 +309,13 @@ export class AssetGenerationQueue {
 
   /** The largest model of this file's format that the memory budget can convert. */
   private sourceLimit(filePath: string) {
-    return Math.max(1, Math.floor(this.sourceByteBudget / assetGenerationMemoryMultiplier(filePath)))
+    return Math.max(1, Math.floor(this.sourceBytes.limit / assetGenerationMemoryMultiplier(filePath)))
   }
 
   /**
    * Generating a print's assets reserves its model's share of the memory budget (see `assetGenerationReservation`).
-   * An owner can replace the model while the job waits, so the job converts only the file it reserved for, and
-   * reserves again for a replacement.
+   * An owner can replace the model while the job waits, under another name or the same one, so once the budget has
+   * room the job measures the model again, and reserves again when the reservation no longer covers it.
    */
   private async processWithinBudget(requestId: string, memory: SourceMemory | undefined, signal?: AbortSignal) {
     let reserved = memory
@@ -325,7 +323,7 @@ export class AssetGenerationQueue {
       signal?.throwIfAborted()
       if (!(await this.repository.getRequest(requestId))) return
       const limit = reserved && this.sourceLimit(reserved.filePath)
-      if (reserved && limit && reserved.bytes > limit) {
+      if (reserved && limit !== undefined && reserved.bytes > limit) {
         await this.failOversizedGeneration(requestId, reserved.bytes, limit)
         return
       }
@@ -333,11 +331,12 @@ export class AssetGenerationQueue {
       try {
         const request = await this.repository.getRequest(requestId)
         if (!request?.filePath) return
-        if (!reserved || request.filePath === reserved.filePath) {
+        const current = reserved && (await this.sourceMemory(requestId, request.filePath))
+        if (!reserved || !current || current.reservation <= reserved.reservation) {
           await this.process(request, request.filePath, signal)
           return
         }
-        reserved = await this.sourceMemory(requestId, request.filePath)
+        reserved = current
       } finally {
         release()
       }
@@ -375,7 +374,7 @@ export class AssetGenerationQueue {
 
     let file: Uint8Array
     try {
-      file = await readAll(await this.assets.read(filePath), this.maxSourceBytes)
+      file = await readAll(await this.assets.read(filePath), this.sourceLimit(filePath))
     } catch (error) {
       log.warn({ err: error, event: 'asset_source_read_failed' }, 'asset source read failed')
       if (!(await this.retry(requestId, stages, error))) {

@@ -353,28 +353,63 @@ describe('asset generation queue', () => {
     expect((await repository.getRequest(second))!.meshPath).toBeTruthy()
   })
 
-  it('reserves again for a model replaced by a STEP file while its job waited', async () => {
+  /** Holds the whole source budget with a measurement whose read waits, so the next job waits for the budget. */
+  function holdSourceBudget(budget: number) {
+    const size = Math.floor(budget / ASSET_GENERATION_MEMORY_MULTIPLIER)
+    let finishRead!: () => void
+    const read = new Promise<Uint8Array>((resolve) => (finishRead = () => resolve(triangleStl())))
+    const measuring = queue.measureModel('hold.stl', size, async () => await read)
+    return async () => {
+      finishRead()
+      await measuring
+    }
+  }
+
+  /** Replaces a request's model through the service, as an owner's upload does. */
+  async function replaceModel(id: string, file: Uint8Array, fileName: string) {
     const staging = new UploadStaging(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-assets-staging-')))
     await staging.initialize()
     const service = new STLQuestService(repository, assets, staging, events, telemetry, { remove: async () => undefined })
-    const admin = { id: 'owner', email: 'owner@example.com', name: 'Owner', role: 'admin' as const }
+    const uploadId = crypto.randomUUID()
+    const part = staging.uploadPart(uploadId)
+    await fs.promises.writeFile(part, file)
+    await repository.createUploadSession(uploadId, 'owner', Date.now() + 60_000, 3)
+    await service.attachModel(uploadId, part, id, fileName, { id: 'owner', email: 'owner@example.com', name: 'Owner', role: 'admin' })
+  }
+
+  it('reserves again for a model replaced by a STEP file while its job waited', async () => {
     const step = stepFixture('cube-with-hole.step')
     // The STL fits this budget; the STEP file is one byte over the share a STEP model may take of it.
-    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: step.byteLength * 64 - 1 })
+    const budget = step.byteLength * 64 - 1
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
     const id = await requestWithFile()
 
     // The STL job waits for the budget, and the owner replaces the model with a STEP file meanwhile.
-    const budget = (queue as unknown as { sourceBytes: { acquire(bytes: number): Promise<() => void> } }).sourceBytes
-    const acquire = vi.spyOn(budget, 'acquire')
-    const hold = await budget.acquire(Number.POSITIVE_INFINITY)
+    const release = holdSourceBudget(budget)
     await queue.enqueue(id)
-    await vi.waitFor(() => expect(acquire).toHaveBeenCalledTimes(2))
-    const uploadId = crypto.randomUUID()
-    const part = staging.uploadPart(uploadId)
-    await fs.promises.writeFile(part, step)
-    await repository.createUploadSession(uploadId, 'owner', Date.now() + 60_000, 3)
-    await service.attachModel(uploadId, part, id, 'swapped.step', admin)
-    hold()
+    await replaceModel(id, step, 'swapped.step')
+    await release()
+    await queue.idle()
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(
+      expect.objectContaining({ stage: 'geometry', status: 'failed', failureKind: 'too_large' }),
+    )
+    expect((await repository.getRequest(id))!.meshPath).toBeUndefined()
+  })
+
+  it('reserves again for a STEP model replaced by a larger one of the same name while its job waited', async () => {
+    const step = stepFixture('cube-with-hole.step')
+    // The full file is one byte over the share a STEP model may take of this budget; its first kilobyte is well under.
+    const budget = step.byteLength * 64 - 1
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
+    const id = await requestWithFile()
+    await replaceModel(id, step.slice(0, 1_000), 'bracket.step')
+
+    // A replacement of the same name is stored at the same path, so only its size tells the job it changed.
+    const release = holdSourceBudget(budget)
+    await queue.enqueue(id)
+    await replaceModel(id, step, 'bracket.step')
+    await release()
     await queue.idle()
 
     expect(await repository.assetGenerationJobs(id)).toContainEqual(
@@ -711,7 +746,7 @@ describe('asset generation queue', () => {
     const startedReads: string[] = []
     let releaseFirst!: () => void
     const firstReleased = new Promise<void>((resolve) => (releaseFirst = resolve))
-    const stat = vi.spyOn(assets, 'stat').mockImplementation(async (key) => ({ size: sizes.get(key)! }))
+    vi.spyOn(assets, 'stat').mockImplementation(async (key) => ({ size: sizes.get(key)! }))
     vi.spyOn(assets, 'read').mockImplementation(async (key) => {
       startedReads.push(key)
       if (key === firstPath) await firstReleased
@@ -721,8 +756,8 @@ describe('asset generation queue', () => {
     await queue.enqueue(firstId)
     await queue.enqueue(secondId)
     await queue.enqueue(thirdId)
+    // Each enqueue measured its source before it returned, so all three wait in size order.
     await vi.waitFor(() => expect(startedReads).toEqual([firstPath]))
-    await vi.waitFor(() => expect(stat).toHaveBeenCalledTimes(3))
     releaseFirst()
     await vi.waitFor(() => expect(startedReads.length).toBeGreaterThanOrEqual(2))
 
