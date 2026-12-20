@@ -313,6 +313,20 @@ describe('request stage emails', () => {
       expect(await delivered()).toEqual([])
     })
 
+    it('emails a stage to a contact who confirms while the move that reaches it is under way', async () => {
+      const id = await submitPublic(1)
+      const moveCopies = repository.moveCopies.bind(repository)
+      // The confirmation lands after the move read the request and before it notifies.
+      vi.spyOn(repository, 'moveCopies').mockImplementation(async (input) => {
+        await moveCopies(input)
+        expect(await repository.confirmPublicRequest('hash', Date.now())).toBeDefined()
+      })
+
+      await service.moveCopies({ id, from: 'todo', to: 'done', count: 1 }, admin)
+
+      expect(await delivered()).toEqual([{ to: customer.email, subject: 'Your print is ready in Print lab' }])
+    })
+
     it('sends the stage emails to an address an admin corrected, and the old confirmation link stops working', async () => {
       const id = await submitPublic(1)
 

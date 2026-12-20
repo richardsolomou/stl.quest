@@ -4160,14 +4160,16 @@ export class STLQuestService {
       const emails = Array.isArray(source) ? source : await this.savedRequestEmails(source)
       const due = emails.filter(({ stage }) => enabled[stage])
       const now = Date.now()
-      for (const { request, stage, count } of due) {
+      for (const { request: read, stage, count } of due) {
+        // Who hears is decided on the request as it is now, so a confirmation that landed during the change counts.
+        const current = Array.isArray(source) ? await this.repository.getRequest(read.id) : read
+        const request = current ?? read
         const recipient = stageEmailRecipient(request, actor?.id)
         if (!recipient) continue
         if (recipient.kind === 'member' && !(await this.repository.notificationPreferences(recipient.userId))?.['print-ready']) continue
         if (!(await this.repository.claimStageEmail(request.id, stage, now, STAGE_EMAIL_WINDOW_MS))) continue
-        const current = stage === 'ready' ? await this.repository.getRequest(request.id) : undefined
         const delivery = { id: request.id, name: request.name, trackingToken: request.trackingToken, quantity: request.quantity }
-        const copies = current ? Math.max(readyCopyCount(current.counts), count) : count
+        const copies = stage === 'ready' && current ? Math.max(readyCopyCount(current.counts), count) : count
         void this.notifier.stageEmail({ stage, request: delivery, count: copies, recipient, actorId: actor?.id }).catch(() => undefined)
       }
     } catch (error) {
