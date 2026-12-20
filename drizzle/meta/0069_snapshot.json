@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f2a06872-8fbe-46bd-af6e-0e1507333aa1",
+  "id": "9cac6594-fd00-4354-8bdb-51c1c7e29cfd",
   "prevId": "ea0bc09f-4a19-4a6a-88a5-4ebd5b4b3ba4",
   "tables": {
     "asset_generation_jobs": {
@@ -3134,7 +3134,7 @@
       "checkConstraints": {
         "operations_kind_check": {
           "name": "operations_kind_check",
-          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat')"
+          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat', 'copyModel')"
         },
         "operations_state_check": {
           "name": "operations_state_check",
@@ -4195,13 +4195,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "mesh_path": {
-          "name": "mesh_path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -4640,6 +4633,13 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -4649,6 +4649,14 @@
             "workspace_id",
             "connection_id",
             "product_id"
+          ],
+          "isUnique": false
+        },
+        "store_order_lines_request": {
+          "name": "store_order_lines_request",
+          "columns": [
+            "workspace_id",
+            "request_id"
           ],
           "isUnique": false
         }
@@ -4667,6 +4675,21 @@
             "id"
           ],
           "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "store_order_lines_workspace_request_fk": {
+          "name": "store_order_lines_workspace_request_fk",
+          "tableFrom": "store_order_lines",
+          "tableTo": "requests",
+          "columnsFrom": [
+            "workspace_id",
+            "request_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },

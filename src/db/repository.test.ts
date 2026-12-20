@@ -9,7 +9,7 @@ import { PostgreSQLBackend } from './backends/postgres'
 import { DrizzleRepository } from './repository'
 import { databasePath } from './paths'
 import { createDatabase, rawDatabase } from './connection'
-import type { AccountRole, PrinterProfile, WorkspaceRole } from '../core/types'
+import type { AccountRole, NewPrintRequest, PrinterProfile, WorkspaceRole } from '../core/types'
 import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import type { UsageEvent } from '../core/usage'
@@ -1230,6 +1230,15 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ],
     }
 
+    const none = new Map<string, NewPrintRequest>()
+    const fromOrder = (name: string): NewPrintRequest => ({
+      name,
+      quantity: 2,
+      ownerUserId: null,
+      contact: { name: 'Ada Buyer', email: 'ada@example.com' },
+      sourceUrl: `https://${shop.shop}/admin/orders/order-1`,
+    })
+
     async function model() {
       return await repository.createRequest({
         name: 'Dragon',
@@ -1243,11 +1252,16 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     it('records each order line once and lists the products the orders named, newest title first', async () => {
       await repository.createStoreConnection(shop, 1)
 
-      expect(await repository.recordStoreOrder(shop.id, order, 2)).toBe(3)
-      expect(await repository.recordStoreOrder(shop.id, order, 3)).toBe(0)
+      expect(await repository.recordStoreOrder(shop.id, order, none, 2)).toEqual([
+        { lineId: 'line-1' },
+        { lineId: 'line-2' },
+        { lineId: 'line-3' },
+      ])
+      expect(await repository.recordStoreOrder(shop.id, order, none, 3)).toEqual([])
       await repository.recordStoreOrder(
         shop.id,
         { id: 'order-2', number: '#1002', lines: [{ id: 'line-4', productId: 'dragon', title: 'Dragon XL', quantity: 1 }] },
+        none,
         4,
       )
 
@@ -1272,6 +1286,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
             { id: 'line-6', productId: 'dragon', title: 'Dragon (blue)', quantity: 1 },
           ],
         },
+        none,
         2,
       )
 
@@ -1282,7 +1297,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
 
     it('keeps one link per product, and unlinks a deleted model and material', async () => {
       await repository.createStoreConnection(shop, 1)
-      await repository.recordStoreOrder(shop.id, order, 2)
+      await repository.recordStoreOrder(shop.id, order, none, 2)
       await stock(repository, 'consumables', [red])
       const modelRequestId = await model()
 
@@ -1318,6 +1333,103 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect(await repository.storeConnection(shop.id)).toEqual(shop)
     })
 
+    it('makes the request it is given for a new line with the line, and nothing for a line it recorded before', async () => {
+      await repository.createStoreConnection(shop, 1)
+
+      const recorded = await repository.recordStoreOrder(shop.id, order, new Map([['line-1', fromOrder('Dragon')]]), 2)
+      const replayed = await repository.recordStoreOrder(shop.id, order, new Map([['line-1', fromOrder('Dragon again')]]), 3)
+
+      expect(recorded).toEqual([{ lineId: 'line-1', requestId: expect.any(String) }, { lineId: 'line-2' }, { lineId: 'line-3' }])
+      expect(replayed).toEqual([])
+      expect(await repository.listRequests()).toEqual([
+        expect.objectContaining({
+          id: recorded[0]?.requestId,
+          name: 'Dragon',
+          quantity: 2,
+          ownerUserId: null,
+          contact: { name: 'Ada Buyer', email: 'ada@example.com' },
+        }),
+      ])
+    })
+
+    it('records none of an order’s lines when one of its requests cannot be made', async () => {
+      await repository.createStoreConnection(shop, 1)
+      const lineRequests = new Map([
+        ['line-1', fromOrder('Dragon')],
+        ['line-2', { ...fromOrder('Sticker pack'), sourceUrl: ' ' }],
+      ])
+
+      await expect(repository.recordStoreOrder(shop.id, order, lineRequests, 2)).rejects.toBeInstanceOf(Response)
+
+      expect([await repository.listStoreProducts(), await repository.listRequests()]).toEqual([[], []])
+      expect(await repository.recordStoreOrder(shop.id, order, none, 3)).toHaveLength(3)
+    })
+
+    it('lists the requests a product’s lines made that still wait for a model, and keeps a line its request outlived', async () => {
+      await repository.createStoreConnection(shop, 1)
+      const first = await repository.recordStoreOrder(shop.id, order, new Map([['line-1', fromOrder('Dragon')]]), 2)
+      const second = await repository.recordStoreOrder(
+        shop.id,
+        { id: 'order-2', number: '#1002', lines: [{ id: 'line-4', productId: 'dragon', title: 'Dragon', quantity: 1 }] },
+        new Map([['line-4', fromOrder('Dragon')]]),
+        3,
+      )
+      const [waiting, later] = [first[0]!.requestId!, second[0]!.requestId!]
+      const modelled = await model()
+
+      expect(await repository.storeRequestsWaitingForModel(shop.id, 'dragon')).toEqual([waiting, later])
+      expect(await repository.storeRequestsWaitingForModel(shop.id, 'stickers')).toEqual([])
+
+      await repository.deleteRequest(waiting)
+      await repository.beginOperation('copy', {
+        kind: 'copyModel',
+        requestId: later,
+        sourceRequestId: modelled,
+        sourcePath: 'todo/dragon.stl',
+        destinationPath: `todo/${later}/dragon.stl`,
+        fileName: 'dragon.stl',
+      })
+      // A request whose copy is still running waits on that copy, not for another.
+      expect(await repository.storeRequestsWaitingForModel(shop.id, 'dragon')).toEqual([])
+      expect(
+        await repository.completeCopyModelOperation('copy', {
+          kind: 'copyModel',
+          requestId: later,
+          sourceRequestId: modelled,
+          sourcePath: 'todo/dragon.stl',
+          destinationPath: `todo/${later}/dragon.stl`,
+          fileName: 'dragon.stl',
+        }),
+      ).toBe(true)
+
+      expect(await repository.storeRequestsWaitingForModel(shop.id, 'dragon')).toEqual([])
+      expect(await repository.getRequest(later)).toMatchObject({ fileName: 'dragon.stl', filePath: `todo/${later}/dragon.stl` })
+      expect(await repository.recordStoreOrder(shop.id, order, new Map([['line-1', fromOrder('Dragon')]]), 4)).toEqual([])
+      expect((await repository.listStoreProducts())[0]).toMatchObject({ productId: 'dragon', orders: 2 })
+    })
+
+    it('leaves a request that got a model meanwhile with its own, and still commits the copy', async () => {
+      await repository.createStoreConnection(shop, 1)
+      const own = await model()
+      const copy = {
+        kind: 'copyModel' as const,
+        requestId: own,
+        sourceRequestId: own,
+        sourcePath: 'todo/dragon.stl',
+        destinationPath: `todo/${own}/other.stl`,
+        fileName: 'other.stl',
+      }
+      await repository.beginOperation('copy', copy)
+
+      await expect(repository.completeCopyModelOperation('copy', { ...copy, fileName: 'changed.stl' })).rejects.toThrow(
+        'operation payload mismatch',
+      )
+      expect(await repository.completeCopyModelOperation('copy', copy)).toBe(false)
+
+      expect(await repository.getRequest(own)).toMatchObject({ fileName: 'dragon.stl', filePath: 'todo/dragon.stl' })
+      expect(await repository.listOperations()).toEqual([{ id: 'copy', state: 'committed', payload: copy }])
+    })
+
     it('keeps a WooCommerce site beside a Shopify store, and finds it by its webhook URL with its webhook ID', async () => {
       const site = {
         id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b03',
@@ -1335,7 +1447,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
 
     it('forgets a connection’s order lines and product links with it', async () => {
       await repository.createStoreConnection({ ...shop, webhookId: undefined }, 1)
-      await repository.recordStoreOrder(shop.id, order, 2)
+      await repository.recordStoreOrder(shop.id, order, none, 2)
       await repository.setStoreProductLink(shop.id, { productId: 'dragon', printed: false }, 3)
       expect((await repository.storeConnection(shop.id))?.webhookId).toBeUndefined()
 
@@ -2785,7 +2897,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 70 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 71 })
     await migrated.close()
   })
 

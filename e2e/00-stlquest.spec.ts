@@ -2584,6 +2584,10 @@ test('prints, stocks, and connects the queue, then opens a second workspace', as
     'bulk-move-single-b',
     'bulk-move-single-a',
     'first-model',
+    // The paid Shopify order's lines became requests too.
+    'Articulated Dragon — Red / Large',
+    'Planter',
+    'Sticker pack',
   ]
   await requestCard(page, queueCleanupNames[0]).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Select' }).click()
