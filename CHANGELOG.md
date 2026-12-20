@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.39.1
+
+### Patch Changes
+
+- d3fe332: Refuse an API model upload the server's temp folder has no room for before the server reads any of it, and read, move, or price one request through the API without loading the whole board, so that large uploads cannot fill the temp disk and API calls stay fast as a workspace grows.
+
 ## 2.39.0
 
 ### Minor Changes
