@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { BroadcastChannel } from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { LocalAssetStore } from '../../adapters/filesystem'
@@ -356,6 +357,42 @@ describe('asset generation queue', () => {
     return async () => {
       finishRead()
       await measuring
+    }
+  }
+
+  /**
+   * Holds back every timer set for `ms` until the test fires them, leaving all other timers to run on the real clock,
+   * so a test controls when a quote's wait runs out without racing it.
+   */
+  function holdBackTimers(ms: number) {
+    const held = new Map<ReturnType<typeof setTimeout>, () => void>()
+    const realSetTimeout = globalThis.setTimeout
+    const realClearTimeout = globalThis.clearTimeout
+    const set = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: () => void, delay?: number, ...args: unknown[]) => {
+      if (delay !== ms) return realSetTimeout(handler, delay, ...args)
+      const handle = realSetTimeout(() => undefined, 2 ** 31 - 1)
+      held.set(handle, handler)
+      return handle
+    }) as typeof setTimeout)
+    const clear = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((handle?: ReturnType<typeof setTimeout>) => {
+      if (handle) held.delete(handle)
+      realClearTimeout(handle)
+    }) as typeof clearTimeout)
+    onTestFinished(() => {
+      set.mockRestore()
+      clear.mockRestore()
+      for (const handle of held.keys()) realClearTimeout(handle)
+    })
+    return {
+      /** Runs out every held timer that is still set. */
+      fire() {
+        expect(held.size).toBeGreaterThan(0)
+        for (const [handle, handler] of [...held]) {
+          held.delete(handle)
+          realClearTimeout(handle)
+          handler()
+        }
+      },
     }
   }
 
@@ -1046,11 +1083,18 @@ describe('asset generation queue', () => {
     const budget = file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget, measureWaitMs: 20 })
     const release = holdSourceBudget(budget)
+    const deadlines = holdBackTimers(20)
     const read = vi.fn(async () => file.slice())
     const warn = vi.spyOn(logger, 'warn')
     onTestFinished(() => warn.mockRestore())
 
-    await expect(queue.measureModel('quote.stl', file.byteLength, read)).rejects.toBeInstanceOf(AssetMemoryBusyError)
+    let settled = false
+    const quote = queue.measureModel('quote.stl', file.byteLength, read).finally(() => (settled = true))
+    const refused = quote.catch((error: unknown) => error)
+    await setImmediate()
+    expect(settled).toBe(false)
+    deadlines.fire()
+    expect(await refused).toBeInstanceOf(AssetMemoryBusyError)
     expect(read).not.toHaveBeenCalled()
     expect(warn).toHaveBeenCalledWith({ event: 'asset_measure_memory_busy', wait_ms: 20 }, expect.any(String))
 
@@ -1067,12 +1111,17 @@ describe('asset generation queue', () => {
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget, measureWaitMs: 20 })
     // Half the budget stays held for the whole test.
     const release = holdSourceBudget(budget / 2)
+    const deadlines = holdBackTimers(20)
     // The quote needs the whole budget, so it waits at the head of the line, and a print's small model waits behind it.
     const quote = queue.measureModel('quote.stl', budget / ASSET_GENERATION_MEMORY_MULTIPLIER, async () => file.slice())
+    const refused = quote.catch((error: unknown) => error)
     const id = await requestWithFile(file)
     await queue.enqueue(id)
+    await setImmediate()
+    expect((await repository.getRequest(id))!.hasThumbnail).toBe(false)
 
-    await expect(quote).rejects.toBeInstanceOf(AssetMemoryBusyError)
+    deadlines.fire()
+    expect(await refused).toBeInstanceOf(AssetMemoryBusyError)
     // The print fits beside the hold, so it runs as soon as the quote leaves the line, not when the hold ends.
     await vi.waitFor(async () => expect((await repository.getRequest(id))!.hasThumbnail).toBe(true))
     await release()
@@ -1082,7 +1131,7 @@ describe('asset generation queue', () => {
   it('leaves the rest of the default budget to other models while a large STEP model converts', async () => {
     const MB = 1024 * 1024
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { measureWaitMs: 60_000 })
-    // A 48 MB STEP file holds the tessellator's heap and its own bytes, not 48 MB times the STEP multiplier.
+    // A 48 MB STEP file holds the tessellator's heap and its output outside it, not 48 MB times the STEP multiplier.
     let finishStep!: () => void
     const stepRead = new Promise<Uint8Array>((resolve) => (finishStep = () => resolve(stepFixture('cube-with-hole.step'))))
     let stepHolding!: () => void
@@ -1093,9 +1142,9 @@ describe('asset generation queue', () => {
     })
     await holding
 
-    // A mesh that needs 1.5 GiB fits beside it, so it is measured while the STEP model still holds its reservation.
+    // A mesh that needs 1.25 GiB fits beside it, so it is measured while the STEP model still holds its reservation.
     const mesh = triangleStl(10, 20, 5)
-    expect(await queue.measureModel('model.stl', 384 * MB, async () => mesh.slice())).toMatchObject({
+    expect(await queue.measureModel('model.stl', 320 * MB, async () => mesh.slice())).toMatchObject({
       modelDimensions: { widthMm: 10, depthMm: 20, heightMm: 5 },
     })
     finishStep()
