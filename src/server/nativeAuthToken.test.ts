@@ -839,6 +839,20 @@ describe('native social sign-in switched off', () => {
     expect(await native.sessionCount()).toBe(sessions)
   })
 
+  it('gives a callback the browser repeats after it went off the refusal, not the answer it gave the first', async () => {
+    const native = await member()
+    const authorization = await native.authorize('google')
+    native.signsIn({ sub: '1001', email: 'member@example.com' })
+    const first = await native.callback('google', authorization)
+    expect(native.fragment(first)).toHaveProperty('token')
+    native.setNativeSocialSignIn(false)
+
+    const repeated = await native.callback('google', authorization)
+
+    expect(new URL(repeated.headers.get('location')!).searchParams.get('error')).toBe('native_sign_in_off')
+    expect(native.fragment(repeated)).toEqual({})
+  })
+
   it('refuses to collect or spend an answer left before it went off, until it is back on', async () => {
     const native = await member()
     const answer = native.fragment(await native.signIn('google', { sub: '1001', email: 'member@example.com' }))

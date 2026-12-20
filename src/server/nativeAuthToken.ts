@@ -164,15 +164,26 @@ async function waitForAnswer(context: GenericEndpointContext, key: string) {
 }
 
 /** The answer kept for a callback whose state is gone, or null when there is none, after waiting for one in flight. */
-async function repeatedAnswer(context: GenericEndpointContext, key: string | null) {
+async function repeatedAnswer(context: GenericEndpointContext, key: string | null, allowed: NativeSocialSignInAllowed) {
   if (!key) return null
+  let answer: string | null
   try {
-    return await waitForAnswer(context, key)
+    answer = await waitForAnswer(context, key)
   } catch (error) {
     // A lookup that fails leaves the callback unanswered like any other, so it goes on to fail Better Auth's state check.
     context.context.logger.error('Native callback answer lookup failed', error)
     return null
   }
+  // A repeat after native social sign-in went off gets the refusal, not the exchange token the first was given.
+  return answer && !(await allowed()) ? refusedAnswer(answer) : answer
+}
+
+/** A kept answer turned into the refusal: the same page with `native_sign_in_off` and no exchange token. */
+function refusedAnswer(answer: string) {
+  const page = new URL(answer)
+  page.hash = ''
+  page.searchParams.set('error', NATIVE_SIGN_IN_OFF)
+  return page.toString()
 }
 
 /**
@@ -194,7 +205,7 @@ async function answerShell(context: GenericEndpointContext, state: string, allow
     // The site's own sign-ins go straight on to Better Auth, which checks their state and cookie itself.
     const site = await internal.findVerificationValue(getAuthStateVerificationIdentifier(state))
     if (site && site.expiresAt > new Date()) return null
-    return repeatedAnswer(context, key)
+    return repeatedAnswer(context, key, allowed)
   }
   // Keeping the answer only serves a repeat, so a failure to keep it never fails this callback.
   const keep = async (work: () => Promise<unknown>) => {
@@ -216,7 +227,7 @@ async function answerShell(context: GenericEndpointContext, state: string, allow
     clear = Boolean(stored)
     const started = stored && stored.expiresAt > new Date() ? startedSchema.safeParse(JSON.parse(stored.value)).data : undefined
     if (!started) {
-      const answer = await repeatedAnswer(context, key)
+      const answer = await repeatedAnswer(context, key, allowed)
       clear ||= Boolean(answer)
       return answer
     }
