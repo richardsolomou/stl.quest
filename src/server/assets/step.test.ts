@@ -6,6 +6,7 @@ import { tessellateStep } from './step'
 // A tessellation one triangle over the cap, without building one: the cap counts the index entries before it reads them.
 vi.mock('occt-import-js', () => ({
   default: async () => ({
+    HEAP8: new Int8Array(0),
     ReadStepFile: () => ({
       success: true,
       meshes: [{ attributes: { position: { array: [] } }, index: { array: { length: (5_000_000 + 1) * 3 } } }],

@@ -23,9 +23,11 @@ import {
   assetGenerationCoverage,
   assetGenerationMemoryMultiplier,
   assetGenerationReservation,
+  TESSELLATION_MESH_HEAP_MB,
 } from '../../core/uploadLimits'
 import { generateVisualAssets, type GeneratedAssets, type VisualAssetWants } from './pipeline'
 import { type PlateFootprint, type PlateObject, writePlateObject } from './plateObject'
+import type { TessellationMemory } from './step'
 import { logger } from '../logger'
 import { acquireWorkLease, type WorkLocker, WorkLeaseLost } from '../workLock'
 import { isRetryableStorageError } from '../../adapters/retryableError'
@@ -506,7 +508,9 @@ export class AssetGenerationQueue {
 
     let file: Uint8Array
     const limit = this.sourceLimit(filePath)
-    const covered = Math.min(limit, assetGenerationCoverage(filePath, held))
+    // A pass that holds the whole budget, because its reservation is larger or unknown, can hold no more, so it reads
+    // up to the size limit.
+    const covered = held >= this.sourceBytes.limit ? limit : Math.min(limit, assetGenerationCoverage(filePath, held))
     try {
       file = await readAll(await this.assets.read(filePath), covered)
     } catch (error) {
@@ -546,6 +550,7 @@ export class AssetGenerationQueue {
         this.publishUpdate()
       })
       signal?.throwIfAborted()
+      logTessellationMemory(log, generated.tessellation, held)
       await this.repository.setModelDimensions(
         requestId,
         generated.modelDimensions,
@@ -649,7 +654,8 @@ export class AssetGenerationQueue {
     const limit = this.sourceLimit(fileName)
     if (size > limit) throw new SourceTooLargeError(limit, size)
     // A visitor waits on this, so each of its waits, for memory and then for another workspace's conversion, is bounded.
-    const release = await this.withinWait((signal) => this.sourceBytes.acquire(assetGenerationReservation(fileName, size), signal), {
+    const reservation = assetGenerationReservation(fileName, size)
+    const release = await this.withinWait((signal) => this.sourceBytes.acquire(reservation, signal), {
       error: () => new AssetMemoryBusyError(),
       event: 'asset_measure_memory_busy',
       reason: 'room in the memory budget',
@@ -660,12 +666,13 @@ export class AssetGenerationQueue {
       await setImmediate()
       return await this.withinWait(
         async (signal) => {
-          const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 } = await this.runPipeline(
+          const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2, tessellation } = await this.runPipeline(
             file,
             { thumbnail: false, preview: false, tessellate: isTessellatedFormat(modelFormat(fileName)) },
             { wait: signal },
             () => undefined,
           )
+          logTessellationMemory(logger, tessellation, Math.min(reservation, this.sourceBytes.limit))
           return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
         },
         { error: () => new TessellationBusyError(), event: 'asset_measure_slot_busy', reason: 'the STEP slot' },
@@ -804,6 +811,8 @@ export class AssetGenerationQueue {
         if (reply.stage === 'thumbnail') await thumbnailReady(reply.thumbnailPng)
         else result = reply
       },
+      // The tessellator returns its mesh as JavaScript arrays, so this heap bounds the mesh to what the pass reserved.
+      wants.tessellate ? { maxOldGenerationSizeMb: TESSELLATION_MESH_HEAP_MB } : undefined,
     )
     if (!result) throw new Error('asset worker exited without a result')
     return result
@@ -825,9 +834,10 @@ export class AssetGenerationQueue {
       })
       let failure: unknown
       let handled = Promise.resolve()
+      // A CAD model that cannot be tessellated in time or memory is too complex for this server, which exporting it again
+      // won't fix.
+      const tessellating = (workerData as { wants?: VisualAssetWants }).wants?.tessellate
       const deadline = setTimeout(() => {
-        // A CAD model that cannot be tessellated in time is too complex for this server, which exporting it again won't fix.
-        const tessellating = (workerData as { wants?: VisualAssetWants }).wants?.tessellate
         failure ??= new (tessellating ? MeshTooLargeError : InvalidMeshError)('model processing exceeded the time limit')
         void worker.terminate()
       }, this.workerConfig!.timeoutMs ?? 120_000)
@@ -855,8 +865,11 @@ export class AssetGenerationQueue {
             })
         },
       )
-      worker.once('error', (error) => {
-        failure ??= error
+      worker.once('error', (error: Error & { code?: string }) => {
+        failure ??=
+          tessellating && error.code === 'ERR_WORKER_OUT_OF_MEMORY'
+            ? new MeshTooLargeError('STEP model’s mesh needs more memory than a conversion may use', { cause: error })
+            : error
       })
       worker.once('exit', (code) => {
         clearTimeout(deadline)
@@ -931,6 +944,24 @@ export class AssetGenerationQueue {
       'asset source exceeds generation memory budget',
     )
   }
+}
+
+/**
+ * Logs the most a STEP conversion was seen holding beside what its pass held of the budget, and warns when it held
+ * more, so a reservation that falls short shows up.
+ */
+function logTessellationMemory(log: Pick<typeof logger, 'info' | 'warn'>, memory: TessellationMemory | undefined, reserved: number) {
+  if (!memory) return
+  const fields = {
+    triangles: memory.triangles,
+    converter_heap_bytes: memory.converterHeapBytes,
+    js_heap_bytes: memory.jsHeapBytes,
+    peak_bytes: memory.peakBytes,
+    reserved_bytes: reserved,
+  }
+  if (memory.peakBytes > reserved)
+    log.warn({ event: 'asset_step_memory_over_reservation', ...fields }, 'STEP conversion held more memory than it reserved')
+  else log.info({ event: 'asset_step_memory', ...fields }, 'STEP conversion memory')
 }
 
 class AssetWriteError extends Error {

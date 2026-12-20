@@ -68,6 +68,13 @@ it('tessellates a STEP model and leaves a corrupt one as an invalid mesh', async
     ok: true,
     modelDimensions: { widthMm: 40, depthMm: 40, heightMm: 15 },
     meshStl: expect.any(Uint8Array),
+    // What the conversion held, for the queue to log against its reservation.
+    tessellation: {
+      triangles: expect.any(Number),
+      converterHeapBytes: expect.any(Number),
+      jsHeapBytes: expect.any(Number),
+      peakBytes: expect.any(Number),
+    },
   })
   await expect(runWorker(corrupt, stepJob)).resolves.toMatchObject({ ok: false, invalidMesh: true })
 }, 60_000)
@@ -76,7 +83,7 @@ it('reports a STEP model over the triangle cap as too large, apart from an unrea
   // Stands in for the tessellator with one that returns a mesh over the cap, so the worker's own reply is what is tested.
   const hooks = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-occt-'))
   try {
-    const kernel = `export default async () => ({ ReadStepFile: () => ({ success: true, meshes: [{ attributes: { position: { array: [] } }, index: { array: { length: ${(MAX_STEP_TRIANGLES + 1) * 3} } } }] }) })`
+    const kernel = `export default async () => ({ HEAP8: new Int8Array(0), ReadStepFile: () => ({ success: true, meshes: [{ attributes: { position: { array: [] } }, index: { array: { length: ${(MAX_STEP_TRIANGLES + 1) * 3} } } }] }) })`
     await fs.promises.writeFile(path.join(hooks, 'kernel.mjs'), kernel)
     await fs.promises.writeFile(
       path.join(hooks, 'hooks.mjs'),

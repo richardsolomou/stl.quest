@@ -4,7 +4,7 @@ import { parseModelPositions } from '../../core/mesh/model'
 import { rasterize } from '../../core/mesh/rasterize'
 import { exportBinaryStl } from '../../core/mesh/stl'
 import { encodePng } from './png'
-import { tessellateStep } from './step'
+import { sampleTessellationPeak, type TessellationMemory, tessellateStep } from './step'
 import type { ModelDimensions } from '../../core/types'
 
 const THUMB_SIZE = 256
@@ -22,6 +22,8 @@ export type GeneratedAssets = {
   modelDimensions: ModelDimensions
   modelVolumeMm3?: number
   modelSurfaceAreaMm2?: number
+  /** What a STEP file's conversion held, for the queue to log against its reservation. */
+  tessellation?: TessellationMemory
 }
 
 /**
@@ -36,7 +38,7 @@ export async function generateVisualAssets(
   thumbnailReady?: (thumbnail: Uint8Array) => void | Promise<void>,
 ): Promise<GeneratedAssets> {
   const step = wants.tessellate
-  const positions = step ? await tessellateStep(file) : await parseMesh(file)
+  const { positions, memory } = step ? await tessellateStep(file) : { positions: await parseMesh(file), memory: undefined }
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)
     await thumbnailReady?.(thumbnail)
@@ -44,12 +46,17 @@ export async function generateVisualAssets(
   const geometry = meshGeometry(positions)
   // Browsers and slicers cannot read STEP, so its tessellation is kept whole as the STL they open instead.
   const meshStl = step ? exportBinaryStl(positions) : undefined
+  if (memory) sampleTessellationPeak(memory)
+  const previewStl = wants.preview ? await buildPreview(positions, meshStl?.byteLength ?? file.byteLength) : undefined
+  // The simplifier's WebAssembly heap keeps its largest size, so the preview's peak still shows once it returns.
+  if (memory) sampleTessellationPeak(memory)
   return {
     meshStl,
-    previewStl: wants.preview ? await buildPreview(positions, meshStl?.byteLength ?? file.byteLength) : undefined,
+    previewStl,
     modelDimensions: geometry.dimensions,
     modelVolumeMm3: geometry.volumeMm3,
     modelSurfaceAreaMm2: geometry.surfaceAreaMm2,
+    tessellation: memory,
   }
 }
 
