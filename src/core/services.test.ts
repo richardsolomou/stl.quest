@@ -1405,6 +1405,63 @@ describe('STLQuestService crash recovery', () => {
     })
   })
 
+  describe('quantity refusals', () => {
+    const t = messagesFor('de').server.request
+
+    function german() {
+      return new STLQuestService(
+        repository,
+        assets,
+        staging,
+        eventBus(),
+        telemetry,
+        { remove: removeTusUpload },
+        undefined,
+        undefined,
+        () => messagesFor('de'),
+      )
+    }
+
+    async function refusal(work: Promise<unknown>) {
+      const thrown = await work.then(
+        () => undefined,
+        (error: unknown) => error,
+      )
+      return thrown instanceof Response ? [thrown.status, await thrown.text()] : thrown
+    }
+
+    async function startedPrint() {
+      const id = await repository.createRequest({
+        name: 'Bracket',
+        fileName: 'bracket.stl',
+        filePath: 'todo/bracket.stl',
+        quantity: 3,
+        ownerUserId: requester.id,
+      })
+      const stale = await repository.getRequest(id)
+      await repository.moveCopies({ id, from: 'todo', to: 'done', count: 2, movedAt: 500 })
+      return { id, stale }
+    }
+
+    it('refuses a quantity below the started copies in the workspace language', async () => {
+      const { id } = await startedPrint()
+
+      expect(await refusal(german().update(id, { quantity: 1 }, admin))).toEqual([409, t.quantityBelowStarted])
+      expect(await repository.getRequest(id)).toMatchObject({ quantity: 3, counts: { todo: 1, done: 2 } })
+    })
+
+    it('refuses a quantity edit that raced a copy move in the workspace language', async () => {
+      const { id, stale } = await startedPrint()
+      const read = vi
+        .spyOn(repository as unknown as { getRequestFrom: () => Promise<typeof stale> }, 'getRequestFrom')
+        .mockResolvedValue(stale)
+
+      expect(await refusal(german().update(id, { quantity: 2 }, admin))).toEqual([409, t.copiesMovedDuringQuantityChange])
+      read.mockRestore()
+      expect(await repository.getRequest(id)).toMatchObject({ quantity: 3, counts: { todo: 1, done: 2 } })
+    })
+  })
+
   it('rejects oversized or malformed updates before persistence', async () => {
     const id = await request()
     await expect(service.update(id, { name: 'x'.repeat(121) }, admin)).rejects.toThrow(expect.objectContaining({ status: 400 }))

@@ -112,6 +112,8 @@ export const server: typeof en = {
     invalidLinkedRequest: 'ungültige verknüpfte Anfrage',
     changeStillFinishing: 'eine andere Änderung an diesem Druck wird noch abgeschlossen',
     invalidQuantity: 'ungültige Menge',
+    quantityBelowStarted: 'die Menge kann nicht unter die bereits begonnenen Exemplare sinken',
+    copiesMovedDuringQuantityChange: 'Exemplare wurden verschoben, während sich die Menge geändert hat',
     invalidGroup: 'ungültige Gruppe',
     groupNotFound: 'Gruppe nicht gefunden',
     tagNotFound: 'Tag nicht gefunden',
