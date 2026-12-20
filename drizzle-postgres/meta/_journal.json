@@ -400,6 +400,13 @@
       "when": 1797742580898,
       "tag": "0057_request_mesh",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1797746136763,
+      "tag": "0058_native_app_keys",
+      "breakpoints": true
     }
   ]
 }

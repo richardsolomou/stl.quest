@@ -1303,8 +1303,11 @@ export const settings = {
       name: 'Provider sign-in in the mobile app',
       detail:
         'Lets the STL Quest app sign people in with the providers above through the phone’s browser. While it is off, the app offers password sign-in only, so keep password sign-in on for people who use the app.',
-      warning:
-        'Unsafe for now: another app on the same phone could take over this sign-in. Leave it off until the app can prove it is STL Quest.',
+      unbound:
+        'Unavailable here: this server has no keys to check that a sign-in comes from the real STL Quest app, so another app on the phone could take it over.',
+      bound: (platforms: string) => `The server checks that each sign-in comes from the real STL Quest app on ${platforms}.`,
+      platforms: { ios: 'iPhone', android: 'Android' },
+      platformList: (platforms: string[]) => platforms.join(' and '),
       toggle: 'Allow provider sign-in in the mobile app',
     },
     provider: {

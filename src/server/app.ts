@@ -47,6 +47,7 @@ import type {
   WorkspaceSummary,
 } from '../core/types'
 import { logger, setTelemetryExporters } from './logger'
+import { nativeAppBinding } from './nativeAttestation'
 import { diagnostics } from './operations'
 import { decryptSetting, getStoredIntegrationConfig, type EncryptedSetting } from './integrations'
 import { adoptDeploymentCloudConnections, cloudStorageApp, cloudStorageConnection, rotateCloudRefreshToken } from './cloudStorage'
@@ -124,11 +125,16 @@ export async function resolveSelfSignupConfig(repository: {
   return { enabled: (await repository.getSetting<SelfSignupConfig>(SELF_SIGNUP_SETTING))?.enabled !== false }
 }
 
-export const NATIVE_SOCIAL_SIGN_IN_SETTING = 'native-social-sign-in'
+/**
+ * A key of its own, since releases before the app binding read `native-social-sign-in` as leave to start a sign-in no app
+ * proved and return it to the custom scheme any app could claim. A replica still on one, or a rollback, then never reads a
+ * choice made for the checked sign-in as that leave.
+ */
+export const NATIVE_SOCIAL_SIGN_IN_SETTING = 'verified-native-social-sign-in'
 
 /**
- * Whether the app may hand a provider's sign-in to the system browser and collect it through `stlquest://native-auth`.
- * Off until a super admin turns it on: any installed app can claim that scheme and collect the session.
+ * Whether a super admin turned on provider sign-in in the app. It takes effect only on platforms this deployment binds a
+ * start to the real app on (`NativeAppBinding`), so with no binding the app keeps to password sign-in whatever it says.
  */
 export async function resolveNativeSocialSignInConfig(repository: {
   getSetting<T>(key: string): Promise<T | undefined>
@@ -389,7 +395,11 @@ async function createApp() {
     }
 
     const authSecret = await resolveAuthSecret(repository)
+    const appBinding = nativeAppBinding({
+      log: (event, detail) => logger.warn({ event, ...detail }, 'native app binding problem'),
+    })
     const auth = createAuth(repository.database, authSecret, {
+      nativeAppBinding: appBinding,
       onUserDeleting: async (userId) => {
         try {
           const removed = await accountDeletionPlan(userId)
@@ -974,6 +984,7 @@ async function createApp() {
       uploadLocker,
       telemetry: appTelemetry,
       auth,
+      nativeAppBinding: appBinding,
       authCapabilities: {
         emailLinks: Boolean(authUrl && email),
         password: authConfig.password,

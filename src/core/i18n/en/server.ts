@@ -38,6 +38,7 @@ export const server = {
     lastSignInMethod: 'cannot remove the last enabled sign-in method',
     passwordControlledByEnvironment: 'password authentication is controlled by the deployment environment',
     socialProviderBeforeDisablingPasswords: 'enable and test a social provider before disabling passwords',
+    nativeAppBindingMissing: 'provider sign-in in the mobile app needs the app attestation keys this server does not have',
     linkProviderBeforeDisablingPasswords: 'link the current admin account to an enabled social provider before disabling passwords',
     passwordBeforeChangingOnlyProvider: 'enable password authentication before changing the only active social provider',
     clientSecretRequired: 'client secret is required',

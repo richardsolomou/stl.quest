@@ -2,13 +2,14 @@ import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { Smartphone, TriangleAlert } from 'lucide-react'
+import { ShieldCheck, Smartphone, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { OIDC_DEFAULT_SCOPES, OIDC_NAME_MAX_LENGTH, type PublicIntegrationConfig, type SocialAuthProvider } from '../../../core/auth'
+import type { NativePlatform } from '../../../contracts/nativeBridge'
 import { saveSocialProvider, updateNativeSocialSignIn, updatePasswordAuth, updateSocialProviderEnabled } from '../../../server/fns'
 import {
   socialProviderTestErrorCode,
@@ -40,7 +41,7 @@ export function AuthenticationSettings({
   data,
   onConfigure,
 }: {
-  data: PublicIntegrationConfig & { nativeSocialSignIn: boolean }
+  data: PublicIntegrationConfig & { nativeSocialSignIn: boolean; nativeAppPlatforms: NativePlatform[] }
   onConfigure: (provider: SocialAuthProvider) => void
 }) {
   const queryClient = useQueryClient()
@@ -71,32 +72,45 @@ export function AuthenticationSettings({
         {SOCIAL_PROVIDER_OPTIONS.map((item) => (
           <ProviderRow key={item.id} item={item} config={data.providers[item.id]} onConfigure={() => onConfigure(item.id)} />
         ))}
-        <NativeSocialSignInRow enabled={data.nativeSocialSignIn} />
+        <NativeSocialSignInRow enabled={data.nativeSocialSignIn} platforms={data.nativeAppPlatforms} />
       </div>
     </SettingsSection>
   )
 }
 
-/** Provider sign-in from the mobile app, off by default until the app can prove to the server that it is STL Quest. */
-function NativeSocialSignInRow({ enabled }: { enabled: boolean }) {
+/**
+ * Provider sign-in from the mobile app. It can be turned on only where the server holds the keys that let the app prove it
+ * is STL Quest, and the row names the platforms it checks.
+ */
+function NativeSocialSignInRow({ enabled, platforms }: { enabled: boolean; platforms: NativePlatform[] }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: useServerFn(updateNativeSocialSignIn),
     onSuccess: () => refreshIntegrationSettings(queryClient),
   })
   const copy = useI18n().t.settings.signIn
+  const bound = platforms.length > 0
+  // The switch shows the stored choice, which stays off-able where nothing is bound; the badge shows whether it is live.
+  const live = enabled && bound
   return (
     <SettingRow
       icon={<Smartphone aria-hidden="true" />}
       name={copy.native.name}
-      status={{ label: enabled ? copy.status.enabled : copy.status.disabled, tone: enabled ? 'on' : 'off' }}
+      status={{ label: live ? copy.status.enabled : copy.status.disabled, tone: live ? 'on' : 'off' }}
       detail={
         <>
           {copy.native.detail}
-          <span className="mt-1 flex items-start gap-1.5">
-            <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-(--tag-amber)" />
-            {copy.native.warning}
-          </span>
+          {bound ? (
+            <span className="mt-1 flex items-start gap-1.5">
+              <ShieldCheck aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-(--tag-green)" />
+              {copy.native.bound(copy.native.platformList(platforms.map((platform) => copy.native.platforms[platform])))}
+            </span>
+          ) : (
+            <span className="mt-1 flex items-start gap-1.5">
+              <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-(--tag-amber)" />
+              {copy.native.unbound}
+            </span>
+          )}
         </>
       }
       problem={mutation.error?.message}
@@ -104,7 +118,7 @@ function NativeSocialSignInRow({ enabled }: { enabled: boolean }) {
         <Switch
           aria-label={copy.native.toggle}
           checked={enabled}
-          disabled={mutation.isPending}
+          disabled={mutation.isPending || (!bound && !enabled)}
           onCheckedChange={(checked) => mutation.mutate({ data: { enabled: checked } })}
         />
       }

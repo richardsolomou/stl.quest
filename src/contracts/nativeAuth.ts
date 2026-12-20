@@ -1,3 +1,5 @@
+import type { NativePlatform } from './nativeBridge'
+
 /** A PKCE verifier or challenge as native sign-in sends it: 32 random bytes, base64url without padding. */
 export const PKCE_VALUE = /^[\w-]{43}$/
 
@@ -33,28 +35,68 @@ export function isNativeAuthNext(value: string) {
 export const NATIVE_AUTH_ACTIONS = ['link', 'sign-in'] as const
 export type NativeAuthAction = (typeof NATIVE_AUTH_ACTIONS)[number]
 
-/** Where the system browser hands its answer back: the scheme the shell registers in `mobile/app.json`. */
-export const NATIVE_AUTH_CALLBACK = 'stlquest://native-auth'
-
 /** A provider's refusal as the shell is told it: a short machine-readable code, or a generic one for anything else. */
 export function nativeAuthErrorCode(value: string | undefined) {
   return value && NATIVE_AUTH_ERROR_CODE.test(value) ? value : 'authentication_failed'
 }
 
-export type NativeAuthRequest = { action: NativeAuthAction; challenge: string; next: string; provider: string }
+/**
+ * Where the system browser hands control back to the app once the provider has answered: an https page on the site that
+ * only the real app receives, through the iOS authentication session's https callback (which the `webcredentials`
+ * association allows) or an Android Auth Tab. It carries the attempt's id, and either why it was refused or a single-use
+ * completion code. The shell collects with that code, the token its start was given and the PKCE verifier it never shares,
+ * so a real app that sent its provider address to someone else's browser never receives the code that collects their sign-in.
+ */
+export const NATIVE_AUTH_RETURN_PATH = '/native-auth/return'
+
+/** The query of the return: which attempt the provider answered, why it was refused, or the code that completes it. */
+export const NATIVE_AUTH_RETURN_ATTEMPT = 'attempt'
+export const NATIVE_AUTH_RETURN_ERROR = 'error'
+export const NATIVE_AUTH_RETURN_CODE = 'code'
 
 /**
- * The shell's address with the provider's answer: the id and token the shell collects with its verifier, or the reason
- * it was refused. The request it repeats lets the shell match the answer to the sign-in it started.
+ * Pages whose address belongs to the app's sign-in, so analytics never see it: the return holds a completion code, and the
+ * retired `/native-auth` page an older shell opened held an exchange token or an invitation in its `next`.
  */
-export function nativeAuthCallback(request: NativeAuthRequest, answer: { id: string; token: string } | { error?: string }) {
-  const callback = new URL(NATIVE_AUTH_CALLBACK)
-  callback.search = new URLSearchParams({
-    action: request.action,
-    challenge: request.challenge,
-    next: request.next,
-    provider: request.provider,
-    ...('token' in answer ? { id: answer.id, token: answer.token } : { error: nativeAuthErrorCode(answer.error) }),
-  }).toString()
-  return callback.toString()
+export function isNativeAuthPage(pathname: string) {
+  return pathname === NATIVE_AUTH_RETURN_PATH || pathname === '/native-auth'
+}
+
+/** What a native sign-in start asks for. The app's attestation covers every field, so a proof fits exactly one start. */
+export type NativeAuthStart = {
+  platform: NativePlatform
+  /** The site's origin, so a proof made for one deployment never starts a sign-in on another. */
+  origin: string
+  /** The single-use nonce the server issued for this start. */
+  nonce: string
+  action: NativeAuthAction
+  provider: string
+  next: string
+  requestSignUp: boolean
+  /** The PKCE challenge of the verifier only the shell holds, which collects the answer. */
+  challenge: string
+}
+
+/**
+ * The exact text a start's attestation covers, which the shell and the server each build from the same fields. App Attest
+ * signs over its SHA-256; Play Integrity's request hash is its SHA-256 in hex.
+ */
+export function nativeAuthStartClientData(start: NativeAuthStart) {
+  return JSON.stringify([
+    'stlquest-native-auth-start',
+    1,
+    start.platform,
+    start.origin,
+    start.nonce,
+    start.action,
+    start.provider,
+    start.next,
+    start.requestSignUp,
+    start.challenge,
+  ])
+}
+
+/** The challenge an iOS shell attests a new App Attest key with: this site and a nonce the server issued for it. */
+export function nativeAuthKeyClientData(key: { origin: string; nonce: string; keyId: string }) {
+  return JSON.stringify(['stlquest-native-auth-key', 1, key.origin, key.nonce, key.keyId])
 }

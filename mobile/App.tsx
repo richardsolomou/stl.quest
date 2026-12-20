@@ -1,5 +1,4 @@
 import { nativeApplicationVersion } from 'expo-application'
-import * as Crypto from 'expo-crypto'
 import * as SecureStore from 'expo-secure-store'
 import { StatusBar } from 'expo-status-bar'
 import * as WebBrowser from 'expo-web-browser'
@@ -21,7 +20,6 @@ import {
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { WebView, type WebViewProps } from 'react-native-webview'
 import packageMetadata from './package.json'
-import { NATIVE_AUTH_CALLBACK } from '../src/contracts/nativeAuth.ts'
 import {
   appShellRenderChanged,
   authReceived,
@@ -58,20 +56,13 @@ import { answerPushMessage, openTappedNotices, showNoticesInTheForeground } from
 import { shareDownload } from './src/downloads'
 import { oneAtATime } from './src/oneAtATime'
 import {
-  isNativeAuthCallback,
   isNativeAuthExchange,
   nativeAuthConsumeScript,
   nativeAuthExchangeScript,
   nativeAuthLanding,
-  nativeAuthStartUrl,
-  parseAuthSessionMessage,
   parsePendingNativeAuth,
-  pendingNativeAuth,
   PENDING_AUTH_KEY,
-  readNativeAuthCallback,
-  type AuthSessionRequest,
   type NativeAuthAnswer,
-  type PendingNativeAuth,
 } from './src/nativeAuth'
 import { shellUserAgent } from './src/shell'
 
@@ -105,8 +96,6 @@ async function openExternal(url: string) {
   Alert.alert('Could not open link', 'No application on this device can open that link.')
 }
 
-const sha256 = async (value: string) =>
-  new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, new TextEncoder().encode(value)))
 const storedSignIn = async () => parsePendingNativeAuth(await SecureStore.getItemAsync(PENDING_AUTH_KEY))
 const forgetSignIn = () => SecureStore.deleteItemAsync(PENDING_AUTH_KEY).catch(() => undefined)
 
@@ -189,11 +178,8 @@ function AppShell() {
   const beforeLoadStart = useRef<DocumentSnapshot | null>(null)
   const loadGeneration = useRef(0)
   const loadDrainTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const authSessionOpen = useRef(false)
   /** The answer the web view is collecting, until the page it lands on says how that went. */
   const collecting = useRef<NativeAuthAnswer | null>(null)
-  /** The last answer the system browser handed over, which Android can hand over twice. */
-  const lastCallback = useRef<string | null>(null)
 
   const commit = useCallback((state: AppShellState) => {
     const shouldRender = appShellRenderChanged(shellRef.current, state)
@@ -216,43 +202,6 @@ function AppShell() {
     [commit, deliver],
   )
 
-  /** Takes the system browser's answer, stored first, so a shell the system stops before the web view collects it resumes. */
-  const receiveCallback = useCallback(
-    async (url: string, known?: PendingNativeAuth) => {
-      if (url === lastCallback.current) return
-      lastCallback.current = url
-      const pending = known ?? (await storedSignIn())
-      if (pending?.answer) return commitAndDrain(authReceived(shellRef.current, pending.answer))
-      const read = readNativeAuthCallback(url, pending)
-      if (read.kind === 'ignored') return
-      if (read.kind === 'refused') {
-        await forgetSignIn()
-        return signInDidNotFinish(read.error)
-      }
-      await SecureStore.setItemAsync(PENDING_AUTH_KEY, JSON.stringify(read.pending))
-      if (read.pending.answer) commitAndDrain(authReceived(shellRef.current, read.pending.answer))
-    },
-    [commitAndDrain],
-  )
-
-  /** Runs a provider's sign-in in the system browser, since providers refuse an embedded web view. */
-  const openAuthSession = async (request: AuthSessionRequest) => {
-    if (authSessionOpen.current) return
-    authSessionOpen.current = true
-    try {
-      const pending = await pendingNativeAuth(request, Crypto.getRandomBytes, sha256)
-      await SecureStore.setItemAsync(PENDING_AUTH_KEY, JSON.stringify(pending))
-      const result = await WebBrowser.openAuthSessionAsync(nativeAuthStartUrl(pending), NATIVE_AUTH_CALLBACK)
-      if (result.type === 'success') await receiveCallback(result.url, pending)
-      else await forgetSignIn()
-    } catch {
-      await forgetSignIn()
-      Alert.alert('Could not open sign-in', 'The secure sign-in window could not be opened. Try again.')
-    } finally {
-      authSessionOpen.current = false
-    }
-  }
-
   /** Settles an answer on the first page that loads after its form post: spends it, or says the server refused it. */
   const settleCollecting = (url: string) => {
     const answer = collecting.current
@@ -264,24 +213,19 @@ function AppShell() {
     else signInDidNotFinish('authentication_failed')
   }
 
-  // An answer arrives with the app opening, while it runs, or was stored before the system stopped the app.
+  // An answer stored before the system stopped the app is collected once it opens again. Starting a sign-in waits for the
+  // app-bound start (richardsolomou-hedge#274); the shell no longer takes answers on a custom scheme any app could claim.
   useEffect(() => {
     let active = true
-    void Promise.all([Linking.getInitialURL(), storedSignIn()])
-      .then(([initial, pending]) => {
-        if (!active) return
-        if (initial && isNativeAuthCallback(initial)) return receiveCallback(initial, pending ?? undefined)
-        if (pending?.answer) commitAndDrain(authReceived(shellRef.current, pending.answer))
+    void storedSignIn()
+      .then((pending) => {
+        if (active && pending?.answer) commitAndDrain(authReceived(shellRef.current, pending.answer))
       })
       .catch(() => signInDidNotFinish('authentication_failed'))
-    const subscription = Linking.addEventListener('url', ({ url }) => {
-      if (isNativeAuthCallback(url)) void receiveCallback(url).catch(() => signInDidNotFinish('authentication_failed'))
-    })
     return () => {
       active = false
-      subscription.remove()
     }
-  }, [commitAndDrain, receiveCallback])
+  }, [commitAndDrain])
 
   const cancelScheduledDrain = useCallback(() => {
     loadGeneration.current += 1
@@ -398,8 +342,6 @@ function AppShell() {
         onMessage={({ nativeEvent }) => {
           // Only the app's own pages may ask, never a page outside it that the web view happens to show.
           if (classifyNavigation(nativeEvent.url).kind !== 'internal') return
-          const request = parseAuthSessionMessage(nativeEvent.data)
-          if (request) return void openAuthSession(request)
           answerPushMessage(nativeEvent.url, nativeEvent.data, (script) => webView.current?.injectJavaScript(script))
         }}
         onError={failWebLoad}

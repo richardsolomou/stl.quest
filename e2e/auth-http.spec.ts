@@ -1,5 +1,5 @@
 import { expectTablesFitWidth, expectWithinViewportWidth } from './fixtures/layout'
-import { expectPagesAskShellForProvider } from './fixtures/nativeShell'
+import { expectUnboundServerKeepsShellOnPasswords } from './fixtures/nativeShell'
 import { expect, test } from './fixtures/test'
 
 test('signs in over direct self-hosted HTTP', async ({ browser, baseURL, page }) => {
@@ -23,7 +23,7 @@ test('signs in over direct self-hosted HTTP', async ({ browser, baseURL, page })
   await page.getByRole('button', { name: 'Sign in' }).click()
 
   await expect(page.getByRole('heading', { name: 'Choose where your models live' })).toBeVisible()
-  await expectPagesAskShellForProvider(browser, page, baseURL!, 'correct-horse-battery-staple')
+  await expectUnboundServerKeepsShellOnPasswords(browser, page, baseURL!, 'correct-horse-battery-staple')
 
   await page.goto('/admin/users')
   const selfSignup = page.getByRole('switch', { name: 'Allow self-signup' })

@@ -24,11 +24,12 @@ async function appleComponents() {
   return body.applinks.details[0].components
 }
 
-// The system browser finishes a sign-in the app starts only if these pages stay in it.
+// The system browser finishes a sign-in the app starts only if these pages stay in it. The app takes the return through its
+// authentication session's https callback, never as a universal link a tap elsewhere could open.
 const signInPaths = [
   '/sign-in',
-  '/native-auth',
-  '/native-auth/',
+  '/native-auth/return',
+  '/native-auth/return/',
   '/api/auth/callback/google',
   '/api/auth/oauth2/callback/oidc',
   '/api/storage/google-drive/callback',
@@ -59,6 +60,12 @@ describe('Apple app site association', () => {
     expect(response.headers.get('Content-Type')).toBe('application/json')
     const body = (await response.json()) as { applinks: { details: [{ appIDs: string[] }] } }
     expect(body.applinks.details[0].appIDs).toEqual(['ABCDE12345.quest.stl'])
+  })
+
+  it("names the app for web credentials, so only its authentication session takes a sign-in's https return", async () => {
+    hosted()
+    const body = (await appleAppSiteAssociationResponse().json()) as { webcredentials: { apps: string[] } }
+    expect(body.webcredentials).toEqual({ apps: ['ABCDE12345.quest.stl'] })
   })
 
   it('opens shared links in the app and leaves sign-in to the browser', async () => {

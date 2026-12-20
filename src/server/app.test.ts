@@ -798,30 +798,103 @@ describe('app initialization', () => {
     expect(await resolveSelfSignupConfig({ getSetting: async () => ({ enabled: false }) } as never)).toEqual({ enabled: false })
   })
 
-  it('keeps native social sign-in off until the deployment setting turns it on, and back off, without a restart', async () => {
+  /** Whether the app's shell on `platform` may begin a native sign-in: the nonce it asks for first. */
+  const nativeNonce = async (instance: Awaited<ReturnType<typeof import('./app').app>>, platform: string) =>
+    (
+      await instance.auth.handler(
+        new Request('http://localhost:3000/api/auth/native-auth-token/nonce', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+          body: JSON.stringify({ platform }),
+        }),
+      )
+    ).status
+
+  it('keeps native social sign-in off where the app is bound until the deployment setting turns it on, and back off, without a restart', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-native-sign-in-'))
     process.env.DATA_DIR = path.join(temporary, 'data')
     process.env.PRINTS_DIR = path.join(temporary, 'prints')
     vi.stubEnv('AUTH_GOOGLE_CLIENT_ID', 'google-id')
     vi.stubEnv('AUTH_GOOGLE_CLIENT_SECRET', 'google-secret')
+    vi.stubEnv('STLQUEST_HOSTED', 'true')
+    vi.stubEnv('STLQUEST_HOSTED_APPLE_TEAM_ID', 'ABCDE12345')
+    vi.stubEnv('STLQUEST_HOSTED_APP_ATTEST_ENVIRONMENT', 'production')
     const { app, NATIVE_SOCIAL_SIGN_IN_SETTING } = await import('./app')
     const instance = await app()
-    const start = async () =>
-      (
-        await instance.auth.handler(
-          new Request('http://localhost:3000/api/auth/native-auth-token/start', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
-            body: JSON.stringify({ action: 'sign-in', provider: 'google', challenge: 'c'.repeat(43), next: '/' }),
-          }),
-        )
-      ).status
 
-    expect(await start()).toBe(403)
+    expect([...instance.nativeAppBinding.platforms]).toEqual(['ios'])
+    expect(await nativeNonce(instance, 'ios')).toBe(403)
+    // The key releases before the app binding read stays theirs: on, it opens nothing here, and this release never writes it.
+    await instance.repository.setDeploymentSetting('native-social-sign-in', { enabled: true })
+    expect(await nativeNonce(instance, 'ios')).toBe(403)
     await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, { enabled: true })
-    expect(await start()).toBe(200)
+    expect([await nativeNonce(instance, 'ios'), await nativeNonce(instance, 'android')]).toEqual([200, 403])
     await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, { enabled: false })
-    expect(await start()).toBe(403)
+    expect(await nativeNonce(instance, 'ios')).toBe(403)
+  })
+
+  it("logs a failed Play Integrity decode from a sign-in start through the app's logger", async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-native-play-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const account = { client_email: 'verifier@example.test', private_key: privateKey.export({ format: 'pem', type: 'pkcs8' }) }
+    vi.stubEnv('AUTH_GOOGLE_CLIENT_ID', 'google-id')
+    vi.stubEnv('AUTH_GOOGLE_CLIENT_SECRET', 'google-secret')
+    vi.stubEnv('STLQUEST_HOSTED', 'true')
+    vi.stubEnv('STLQUEST_HOSTED_PLAY_INTEGRITY_PROJECT_NUMBER', '123456789')
+    vi.stubEnv('STLQUEST_HOSTED_PLAY_INTEGRITY_SERVICE_ACCOUNT', Buffer.from(JSON.stringify(account)).toString('base64'))
+    vi.stubEnv('STLQUEST_HOSTED_ANDROID_CERT_FINGERPRINTS', Array(32).fill('AB').join(':'))
+    const reaching = globalThis.fetch
+    // Google is unreachable, so the decode the start asks for fails.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (new URL(input instanceof Request ? input.url : String(input)).hostname.endsWith('.googleapis.com')) throw new Error('offline')
+      return reaching(input, init)
+    })
+    const { logger } = await import('./logger')
+    const warn = vi.spyOn(logger, 'warn')
+    const { app, NATIVE_SOCIAL_SIGN_IN_SETTING } = await import('./app')
+    const instance = await app()
+    await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, { enabled: true })
+    const post = (endpoint: string, body: unknown) =>
+      instance.auth.handler(
+        new Request(`http://localhost:3000/api/auth/native-auth-token/${endpoint}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+          body: JSON.stringify(body),
+        }),
+      )
+    const { nonce } = (await (await post('nonce', { platform: 'android' })).json()) as { nonce: string }
+
+    const started = await post('start', {
+      action: 'sign-in',
+      provider: 'google',
+      challenge: 'c'.repeat(43),
+      next: '/',
+      requestSignUp: false,
+      platform: 'android',
+      nonce,
+      integrityToken: 'integrity-token',
+    })
+
+    expect(started.status).toBe(403)
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ event: 'native_play_integrity_failed' }), 'native app binding problem')
+  })
+
+  it('keeps native social sign-in off on a self-hosted install even with the setting on', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-native-unbound-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    vi.stubEnv('AUTH_GOOGLE_CLIENT_ID', 'google-id')
+    vi.stubEnv('AUTH_GOOGLE_CLIENT_SECRET', 'google-secret')
+    vi.stubEnv('STLQUEST_HOSTED_APPLE_TEAM_ID', 'ABCDE12345')
+    vi.stubEnv('STLQUEST_HOSTED_APP_ATTEST_ENVIRONMENT', 'production')
+    const { app, NATIVE_SOCIAL_SIGN_IN_SETTING } = await import('./app')
+    const instance = await app()
+    await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, { enabled: true })
+
+    expect([...instance.nativeAppBinding.platforms]).toEqual([])
+    expect([await nativeNonce(instance, 'ios'), await nativeNonce(instance, 'android')]).toEqual([403, 403])
   })
 
   it('resolves the default storage folder to an absolute path', async () => {

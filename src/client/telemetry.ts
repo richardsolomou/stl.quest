@@ -4,6 +4,7 @@ import { stripBasePath } from '../core/basePath'
 import { isSecretLinkPage } from '../core/tracking'
 import type { PublicPrintRequest } from '../core/types'
 import type { ReportPeriodPreset } from '../core/report'
+import { isNativeAuthPage } from '../contracts/nativeAuth'
 import { basePath } from '../basePath'
 import { appPlatform } from './nativeBridge'
 
@@ -82,8 +83,9 @@ export function reportViewedProperties(period: ReportPeriodPreset) {
 }
 
 /**
- * A tracking or unsubscribe page's URL is the link that opens it, so nothing captured there may leave the browser. The page
- * never starts PostHog when opened directly; this catches an app tab that navigates to one.
+ * A tracking or unsubscribe page's URL is the link that opens it, and the app's sign-in return holds a completion code, so
+ * nothing captured there may leave the browser. Those pages never start PostHog when opened directly; this catches an app
+ * tab that navigates to one.
  */
 export function dropTrackingPages(event: CaptureResult | null) {
   const url: unknown = event?.properties?.['$current_url']
@@ -95,5 +97,5 @@ export function dropTrackingPages(event: CaptureResult | null) {
     return event
   }
   const appPathname = stripBasePath(basePath(), pathname)
-  return appPathname !== undefined && isSecretLinkPage(appPathname) ? null : event
+  return appPathname !== undefined && (isSecretLinkPage(appPathname) || isNativeAuthPage(appPathname)) ? null : event
 }

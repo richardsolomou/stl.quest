@@ -172,6 +172,16 @@ describe('dropTrackingPages', () => {
     expect(dropTrackingPages(pageview('https://print.example/unsubscribe/abc.def'))).toBeNull()
   })
 
+  it("drops anything captured on the app's sign-in return, whose URL holds a completion code", () => {
+    expect(
+      dropTrackingPages(pageview(`https://print.example/native-auth/return?attempt=${'a'.repeat(32)}&code=${'k'.repeat(43)}`)),
+    ).toBeNull()
+  })
+
+  it('drops anything captured on the retired page an older shell opened, whose next can hold an invitation', () => {
+    expect(dropTrackingPages(pageview('https://print.example/native-auth?next=%2Finvite%2Fabc'))).toBeNull()
+  })
+
   it('keeps events from the rest of the app', () => {
     const event = pageview('https://print.example/requests/track')
     expect(dropTrackingPages(event)).toBe(event)

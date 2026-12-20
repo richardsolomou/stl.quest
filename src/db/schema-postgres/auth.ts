@@ -203,6 +203,19 @@ export const verification = pgTable(
   (table) => [index('verification_identifier_idx').on(table.identifier)],
 )
 
+/**
+ * An App Attest key the iOS app proved to this server, by Apple's identifier for it, with the counter its last accepted
+ * assertion reached. Deployment-wide like the other Better Auth tables: a key belongs to an install, not a workspace.
+ */
+export const nativeAppKey = pgTable('nativeAppKey', {
+  id: text().primaryKey().notNull(),
+  keyId: text().notNull().unique(),
+  publicKey: text().notNull(),
+  counter: bigint({ mode: 'number' }).notNull(),
+  environment: text({ enum: ['development', 'production'] }).notNull(),
+  createdAt: isoDate().notNull(),
+})
+
 export const rateLimit = pgTable(
   'rateLimit',
   {

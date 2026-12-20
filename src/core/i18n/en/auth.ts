@@ -27,8 +27,8 @@ export const auth = {
     setUp: 'Set up STL Quest',
   },
   native: {
-    completing: 'Completing sign-in',
-    completingDescription: 'You will return to the STL Quest app in a moment.',
+    returning: 'Continue in the STL Quest app',
+    returningDescription: 'If the app did not open, close this window and open STL Quest to finish signing in.',
     failed: 'Sign-in did not finish',
     failedDescription: 'Close this window, return to the STL Quest app, and try again.',
   },

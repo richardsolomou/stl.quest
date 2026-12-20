@@ -197,6 +197,12 @@ export default defineConfig({
               STRIPE_WEBHOOK_SECRET: 'whsec_dummy',
               STRIPE_SUPPORTER_PRICE_ID: 'price_supporter',
               STRIPE_PRO_PRICE_ID: 'price_pro',
+              // App Attest needs no secret, so the server can check the iPhone app here, and offers Google to it for
+              // e2e/fixtures/nativeShell.ts once a super admin allows provider sign-in in the app. Android stays unchecked.
+              STLQUEST_HOSTED_APPLE_TEAM_ID: 'ABCDE12345',
+              STLQUEST_HOSTED_APP_ATTEST_ENVIRONMENT: 'development',
+              AUTH_GOOGLE_CLIENT_ID: 'e2e-google-client',
+              AUTH_GOOGLE_CLIENT_SECRET: 'e2e-google-secret',
             }),
             url: `${hostedServerURL}/api/health`,
             reuseExistingServer: false,
