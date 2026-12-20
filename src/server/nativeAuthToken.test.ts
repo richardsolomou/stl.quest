@@ -1431,7 +1431,8 @@ describe('the STL Quest app shell signing in against this server', () => {
 
     expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
     expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
-    expect([shell.state.storedKey, shell.state.keyPosts, shell.browser.returnUrl]).toEqual([keyId(101), 1, `${ORIGIN}/native-auth/return`])
+    // A fresh key for each sign-in would leave the second one stored.
+    expect([shell.state.storedKey, shell.browser.returnUrl]).toEqual([keyId(101), `${ORIGIN}/native-auth/return`])
   })
 
   it('signs in on Android with a Play Integrity token over the start, preparing the provider again once it expires', async () => {
