@@ -4819,10 +4819,13 @@ export class DrizzleRepository implements Repository {
   }
 
   async createStoreConnection(connection: StoreConnectionRecord, now: number) {
-    await this.database
+    const created = await this.database
       .insert(storeConnections)
       .values({ ...connection, workspaceId: await this.workspace(), createdAt: now })
-      .run()
+      .onConflictDoNothing({ target: [storeConnections.workspaceId, storeConnections.provider, storeConnections.shop] })
+      .returning({ id: storeConnections.id })
+      .get()
+    return Boolean(created)
   }
 
   async storeConnection(id: string): Promise<StoreConnectionRecord | undefined> {

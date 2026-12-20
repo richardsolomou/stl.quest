@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "store_connections_shop" ON "store_connections" USING btree ("workspace_id","provider","shop");

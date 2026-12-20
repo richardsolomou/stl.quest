@@ -6899,6 +6899,7 @@ describe('STLQuestService crash recovery', () => {
       lines: [{ id: 'line-1', productId: 'dragon', title: 'Dragon', quantity: 2 }],
     }
     const registered = { credentialsJson: '{"encrypted":true}', webhookId: 'webhook-1' }
+    const unregistered = async () => {}
     let publish: Mock<EventBus['publish']>
 
     beforeEach(async () => {
@@ -6914,7 +6915,7 @@ describe('STLQuestService crash recovery', () => {
     })
 
     async function connected() {
-      return await service.connectStore('shopify', 'my-shop.myshopify.com', async () => registered, admin)
+      return await service.connectStore('shopify', 'my-shop.myshopify.com', async () => registered, unregistered, admin)
     }
 
     it('keeps a store whose webhook was set up, and counts it by provider only', async () => {
@@ -6935,6 +6936,7 @@ describe('STLQuestService crash recovery', () => {
         'shopify',
         'my-shop.myshopify.com',
         () => Promise.reject(new Response('refused', { status: 400 })),
+        unregistered,
         admin,
       )
 
@@ -6947,7 +6949,9 @@ describe('STLQuestService crash recovery', () => {
       const id = await connected()
 
       await expect(service.storeConnections(requester)).rejects.toMatchObject({ status: 403 })
-      await expect(service.connectStore('shopify', 'other.myshopify.com', register, requester)).rejects.toMatchObject({ status: 403 })
+      await expect(service.connectStore('shopify', 'other.myshopify.com', register, unregistered, requester)).rejects.toMatchObject({
+        status: 403,
+      })
       await expect(service.disconnectStore(id, async () => {}, requester)).rejects.toMatchObject({ status: 403 })
       await expect(service.linkStoreProduct(id, { productId: 'dragon', printed: false }, requester)).rejects.toMatchObject({ status: 403 })
       expect(register).not.toHaveBeenCalled()
@@ -6957,13 +6961,47 @@ describe('STLQuestService crash recovery', () => {
       await connected()
       const register = vi.fn(async () => registered)
 
-      await expect(service.connectStore('shopify', 'my-shop.myshopify.com', register, admin)).rejects.toMatchObject({ status: 409 })
+      await expect(service.connectStore('shopify', 'my-shop.myshopify.com', register, unregistered, admin)).rejects.toMatchObject({
+        status: 409,
+      })
       expect(register).not.toHaveBeenCalled()
       expect((await service.storeConnections(admin)).connections).toHaveLength(1)
     })
 
+    it('keeps one of two connects racing for the same store, removing the webhook the other set up', async () => {
+      let release!: () => void
+      const bothRegistered = new Promise<void>((resolve) => (release = resolve))
+      let waiting = 0
+      const register = (webhookId: string) => async () => {
+        if (++waiting === 2) release()
+        await bothRegistered
+        return { ...registered, webhookId }
+      }
+      const unregister = vi.fn(async () => {})
+      const connect = (webhookId: string) =>
+        service.connectStore('shopify', 'my-shop.myshopify.com', register(webhookId), unregister, admin).then(
+          (id) => ({ id }),
+          (error: Response) => ({ status: error.status }),
+        )
+
+      const results = await Promise.all([connect('webhook-a'), connect('webhook-b')])
+
+      expect(results).toEqual(expect.arrayContaining([{ id: expect.any(String) }, { status: 409 }]))
+      const { connections } = await service.storeConnections(admin)
+      const kept = await repository.storeConnection(connections[0]!.id)
+      expect(connections).toHaveLength(1)
+      expect(unregister.mock.calls).toEqual([
+        [
+          expect.objectContaining({
+            shop: 'my-shop.myshopify.com',
+            webhookId: kept?.webhookId === 'webhook-a' ? 'webhook-b' : 'webhook-a',
+          }),
+        ],
+      ])
+    })
+
     it('connects at most ten stores', async () => {
-      const connect = (shop: string) => service.connectStore('shopify', shop, async () => registered, admin)
+      const connect = (shop: string) => service.connectStore('shopify', shop, async () => registered, unregistered, admin)
       for (let count = 0; count < 10; count++) await connect(`shop-${count}.myshopify.com`)
 
       await expect(connect('shop-10.myshopify.com')).rejects.toMatchObject({ status: 409 })

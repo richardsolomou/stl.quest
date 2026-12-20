@@ -1301,6 +1301,20 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect((await repository.listStoreProducts())[0]?.link).toEqual({ productId: 'dragon', printed: true })
     })
 
+    it('keeps one connection per store in a workspace, and lets another workspace or platform connect the same address', async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'maker' }, 'Second farm')).id)
+      const again = { ...shop, id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b03', webhookId: 'gid://shopify/WebhookSubscription/2' }
+
+      expect([
+        await repository.createStoreConnection(shop, 1),
+        await repository.createStoreConnection(again, 2),
+        await repository.createStoreConnection({ ...again, provider: 'woocommerce' }, 3),
+        await other.createStoreConnection({ ...again, id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b04' }, 4),
+      ]).toEqual([true, false, true, true])
+      expect(await repository.storeConnection(again.id)).toMatchObject({ provider: 'woocommerce' })
+      expect((await repository.listStoreConnections()).map(({ provider }) => provider)).toEqual(['shopify', 'woocommerce'])
+    })
+
     it('finds a connection by its webhook URL from any workspace, with the store’s webhook ID, and keeps it to its own', async () => {
       await repository.createStoreConnection(shop, 1)
       const other = await repository.scoped((await repository.createWorkspace({ id: 'maker' }, 'Second farm')).id)

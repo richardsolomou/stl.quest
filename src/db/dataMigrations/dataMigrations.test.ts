@@ -17,6 +17,7 @@ import type { UsageEvent } from '../../core/usage'
 import { dataMigrations, runMigrations } from '.'
 import { inventoryTablesMigration } from './0002InventoryTables'
 import { detachRebalancedPrintsMigration } from './0005DetachRebalancedPrints'
+import { storeConnectionDuplicatesMigration } from './0007StoreConnectionDuplicates'
 import type { DataMigration, MigrationLog } from './types'
 
 const silent = (): MigrationLog => ({ info: vi.fn(), warn: vi.fn() })
@@ -319,6 +320,7 @@ describe.each(backends)('upgrading stored inventory (%s)', (dialect) => {
         '0004_request_numbers',
         '0005_detach_rebalanced_prints',
         '0006_request_tracking_tokens',
+        '0007_store_connection_duplicates',
       ],
       printers: [resin],
     })
@@ -510,5 +512,87 @@ describe.each(backends)('upgrading stored inventory (%s)', (dialect) => {
 
       expect(await estimatePrinter()).toBe('studio')
     })
+  })
+})
+
+describe.each(backends)('keeping one connection per store (%s)', (dialect) => {
+  let backend: DatabaseBackend<STLQuestDatabase>
+  let repository: DrizzleRepository
+
+  afterEach(async () => await repository?.close())
+
+  /** A database as the release before the unique store index left it, with two workspaces and every earlier data migration run. */
+  async function released() {
+    if (dialect === 'postgres') {
+      const client = postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined })
+      await client`DROP SCHEMA public CASCADE`
+      await client`DROP SCHEMA IF EXISTS drizzle CASCADE`
+      await client`CREATE SCHEMA public`
+      await client.end()
+    }
+    backend =
+      dialect === 'postgres' ? PostgreSQLBackend.open(process.env.POSTGRES_TEST_URL!) : new SQLiteBackend(createDatabase(':memory:'))
+    await backend.migrateSchema('store_order_requests')
+    repository = await DrizzleRepository.create(backend, { initialize: false })
+    for (const id of ['farm', 'barn'])
+      await backend.database.run(
+        sql`INSERT INTO organization (id, name, slug, "createdAt") VALUES (${id}, ${id}, ${id}, ${new Date().toISOString()})`,
+      )
+    const earlier = dataMigrations.slice(0, dataMigrations.indexOf(storeConnectionDuplicatesMigration))
+    for (const { id } of earlier) await backend.database.insert(applied).values({ id, appliedAt: 0 }).run()
+  }
+
+  /** Written as the released schema stored it. */
+  async function connection(workspace: string, id: string, provider: string, shop: string, createdAt: number) {
+    await backend.database.run(sql`
+      INSERT INTO store_connections (workspace_id, id, provider, shop, credentials_json, created_at)
+      VALUES (${workspace}, ${id}, ${provider}, ${shop}, '{}', ${createdAt})
+    `)
+  }
+
+  async function ordered(connectionId: string, productId: string) {
+    await backend.database.run(sql`
+      INSERT INTO store_order_lines (workspace_id, connection_id, order_id, line_id, order_number, product_id, title, quantity, received_at)
+      VALUES ('farm', ${connectionId}, 'order-1', 'line-1', '#1001', ${productId}, ${productId}, 1, 0)
+    `)
+    await backend.database.run(sql`
+      INSERT INTO store_product_links (workspace_id, connection_id, product_id, printed, updated_at)
+      VALUES ('farm', ${connectionId}, ${productId}, 0, 0)
+    `)
+  }
+
+  it('keeps the oldest connection to each store in a workspace, and removes each later one with its lines and links, logging it', async () => {
+    await released()
+    await connection('farm', 'later', 'shopify', 'a.myshopify.com', 2)
+    await connection('farm', 'oldest', 'shopify', 'a.myshopify.com', 1)
+    await connection('farm', 'site', 'woocommerce', 'a.myshopify.com', 3)
+    await connection('barn', 'barn-shop', 'shopify', 'a.myshopify.com', 4)
+    await ordered('oldest', 'dragon')
+    await ordered('later', 'knight')
+    const log = silent()
+
+    await backend.initialize(log)
+
+    const farm = await repository.scoped('farm')
+    expect({
+      farm: (await farm.listStoreConnections()).map(({ id }) => id),
+      barn: (await (await repository.scoped('barn')).listStoreConnections()).map(({ id }) => id),
+      products: (await farm.listStoreProducts()).map(({ connectionId, productId, link }) => ({
+        connectionId,
+        productId,
+        printed: link?.printed,
+      })),
+    }).toEqual({
+      farm: ['oldest', 'site'],
+      barn: ['barn-shop'],
+      products: [{ connectionId: 'oldest', productId: 'dragon', printed: false }],
+    })
+    expect(log.warn).toHaveBeenCalledWith(
+      { event: 'store_connection_duplicate_removed', workspace_id: 'farm', connection_id: 'later', provider: 'shopify' },
+      expect.any(String),
+    )
+    expect(await farm.createStoreConnection({ id: 'again', provider: 'shopify', shop: 'a.myshopify.com', credentialsJson: '{}' }, 5)).toBe(
+      false,
+    )
   })
 })
