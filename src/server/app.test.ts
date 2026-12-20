@@ -165,6 +165,27 @@ describe('app initialization', () => {
     }
   })
 
+  it('queues previews for the store requests the recovery sweep gave their model', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-store-copies-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const { app } = await import('./app')
+      const runtime = await (await app()).defaultWorkspaceRuntime()
+      expect(runtime.storageReady).toBe(true)
+      const recover = vi.spyOn(runtime.service, 'recoverStoreModelCopies').mockResolvedValue(['copied-request'])
+      const enqueue = vi.spyOn(runtime.assetQueue, 'enqueue').mockResolvedValue(undefined)
+
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+
+      await vi.waitFor(() => expect(enqueue).toHaveBeenCalledWith('copied-request'))
+      expect(recover).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('boots a workspace runtime when the recovery lease cannot be acquired and retries once it can', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-recovery-lease-'))
     process.env.DATA_DIR = path.join(temporary, 'data')
