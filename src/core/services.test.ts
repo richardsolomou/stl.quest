@@ -26,6 +26,7 @@ import { PRINT_TYPE_SETTING } from './printTypes'
 import { USAGE_TRACKING_SETTING } from './usageTracking'
 import { layeredPlateFile, slicedPlateFile } from '../../e2e/fixtures/slicedPlate'
 import { MAX_COVER_BYTES } from './coverImage'
+import { QuantityEditRefused } from './request'
 import { readSlicedFile } from './slicedPlate'
 
 const capture = vi.fn(async () => undefined)
@@ -1402,6 +1403,60 @@ describe('STLQuestService crash recovery', () => {
       const repeatedId = await service.repeatRequest(id, 1, admin)
 
       expect((await repository.getRequest(repeatedId))?.materialId).toBe(clear.id)
+    })
+  })
+
+  describe('quantity refusals', () => {
+    const t = messagesFor('de').server.request
+
+    function german() {
+      return new STLQuestService(
+        repository,
+        assets,
+        staging,
+        eventBus(),
+        telemetry,
+        { remove: removeTusUpload },
+        undefined,
+        undefined,
+        () => messagesFor('de'),
+      )
+    }
+
+    async function refusal(work: Promise<unknown>) {
+      const thrown = await work.then(
+        () => undefined,
+        (error: unknown) => error,
+      )
+      return thrown instanceof Response ? [thrown.status, await thrown.text()] : thrown
+    }
+
+    async function startedPrint() {
+      const id = await repository.createRequest({
+        name: 'Bracket',
+        fileName: 'bracket.stl',
+        filePath: 'todo/bracket.stl',
+        quantity: 3,
+        ownerUserId: requester.id,
+      })
+      await repository.moveCopies({ id, from: 'todo', to: 'done', count: 2, movedAt: 500 })
+      return { id }
+    }
+
+    it('refuses a quantity below the started copies in the workspace language', async () => {
+      const { id } = await startedPrint()
+
+      expect(await refusal(german().update(id, { quantity: 1 }, admin))).toEqual([409, t.quantityBelowStarted])
+      expect(await repository.getRequest(id)).toMatchObject({ quantity: 3, counts: { todo: 1, done: 2 } })
+    })
+
+    // The repository contract test pins when this refusal is thrown; the race itself can't be timed from here.
+    it('refuses a quantity edit that raced a copy move in the workspace language', async () => {
+      const { id } = await startedPrint()
+      const write = vi.spyOn(repository, 'updateRequest').mockRejectedValueOnce(new QuantityEditRefused('copiesMovedDuringQuantityChange'))
+
+      expect(await refusal(german().update(id, { quantity: 2 }, admin))).toEqual([409, t.copiesMovedDuringQuantityChange])
+      write.mockRestore()
     })
   })
 

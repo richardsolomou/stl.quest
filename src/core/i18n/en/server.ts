@@ -105,6 +105,8 @@ export const server = {
     invalidLinkedRequest: 'invalid linked request',
     changeStillFinishing: 'another change to this print is still finishing',
     invalidQuantity: 'invalid quantity',
+    quantityBelowStarted: 'cannot reduce below started copies',
+    copiesMovedDuringQuantityChange: 'copies moved while the quantity changed',
     invalidGroup: 'invalid group',
     groupNotFound: 'group not found',
     tagNotFound: 'tag not found',
