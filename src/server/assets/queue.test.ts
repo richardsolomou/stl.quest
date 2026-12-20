@@ -11,7 +11,7 @@ import { user } from '../../db/schema'
 import type { AppEvent, EventBus, Telemetry } from '../../core/types'
 import { exportBinaryStl, parseStl } from '../../core/mesh/stl'
 import { ASSET_GENERATION_MEMORY_MULTIPLIER, MAX_UPLOAD_BYTES } from '../../core/uploadLimits'
-import { AssetGenerationQueue, SLICED_WORKER_HEAP_MB, SourceTooLargeError, TessellationBusyError } from './queue'
+import { AssetGenerationQueue, AssetMemoryBusyError, SLICED_WORKER_HEAP_MB, SourceTooLargeError, TessellationBusyError } from './queue'
 import { QuotaAssetStore } from '../managedStorage'
 import { STLQuestService } from '../../core/services'
 import { UploadStaging } from '../../adapters/staging'
@@ -1017,7 +1017,7 @@ describe('asset generation queue', () => {
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, {
       ...roomForAll,
       workerConfig: gate.workerConfig,
-      measureSlotWaitMs: 50,
+      measureWaitMs: 50,
     })
     const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: gate.workerConfig })
     await other.enqueue(await requestWithFile(labeledStep('theirs'), 'theirs.step'))
@@ -1039,6 +1039,67 @@ describe('asset generation queue', () => {
     next.release()
     await other.idle()
     expect(gate.conversions()).toEqual({ conversions: 2, most: 1 })
+  })
+
+  it('fails a quote that waits too long for room in the memory budget as busy, before reading it', async () => {
+    const file = triangleStl(10, 20, 5)
+    const budget = file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget, measureWaitMs: 20 })
+    const release = holdSourceBudget(budget)
+    const read = vi.fn(async () => file.slice())
+    const warn = vi.spyOn(logger, 'warn')
+    onTestFinished(() => warn.mockRestore())
+
+    await expect(queue.measureModel('quote.stl', file.byteLength, read)).rejects.toBeInstanceOf(AssetMemoryBusyError)
+    expect(read).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith({ event: 'asset_measure_memory_busy', wait_ms: 20 }, expect.any(String))
+
+    // The quote took none of the budget with it, so the next model that needs all of it is measured once the hold ends.
+    await release()
+    expect(await queue.measureModel('next.stl', file.byteLength, async () => file.slice())).toMatchObject({
+      modelDimensions: { widthMm: 10, depthMm: 20, heightMm: 5 },
+    })
+  })
+
+  it('lets the models queued behind a quote that gave up on the memory budget take the room it waited for', async () => {
+    const file = triangleStl()
+    const budget = file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER * 4
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget, measureWaitMs: 20 })
+    // Half the budget stays held for the whole test.
+    const release = holdSourceBudget(budget / 2)
+    // The quote needs the whole budget, so it waits at the head of the line, and a print's small model waits behind it.
+    const quote = queue.measureModel('quote.stl', budget / ASSET_GENERATION_MEMORY_MULTIPLIER, async () => file.slice())
+    const id = await requestWithFile(file)
+    await queue.enqueue(id)
+
+    await expect(quote).rejects.toBeInstanceOf(AssetMemoryBusyError)
+    // The print fits beside the hold, so it runs as soon as the quote leaves the line, not when the hold ends.
+    await vi.waitFor(async () => expect((await repository.getRequest(id))!.hasThumbnail).toBe(true))
+    await release()
+    await queue.idle()
+  })
+
+  it('leaves the rest of the default budget to other models while a large STEP model converts', async () => {
+    const MB = 1024 * 1024
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { measureWaitMs: 60_000 })
+    // A 48 MB STEP file holds the tessellator's heap and its own bytes, not 48 MB times the STEP multiplier.
+    let finishStep!: () => void
+    const stepRead = new Promise<Uint8Array>((resolve) => (finishStep = () => resolve(stepFixture('cube-with-hole.step'))))
+    let stepHolding!: () => void
+    const holding = new Promise<void>((resolve) => (stepHolding = resolve))
+    const step = queue.measureModel('Large.step', 48 * MB, async () => {
+      stepHolding()
+      return await stepRead
+    })
+    await holding
+
+    // A mesh that needs 1.5 GiB fits beside it, so it is measured while the STEP model still holds its reservation.
+    const mesh = triangleStl(10, 20, 5)
+    expect(await queue.measureModel('model.stl', 384 * MB, async () => mesh.slice())).toMatchObject({
+      modelDimensions: { widthMm: 10, depthMm: 20, heightMm: 5 },
+    })
+    finishStep()
+    await step
   })
 
   it('converts nothing for a print whose work lease was lost while it waited for the STEP slot', async () => {

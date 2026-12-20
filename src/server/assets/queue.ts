@@ -20,6 +20,7 @@ import { isTessellatedFormat, meshKey, modelFormat, thumbnailKey } from '../../c
 import {
   ASSET_GENERATION_MEMORY_BUDGET,
   ASSET_GENERATION_MEMORY_MULTIPLIER,
+  assetGenerationCoverage,
   assetGenerationMemoryMultiplier,
   assetGenerationReservation,
 } from '../../core/uploadLimits'
@@ -40,8 +41,11 @@ type AssetQueueOptions = {
   currentStorage?: () => Promise<boolean>
   retryDelayMs?: { initial: number; max: number }
   maxRetries?: number
-  /** How long a quote or a request form's upload waits for the process's STEP slot before it fails as busy. */
-  measureSlotWaitMs?: number
+  /**
+   * How long a quote or a request form's upload waits for room in the memory budget, and then for the process's STEP
+   * slot, before it fails as busy. Each wait has its own limit, so reading the file between them counts against neither.
+   */
+  measureWaitMs?: number
 }
 
 export function resolveAssetQueueLimits(environment: NodeJS.ProcessEnv = process.env) {
@@ -73,10 +77,28 @@ class ByteBudget {
     this.limit = Math.max(1, limit)
   }
 
-  acquire(bytes: number): Promise<() => void> {
+  /**
+   * Waits for room for `bytes`, in the order callers came. A `signal` that aborts first takes the waiter out of line,
+   * so the smaller ones it held back can start, and rejects with its reason.
+   */
+  acquire(bytes: number, signal?: AbortSignal): Promise<() => void> {
     const reserved = Math.min(Math.max(bytes, 1), this.limit)
-    return new Promise((resolve) => {
-      this.waiters.push({ bytes: reserved, resolve })
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(signal.reason)
+      const leave = () => {
+        this.waiters.splice(this.waiters.indexOf(waiter), 1)
+        this.drain()
+        reject(signal!.reason)
+      }
+      const waiter = {
+        bytes: reserved,
+        resolve: (release: () => void) => {
+          signal?.removeEventListener('abort', leave)
+          resolve(release)
+        },
+      }
+      signal?.addEventListener('abort', leave, { once: true })
+      this.waiters.push(waiter)
       this.drain()
     })
   }
@@ -197,7 +219,7 @@ export class AssetGenerationQueue {
   private maxRetries: number
   private retryAttempts = new Map<string, number>()
   private retryTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  private measureSlotWaitMs: number
+  private measureWaitMs: number
 
   constructor(
     private repository: Repository,
@@ -214,11 +236,11 @@ export class AssetGenerationQueue {
       currentStorage = async () => true,
       retryDelayMs = { initial: 5_000, max: 5 * 60_000 },
       maxRetries = 8,
-      measureSlotWaitMs = 30_000,
+      measureWaitMs = 30_000,
     } = options
     this.queue = new PQueue({ concurrency })
     this.stepQueue = new PQueue({ concurrency: 1 })
-    this.measureSlotWaitMs = measureSlotWaitMs
+    this.measureWaitMs = measureWaitMs
     this.preflight = new PQueue({ concurrency })
     this.workerConfig = workerConfig
     this.sourceBytes = new ByteBudget(sourceByteBudget)
@@ -484,7 +506,7 @@ export class AssetGenerationQueue {
 
     let file: Uint8Array
     const limit = this.sourceLimit(filePath)
-    const covered = Math.min(limit, Math.floor(held / assetGenerationMemoryMultiplier(filePath)))
+    const covered = Math.min(limit, assetGenerationCoverage(filePath, held))
     try {
       file = await readAll(await this.assets.read(filePath), covered)
     } catch (error) {
@@ -626,34 +648,45 @@ export class AssetGenerationQueue {
   ): Promise<Pick<GeneratedAssets, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2'>> {
     const limit = this.sourceLimit(fileName)
     if (size > limit) throw new SourceTooLargeError(limit, size)
-    const release = await this.sourceBytes.acquire(assetGenerationReservation(fileName, size))
+    // A visitor waits on this, so each of its waits, for memory and then for another workspace's conversion, is bounded.
+    const release = await this.withinWait((signal) => this.sourceBytes.acquire(assetGenerationReservation(fileName, size), signal), {
+      error: () => new AssetMemoryBusyError(),
+      event: 'asset_measure_memory_busy',
+      reason: 'room in the memory budget',
+    })
     try {
       const file = await read()
       if (file.byteLength > size) throw new SourceTooLargeError(size, file.byteLength)
       await setImmediate()
-      // A visitor waits on this, so the wait for another workspace's conversion is bounded.
-      const busy = new AbortController()
-      const timer = setTimeout(() => busy.abort(new TessellationBusyError()), this.measureSlotWaitMs)
-      try {
-        const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 } = await this.runPipeline(
-          file,
-          { thumbnail: false, preview: false, tessellate: isTessellatedFormat(modelFormat(fileName)) },
-          { wait: busy.signal },
-          () => undefined,
-        )
-        return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
-      } catch (error) {
-        if (error instanceof TessellationBusyError)
-          logger.warn(
-            { event: 'asset_measure_slot_busy', wait_ms: this.measureSlotWaitMs },
-            'model measurement waited too long for the STEP slot',
+      return await this.withinWait(
+        async (signal) => {
+          const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 } = await this.runPipeline(
+            file,
+            { thumbnail: false, preview: false, tessellate: isTessellatedFormat(modelFormat(fileName)) },
+            { wait: signal },
+            () => undefined,
           )
-        throw error
-      } finally {
-        clearTimeout(timer)
-      }
+          return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
+        },
+        { error: () => new TessellationBusyError(), event: 'asset_measure_slot_busy', reason: 'the STEP slot' },
+      )
     } finally {
       release()
+    }
+  }
+
+  /** Runs `work` with a signal that aborts with `busy`'s error once it has waited `measureWaitMs`, and logs that. */
+  private async withinWait<T>(work: (signal: AbortSignal) => Promise<T>, busy: { error: () => Error; event: string; reason: string }) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(busy.error()), this.measureWaitMs)
+    try {
+      return await work(controller.signal)
+    } catch (error) {
+      if (controller.signal.aborted && error === controller.signal.reason)
+        logger.warn({ event: busy.event, wait_ms: this.measureWaitMs }, `model measurement waited too long for ${busy.reason}`)
+      throw error
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -903,6 +936,13 @@ export class AssetGenerationQueue {
 class AssetWriteError extends Error {
   constructor(readonly cause: unknown) {
     super(errorMessage(cause, String(cause)))
+  }
+}
+
+/** A quote or a request form's upload waited longer than it may for room in the asset memory budget. */
+export class AssetMemoryBusyError extends Error {
+  constructor() {
+    super('waited too long for room in the asset memory budget')
   }
 }
 

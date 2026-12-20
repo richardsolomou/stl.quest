@@ -203,6 +203,23 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     expect(await context.repository.guestUpload(location.split('/').at(-1)!, Date.now())).toBeUndefined()
   })
 
+  it('tells a visitor to try again when their model waited too long for room in the asset memory budget', async () => {
+    const { context, create, send } = await openForm()
+    const { AssetGenerationQueue, AssetMemoryBusyError } = await import('./assets/queue')
+    const measure = vi.spyOn(AssetGenerationQueue.prototype, 'measureModel').mockRejectedValueOnce(new AssetMemoryBusyError())
+    const bytes = new TextEncoder().encode('solid bracket\nendsolid bracket\n')
+
+    const location = (await create(bytes)).headers.get('location')!
+    const response = await send(location, bytes)
+    measure.mockRestore()
+
+    expect({ status: response.status, body: await response.text() }).toEqual({
+      status: 429,
+      body: 'other models are being processed right now; try again in a minute',
+    })
+    expect(await context.repository.guestUpload(location.split('/').at(-1)!, Date.now())).toBeUndefined()
+  })
+
   it('gives the signed-out form, with a token for its uploads, only while it is open', async () => {
     const { instance, context } = await openForm()
     const { publicRequestFormFor } = await import('./fns')

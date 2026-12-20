@@ -102,6 +102,7 @@ export const server: typeof en = {
     expired: 'dieses Modell ist nicht mehr verfügbar; wählen Sie es erneut',
     unreadable: 'dieses Modell konnte nicht gelesen oder vermessen werden',
     conversionsBusy: 'gerade werden andere STEP-Modelle umgewandelt; versuchen Sie es in einer Minute erneut',
+    processingBusy: 'gerade werden andere Modelle verarbeitet; versuchen Sie es in einer Minute erneut',
   },
   requestForm: {
     invalidSettings: 'ungültige Einstellungen des Anfrageformulars',
