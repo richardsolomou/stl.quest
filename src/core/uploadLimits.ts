@@ -1,11 +1,12 @@
 import { isTessellatedFormat, modelFormat } from './assetKeys'
+import { MAX_STEP_TRIANGLES } from './mesh/step'
 
 export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 export const ASSET_GENERATION_MEMORY_MULTIPLIER = 4
 export const ASSET_GENERATION_MEMORY_BUDGET = MAX_UPLOAD_BYTES * ASSET_GENERATION_MEMORY_MULTIPLIER
 /**
- * Tessellating a STEP file holds its parsed solids, the kernel's mesh, and the triangle list at once: a 20 MB file peaked
- * at about 50 times its size, so each byte reserves more of the generation memory budget than a mesh file's does.
+ * A STEP file may take at most 1/64 of the generation memory budget, so a large file of a large part cannot crowd out
+ * every other model while it converts. This sets only the size limit; what a conversion reserves is bounded below.
  */
 export const TESSELLATION_MEMORY_MULTIPLIER = 64
 
@@ -13,35 +14,35 @@ export const TESSELLATION_MEMORY_MULTIPLIER = 64
 export const TESSELLATION_HEAP_BYTES = 2 * 1024 * 1024 * 1024
 
 /**
- * What a STEP conversion holds outside the tessellator's heap, per byte of file: the file itself, and the mesh it returns
- * as JavaScript arrays with the triangle list and STL built from them. The arrays took about 240 bytes a triangle and the
- * typed outputs about 100 more, and the densest assembly measured came to 30,000 triangles a megabyte, about 11 bytes of
- * output per byte of file.
+ * The JavaScript heap a STEP conversion's worker may grow to. The mesh the tessellator returns lives there as JavaScript
+ * arrays, which took about 100 bytes a triangle for dense parts, so this fits a model at the triangle limit. A
+ * conversion whose mesh outgrows it stops as too large rather than holding more than it reserved.
  */
-export const TESSELLATION_OUTPUT_MULTIPLIER = 12
+export const TESSELLATION_MESH_HEAP_MB = 576
 
-/** How many bytes of the generation memory budget each byte of a model reserves while its assets are generated. */
+/**
+ * All a STEP conversion can hold besides its file: the tessellator's heap, its worker's heap with the mesh arrays, and
+ * the triangle list it builds from them, whose size the triangle limit bounds before it is allocated.
+ */
+const TESSELLATION_BOUND_BYTES = TESSELLATION_HEAP_BYTES + TESSELLATION_MESH_HEAP_MB * 1024 * 1024 + MAX_STEP_TRIANGLES * 9 * 4
+
+/** How many bytes of the generation memory budget may hold a model of this format, which sets its size limit. */
 export function assetGenerationMemoryMultiplier(filePath: string) {
   return isTessellatedFormat(modelFormat(filePath)) ? TESSELLATION_MEMORY_MULTIPLIER : ASSET_GENERATION_MEMORY_MULTIPLIER
 }
 
 /**
- * How much of the generation memory budget a model's asset pass reserves: its size times its format's multiplier. A CAD
- * model reserves at least the tessellator's whole heap, since its mesh grows with the part rather than the file, and at
- * most that heap plus an allowance for its output outside the heap, since the heap cannot grow past its ceiling. The
- * allowance is an estimate from the densest assembly measured, not a bound: a part that tessellates more finely takes
- * more, as a small file of a large curved part can at the floor. A 64 MB STEP file peaked at 867 MiB in the production
- * image, against the 2.75 GiB it reserves.
+ * How much of the generation memory budget a model's asset pass reserves. A mesh reserves its size times its format's
+ * multiplier, since its parse grows with the file. A CAD model's mesh grows with the part rather than the file, so it
+ * reserves the bound on what a conversion can hold, plus the file.
  */
 export function assetGenerationReservation(filePath: string, bytes: number) {
-  const scaled = bytes * assetGenerationMemoryMultiplier(filePath)
-  if (!isTessellatedFormat(modelFormat(filePath))) return scaled
-  return Math.max(TESSELLATION_HEAP_BYTES, Math.min(scaled, TESSELLATION_HEAP_BYTES + bytes * TESSELLATION_OUTPUT_MULTIPLIER))
+  if (!isTessellatedFormat(modelFormat(filePath))) return bytes * ASSET_GENERATION_MEMORY_MULTIPLIER
+  return TESSELLATION_BOUND_BYTES + bytes
 }
 
 /** The largest model of this file's format that a reservation of `held` bytes covers, the inverse of the one above. */
 export function assetGenerationCoverage(filePath: string, held: number) {
-  const scaled = Math.floor(held / assetGenerationMemoryMultiplier(filePath))
-  if (!isTessellatedFormat(modelFormat(filePath))) return scaled
-  return Math.max(scaled, Math.floor((held - TESSELLATION_HEAP_BYTES) / TESSELLATION_OUTPUT_MULTIPLIER))
+  if (!isTessellatedFormat(modelFormat(filePath))) return Math.floor(held / ASSET_GENERATION_MEMORY_MULTIPLIER)
+  return Math.max(0, held - TESSELLATION_BOUND_BYTES)
 }

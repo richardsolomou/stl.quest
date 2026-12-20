@@ -1,30 +1,31 @@
 import { expect, it } from 'vitest'
+import { MAX_STEP_TRIANGLES } from './mesh/step'
 import {
   ASSET_GENERATION_MEMORY_MULTIPLIER,
   assetGenerationCoverage,
   assetGenerationReservation,
   TESSELLATION_HEAP_BYTES,
-  TESSELLATION_MEMORY_MULTIPLIER,
-  TESSELLATION_OUTPUT_MULTIPLIER,
+  TESSELLATION_MESH_HEAP_MB,
 } from './uploadLimits'
 
 const MB = 1024 * 1024
 
-it('reserves at least the tessellator’s whole heap for a CAD model, since a small file can describe a huge part', () => {
+it('reserves for a CAD model all a conversion can hold: the tessellator’s heap, its worker’s heap, and the triangle list', () => {
+  // The worker's heap holds the mesh arrays the tessellator returns; the triangle list at the limit and the file sit beside it.
+  const bound = (bytes: number) => TESSELLATION_HEAP_BYTES + TESSELLATION_MESH_HEAP_MB * MB + MAX_STEP_TRIANGLES * 9 * 4 + bytes
+  for (const name of ['models/a__part.step', 'models/a__part.STP']) {
+    for (const bytes of [1000, 32 * MB, 48 * MB, 64 * MB]) {
+      expect(assetGenerationReservation(name, bytes), `${name} at ${bytes} bytes`).toBeGreaterThanOrEqual(bound(bytes))
+    }
+  }
+  // A mesh has no such ceiling: its parse grows with the file.
   expect(assetGenerationReservation('models/a__part.stl', 1000)).toBe(1000 * ASSET_GENERATION_MEMORY_MULTIPLIER)
-  expect(assetGenerationReservation('models/a__part.step', 1000)).toBe(TESSELLATION_HEAP_BYTES)
-  expect(assetGenerationReservation('models/a__part.STP', 32 * MB)).toBe(32 * MB * TESSELLATION_MEMORY_MULTIPLIER)
+  expect(assetGenerationReservation('models/a__part.stl', 64 * MB)).toBe(64 * MB * ASSET_GENERATION_MEMORY_MULTIPLIER)
 })
 
-it('caps a large CAD model’s reservation at the tessellator’s heap plus its output outside the heap', () => {
-  expect(assetGenerationReservation('models/a__part.step', 48 * MB)).toBe(
-    TESSELLATION_HEAP_BYTES + 48 * MB * TESSELLATION_OUTPUT_MULTIPLIER,
-  )
-  expect(assetGenerationReservation('models/a__part.STP', 64 * MB)).toBe(TESSELLATION_HEAP_BYTES + 64 * MB * TESSELLATION_OUTPUT_MULTIPLIER)
-  // Below the cap, it reserves what it did before.
-  expect(assetGenerationReservation('models/a__part.step', 36 * MB)).toBe(36 * MB * TESSELLATION_MEMORY_MULTIPLIER)
-  // A mesh has no such ceiling: its parse grows with the file.
-  expect(assetGenerationReservation('models/a__part.stl', 64 * MB)).toBe(64 * MB * ASSET_GENERATION_MEMORY_MULTIPLIER)
+it('reserves the bound for a STEP model whatever its size, plus the file, since a small file can describe a huge part', () => {
+  const small = assetGenerationReservation('models/a__part.step', 1000)
+  expect(assetGenerationReservation('models/a__part.step', 64 * MB)).toBe(small - 1000 + 64 * MB)
 })
 
 it('covers with a model’s reservation every byte the reservation was made for, and no more', () => {
@@ -37,6 +38,6 @@ it('covers with a model’s reservation every byte the reservation was made for,
       )
     }
   }
-  // A budget under the tessellator's heap covers a CAD model of its share, as it did before the cap.
-  expect(assetGenerationCoverage('part.step', 64 * MB)).toBe(1 * MB)
+  // Less than a CAD model's bound covers none of it.
+  expect(assetGenerationCoverage('part.step', 64 * MB)).toBe(0)
 })

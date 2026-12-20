@@ -4,7 +4,7 @@ import { parseModelPositions } from '../../core/mesh/model'
 import { rasterize } from '../../core/mesh/rasterize'
 import { exportBinaryStl } from '../../core/mesh/stl'
 import { encodePng } from './png'
-import { tessellateStep } from './step'
+import { type TessellationMemory, tessellateStep } from './step'
 import type { ModelDimensions } from '../../core/types'
 
 const THUMB_SIZE = 256
@@ -22,6 +22,8 @@ export type GeneratedAssets = {
   modelDimensions: ModelDimensions
   modelVolumeMm3?: number
   modelSurfaceAreaMm2?: number
+  /** What a STEP file's conversion held, for the queue to log against its reservation. */
+  tessellation?: TessellationMemory
 }
 
 /**
@@ -36,7 +38,7 @@ export async function generateVisualAssets(
   thumbnailReady?: (thumbnail: Uint8Array) => void | Promise<void>,
 ): Promise<GeneratedAssets> {
   const step = wants.tessellate
-  const positions = step ? await tessellateStep(file) : await parseMesh(file)
+  const { positions, memory } = step ? await tessellateStep(file) : { positions: await parseMesh(file), memory: undefined }
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)
     await thumbnailReady?.(thumbnail)
@@ -50,6 +52,7 @@ export async function generateVisualAssets(
     modelDimensions: geometry.dimensions,
     modelVolumeMm3: geometry.volumeMm3,
     modelSurfaceAreaMm2: geometry.surfaceAreaMm2,
+    tessellation: memory,
   }
 }
 

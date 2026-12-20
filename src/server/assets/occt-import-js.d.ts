@@ -4,6 +4,8 @@ declare module 'occt-import-js' {
   type Mesh = { attributes: { position: { array: ArrayLike<number> } }; index: { array: ArrayLike<number> } }
 
   type OcctModule = {
+    /** A view of the module's WebAssembly memory, whose buffer is the heap at its current size. */
+    HEAP8: Int8Array
     ReadStepFile(content: Uint8Array, params: Record<string, string | number> | null): { success: boolean; meshes?: Mesh[] }
   }
 

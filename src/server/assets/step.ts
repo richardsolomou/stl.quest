@@ -1,9 +1,19 @@
+import { getHeapStatistics } from 'node:v8'
 import { errorMessage } from '../../core/error'
 import { STEP_TESSELLATION, stepPositions } from '../../core/mesh/step'
 import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
 
+/** What a STEP conversion held at its peak, once the tessellator returned the mesh, for the queue to log. */
+export type TessellationMemory = {
+  triangles: number
+  /** The tessellator's WebAssembly heap, which only grows, so its size then is its peak. */
+  converterHeapBytes: number
+  /** The JavaScript heap in use with the mesh arrays the tessellator returned, their largest. In a worker, only its own. */
+  jsHeapBytes: number
+}
+
 /** Tessellates a STEP file with Open CASCADE into one triangle list in millimetres, every assembly body included. */
-export async function tessellateStep(file: Uint8Array): Promise<Float32Array> {
+export async function tessellateStep(file: Uint8Array): Promise<{ positions: Float32Array; memory: TessellationMemory }> {
   const { default: occtImportJs } = await import('occt-import-js')
   // Open CASCADE prints its parse errors; the first one says what is wrong with the file.
   const printed: string[] = []
@@ -13,7 +23,11 @@ export async function tessellateStep(file: Uint8Array): Promise<Float32Array> {
   // `pnpm build` copies it and the worker's banner points `__dirname`, in production.
   const occt = await occtImportJs({ print: collect, printErr: collect })
   try {
-    return stepPositions(occt.ReadStepFile(file, STEP_TESSELLATION))
+    const tessellated = occt.ReadStepFile(file, STEP_TESSELLATION)
+    const converterHeapBytes = occt.HEAP8.buffer.byteLength
+    const jsHeapBytes = getHeapStatistics().used_heap_size
+    const positions = stepPositions(tessellated)
+    return { positions, memory: { triangles: positions.length / 9, converterHeapBytes, jsHeapBytes } }
   } catch (error) {
     // A model over the triangle cap read fine; it is too large, not broken, and the queue says so.
     if (error instanceof MeshTooLargeError) throw error

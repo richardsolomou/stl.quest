@@ -11,7 +11,12 @@ import { DrizzleRepository } from '../../db/repository'
 import { user } from '../../db/schema'
 import type { AppEvent, EventBus, Telemetry } from '../../core/types'
 import { exportBinaryStl, parseStl } from '../../core/mesh/stl'
-import { ASSET_GENERATION_MEMORY_MULTIPLIER, MAX_UPLOAD_BYTES } from '../../core/uploadLimits'
+import {
+  ASSET_GENERATION_MEMORY_MULTIPLIER,
+  assetGenerationReservation,
+  MAX_UPLOAD_BYTES,
+  TESSELLATION_MESH_HEAP_MB,
+} from '../../core/uploadLimits'
 import { AssetGenerationQueue, AssetMemoryBusyError, SLICED_WORKER_HEAP_MB, SourceTooLargeError, TessellationBusyError } from './queue'
 import { QuotaAssetStore } from '../managedStorage'
 import { STLQuestService } from '../../core/services'
@@ -799,6 +804,88 @@ describe('asset generation queue', () => {
     )
   })
 
+  it('caps the heap of a STEP conversion’s worker at the room its reservation holds for the mesh', async () => {
+    const worker = path.join(root, 'limits-worker.mjs')
+    await fs.promises.writeFile(
+      worker,
+      `import { parentPort, resourceLimits } from 'node:worker_threads'
+      parentPort.postMessage({ ok: true, stage: 'complete', modelDimensions: { widthMm: resourceLimits.maxOldGenerationSizeMb, depthMm: 0, heightMm: 0 } })`,
+    )
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: { path: worker } })
+    const step = stepFixture('cube-with-hole.step')
+
+    const measured = await queue.measureModel('Bracket.step', step.byteLength, async () => step.slice())
+
+    expect(measured.modelDimensions.widthMm).toBe(TESSELLATION_MESH_HEAP_MB)
+  })
+
+  it('fails a STEP model whose mesh outgrows its worker’s heap as too large, not as a server fault', async () => {
+    const worker = path.join(root, 'hungry-worker.mjs')
+    await fs.promises.writeFile(worker, 'const held = []; for (;;) held.push(new Array(1 << 16).fill(0.5))')
+    const exception = vi.fn(async () => undefined)
+    queue = new AssetGenerationQueue(repository, assets, events, { ...telemetry, exception }, { workerConfig: { path: worker } })
+    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'bracket.step')
+
+    await queue.enqueue(id)
+    await queue.idle()
+
+    expect(await repository.assetGenerationJobs(id)).toContainEqual(
+      expect.objectContaining({
+        stage: 'geometry',
+        status: 'failed',
+        failureKind: 'too_large',
+        error: 'STEP model’s mesh needs more memory than a conversion may use',
+      }),
+    )
+    expect(exception).not.toHaveBeenCalled()
+  })
+
+  it('logs the memory a STEP conversion held beside what it reserved', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined)
+    onTestFinished(() => info.mockRestore())
+    const step = stepFixture('cube-with-hole.step')
+    const id = await requestWithFile(step, 'bracket.step')
+
+    await queue.enqueue(id)
+    await queue.idle()
+
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'asset_step_memory',
+        triangles: expect.any(Number),
+        converter_heap_bytes: expect.any(Number),
+        js_heap_bytes: expect.any(Number),
+        reserved_bytes: assetGenerationReservation('bracket.step', step.byteLength),
+      }),
+      'STEP conversion memory',
+    )
+  })
+
+  it('warns when a STEP conversion held more memory than it reserved, so a reservation that falls short shows up', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+    onTestFinished(() => warn.mockRestore())
+    const worker = path.join(root, 'heavy-worker.mjs')
+    const converterHeapBytes = assetGenerationReservation('bracket.step', 1)
+    await fs.promises.writeFile(
+      worker,
+      `import { parentPort } from 'node:worker_threads'
+      parentPort.postMessage({ ok: true, stage: 'complete', modelDimensions: { widthMm: 1, depthMm: 1, heightMm: 1 }, tessellation: { triangles: 1, converterHeapBytes: ${converterHeapBytes}, jsHeapBytes: 1 } })`,
+    )
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: { path: worker } })
+    const step = stepFixture('cube-with-hole.step')
+
+    await queue.measureModel('Bracket.step', step.byteLength, async () => step.slice())
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'asset_step_memory_over_reservation',
+        converter_heap_bytes: converterHeapBytes,
+        reserved_bytes: assetGenerationReservation('Bracket.step', step.byteLength),
+      }),
+      'STEP conversion held more memory than it reserved',
+    )
+  })
+
   /**
    * A worker that stands in for the asset worker in the STEP slot tests, so they decide when each conversion ends instead
    * of timing it. It refuses a file that isn't STEP, as the real worker does. Each STEP conversion posts the label of its
@@ -1131,7 +1218,7 @@ describe('asset generation queue', () => {
   it('leaves the rest of the default budget to other models while a large STEP model converts', async () => {
     const MB = 1024 * 1024
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { measureWaitMs: 60_000 })
-    // A 48 MB STEP file holds the tessellator's heap and its output outside it, not 48 MB times the STEP multiplier.
+    // A 48 MB STEP file holds the bound on what a conversion can hold, about 2.8 GiB, not 48 MB times the STEP multiplier.
     let finishStep!: () => void
     const stepRead = new Promise<Uint8Array>((resolve) => (finishStep = () => resolve(stepFixture('cube-with-hole.step'))))
     let stepHolding!: () => void
@@ -1142,9 +1229,9 @@ describe('asset generation queue', () => {
     })
     await holding
 
-    // A mesh that needs 1.25 GiB fits beside it, so it is measured while the STEP model still holds its reservation.
+    // A mesh that needs 1 GiB fits beside it, so it is measured while the STEP model still holds its reservation.
     const mesh = triangleStl(10, 20, 5)
-    expect(await queue.measureModel('model.stl', 320 * MB, async () => mesh.slice())).toMatchObject({
+    expect(await queue.measureModel('model.stl', 256 * MB, async () => mesh.slice())).toMatchObject({
       modelDimensions: { widthMm: 10, depthMm: 20, heightMm: 5 },
     })
     finishStep()
