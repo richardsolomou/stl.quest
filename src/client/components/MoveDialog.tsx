@@ -23,7 +23,7 @@ export function MoveDialog({
   destinations?: MoveDestination[]
   max: number
   pending?: boolean
-  error?: string
+  error?: Error | string
   onConfirm: (count: number, destination?: string) => void
   onCancel: () => void
 }) {

@@ -102,6 +102,9 @@ export const server: typeof en = {
   },
   requestForm: {
     invalidSettings: 'ungültige Einstellungen des Anfrageformulars',
+    invalidSubmission: 'prüfe das Anfrageformular und versuche es erneut',
+    materialNotOffered: 'dieses Formular bietet dieses Material nicht an',
+    storageFull: 'dieser Arbeitsbereich hat gerade keinen Platz für ein weiteres Modell; versuche es später erneut',
   },
   request: {
     invalidContact: 'geben Sie einen Namen und eine gültige E-Mail-Adresse für den Kontakt ein',

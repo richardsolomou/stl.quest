@@ -56,6 +56,26 @@ describe('who may frame a page', { timeout: 30_000 }, () => {
     }
   }
 
+  /** Whether the page at `pathname` may load the captcha's script and frame. */
+  async function loadsCaptcha(pathname: string, handlerType = 'router') {
+    const { securityHeadersMiddleware } = await import('./middleware')
+    const result = await server(securityHeadersMiddleware)({
+      request: new Request(`http://print.test${pathname}`),
+      pathname,
+      handlerType,
+      next: async () => ({ response: new Response('page') }),
+    })
+    const policy = (result instanceof Response ? result : result.response).headers.get('content-security-policy') ?? ''
+    const sources = (directive: string) => new RegExp(`${directive} ([^;]+)`).exec(policy)?.[1].split(' ') ?? []
+    const allowsCaptcha = (directive: string) =>
+      sources(directive).some((source) => {
+        if (!URL.canParse(source)) return false
+        const url = new URL(source)
+        return url.protocol === 'https:' && url.hostname === 'challenges.cloudflare.com'
+      })
+    return { script: allowsCaptcha('script-src'), frame: allowsCaptcha('frame-src') }
+  }
+
   it("opens each workspace's form only to the sites that workspace lists", async () => {
     const shop = await workspace('Shop farm', { embedOrigins: ['https://shop.example'] })
     const club = await workspace('Club farm', { embedOrigins: ['https://club.example', 'http://localhost:8080'] })
@@ -90,18 +110,33 @@ describe('who may frame a page', { timeout: 30_000 }, () => {
     expect(await framing(`/r/${shop}`, 'serverFn')).toEqual(refused)
   })
 
-  it('refuses frames for a form with no sites listed, a closed or unpriced form, and an unknown workspace', async () => {
+  it('refuses frames for a form with no sites listed, a closed form, and an unknown workspace', async () => {
     const unlisted = await workspace('Unlisted farm', {})
     const closed = await workspace('Closed farm', { enabled: false, embedOrigins: ['https://shop.example'] })
-    const hidden = await workspace('Hidden farm', { showPrices: false, embedOrigins: ['https://shop.example'] })
-    const unpriced = await workspace('Unpriced farm', { embedOrigins: ['https://shop.example'] }, { priced: false })
     const refused = { frameAncestors: "'none'", xFrameOptions: 'DENY', keepsTheRest: true }
 
     expect(await framing(`/r/${unlisted}`)).toEqual(refused)
     expect(await framing(`/r/${closed}`)).toEqual(refused)
-    expect(await framing(`/r/${hidden}`)).toEqual(refused)
-    expect(await framing(`/r/${unpriced}`)).toEqual(refused)
     expect(await framing('/r/nobody-here')).toEqual(refused)
     expect(await framing('/r/%E0%A4%A')).toEqual(refused)
+  })
+
+  it('frames an open form that shows no prices, since it still takes requests', async () => {
+    const hidden = await workspace('Hidden farm', { showPrices: false, embedOrigins: ['https://shop.example'] })
+    const unpriced = await workspace('Unpriced farm', { embedOrigins: ['https://shop.example'] }, { priced: false })
+
+    expect((await framing(`/r/${hidden}`)).frameAncestors).toBe('https://shop.example')
+    expect((await framing(`/r/${unpriced}`)).frameAncestors).toBe('https://shop.example')
+  })
+
+  it('lets only form pages load the captcha, framed or not', async () => {
+    const shop = await workspace('Shop farm', { embedOrigins: ['https://shop.example'] })
+    const unlisted = await workspace('Unlisted farm', {})
+
+    expect(await loadsCaptcha(`/r/${shop}`)).toEqual({ script: true, frame: true })
+    expect(await loadsCaptcha(`/r/${unlisted}`)).toEqual({ script: true, frame: true })
+    expect(await loadsCaptcha('/')).toEqual({ script: false, frame: false })
+    expect(await loadsCaptcha('/settings/request-form')).toEqual({ script: false, frame: false })
+    expect(await loadsCaptcha(`/r/${shop}`, 'serverFn')).toEqual({ script: false, frame: false })
   })
 })

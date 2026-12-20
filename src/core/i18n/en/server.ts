@@ -95,6 +95,9 @@ export const server = {
   },
   requestForm: {
     invalidSettings: 'invalid request form settings',
+    invalidSubmission: 'check the request form and try again',
+    materialNotOffered: 'this form does not offer that material',
+    storageFull: 'this workspace has no room for another model right now; try again later',
   },
   request: {
     invalidContact: 'enter a name and a valid email for the contact',

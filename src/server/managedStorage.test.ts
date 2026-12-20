@@ -233,6 +233,20 @@ describe('managed storage', () => {
     expect(repository.finishManagedUploadFinalize).toHaveBeenCalledWith('upload-id', 600)
   })
 
+  it('publishes a file no upload session reserved through the metered store, which reserves its bytes', async () => {
+    const writeStream = vi.fn()
+    const assets = { writeStream } as unknown as AssetStore
+    const publishUpload = vi.fn(async (_staged: string, destinationPath: string, store: AssetStore) => {
+      await store.writeStream(destinationPath, new ReadableStream(), 600)
+    })
+    const staging = new QuotaUploadStaging({ publishUpload } as unknown as UploadStagingArea, {} as never)
+
+    await staging.publishUpload('parts/guest.part', 'models/guest.stl', assets)
+
+    expect(publishUpload).toHaveBeenCalledWith('parts/guest.part', 'models/guest.stl', assets)
+    expect(writeStream).toHaveBeenCalledWith('models/guest.stl', expect.any(ReadableStream), 600)
+  })
+
   it('writes different assets concurrently but reconciles usage alone', async () => {
     let releaseFirst!: () => void
     const firstWrite = new Promise<void>((resolve) => (releaseFirst = resolve))

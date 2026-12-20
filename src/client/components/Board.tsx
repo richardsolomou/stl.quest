@@ -31,7 +31,7 @@ import {
 } from '../../server/fns'
 import { boardCardKey, canDropOnColumn, canDropOnRequest, shouldSplitStackOnDrop } from '../boardDrag'
 import { requestDownloadHref } from '../boardDownload'
-import { errorMessage, isReportableMutationError } from '../../core/error'
+import { errorMessage, isReportableMutationError, shownFailure } from '../../core/error'
 import { boardEntriesByStatus, boardPrioritiesByStatus, boardRequestCohorts, boardTagCopyCounts } from '../boardEntries'
 import {
   boardRequestState,
@@ -215,7 +215,7 @@ export function Board({
     wholeRequest: boolean
   }>()
   const [pendingTags, setPendingTags] = useState<PendingTags | null>(null)
-  const [batchError, setBatchError] = useState<string>()
+  const [batchError, setBatchError] = useState<Error | string>()
   const [selection, setSelection] = useState<BoardSelection | null>(null)
   const [repeatingRequests, setRepeatingRequests] = useState<PublicPrintRequest[]>([])
   const [settlingCardKeys, setSettlingCardKeys] = useState<Set<string>>(new Set())
@@ -481,7 +481,7 @@ export function Board({
         return next
       })
       if (isReportableMutationError(error)) posthog.captureException(error, { action: 'move_request_batch' })
-      setBatchError(errorMessage(error, b.moveGroupFailed))
+      setBatchError(shownFailure(error, b.moveGroupFailed))
     }
   }
 
@@ -1032,7 +1032,7 @@ export function Board({
               clearSelection()
             } catch (error) {
               if (isReportableMutationError(error)) posthog.captureException(error, { action: 'delete_request_batch' })
-              setBatchError(errorMessage(error, undefined))
+              setBatchError(shownFailure(error, undefined))
             }
           }}
           onCancel={() => {
@@ -1069,7 +1069,7 @@ export function Board({
               } catch (error) {
                 setPendingDelete(pendingDelete)
                 if (isReportableMutationError(error)) posthog.captureException(error, { action: 'delete_request' })
-                setBatchError(errorMessage(error, undefined))
+                setBatchError(shownFailure(error, undefined))
               }
               return
             }
@@ -1101,7 +1101,7 @@ export function Board({
               revertOverride(pendingDeleteRequest.id)
               setPendingDelete(pendingDelete)
               if (isReportableMutationError(error)) posthog.captureException(error, { action: 'delete_request' })
-              setBatchError(errorMessage(error, undefined))
+              setBatchError(shownFailure(error, undefined))
             }
           }}
           onCancel={() => {
@@ -1132,7 +1132,7 @@ export function Board({
               })
               setPendingTags((current) => current && { entries: boardEditSelectionTags(current.entries, groupId, selected) })
             } catch (error) {
-              setBatchError(errorMessage(error, b.tagsUpdateFailed))
+              setBatchError(shownFailure(error, b.tagsUpdateFailed))
             }
           }}
           onCreate={async (name) => {
@@ -1144,7 +1144,7 @@ export function Board({
               if (!groupId) return
               setPendingTags((current) => current && { entries: boardEditSelectionTags(current.entries, groupId, true) })
             } catch (error) {
-              setBatchError(errorMessage(error, b.tagCreateFailed))
+              setBatchError(shownFailure(error, b.tagCreateFailed))
             }
           }}
           onCancel={() => {

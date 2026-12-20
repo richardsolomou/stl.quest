@@ -1,10 +1,20 @@
 import { basePath } from '../basePath'
 import { stripBasePath } from '../core/basePath'
-import { quotingRequestForm } from '../core/requestForm'
+import { openRequestForm } from '../core/requestForm'
 import { app } from './app'
 import { logger } from './logger'
 
 const FORM_PAGE = /^\/r\/([^/]+)\/?$/
+
+/** Whether `pathname`, as the router sees it under `BASE_PATH`, is a public request form's page. */
+export function isFormPage(pathname: string) {
+  return formSlug(pathname) !== undefined
+}
+
+function formSlug(pathname: string) {
+  const path = stripBasePath(basePath(), pathname)
+  return (path && FORM_PAGE.exec(path)?.[1]) || undefined
+}
 
 /**
  * The sites that may frame the page at `pathname`: the allowlist of the workspace whose public request form it is, while
@@ -22,8 +32,7 @@ export async function formFrameAncestors(pathname: string): Promise<string[] | u
 
 async function allowlist(pathname: string) {
   // The router sees each page under `BASE_PATH`, as the snippet links to it.
-  const path = stripBasePath(basePath(), pathname)
-  const slug = path && FORM_PAGE.exec(path)?.[1]
+  const slug = formSlug(pathname)
   if (!slug) return undefined
   let decoded: string
   try {
@@ -35,6 +44,6 @@ async function allowlist(pathname: string) {
   const workspace = await instance.repository.workspaceBySlug(decoded)
   if (!workspace) return undefined
   // Read straight from the settings, so a page view builds no workspace runtime just to answer a header.
-  const form = await quotingRequestForm(await instance.repository.scoped(workspace.id))
+  const form = await openRequestForm(await instance.repository.scoped(workspace.id))
   return form?.embedOrigins.length ? form.embedOrigins : undefined
 }

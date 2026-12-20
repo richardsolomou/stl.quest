@@ -13,7 +13,7 @@ import {
   type EmailTemplates,
 } from '../core/email'
 import { messagesFor, type Locale } from '../core/i18n'
-import { inviteEmail, stageEmailMessage, webhookSwitchedOffEmail } from '../core/notifications'
+import { inviteEmail, requestConfirmationEmail, stageEmailMessage, webhookSwitchedOffEmail } from '../core/notifications'
 import { stageEmailTemplate } from '../core/stageEmails'
 import { trackingPath, unsubscribeApiPath, unsubscribePath } from '../core/tracking'
 import type { Notifier, Repository, StageEmailDelivery, Telemetry } from '../core/types'
@@ -60,6 +60,27 @@ export async function sendInviteEmail(
     to: invite.to,
     ...brandedMessage(
       inviteEmail({ t: serverMessages().email, workspaceName: invite.workspaceName, logoSrc, url: invite.url, template }),
+      parts,
+    ),
+  })
+}
+
+/** Written in the language the visitor used the public form in, the only one known for a contact. */
+export async function sendRequestConfirmationEmail(
+  mailer: WorkspaceMailer,
+  branding: EmailBranding,
+  confirmation: { to: string; workspaceName: string; url: string },
+) {
+  const { logoSrc, ...parts } = brandedEmailParts(branding, mailer.relayed)
+  await mailer.delivery.send({
+    to: confirmation.to,
+    ...brandedMessage(
+      requestConfirmationEmail({
+        t: serverMessages().email,
+        workspaceName: confirmation.workspaceName,
+        logoSrc,
+        url: confirmation.url,
+      }),
       parts,
     ),
   })

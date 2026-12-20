@@ -64,23 +64,24 @@ describe('public request form', () => {
       status: 404,
     })
     await expect(service.quotePublicRequest(cube)).rejects.toMatchObject({ status: 404 })
+    await expect(service.publicModel(uploadId)).rejects.toMatchObject({ status: 404 })
   })
 
-  it('stays closed while the form shows no prices, since it only quotes until it takes requests', async () => {
+  it('opens without prices when the form shows none, and gives no price anywhere', async () => {
     await repository.setSetting(REQUEST_FORM_SETTING, { ...open, showPrices: false })
 
-    await expect(service.publicRequestForm()).rejects.toMatchObject({ status: 404 })
-    await expect(service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 100, client: 'visitor' })).rejects.toMatchObject({
-      status: 404,
-    })
-    await expect(service.quotePublicRequest(cube)).rejects.toMatchObject({ status: 404 })
+    expect(await service.publicRequestForm()).toMatchObject({ showPrices: false, priceNote: '' })
+    await service.startGuestUpload({ id: uploadId, fileName: 'cube.stl', bytes: 100, client: 'visitor' }, 0)
+    await service.measureGuestUpload(uploadId, measured, 1)
+    await expect(service.quotePublicRequest(cube, 2)).rejects.toMatchObject({ status: 404 })
+    expect(capture).not.toHaveBeenCalled()
   })
 
-  it('stays closed until the workspace saves its pricing, so default rates never quote', async () => {
+  it('shows no prices until the workspace saves its pricing, so default rates never quote', async () => {
     await repository.setSetting(REQUEST_FORM_SETTING, open)
     await repository.deleteSetting(PRICE_CALCULATOR_SETTING)
 
-    await expect(service.publicRequestForm()).rejects.toMatchObject({ status: 404 })
+    expect(await service.publicRequestForm()).toMatchObject({ showPrices: false, priceNote: '' })
     await expect(service.quotePublicRequest(cube)).rejects.toMatchObject({ status: 404 })
   })
 
@@ -90,6 +91,7 @@ describe('public request form', () => {
     expect(await service.publicRequestForm()).toEqual({
       printTypes: ['filament'],
       materials: [{ id: 'pla', printType: 'filament', name: 'PLA · Red', colourHex: '#ff0000' }],
+      showPrices: true,
       priceNote: 'Confirmed by Ada before printing.',
       accentColor: '',
     })
@@ -229,6 +231,15 @@ describe('public request form', () => {
       accentColor: '#1f5fd1',
       embedOrigins: ['https://shop.example'],
     })
+  })
+
+  it('saves a daily submission limit, and keeps it when a save leaves it out', async () => {
+    await service.saveRequestFormSettings(admin, { ...open, dailySubmissionLimit: 5 })
+    expect(await repository.getSetting(REQUEST_FORM_SETTING)).toMatchObject({ dailySubmissionLimit: 5 })
+
+    const { dailySubmissionLimit: _, ...earlier } = open
+    await service.saveRequestFormSettings(admin, earlier)
+    expect(await repository.getSetting(REQUEST_FORM_SETTING)).toMatchObject({ dailySubmissionLimit: 5 })
   })
 
   it('refuses settings a browser could not apply, such as a site that is not an origin', async () => {

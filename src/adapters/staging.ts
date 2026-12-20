@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import type { AssetStore, UploadStagingArea } from '../core/types'
 import { assertUploadCapacity } from './filesystemCapacity'
 import { verifyWritableDirectory } from './writableDirectory'
-import { undefinedIfMissing } from './missingFile'
+import { undefinedIfMissing, uploadPartMissingError } from './missingFile'
 
 // Chunked uploads always stage on local disk under /data: resumable appends
 // need random access, which final storage adapters cannot promise.
@@ -54,6 +55,21 @@ export class UploadStaging implements UploadStagingArea {
 
   async finalizeUpload(_uploadId: string, stagedPath: string, destinationPath: string, assets: AssetStore) {
     await assets.finalizeUpload(stagedPath, destinationPath)
+  }
+
+  async publishUpload(stagedPath: string, destinationPath: string, assets: AssetStore) {
+    const size = await this.size(stagedPath)
+    if (size === 0) {
+      if (await assets.exists(destinationPath)) return
+      throw uploadPartMissingError(stagedPath)
+    }
+    const existing = await assets.stat(destinationPath)
+    if (existing?.size !== size) {
+      // A crash partway through a write leaves part of the file behind, so the write starts over.
+      if (existing) await assets.remove(destinationPath)
+      await assets.writeStream(destinationPath, Readable.toWeb(fs.createReadStream(stagedPath)) as ReadableStream, size)
+    }
+    await this.remove(stagedPath)
   }
 
   async size(filePath: string) {

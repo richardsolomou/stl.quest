@@ -19,7 +19,7 @@ export function BulkDeleteDialog({
   pending?: boolean
   title?: string
   confirmLabel?: string
-  error?: string
+  error?: Error | string
   /** Prints the deletion removes whole, for an admin, whose store products it says lose their model. */
   wholeRequestIds?: string[]
   onConfirm: () => void
@@ -38,7 +38,7 @@ export function BulkDeleteDialog({
       destructive
       size="lg"
       pending={pending}
-      problem={error ? { title: d.problemTitle, hint: d.problemHint, error } : undefined}
+      problem={error ? { title: d.problemTitle, faultHint: d.problemHint, error } : undefined}
       onConfirm={onConfirm}
       onCancel={onCancel}
       details={

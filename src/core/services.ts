@@ -28,6 +28,7 @@ import type {
   RequestFilters,
   Telemetry,
   UploadOperation,
+  GuestUploadOperation,
   UploadStore,
   UploadStagingArea,
 } from './types'
@@ -203,9 +204,10 @@ import {
 } from './storeOrders'
 import { apiTokenName, MAX_API_TOKENS, type ApiTokenScope } from './apiTokens'
 import {
+  openRequestForm,
   PUBLIC_UPLOAD_LIMITS,
+  publicRequestName,
   quotePublicRequest,
-  quotingRequestForm,
   REQUEST_FORM_SETTING,
   requestFormMaterials,
   storedRequestFormSettings,
@@ -213,8 +215,11 @@ import {
   type GuestUploadMeasurement,
   type PublicModel,
   type PublicQuoteRequest,
+  type PublicSubmission,
   type QuoteInput,
+  type StagedGuestUpload,
   type RequestFormSettings,
+  type StoredQuote,
 } from './requestForm'
 import { quotePrint, type PrintQuote } from './printQuote'
 import {
@@ -273,6 +278,9 @@ export function oneAtATime(): Serial {
 
 /** What every estimate reads beyond the print itself (see `STLQuestService.estimateBasis`). */
 type EstimateBasis = { settings: PriceCalculatorSettings; consumables: Consumable[]; calibration: EstimateCalibration }
+
+/** Request form settings added after the form shipped, which a settings tab opened before them saves without. */
+type LaterRequestFormSetting = 'accentColor' | 'embedOrigins' | 'dailySubmissionLimit'
 
 export class STLQuestService {
   constructor(
@@ -373,6 +381,8 @@ export class STLQuestService {
         contact,
         contactUnsubscribedAt,
         trackingToken,
+        quote,
+        contactConfirmed,
         ...request
       }) => {
         const mine = ownerUserId === identity.id
@@ -401,6 +411,9 @@ export class STLQuestService {
           ...(admin && charged && { charged }),
           ...(admin && contact && { contact }),
           ...(admin && contactUnsubscribedAt !== undefined && { contactUnsubscribedAt }),
+          // What the form quoted the contact, and whether they confirmed their address, are the contact's like their email.
+          ...(admin && quote && { quote }),
+          ...(admin && contactConfirmed !== undefined && { contactConfirmed }),
           ...((admin || mine) && { trackingToken }),
           requesterId: ownerUserId ?? `contact:${(contact && contactKeys.get(contact.email)) ?? request.id}`,
           requesterName: ownerName,
@@ -1647,7 +1660,8 @@ export class STLQuestService {
     for (const operation of await this.repository.listOperations()) await this.resumeOperation(operation)
   }
 
-  private async resumeOperation(operation: PendingOperation) {
+  /** `live` while a visitor waits on the operation, rather than replaying it after a restart. */
+  private async resumeOperation(operation: PendingOperation, { live = false } = {}) {
     if (operation.payload.kind === 'move') {
       const request = await this.repository.getRequest(operation.payload.requestId)
       if (!request) {
@@ -1743,6 +1757,32 @@ export class STLQuestService {
       await this.completeOnboardingTask(operation.payload.ownerId, 'upload')
       const purged = await Promise.allSettled(replaced.map((asset) => this.assets.purgeTrash(asset.trashPath)))
       if (purged.every((result) => result.status === 'fulfilled')) await this.repository.finishOperation(operation.id)
+      return id
+    }
+
+    if (operation.payload.kind === 'guestUpload') {
+      const { partPath, destinationPath } = operation.payload
+      if (operation.state === 'prepared') {
+        try {
+          await this.staging.publishUpload(partPath, destinationPath, this.assets)
+        } catch (error) {
+          // A missing part is a replay whose model already moved, unless the part is still there; a full store stays full.
+          const missing = (error as NodeJS.ErrnoException).code === 'ENOENT' && (await this.staging.size(partPath)) === 0
+          if (!missing && (error as { status?: number }).status !== 413) throw error
+          await this.assets.remove(destinationPath).catch(() => undefined)
+          await this.staging.remove(partPath).catch(() => undefined)
+          await this.repository.abandonOperation(operation.id)
+          // A replay drops the submission quietly, so the rest of recovery still runs; only a waiting visitor hears why.
+          if (missing || !live) return
+          throw new Response(this.text.requestForm.storageFull, { status: 413 })
+        }
+        await this.repository.markOperationAssetsMoved(operation.id)
+      }
+      // A replayed submission's visitor never got a confirmation email, so its request holds no token for one.
+      const id = await this.repository.completeGuestUploadOperation(operation.id, { forgetConfirmation: !live })
+      await this.repository.finishOperation(operation.id)
+      // The tus upload's own record goes too; distributed staging already removed it with the part.
+      await this.uploads.remove(operation.payload.uploadId).catch(() => undefined)
       return id
     }
 
@@ -3660,7 +3700,7 @@ export class STLQuestService {
   /** Stores the form's settings; an accent or site list left out keeps the stored one, as a tab opened before they existed sends. */
   async saveRequestFormSettings(
     identity: Identity,
-    changes: Omit<RequestFormSettings, 'accentColor' | 'embedOrigins'> & Partial<Pick<RequestFormSettings, 'accentColor' | 'embedOrigins'>>,
+    changes: Omit<RequestFormSettings, LaterRequestFormSetting> & Partial<Pick<RequestFormSettings, LaterRequestFormSetting>>,
   ) {
     this.requireAdmin(identity)
     const stored = await this.storedRequestForm()
@@ -3668,6 +3708,7 @@ export class STLQuestService {
       ...changes,
       accentColor: changes.accentColor ?? stored.accentColor,
       embedOrigins: changes.embedOrigins ?? stored.embedOrigins,
+      dailySubmissionLimit: changes.dailySubmissionLimit ?? stored.dailySubmissionLimit,
     }
     if (!validRequestFormSettings(settings)) throw new Response(this.text.requestForm.invalidSettings, { status: 400 })
     await this.repository.setSetting(REQUEST_FORM_SETTING, settings)
@@ -3676,18 +3717,18 @@ export class STLQuestService {
   }
 
   /**
-   * What the public request form shows a signed-out visitor: what the workspace prints, in which materials, and how its
-   * estimate reads. Until the form takes requests it only quotes, so a closed form and one without prices both answer as
-   * a workspace that does not exist, and reveal nothing.
+   * What the public request form shows a signed-out visitor: what the workspace prints, in which materials, whether it
+   * quotes, and how its estimate reads. A closed form answers as a workspace that does not exist, and reveals nothing.
    */
   async publicRequestForm() {
-    const form = await this.quotingRequestForm()
+    const form = await this.openRequestForm()
     const printTypes = await storedWorkspacePrintTypes(this.repository)
     const logo = await this.repository.getSetting<EmailLogo>(EMAIL_LOGO_SETTING)
     return {
       printTypes,
       materials: requestFormMaterials(await this.consumables(), printTypes),
-      priceNote: form.priceNote,
+      showPrices: form.quotes,
+      priceNote: form.quotes ? form.priceNote : '',
       accentColor: form.accentColor,
       ...(logo && { logo: emailLogoDataUrl(logo) }),
     }
@@ -3700,7 +3741,7 @@ export class STLQuestService {
    * measured whether or not a request takes it.
    */
   async startGuestUpload(upload: { id: string; fileName: string; bytes: number; client: string }, now = Date.now()) {
-    await this.quotingRequestForm()
+    await this.openRequestForm()
     if (!modelFormat(upload.fileName)) throw new Response(this.text.publicUpload.unsupported, { status: 415 })
     if (!(upload.bytes > 0) || upload.bytes > PUBLIC_UPLOAD_LIMITS.maxBytes)
       throw new Response(this.text.publicUpload.tooLarge(PUBLIC_UPLOAD_LIMITS.maxBytes / 1024 / 1024), { status: 413 })
@@ -3736,7 +3777,7 @@ export class STLQuestService {
 
   /** A visitor's measured model, as the public form shows it back; null once it expired or before it is measured. */
   async publicModel(uploadId: string, now = Date.now()): Promise<PublicModel | null> {
-    await this.quotingRequestForm()
+    await this.openRequestForm()
     const upload = await this.measuredGuestUpload(uploadId, now)
     return upload ? { fileName: upload.fileName, dimensions: upload.measurement.dimensions } : null
   }
@@ -3746,33 +3787,14 @@ export class STLQuestService {
    * gone, and a null quote for a model with no closed volume to price.
    */
   async quotePublicRequest(input: PublicQuoteRequest, now = Date.now()) {
-    const form = await this.quotingRequestForm()
+    const form = await this.openRequestForm()
+    // With prices off the form quotes nothing, and says so the way it says a workspace does not exist.
+    if (!form.quotes) throw new Response(this.text.workspace.notFound, { status: 404 })
     if (!(await storedWorkspacePrintTypes(this.repository)).includes(input.printType))
       throw new Response(this.text.request.printTypeNotOffered, { status: 400 })
     const upload = await this.measuredGuestUpload(input.uploadId, now)
     if (!upload) return { status: 'expired' as const }
-    const { measurement } = upload
-    const quote =
-      measurement.volumeMm3 === undefined
-        ? undefined
-        : quotePublicRequest(
-            {
-              rates: await this.rates(),
-              consumables: await this.pricedConsumables(),
-              equipment: await this.repository.listInventory('equipment'),
-              form,
-            },
-            {
-              printType: input.printType,
-              materialId: input.materialId,
-              quantity: input.quantity,
-              geometry: {
-                volumeMm3: measurement.volumeMm3,
-                surfaceAreaMm2: measurement.surfaceAreaMm2,
-                heightMm: measurement.dimensions.heightMm,
-              },
-            },
-          )
+    const quote = await this.quoteGuestUpload(form, upload.measurement, input)
     if (quote)
       this.capture('server', 'public_quote_shown', {
         print_type: input.printType,
@@ -3780,6 +3802,157 @@ export class STLQuestService {
         minimum_applied: quote.minimumApplied,
       })
     return { status: 'quoted' as const, quote: quote ?? null }
+  }
+
+  /**
+   * Takes a visitor's request through the public form, with their measured upload or a link for its model. The form must
+   * be open and offer the print type and material; the request stores the estimate the form showed, if any, and a contact
+   * requester. `stageGuestUpload` puts the upload's file where staging finishes uploads from, once everything else checks
+   * out. Refused, without storing anything, once the workspace took its day's requests or while the contact's address has
+   * an open request waiting on its confirmation link.
+   */
+  async submitPublicRequest(
+    submission: PublicSubmission,
+    confirmationTokenHash: string,
+    stageGuestUpload: (uploadId: string) => Promise<StagedGuestUpload | undefined>,
+    now = Date.now(),
+  ) {
+    const form = await this.openRequestForm()
+    const fields = await this.publicRequestFields(submission)
+    const publicIntake = (quote: StoredQuote | undefined) => ({ ...(quote && { quote }), confirmationTokenHash })
+    if ('sourceUrl' in submission.model) {
+      const created = await this.repository.createPublicRequest(
+        {
+          ...fields,
+          name: publicRequestName(submission.model),
+          sourceUrl: submission.model.sourceUrl,
+          publicIntake: publicIntake(undefined),
+        },
+        now,
+        form.dailySubmissionLimit,
+      )
+      if (created.status !== 'created') return created
+      return this.submittedPublicRequest(created.id, submission, false)
+    }
+    const { uploadId } = submission.model
+    const upload = await this.measuredGuestUpload(uploadId, now)
+    if (!upload) return { status: 'expired' as const }
+    // A cheap look first, so a refused submission copies no model; the lock in the repository decides.
+    const admission = await this.repository.publicAdmission(fields.contact.email, now, form.dailySubmissionLimit)
+    if (admission.status !== 'admitted') return admission
+    const priced = form.quotes ? await this.quoteGuestUpload(form, upload.measurement, submission) : undefined
+    const staged = await stageGuestUpload(uploadId)
+    if (!staged) return { status: 'expired' as const }
+    const requestId = crypto.randomUUID()
+    const operation: GuestUploadOperation = {
+      kind: 'guestUpload',
+      uploadId,
+      requestId,
+      partPath: staged.partPath,
+      destinationPath: this.assets.createPath(requestId, upload.fileName),
+      request: {
+        ...fields,
+        name: publicRequestName({ fileName: upload.fileName }),
+        fileName: upload.fileName,
+        publicIntake: publicIntake(priced && { ...priced, quantity: submission.quantity }),
+      },
+    }
+    const operationId = crypto.randomUUID()
+    const begun = await this.repository.beginGuestUploadOperation(operationId, operation, now, form.dailySubmissionLimit)
+    if (begun.status !== 'begun') {
+      if (staged.copy) await this.staging.remove(staged.partPath).catch(() => undefined)
+      return begun
+    }
+    const pending = (await this.repository.listOperations()).find(({ id }) => id === operationId)
+    if (!pending) throw new Error('guest upload operation was not created')
+    const id = await this.resumeOperation(pending, { live: true })
+    if (!id) throw new Response(this.text.publicUpload.expired, { status: 410 })
+    return this.submittedPublicRequest(id, submission, Boolean(priced))
+  }
+
+  /** Marks the public request a confirmation link's token hash names confirmed; false once it is confirmed or gone. */
+  async confirmPublicRequest(tokenHash: string, now = Date.now()) {
+    const requestId = await this.repository.confirmPublicRequest(tokenHash, now)
+    if (!requestId) return false
+    this.changed('request.updated')
+    this.capture('server', 'public_request_confirmed', {})
+    // Like every new request, it emails its requester, here the contact, that it arrived, with its tracking link. That
+    // waits for the confirmation, so a visitor can make the workspace mail only an address its owner opened a link at.
+    await this.notifyStages({ stage: 'received', requestIds: [requestId] }, undefined)
+    return true
+  }
+
+  /** Lets a public request's address send another once its confirmation email could not go out. */
+  async forgetPublicConfirmation(requestId: string) {
+    await this.repository.forgetPublicConfirmation(requestId)
+  }
+
+  private async submittedPublicRequest(requestId: string, submission: PublicSubmission, quoteShown: boolean) {
+    this.changed('request.created')
+    this.capture('server', 'public_request_submitted', {
+      has_upload: 'uploadId' in submission.model,
+      print_type: submission.printType,
+      quote_shown: quoteShown,
+    })
+    return { status: 'submitted' as const, requestId }
+  }
+
+  /**
+   * The fields every public request shares, checked as the form offers them: an offered print type, one of the form's
+   * materials for it, a quantity and notes within bounds, a contact, and a web link when the model is one.
+   */
+  private async publicRequestFields(submission: PublicSubmission) {
+    const printTypes = await storedWorkspacePrintTypes(this.repository)
+    if (!printTypes.includes(submission.printType)) throw new Response(this.text.request.printTypeNotOffered, { status: 400 })
+    // The form offers fewer materials than any request may name, so a material is checked against the form's own list.
+    const offered = requestFormMaterials(await this.consumables(), [submission.printType])
+    if (submission.materialId !== undefined && !offered.some(({ id }) => id === submission.materialId))
+      throw new Response(this.text.requestForm.materialNotOffered, { status: 400 })
+    const contact = requestContact(submission.contact.name, submission.contact.email)
+    const notes = submission.notes?.trim()
+    if (
+      !contact ||
+      !validRequestQuantity(submission.quantity) ||
+      (notes?.length ?? 0) > MAX_REQUEST_NOTES_LENGTH ||
+      ('sourceUrl' in submission.model && !validSourceUrl(submission.model.sourceUrl))
+    )
+      throw new Response(this.text.requestForm.invalidSubmission, { status: 400 })
+    return {
+      quantity: submission.quantity,
+      ownerUserId: null,
+      contact,
+      notes: notes || undefined,
+      requestedPrintType: submission.printType,
+      automaticPrinterAssignment: false,
+      materialId: submission.materialId,
+    }
+  }
+
+  /** The estimate for a measured guest upload with a visitor's choices, or undefined when its model has no closed volume. */
+  private async quoteGuestUpload(
+    form: RequestFormSettings,
+    measurement: GuestUploadMeasurement,
+    input: Pick<PublicQuoteRequest, 'printType' | 'materialId' | 'quantity'>,
+  ) {
+    if (measurement.volumeMm3 === undefined) return undefined
+    return quotePublicRequest(
+      {
+        rates: await this.rates(),
+        consumables: await this.pricedConsumables(),
+        equipment: await this.repository.listInventory('equipment'),
+        form,
+      },
+      {
+        printType: input.printType,
+        materialId: input.materialId,
+        quantity: input.quantity,
+        geometry: {
+          volumeMm3: measurement.volumeMm3,
+          surfaceAreaMm2: measurement.surfaceAreaMm2,
+          heightMm: measurement.dimensions.heightMm,
+        },
+      },
+    )
   }
 
   private async measuredGuestUpload(uploadId: string, now: number) {
@@ -3791,8 +3964,8 @@ export class STLQuestService {
     return storedRequestFormSettings(await this.repository.getSetting<Partial<RequestFormSettings>>(REQUEST_FORM_SETTING))
   }
 
-  private async quotingRequestForm() {
-    const form = await quotingRequestForm(this.repository)
+  private async openRequestForm() {
+    const form = await openRequestForm(this.repository)
     if (!form) throw new Response(this.text.workspace.notFound, { status: 404 })
     return form
   }

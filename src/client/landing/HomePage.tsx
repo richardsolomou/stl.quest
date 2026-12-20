@@ -332,6 +332,10 @@ export function HomePage() {
                 Select prints on the board and choose Estimate price to quote them together, each on its assigned printer.
               </Point>
               <Point title="Compare printers">See the same job priced across every printer that could run it.</Point>
+              <Point title="Take requests from anyone">
+                Open a public request form on its own link or embedded on your website. Visitors upload a model, see an estimate if you show
+                prices, and the request lands in your queue.
+              </Point>
             </ul>
             <figure>
               <div className="overflow-hidden rounded-lg border border-border">

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
-import { ExternalLink, Info, X } from 'lucide-react'
+import { CircleAlert, ExternalLink, Info, ShieldCheck, X } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -15,12 +15,15 @@ import {
   embedSnippet,
   PUBLIC_UPLOAD_LIMITS,
   REQUEST_FORM_LIMITS,
+  validCaptchaKey,
   validRequestFormSettings,
   type RequestFormSettings,
 } from '../../../core/requestForm'
-import { saveRequestFormSettings } from '../../../server/fns'
+import { errorMessage } from '../../../core/error'
+import { Spinner } from '@/components/ui/spinner'
+import { removeRequestFormCaptcha, saveRequestFormCaptchaKeys, saveRequestFormSettings } from '../../../server/fns'
 import { useI18n } from '../../i18n'
-import { priceCalculatorSettingsQuery, requestFormSettingsQuery } from '../../queries'
+import { priceCalculatorSettingsQuery, requestFormCaptchaQuery, requestFormSettingsQuery } from '../../queries'
 import { useAutosavedDraft, type FocusBinding } from '../../useAutosave'
 import { useWorkspaceSlug } from '../../workspace'
 import { CopyableValue } from '../CopyableValue'
@@ -84,7 +87,7 @@ function RequestFormSettingsForm({
     },
   })
   const change = (next: Partial<RequestFormSettings>) => setDraft({ ...draft, ...next })
-  const live = draft.enabled && draft.showPrices && stored.pricingSaved
+  const live = draft.enabled
   const symbol = currencySymbol(currency, locale)
   return (
     <>
@@ -109,12 +112,6 @@ function RequestFormSettingsForm({
               {copy.page.open}
             </a>
           </div>
-        )}
-        {draft.enabled && !live && (
-          <Alert>
-            <Info />
-            <AlertDescription>{copy.page.needsPrices}</AlertDescription>
-          </Alert>
         )}
       </SettingsSection>
       <SettingsSection {...bind} title={copy.prices.title} description={copy.prices.description}>
@@ -177,6 +174,19 @@ function RequestFormSettingsForm({
           <FieldDescription>{copy.prices.noteHint}</FieldDescription>
         </Field>
       </SettingsSection>
+      <SettingsSection {...bind} title={copy.protection.title} description={copy.protection.description}>
+        <NumberSetting
+          id="request-form-daily-limit"
+          label={copy.protection.dailyLimit}
+          description={copy.protection.dailyLimitHint}
+          value={draft.dailySubmissionLimit}
+          min={REQUEST_FORM_LIMITS.dailySubmissionLimit.min}
+          max={REQUEST_FORM_LIMITS.dailySubmissionLimit.max}
+          whole
+          onChange={(dailySubmissionLimit) => change({ dailySubmissionLimit })}
+        />
+        <CaptchaKeys workspaceSlug={workspaceSlug} />
+      </SettingsSection>
       <EmbedSection
         bind={bind}
         settings={draft}
@@ -184,6 +194,122 @@ function RequestFormSettingsForm({
         snippet={live ? embedSnippet(stored.url, copy.embed.frameTitle(workspaceName)) : undefined}
       />
     </>
+  )
+}
+
+/**
+ * The form's Turnstile check: its two keys, saved together with an explicit button since the secret is never shown back,
+ * or the site key in use with a way to remove the check.
+ */
+function CaptchaKeys({ workspaceSlug }: { workspaceSlug: string }) {
+  const { t } = useI18n()
+  const copy = t.requestForm.settings.protection
+  const query = useQuery(requestFormCaptchaQuery(workspaceSlug))
+  const queryClient = useQueryClient()
+  const callSave = useServerFn(saveRequestFormCaptchaKeys)
+  const callRemove = useServerFn(removeRequestFormCaptcha)
+  const [siteKey, setSiteKey] = useState('')
+  const [secretKey, setSecretKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string>()
+  const [invalid, setInvalid] = useState(false)
+  const set = (value: { siteKey: string } | null) => queryClient.setQueryData(requestFormCaptchaQuery(workspaceSlug).queryKey, value)
+
+  const save = async () => {
+    if (!validCaptchaKey(siteKey.trim()) || !validCaptchaKey(secretKey.trim())) return setInvalid(true)
+    setBusy(true)
+    setProblem(undefined)
+    try {
+      set(await callSave({ data: { workspaceSlug, siteKey: siteKey.trim(), secretKey: secretKey.trim() } }))
+      setSiteKey('')
+      setSecretKey('')
+    } catch (error) {
+      setProblem(errorMessage(error, copy.saveFailed))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const remove = async () => {
+    setBusy(true)
+    setProblem(undefined)
+    try {
+      await callRemove({ data: { workspaceSlug } })
+      set(null)
+    } catch (error) {
+      setProblem(errorMessage(error, copy.removeFailed))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (query.isPending) return <Spinner />
+  return (
+    <Field>
+      {query.data ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="w-full text-sm font-medium">{copy.captcha}</p>
+          <ShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="min-w-0 flex-1 text-sm">
+            {copy.captchaOn} <code className="text-xs break-all">{query.data.siteKey}</code>
+          </span>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void remove()}>
+            {copy.remove}
+          </Button>
+        </div>
+      ) : (
+        <>
+          <FieldLabel htmlFor="request-form-site-key">{copy.captcha}</FieldLabel>
+          <FieldDescription>{copy.captchaHint}</FieldDescription>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input
+              id="request-form-site-key"
+              aria-label={copy.siteKey}
+              placeholder={copy.siteKey}
+              autoComplete="off"
+              spellCheck={false}
+              value={siteKey}
+              aria-invalid={invalid || undefined}
+              onChange={(event) => {
+                setSiteKey(event.target.value)
+                setInvalid(false)
+              }}
+            />
+            <Input
+              id="request-form-secret-key"
+              type="password"
+              aria-label={copy.secretKey}
+              placeholder={copy.secretKey}
+              autoComplete="off"
+              spellCheck={false}
+              value={secretKey}
+              aria-invalid={invalid || undefined}
+              onChange={(event) => {
+                setSecretKey(event.target.value)
+                setInvalid(false)
+              }}
+            />
+          </div>
+          {invalid && <FieldError>{copy.invalidKey}</FieldError>}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="self-start"
+            disabled={busy || !siteKey.trim() || !secretKey.trim()}
+            onClick={() => void save()}
+          >
+            {busy && <Spinner />}
+            {busy ? copy.saving : copy.save}
+          </Button>
+        </>
+      )}
+      {problem && (
+        <Alert variant="destructive">
+          <CircleAlert />
+          <AlertDescription>{problem}</AlertDescription>
+        </Alert>
+      )}
+    </Field>
   )
 }
 

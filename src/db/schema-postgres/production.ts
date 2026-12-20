@@ -72,6 +72,14 @@ export const requests = pgTable(
     chargedCurrency: text('charged_currency'),
     /** The resin or filament the print is made in; null means the first active material of its print type. */
     materialId: text('material_id'),
+    /** How the request came in from outside the workspace: `public_form` for its public request form; null for a member's. */
+    intake: text('intake', { enum: ['public_form'] }),
+    /** The estimate the public form showed the requester, as `StoredQuote` JSON; null when it showed none. */
+    quoteJson: text('quote_json'),
+    /** A hash of the secret in the confirmation link a public request's contact was emailed; cleared once they confirm. */
+    confirmationTokenHash: text('confirmation_token_hash'),
+    /** When the contact confirmed their email with this request's own link; a past confirmation never counts for a new request. */
+    contactConfirmedAt: bigint('contact_confirmed_at', { mode: 'number' }),
   },
   (table) => [
     check(
@@ -91,6 +99,8 @@ export const requests = pgTable(
     index('requests_printer_id').on(table.printerId),
     index('requests_owner_user_id').on(table.ownerUserId),
     uniqueIndex('requests_tracking_token_unique').on(table.trackingToken),
+    uniqueIndex('requests_confirmation_token_hash_unique').on(table.confirmationTokenHash),
+    index('requests_workspace_contact_email').on(table.workspaceId, table.contactEmail),
     foreignKey({
       columns: [table.workspaceId, table.printerId],
       foreignColumns: [printers.workspaceId, printers.id],
@@ -234,7 +244,7 @@ export const operations = pgTable(
     workspaceId: text('workspace_id')
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
-    kind: text({ enum: ['move', 'delete', 'upload', 'attach', 'repeat', 'copyModel'] }).notNull(),
+    kind: text({ enum: ['move', 'delete', 'upload', 'attach', 'repeat', 'copyModel', 'guestUpload'] }).notNull(),
     requestId: text('request_id'),
     uploadId: text('upload_id'),
     payloadJson: text('payload_json').notNull(),
@@ -243,7 +253,7 @@ export const operations = pgTable(
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [
-    check('operations_kind_check', sql`${table.kind} IN ('move', 'delete', 'upload', 'attach', 'repeat', 'copyModel')`),
+    check('operations_kind_check', sql`${table.kind} IN ('move', 'delete', 'upload', 'attach', 'repeat', 'copyModel', 'guestUpload')`),
     check('operations_state_check', sql`${table.state} IN ('prepared', 'assets_moved', 'committed')`),
     index('operations_state').on(table.state, table.createdAt),
     uniqueIndex('operations_active_request')

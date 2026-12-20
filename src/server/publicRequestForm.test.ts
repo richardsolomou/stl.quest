@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PUBLIC_FORM_TOKEN_TTL_MS, PUBLIC_UPLOAD_LIMITS } from '../core/requestForm'
 import {
   clientAddress,
@@ -8,6 +8,8 @@ import {
   verifyPublicFormToken,
   PUBLIC_QUOTES_PER_CLIENT_PER_MINUTE,
   PUBLIC_QUOTES_PER_WORKSPACE_PER_MINUTE,
+  TURNSTILE_VERIFY_URL,
+  turnstileVerifier,
 } from './publicRequestForm'
 
 function clock(start = 0) {
@@ -127,5 +129,43 @@ describe('public form tokens', () => {
   it('refuses malformed tokens', () => {
     for (const token of ['', 'one-part', 'a.b.c', `${Buffer.from('not json').toString('base64url')}.sig`])
       expect(verifyPublicFormToken(secret, token, 0)).toBeUndefined()
+  })
+})
+
+describe('Turnstile verification', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function answer(response: Response) {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => response)
+    vi.stubGlobal('fetch', fetch)
+    return fetch
+  }
+
+  it("sends the secret, the token, and the visitor's address, and passes only on success", async () => {
+    const fetch = answer(Response.json({ success: true }))
+
+    expect(await turnstileVerifier('secret', 'token', '203.0.113.9')).toBe(true)
+    const [url, init] = fetch.mock.calls[0]
+    expect(url).toBe(TURNSTILE_VERIFY_URL)
+    expect(init.method).toBe('POST')
+    expect(Object.fromEntries(init.body as URLSearchParams)).toEqual({ secret: 'secret', response: 'token', remoteip: '203.0.113.9' })
+  })
+
+  it('leaves out an address it does not know', async () => {
+    const fetch = answer(Response.json({ success: true }))
+
+    await turnstileVerifier('secret', 'token', 'unknown')
+    expect((fetch.mock.calls[0][1].body as URLSearchParams).has('remoteip')).toBe(false)
+  })
+
+  it('fails a refused token, an error answer, and an answer it cannot read', async () => {
+    answer(Response.json({ success: false, 'error-codes': ['invalid-input-response'] }))
+    expect(await turnstileVerifier('secret', 'token', 'unknown')).toBe(false)
+    answer(Response.json({ success: true }, { status: 500 }))
+    expect(await turnstileVerifier('secret', 'token', 'unknown')).toBe(false)
+    answer(new Response('<html>'))
+    expect(await turnstileVerifier('secret', 'token', 'unknown')).toBe(false)
+    answer(Response.json({ success: 'true' }))
+    expect(await turnstileVerifier('secret', 'token', 'unknown')).toBe(false)
   })
 })
