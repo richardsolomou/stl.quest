@@ -11,41 +11,61 @@ export async function encodePreviewMesh(positions: Float32Array, indices: Uint32
   if (indices.length === 0) throw new Error('preview mesh must contain triangles')
 
   const bounds = meshBounds(positions, indices)
-  const vertexMap = new Map<number, number>()
-  const vertexRecords: number[][] = []
+  // Typed arrays rather than an array per vertex and corner, or a Map from position to vertex, so a preview at the
+  // triangle cap holds tens of megabytes rather than hundreds while it is encoded. A vertex is at most one a corner, so
+  // the buffers are sized for that. Vertices keep the order their first corner reads them in.
+  const quantizedVertices = new Uint8Array(indices.length * VERTEX_STRIDE)
+  const quantizedView = new DataView(quantizedVertices.buffer)
   const indexedTriangles = new Uint32Array(indices.length)
+  // An open-addressing table from a quantized position to its vertex plus one, at most two thirds full.
+  const slots = new Uint32Array(2 ** Math.ceil(Math.log2(indices.length * 1.5)))
+  const slotMask = slots.length - 1
+  const quantize = (source: number, axis: number) => {
+    const minimum = bounds[axis]
+    const extent = bounds[axis + 3] - minimum
+    return extent === 0 ? 0 : Math.round(((positions[source * 3 + axis] - minimum) / extent) * 65_535)
+  }
+  let vertexCount = 0
   for (let target = 0; target < indices.length; target++) {
     const source = indices[target]
     if (source * 3 + 2 >= positions.length) throw new Error('preview mesh index is out of bounds')
-    const quantized = [0, 1, 2].map((axis) => {
-      const minimum = bounds[axis]
-      const extent = bounds[axis + 3] - minimum
-      return extent === 0 ? 0 : Math.round(((positions[source * 3 + axis] - minimum) / extent) * 65_535)
-    })
-    const key = quantized[0] * 4_294_967_296 + quantized[1] * 65_536 + quantized[2]
-    let vertex = vertexMap.get(key)
-    if (vertex === undefined) {
-      vertex = vertexMap.size
-      vertexMap.set(key, vertex)
-      vertexRecords.push(quantized)
+    const x = quantize(source, 0)
+    const y = quantize(source, 1)
+    const z = quantize(source, 2)
+    let slot = (Math.imul(x, 0x9e3779b1) ^ Math.imul(y, 0x85ebca77) ^ Math.imul(z, 0xc2b2ae3d)) & slotMask
+    let vertex = -1
+    while (slots[slot] !== 0) {
+      const candidate = slots[slot] - 1
+      const offset = candidate * VERTEX_STRIDE
+      if (
+        quantizedView.getUint16(offset, true) === x &&
+        quantizedView.getUint16(offset + 2, true) === y &&
+        quantizedView.getUint16(offset + 4, true) === z
+      ) {
+        vertex = candidate
+        break
+      }
+      slot = (slot + 1) & slotMask
+    }
+    if (vertex === -1) {
+      vertex = vertexCount++
+      slots[slot] = vertex + 1
+      quantizedView.setUint16(vertex * VERTEX_STRIDE, x, true)
+      quantizedView.setUint16(vertex * VERTEX_STRIDE + 2, y, true)
+      quantizedView.setUint16(vertex * VERTEX_STRIDE + 4, z, true)
     }
     indexedTriangles[target] = vertex
   }
-
-  const vertices = new Uint8Array(vertexRecords.length * VERTEX_STRIDE)
-  const vertexView = new DataView(vertices.buffer)
-  for (let vertex = 0; vertex < vertexRecords.length; vertex++) {
-    for (let axis = 0; axis < 3; axis++) vertexView.setUint16(vertex * VERTEX_STRIDE + axis * 2, vertexRecords[vertex][axis], true)
-  }
+  const vertices = quantizedVertices.subarray(0, vertexCount * VERTEX_STRIDE)
 
   await MeshoptEncoder.ready
-  const encodedVertices = MeshoptEncoder.encodeVertexBuffer(vertices, vertexRecords.length, VERTEX_STRIDE)
+  const encodedVertices = MeshoptEncoder.encodeVertexBuffer(vertices, vertexCount, VERTEX_STRIDE)
   const encodedIndices = MeshoptEncoder.encodeIndexBuffer(new Uint8Array(indexedTriangles.buffer), indexedTriangles.length, 4)
   const output = new Uint8Array(HEADER_BYTES + encodedVertices.length + encodedIndices.length)
   const view = new DataView(output.buffer)
   view.setUint32(0, MAGIC)
   view.setUint32(4, indices.length / 3, true)
-  view.setUint32(8, vertexRecords.length, true)
+  view.setUint32(8, vertexCount, true)
   view.setUint32(12, encodedVertices.length, true)
   view.setUint32(16, encodedIndices.length, true)
   for (let axis = 0; axis < bounds.length; axis++) view.setFloat32(20 + axis * 4, bounds[axis], true)

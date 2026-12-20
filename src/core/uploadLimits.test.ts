@@ -1,28 +1,64 @@
 import { expect, it } from 'vitest'
 import { MAX_STEP_TRIANGLES } from './mesh/step'
 import {
+  ASSET_GENERATION_MEMORY_BUDGET,
   ASSET_GENERATION_MEMORY_MULTIPLIER,
   assetGenerationCoverage,
   assetGenerationReservation,
+  PREVIEW_ENCODING_BYTES,
+  PREVIEW_MIN_BYTES,
+  PREVIEW_MIN_TRIANGLES,
+  PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE,
   TESSELLATION_HEAP_BYTES,
+  TESSELLATION_MEMORY_MULTIPLIER,
   TESSELLATION_MESH_HEAP_MB,
 } from './uploadLimits'
 
 const MB = 1024 * 1024
 
-it('reserves for a CAD model what a conversion can hold: the tessellator’s heap, its worker’s heap, the triangle list, and the STL', () => {
-  // The worker's heap holds the mesh arrays the tessellator returns; the triangle list and binary STL at the limit and the
-  // file sit beside it.
+it('reserves for a CAD model what a conversion and its preview can hold: both heaps, the triangle list, the STL, and the preview', () => {
+  // The worker's heap holds the mesh arrays the tessellator returns; the triangle list and binary STL at the limit, the
+  // preview simplified and encoded from them, and the file sit beside it.
   const stl = 84 + MAX_STEP_TRIANGLES * 50
-  const bound = (bytes: number) => TESSELLATION_HEAP_BYTES + TESSELLATION_MESH_HEAP_MB * MB + MAX_STEP_TRIANGLES * 9 * 4 + stl + bytes
+  const conversion = (bytes: number) => TESSELLATION_HEAP_BYTES + TESSELLATION_MESH_HEAP_MB * MB + MAX_STEP_TRIANGLES * 9 * 4 + stl + bytes
+  const preview = MAX_STEP_TRIANGLES * PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE + PREVIEW_ENCODING_BYTES
   for (const name of ['models/a__part.step', 'models/a__part.STP']) {
     for (const bytes of [1000, 32 * MB, 48 * MB, 64 * MB]) {
-      expect(assetGenerationReservation(name, bytes), `${name} at ${bytes} bytes`).toBeGreaterThanOrEqual(bound(bytes))
+      expect(assetGenerationReservation(name, bytes), `${name} at ${bytes} bytes`).toBeGreaterThanOrEqual(conversion(bytes) + preview)
+      expect(assetGenerationReservation(name, bytes, false), `${name} at ${bytes} bytes`).toBe(conversion(bytes))
     }
   }
-  // A mesh has no such ceiling: its parse grows with the file.
-  expect(assetGenerationReservation('models/a__part.stl', 1000)).toBe(1000 * ASSET_GENERATION_MEMORY_MULTIPLIER)
-  expect(assetGenerationReservation('models/a__part.stl', 64 * MB)).toBe(64 * MB * ASSET_GENERATION_MEMORY_MULTIPLIER)
+  // A mesh has no such ceiling: its parse grows with the file, and only the preview's encoding is fixed.
+  expect(assetGenerationReservation('models/a__part.stl', 64 * MB)).toBe(
+    64 * MB * ASSET_GENERATION_MEMORY_MULTIPLIER + PREVIEW_ENCODING_BYTES,
+  )
+  expect(assetGenerationReservation('models/a__part.stl', 64 * MB, false)).toBe(64 * MB * ASSET_GENERATION_MEMORY_MULTIPLIER)
+})
+
+it('reserves a preview’s encoding only for a mesh that may get one', () => {
+  // An STL under the size cannot hold the triangles that would give it a preview; a denser format can.
+  expect(Math.floor(PREVIEW_MIN_BYTES / 50)).toBeLessThanOrEqual(PREVIEW_MIN_TRIANGLES)
+  expect(assetGenerationReservation('part.stl', PREVIEW_MIN_BYTES)).toBe(PREVIEW_MIN_BYTES * ASSET_GENERATION_MEMORY_MULTIPLIER)
+  expect(assetGenerationReservation('part.stl', PREVIEW_MIN_BYTES + 1)).toBe(
+    (PREVIEW_MIN_BYTES + 1) * ASSET_GENERATION_MEMORY_MULTIPLIER + PREVIEW_ENCODING_BYTES,
+  )
+  expect(['part.3mf', 'part.obj'].map((name) => assetGenerationReservation(name, 1000))).toEqual([
+    1000 * ASSET_GENERATION_MEMORY_MULTIPLIER + PREVIEW_ENCODING_BYTES,
+    1000 * ASSET_GENERATION_MEMORY_MULTIPLIER + PREVIEW_ENCODING_BYTES,
+  ])
+})
+
+it('reserves for a binary STL, the densest mesh, its file, its triangle list, and its preview’s simplification', () => {
+  const bytesPerTriangle = 50
+  expect(bytesPerTriangle * ASSET_GENERATION_MEMORY_MULTIPLIER).toBeGreaterThanOrEqual(
+    bytesPerTriangle + 9 * 4 + PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE,
+  )
+})
+
+it('fits a STEP model at the size limit and its preview within the default budget', () => {
+  expect(assetGenerationReservation('part.step', ASSET_GENERATION_MEMORY_BUDGET / TESSELLATION_MEMORY_MULTIPLIER)).toBeLessThanOrEqual(
+    ASSET_GENERATION_MEMORY_BUDGET,
+  )
 })
 
 it('reserves the bound for a STEP model whatever its size, plus the file, since a small file can describe a huge part', () => {
@@ -32,7 +68,7 @@ it('reserves the bound for a STEP model whatever its size, plus the file, since 
 
 it('covers with a model’s reservation every byte the reservation was made for, and no more', () => {
   for (const name of ['part.stl', 'part.3mf', 'part.step', 'part.stp']) {
-    for (const bytes of [1, 1000, 20 * MB, 32 * MB, 39 * MB, 40 * MB, 41 * MB, 48 * MB, 64 * MB, 256 * MB]) {
+    for (const bytes of [1, 1000, 12 * MB, 12 * MB + 1, 20 * MB, 32 * MB, 39 * MB, 40 * MB, 41 * MB, 48 * MB, 64 * MB, 256 * MB]) {
       const reservation = assetGenerationReservation(name, bytes)
       expect(assetGenerationCoverage(name, reservation), `${name} at ${bytes} bytes`).toBeGreaterThanOrEqual(bytes)
       expect(assetGenerationReservation(name, assetGenerationCoverage(name, reservation)), `${name} at ${bytes} bytes`).toBeLessThanOrEqual(

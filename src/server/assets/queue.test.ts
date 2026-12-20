@@ -869,7 +869,7 @@ describe('asset generation queue', () => {
     onTestFinished(() => warn.mockRestore())
     const worker = path.join(root, 'heavy-worker.mjs')
     const step = stepFixture('cube-with-hole.step')
-    const peakBytes = assetGenerationReservation('Bracket.step', step.byteLength) + 1
+    const peakBytes = assetGenerationReservation('Bracket.step', step.byteLength, false) + 1
     await fs.promises.writeFile(
       worker,
       `import { parentPort } from 'node:worker_threads'
@@ -883,7 +883,7 @@ describe('asset generation queue', () => {
       expect.objectContaining({
         event: 'asset_step_memory_over_reservation',
         peak_bytes: peakBytes,
-        reserved_bytes: assetGenerationReservation('Bracket.step', step.byteLength),
+        reserved_bytes: assetGenerationReservation('Bracket.step', step.byteLength, false),
       }),
       'STEP conversion held more memory than it reserved',
     )

@@ -27,7 +27,6 @@ import {
 } from '../../core/uploadLimits'
 import { generateVisualAssets, type GeneratedAssets, type VisualAssetWants } from './pipeline'
 import { type PlateFootprint, type PlateObject, writePlateObject } from './plateObject'
-import type { TessellationMemory } from './step'
 import { logger } from '../logger'
 import { acquireWorkLease, type WorkLocker, WorkLeaseLost } from '../workLock'
 import { isRetryableStorageError } from '../../adapters/retryableError'
@@ -551,7 +550,7 @@ export class AssetGenerationQueue {
         this.publishUpdate()
       })
       signal?.throwIfAborted()
-      logTessellationMemory(log, generated.tessellation, held)
+      logAssetMemory(log, generated, held)
       await this.repository.setModelDimensions(
         requestId,
         generated.modelDimensions,
@@ -655,7 +654,8 @@ export class AssetGenerationQueue {
     const limit = this.sourceLimit(fileName)
     if (size > limit) throw new SourceTooLargeError(limit, size)
     // A visitor waits on this, so each of its waits, for memory and then for another workspace's conversion, is bounded.
-    const reservation = assetGenerationReservation(fileName, size)
+    // A measurement makes no preview, so it reserves none of the preview's encoding.
+    const reservation = assetGenerationReservation(fileName, size, false)
     const release = await this.withinWait((signal) => this.sourceBytes.acquire(reservation, signal), {
       error: () => new AssetMemoryBusyError(),
       event: 'asset_measure_memory_busy',
@@ -668,13 +668,14 @@ export class AssetGenerationQueue {
       await setImmediate()
       return await this.withinWait(
         async (signal) => {
-          const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2, tessellation } = await this.runPipeline(
+          const generated = await this.runPipeline(
             file,
             { thumbnail: false, preview: false, tessellate: isTessellatedFormat(modelFormat(fileName)) },
             { wait: signal },
             () => undefined,
           )
-          logTessellationMemory(logger, tessellation, Math.min(reservation, this.sourceBytes.limit))
+          logAssetMemory(logger, generated, Math.min(reservation, this.sourceBytes.limit))
+          const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 } = generated
           return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
         },
         { error: () => new TessellationBusyError(), event: 'asset_measure_slot_busy', work: 'model measurement', reason: 'the STEP slot' },
@@ -965,19 +966,29 @@ export class AssetGenerationQueue {
 }
 
 /**
- * Logs the most a STEP conversion was seen holding beside what its pass held of the budget, and warns when it held
- * more, so a reservation that falls short shows up.
+ * Logs the most a pass was seen holding beside what it held of the budget, and warns when it held more, so a
+ * reservation that falls short shows up: a STEP conversion's with its converter's heaps, a mesh's with its triangles.
  */
-function logTessellationMemory(log: Pick<typeof logger, 'info' | 'warn'>, memory: TessellationMemory | undefined, reserved: number) {
-  if (!memory) return
+function logAssetMemory(
+  log: Pick<typeof logger, 'info' | 'warn'>,
+  { tessellation, meshMemory }: Pick<GeneratedAssets, 'tessellation' | 'meshMemory'>,
+  reserved: number,
+) {
+  if (meshMemory) {
+    const fields = { triangles: meshMemory.triangles, peak_bytes: meshMemory.peakBytes, reserved_bytes: reserved }
+    if (meshMemory.peakBytes > reserved)
+      log.warn({ event: 'asset_mesh_memory_over_reservation', ...fields }, 'mesh asset pass held more memory than it reserved')
+    else log.info({ event: 'asset_mesh_memory', ...fields }, 'mesh asset pass memory')
+  }
+  if (!tessellation) return
   const fields = {
-    triangles: memory.triangles,
-    converter_heap_bytes: memory.converterHeapBytes,
-    js_heap_bytes: memory.jsHeapBytes,
-    peak_bytes: memory.peakBytes,
+    triangles: tessellation.triangles,
+    converter_heap_bytes: tessellation.converterHeapBytes,
+    js_heap_bytes: tessellation.jsHeapBytes,
+    peak_bytes: tessellation.peakBytes,
     reserved_bytes: reserved,
   }
-  if (memory.peakBytes > reserved)
+  if (tessellation.peakBytes > reserved)
     log.warn({ event: 'asset_step_memory_over_reservation', ...fields }, 'STEP conversion held more memory than it reserved')
   else log.info({ event: 'asset_step_memory', ...fields }, 'STEP conversion memory')
 }

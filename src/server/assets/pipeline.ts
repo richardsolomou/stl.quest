@@ -4,12 +4,11 @@ import { parseModelPositions } from '../../core/mesh/model'
 import { rasterize } from '../../core/mesh/rasterize'
 import { exportBinaryStl } from '../../core/mesh/stl'
 import { encodePng } from './png'
-import { sampleTessellationPeak, type TessellationMemory, tessellateStep } from './step'
+import { heldBytes, sampleTessellationPeak, type TessellationMemory, tessellateStep } from './step'
 import type { ModelDimensions } from '../../core/types'
+import { PREVIEW_MIN_BYTES, PREVIEW_MIN_TRIANGLES } from '../../core/uploadLimits'
 
 const THUMB_SIZE = 256
-const PREVIEW_MIN_BYTES = 12 * 1024 * 1024
-const PREVIEW_MIN_TRIANGLES = 400_000
 const PREVIEW_MAX_BYTES = 5_000_000
 const PREVIEW_MAX_FRACTION = 0.45
 const PREVIEW_MAX_ERROR = 0.02
@@ -24,7 +23,12 @@ export type GeneratedAssets = {
   modelSurfaceAreaMm2?: number
   /** What a STEP file's conversion held, for the queue to log against its reservation. */
   tessellation?: TessellationMemory
+  /** What a mesh file's pass held, for the queue to log against its reservation. */
+  meshMemory?: MeshMemory
 }
+
+/** The most a mesh file's pass was seen holding, sampled after each large allocation, as a STEP conversion's peak is. */
+export type MeshMemory = { triangles: number; peakBytes: number }
 
 /**
  * What one visual-asset pass makes. `tessellate` comes from the file's extension, the same rule every reader of the
@@ -38,7 +42,7 @@ export async function generateVisualAssets(
   thumbnailReady?: (thumbnail: Uint8Array) => void | Promise<void>,
 ): Promise<GeneratedAssets> {
   const step = wants.tessellate
-  const { positions, memory } = step ? await tessellateStep(file) : { positions: await parseMesh(file), memory: undefined }
+  const { positions, memory } = step ? await tessellateStep(file) : await meshPositions(file)
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)
     await thumbnailReady?.(thumbnail)
@@ -46,18 +50,22 @@ export async function generateVisualAssets(
   const geometry = meshGeometry(positions)
   // Browsers and slicers cannot read STEP, so its tessellation is kept whole as the STL they open instead.
   const meshStl = step ? exportBinaryStl(positions) : undefined
-  if (memory) sampleTessellationPeak(memory)
-  const previewStl = wants.preview ? await buildPreview(positions, meshStl?.byteLength ?? file.byteLength) : undefined
-  // The simplifier's WebAssembly heap keeps its largest size, so the preview's peak still shows once it returns.
-  if (memory) sampleTessellationPeak(memory)
+  const sample = () => sampleTessellationPeak(memory)
+  sample()
+  const previewStl = wants.preview ? await buildPreview(positions, meshStl?.byteLength ?? file.byteLength, sample) : undefined
   return {
     meshStl,
     previewStl,
     modelDimensions: geometry.dimensions,
     modelVolumeMm3: geometry.volumeMm3,
     modelSurfaceAreaMm2: geometry.surfaceAreaMm2,
-    tessellation: memory,
+    ...(step ? { tessellation: memory as TessellationMemory } : { meshMemory: memory }),
   }
+}
+
+async function meshPositions(file: Uint8Array): Promise<{ positions: Float32Array; memory: MeshMemory }> {
+  const positions = await parseMesh(file)
+  return { positions, memory: { triangles: positions.length / 9, peakBytes: heldBytes() } }
 }
 
 function meshGeometry(positions: Float32Array): { dimensions: ModelDimensions; volumeMm3?: number; surfaceAreaMm2?: number } {
@@ -103,24 +111,25 @@ function meshGeometry(positions: Float32Array): { dimensions: ModelDimensions; v
   }
 }
 
-async function buildPreview(positions: Float32Array, originalBytes: number): Promise<Uint8Array | undefined> {
+/** The preview mesh, sampling the pass's peak after each step that allocates in proportion to the mesh. */
+async function buildPreview(positions: Float32Array, originalBytes: number, sample: () => void): Promise<Uint8Array | undefined> {
   const triangleCount = positions.length / 9
   if (originalBytes <= PREVIEW_MIN_BYTES && triangleCount <= PREVIEW_MIN_TRIANGLES) return undefined
 
   const byteCap = Math.min(PREVIEW_MAX_BYTES, originalBytes * PREVIEW_MAX_FRACTION)
-  const indices = new Uint32Array(positions.length / 3)
-  for (let index = 0; index < indices.length; index++) indices[index] = index
   await MeshoptSimplifier.ready
+  const mesh = simplifierMesh(positions)
+  sample()
   const maxTriangles = Math.min(triangleCount, MAX_PREVIEW_TRIANGLES)
   let targetTriangles = maxTriangles
   let best: Uint8Array | undefined
   for (let attempt = 0; attempt < 4; attempt++) {
-    const previewIndices =
-      targetTriangles < triangleCount
-        ? MeshoptSimplifier.simplifySloppy(indices, positions, 3, null, targetTriangles * 3, PREVIEW_MAX_ERROR)[0]
-        : indices
+    const previewIndices = targetTriangles < triangleCount ? simplified(mesh, targetTriangles) : mesh.indices
+    // The simplifier's WebAssembly heap keeps its largest size, so its peak still shows once it returns.
+    sample()
     if (!previewIndices.length || previewIndices.length > MAX_PREVIEW_TRIANGLES * 3) return best
-    const preview = await encodePreviewMesh(positions, previewIndices)
+    const preview = await encodePreviewMesh(mesh.positions, previewIndices)
+    sample()
     if (preview.byteLength <= byteCap) {
       best = preview
       if (targetTriangles === triangleCount || preview.byteLength >= byteCap * PREVIEW_TARGET_FILL) return preview
@@ -130,6 +139,72 @@ async function buildPreview(positions: Float32Array, originalBytes: number): Pro
     targetTriangles = adjusted
   }
   return best
+}
+
+/**
+ * The mesh the simplifier sees. Its memory follows the vertices: about 33 bytes a triangle and 40 a vertex, and every
+ * vertex its own heap only grows to hold. A triangle list repeats each vertex at every corner, three a triangle, so
+ * corners at one position are welded first: a closed surface has about half a vertex a triangle, and strips such as
+ * cylinder walls about one. A mesh with more vertices than triangles after welding is poorly connected, so it is
+ * simplified unwelded in parts instead, each a third of it, which holds no more than a welded mesh of one a triangle.
+ * Welding runs in the same heap and is freed before simplifying, so the heap grows to the larger of the two alone.
+ */
+type SimplifierMesh = { positions: Float32Array; indices: Uint32Array; parts: number }
+
+function simplifierMesh(positions: Float32Array): SimplifierMesh {
+  const corners = positions.length / 3
+  // Each corner's first corner at its position, made the index of its welded vertex below.
+  const indices = MeshoptSimplifier.generatePositionRemap(positions, 3)
+  let vertexCount = 0
+  for (let corner = 0; corner < corners; corner++) if (indices[corner] === corner) vertexCount++
+  if (vertexCount > corners / 3) {
+    for (let corner = 0; corner < corners; corner++) indices[corner] = corner
+    return { positions, indices, parts: SIMPLIFIER_PARTS }
+  }
+  const welded = new Float32Array(vertexCount * 3)
+  let vertex = 0
+  // A corner's first corner comes no later than it, so it already holds its welded index when the corner reads it.
+  for (let corner = 0; corner < corners; corner++) {
+    if (indices[corner] !== corner) {
+      indices[corner] = indices[indices[corner]]
+      continue
+    }
+    welded.set(positions.subarray(corner * 3, corner * 3 + 3), vertex * 3)
+    indices[corner] = vertex++
+  }
+  return { positions: welded, indices, parts: 1 }
+}
+
+const SIMPLIFIER_PARTS = 3
+
+/** A mesh simplified to about `targetTriangles`, each of its parts to its share, as indices into its positions. */
+function simplified({ positions, indices, parts }: SimplifierMesh, targetTriangles: number) {
+  if (parts === 1) return MeshoptSimplifier.simplifySloppy(indices, positions, 3, null, targetTriangles * 3, PREVIEW_MAX_ERROR)[0]
+  const triangleCount = indices.length / 3
+  const partTriangles = Math.ceil(triangleCount / parts)
+  const results: Uint32Array[] = []
+  for (let first = 0; first < triangleCount; first += partTriangles) {
+    const count = Math.min(partTriangles, triangleCount - first)
+    const target = Math.max(1, Math.round((targetTriangles * count) / triangleCount))
+    // An unwelded part's corners are its own vertices, so it reads its slice of the list with the first indices.
+    const local = MeshoptSimplifier.simplifySloppy(
+      indices.subarray(0, count * 3),
+      positions.subarray(first * 9, (first + count) * 9),
+      3,
+      null,
+      target * 3,
+      PREVIEW_MAX_ERROR,
+    )[0]
+    for (let index = 0; index < local.length; index++) local[index] += first * 3
+    results.push(local)
+  }
+  const joined = new Uint32Array(results.reduce((total, part) => total + part.length, 0))
+  let offset = 0
+  for (const part of results) {
+    joined.set(part, offset)
+    offset += part.length
+  }
+  return joined
 }
 
 async function parseMesh(file: Uint8Array): Promise<Float32Array> {

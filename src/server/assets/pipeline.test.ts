@@ -48,6 +48,19 @@ function sphereStl(rings: number, segments: number, radius = 20): Uint8Array {
   return exportBinaryStl(positions, indices)
 }
 
+/** The sphere's triangles, each shrunk toward its centre, so no two corners share a position, even once quantized. */
+function sphereSoupStl(rings: number, segments: number): Uint8Array {
+  const stl = sphereStl(rings, segments)
+  const positions = parseStl(stl)
+  for (let index = 0; index < positions.length; index += 9) {
+    for (let axis = 0; axis < 3; axis++) {
+      const centre = (positions[index + axis] + positions[index + 3 + axis] + positions[index + 6 + axis]) / 3
+      for (let corner = 0; corner < 9; corner += 3) positions[index + corner + axis] += (centre - positions[index + corner + axis]) * 0.3
+    }
+  }
+  return exportBinaryStl(positions)
+}
+
 describe('server asset pipeline', () => {
   it('parses OBJ meshes and renders their thumbnail', async () => {
     const file = new TextEncoder().encode('o plate\nv 0 0 0\nv 10 0 0\nv 10 20 0\nv 0 20 0\nf 1 2 3 4\n')
@@ -160,6 +173,30 @@ endsolid probe`)
     expect(previewPositions.length).toBeGreaterThan(0)
     expect(previewPositions.length / 9).toBe(new DataView(heavy.buffer, heavy.byteOffset, heavy.byteLength).getUint32(80, true))
   }, 60_000)
+
+  // Over the preview's triangle cap, so each is simplified: a closed surface welded, and one whose triangles share no
+  // corners in parts. Each part is a band of the sphere's rings, so a part read from the wrong place leaves a pole out.
+  it.each([
+    ['a closed surface, welded', sphereStl],
+    ['a mesh whose triangles share no corners, in parts', sphereSoupStl],
+  ])(
+    'simplifies %s under the byte cap, keeping the whole model',
+    async (_, mesh) => {
+      const file = mesh(640, 800)
+      const { previewStl, meshMemory } = await generateVisualAssets(file, { thumbnail: false, preview: true, tessellate: false })
+      expect(previewStl).toBeDefined()
+      expect(previewStl!.length).toBeLessThanOrEqual(Math.min(5_000_000, file.length * 0.45))
+      const previewPositions = (await decodePreviewMesh(previewStl!))!
+      expect(previewPositions.length / 9).toBeGreaterThan(0)
+      expect(previewPositions.length / 9).toBeLessThan(640 * 800 * 2)
+      const heights = previewPositions.filter((_height, index) => index % 3 === 2)
+      expect(heights.reduce((lowest, height) => Math.min(lowest, height))).toBeLessThan(-19)
+      expect(heights.reduce((highest, height) => Math.max(highest, height))).toBeGreaterThan(19)
+      expect(meshMemory).toEqual({ triangles: 640 * 800 * 2, peakBytes: expect.any(Number) })
+      expect(meshMemory!.peakBytes).toBeGreaterThan(file.length)
+    },
+    60_000,
+  )
 
   describe('STEP models', () => {
     it('tessellates a STEP part into a thumbnail, a mesh STL, and a volume within 1 % of the solid', async () => {
