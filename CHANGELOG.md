@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.40.0
+
+### Minor Changes
+
+- 3786208: Let visitors send a request through a workspace's public request form, with their model, contact, and the estimate they saw, so that people without an account can order a print and the request lands in the queue ready to price.
+
 ## 2.39.5
 
 ### Patch Changes
