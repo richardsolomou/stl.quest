@@ -64,6 +64,12 @@
       ],
       "expo-web-browser",
       "expo-notifications"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "7e4711f6-988b-4eae-9517-242f52fb494b"
+      }
+    },
+    "owner": "richardsolomou"
   }
 }
