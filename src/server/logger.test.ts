@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { logger, setTelemetryExporters } from './logger'
+import { withRequestContext } from './requestContext'
 
 const originalLevel = logger.level
 
@@ -49,6 +50,30 @@ describe('server logger telemetry', () => {
     )
     expect(output).not.toHaveBeenCalledWith(expect.stringContaining('nested-secret'))
     expect(output).not.toHaveBeenCalledWith(expect.stringContaining('nested-token'))
+    output.mockRestore()
+  })
+})
+
+describe('server logger request context', () => {
+  it('keeps each line’s fields on that line while the request context carries', async () => {
+    const log = vi.fn()
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    logger.level = 'info'
+    setTelemetryExporters({ exception: vi.fn(), log })
+    const request = new Request('http://localhost/api/example', { method: 'POST', headers: { 'x-request-id': 'http-request' } })
+
+    await withRequestContext(request, async () => {
+      logger.info({ event: 'first', slot_wait_ms: 12, request_id: 'print-request' }, 'first line')
+      logger.info({ event: 'second' }, 'second line')
+      return new Response(null, { status: 204 })
+    })
+
+    const [first, second, completed] = log.mock.calls.map(([record]) => record as Record<string, unknown>)
+    expect(first).toMatchObject({ event: 'first', slot_wait_ms: 12, request_id: 'print-request' })
+    expect(second).toMatchObject({ event: 'second', request_id: 'http-request' })
+    expect(second).not.toHaveProperty('slot_wait_ms')
+    expect(completed).toMatchObject({ event: 'http_request', status: 204, request_id: 'http-request' })
+    expect(completed).not.toHaveProperty('slot_wait_ms')
     output.mockRestore()
   })
 })

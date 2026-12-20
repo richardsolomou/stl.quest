@@ -36,7 +36,8 @@ export const logger = pino({
       return serialized
     },
   },
-  mixin: () => currentRequestLogContext() ?? {},
+  // pino merges each line's fields into the mixin's object, so hand it a copy: the request's context stays as it was set.
+  mixin: () => ({ ...currentRequestLogContext() }),
 })
 
 const sensitiveKey = /(?:password|token|authorization|cookie|secret|apiKey|dataDirectory|relativePath|storageRoot|fileName)$/i
