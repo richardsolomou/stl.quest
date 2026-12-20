@@ -49,6 +49,7 @@ export const auth: typeof en = {
     resetEmailFailed: 'Die E-Mail zum Zurücksetzen des Passworts konnte nicht gesendet werden.',
     forgotPassword: 'Passwort vergessen?',
     askAdministrator: 'Passwort vergessen? Bitten Sie Ihren Administrator, es für Sie zurückzusetzen.',
+    noMethods: 'Dieser Server bietet hier keine Anmeldung an. Wenden Sie sich an Ihren Administrator.',
     resetSent: 'Falls dieses Konto existiert, wurde ein Link zum Zurücksetzen gesendet.',
     newAccount: 'Neu bei STL Quest? Konto erstellen',
   },

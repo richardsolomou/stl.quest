@@ -23,7 +23,7 @@ vi.mock('./AccountNotifications', () => ({ AccountNotifications: () => null }))
 vi.mock('./AccountLanguage', () => ({ AccountLanguage: () => null }))
 vi.mock('./AccountDeletion', () => ({ AccountDeletion: () => null }))
 
-const owner: Identity = { id: 'user-1', email: 'owner@example.com', name: 'Owner', role: 'owner' }
+const owner: Identity = { id: 'user-1', email: 'owner@example.com', name: 'Owner', role: 'admin' }
 const render = (methods: unknown) => {
   answers.methods = methods
   return renderToStaticMarkup(createElement(AccountPane, { me: owner }))

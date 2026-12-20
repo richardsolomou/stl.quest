@@ -235,6 +235,7 @@ export function AuthenticationMethods({
         </form>
       )}
       {auth.password && twoFactorPending && <TwoFactorSignInForm onBack={() => setTwoFactorPending(false)} />}
+      {!auth.password && auth.socialProviders.length === 0 && <p className="text-sm text-muted-foreground">{t.auth.methods.noMethods}</p>}
       {!auth.password && failure}
     </CardContent>
   )

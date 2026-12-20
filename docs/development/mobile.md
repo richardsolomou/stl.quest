@@ -33,7 +33,7 @@ The shell names itself in its web view's user agent as `STLQuestNative/<version>
 
 ## Provider sign-in
 
-The `auth-session` capability hands a provider's sign-in to the system browser, which returns its answer through `stlquest://native-auth`. Any installed app can claim that scheme and start a sign-in with a verifier of its own, so the server keeps native social sign-in off until a super admin turns on **Provider sign-in in the mobile app** under Admin → Integrations. While it is off, `/native-auth-token/start`, the provider callback, `exchange` and `consume` all refuse, and the server leaves providers out of the sign-in and account pages it serves to a request whose user agent names the app's platform, so shells of every version show password sign-in only, and nothing at all on a deployment that turned password sign-in off. It stays off until the app can prove to the server that it is STL Quest.
+The `auth-session` capability hands a provider's sign-in to the system browser, which returns its answer through `stlquest://native-auth`. Any installed app can claim that scheme and start a sign-in with a verifier of its own, so the server keeps native social sign-in off until a super admin turns on **Provider sign-in in the mobile app** under Admin → Integrations. While it is off, `/native-auth-token/start`, the provider callback, `exchange` and `consume` all refuse, and the server leaves providers out of the sign-in and account pages it serves to a request whose user agent names the app's platform, so shells of every version show password sign-in only, and on a deployment that turned password sign-in off, a note to ask the administrator. It stays off until the app can prove to the server that it is STL Quest.
 
 ## Push notifications
 
