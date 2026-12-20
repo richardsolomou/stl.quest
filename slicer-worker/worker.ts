@@ -118,6 +118,19 @@ export class RetryLater extends Error {
   }
 }
 
+/**
+ * How long a 429 asks the worker to wait. Retry-After holds whole seconds or an HTTP date; a date is counted against
+ * STL Quest's own clock, from its Date header, so a clock that differs here does not shorten or stretch the wait.
+ */
+export function retryAfterMs(headers: Headers, now = Date.now()) {
+  const value = headers.get('retry-after')?.trim() ?? ''
+  if (/^\d+$/.test(value)) return Number(value) * 1_000
+  const until = Date.parse(value)
+  if (!Number.isFinite(until)) return 60_000
+  const serverNow = Date.parse(headers.get('date') ?? '')
+  return Math.max(0, until - (Number.isFinite(serverNow) ? serverNow : now))
+}
+
 /** Calls STL Quest with the token. A status in `passed` comes back for the caller to read; any other failure throws. */
 async function stlQuest(
   config: Config,
@@ -136,7 +149,7 @@ async function stlQuest(
   const reason = await response.text().catch(() => '')
   if (response.status === 401) throw new Error('STL Quest refused the token; create a slicer worker token under Settings → API')
   if (response.status === 403) throw new Error('STL Quest refused the token for estimates; it must be a slicer worker token')
-  if (response.status === 429) throw new RetryLater(Number(response.headers.get('retry-after') ?? 60) * 1_000)
+  if (response.status === 429) throw new RetryLater(retryAfterMs(response.headers))
   throw new Error(`STL Quest answered ${response.status} ${reason.slice(0, 200)}`.trim())
 }
 

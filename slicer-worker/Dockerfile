@@ -38,7 +38,8 @@ FROM ${UBUNTU}
 ARG ORCA_VERSION=2.5.4
 LABEL org.opencontainers.image.title="STL Quest slicer worker" \
       org.opencontainers.image.description="Estimates STL Quest prints with a slicer engine and operator-approved presets. It never makes the files you print." \
-      org.opencontainers.image.licenses="AGPL-3.0-only AND AGPL-3.0-or-later"
+      org.opencontainers.image.licenses="AGPL-3.0-only AND AGPL-3.0-or-later" \
+      org.opencontainers.image.source="https://github.com/richardsolomou/stl.quest"
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libwebkit2gtk-4.1-0 libopengl0 libglu1-mesa libsecret-1-0 libnss3 libgomp1 libasound2t64 libdbus-1-3 \
       libgtk-3-0t64 libgl1 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libsm6 libice6 \

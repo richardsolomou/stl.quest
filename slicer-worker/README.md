@@ -33,7 +33,13 @@ A Slicer worker token claims the next open request that needs an estimate, downl
 
 A preset's machine, process, and filament profiles are what the operator exported from the engine. A profile that inherits from one of the engine's own presets, such as `Bambu Lab A1 0.4 nozzle`, is resolved against the presets of the same engine version that ship in the image, then overlaid with the operator's settings. A profile that names a preset this version does not have is reported as an invalid preset.
 
-Before the engine sees a profile, the worker drops the settings that would run a program, load a plugin, read a file, or reach a printer or host, whatever the export holds: `post_process`, `slicing_pipeline_plugin`, `plugins`, `bed_custom_model`, `bed_custom_texture`, the `print_host` and `printhost_*` settings, `host_type`, `printer_agent`, and `physical_printer_preset`. None of them changes an estimate. The image also leaves out the engine's embedded Python standard library, so no pipeline plugin can start. The engine runs in a fresh scratch folder with none of the worker's environment, so it never sees the token.
+Before the engine sees a profile, the worker drops the settings that would run a program, load a plugin, read a file, or reach a printer or host, whatever the export holds: `post_process`, `slicing_pipeline_plugin`, `plugins`, `bed_custom_model`, `bed_custom_texture`, the `print_host` and `printhost_*` settings, `host_type`, `printer_agent`, and `physical_printer_preset`. None of them changes an estimate. The image also leaves out the engine's embedded Python standard library, so no pipeline plugin can start. The engine starts in a fresh scratch folder with none of the worker's environment.
+
+Whoever bumps `ORCA_VERSION` must check the new engine's settings against this list, and add any new setting that runs a program, loads a plugin, reads a file, or reaches a host.
+
+## Trust boundary
+
+The engine is the only part of the worker that reads untrusted input: the models and the operator's profiles. It runs as the worker's own user, in the same container, filesystem and network namespace, under the slice's time limit and memory cap. Its clean environment keeps the token out of its arguments and variables, but it is no stronger isolation: an engine bug that let a model run code could read the worker's process, and with it the token, and reach whatever the container can reach. Run the worker with the flags in the command at the top of this page, on a network that reaches only STL Quest, and treat its token as one that can download the workspace's open request models.
 
 A model is sliced as uploaded, on one plate, with the engine's own placement. A model larger than the printer's bed, or one the engine cannot read, is reported as an unsupported model; a slice past the time limit or the memory cap is reported as such. STL Quest keeps a failure until the request's model or preset changes.
 

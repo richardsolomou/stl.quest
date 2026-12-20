@@ -10,6 +10,7 @@ import {
   readConfig,
   report,
   RetryLater,
+  retryAfterMs,
   run,
   type Claim,
   type Config,
@@ -173,6 +174,17 @@ describe('claim', () => {
     }
   })
 
+  it("reads Retry-After as seconds or as a date on STL Quest's clock, and waits a minute when it cannot", () => {
+    const now = Date.parse('2026-12-20T12:00:00Z')
+    const wait = (headers: Record<string, string>) => retryAfterMs(new Headers(headers), now)
+    expect(wait({ 'retry-after': '7' })).toBe(7_000)
+    expect(wait({ 'retry-after': 'Sun, 20 Dec 2026 12:00:45 GMT' })).toBe(45_000)
+    expect(wait({ 'retry-after': 'Sun, 20 Dec 2026 12:00:45 GMT', date: 'Sun, 20 Dec 2026 11:59:55 GMT' })).toBe(50_000)
+    expect(wait({ 'retry-after': 'Sun, 20 Dec 2026 11:59:00 GMT' })).toBe(0)
+    expect(wait({ 'retry-after': 'soon' })).toBe(60_000)
+    expect(wait({})).toBe(60_000)
+  })
+
   it('says how to fix a refused token, and waits as long as STL Quest asks', async () => {
     await expect(claim(config, stlQuest(() => new Response(null, { status: 401 })).fetcher)).rejects.toThrow('create a slicer worker token')
     await expect(claim(config, stlQuest(() => new Response(null, { status: 403 })).fetcher)).rejects.toThrow(
@@ -184,6 +196,17 @@ describe('claim', () => {
     ).catch((error: unknown) => error)
     expect(slowDown).toBeInstanceOf(RetryLater)
     expect((slowDown as RetryLater).delayMs).toBe(7_000)
+    const until = await claim(
+      config,
+      stlQuest(
+        () =>
+          new Response(null, {
+            status: 429,
+            headers: { 'retry-after': 'Sun, 20 Dec 2026 12:02:30 GMT', date: 'Sun, 20 Dec 2026 12:00:00 GMT' },
+          }),
+      ).fetcher,
+    ).catch((error: unknown) => error)
+    expect((until as RetryLater).delayMs).toBe(150_000)
     await expect(claim(config, stlQuest(() => new Response('down', { status: 503 })).fetcher)).rejects.toThrow(
       'STL Quest answered 503 down',
     )
