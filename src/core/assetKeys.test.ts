@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { assetContentType, createAssetKey, isTessellatedFormat, meshKey, MODEL_FILE_TYPES, MODEL_FORMATS, modelFormat, previewKey, thumbnailKey } from './assetKeys'
+import {
+  assetContentType,
+  createAssetKey,
+  isTessellatedFormat,
+  meshKey,
+  MODEL_FILE_TYPES,
+  MODEL_FORMATS,
+  modelFormat,
+  previewKey,
+  thumbnailKey,
+} from './assetKeys'
 
 describe('preview asset keys', () => {
   it('uses the current quantized preview extension', () => {

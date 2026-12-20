@@ -215,7 +215,10 @@ export type NewRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'contact'> &
   filePath: string
   requester?: Requester
 }
-export type NewUploadedRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'contact' | 'filePath' | 'previewPath' | 'meshPath' | 'thumbnailPath'> & {
+export type NewUploadedRequestInput = Omit<
+  NewPrintRequest,
+  'ownerUserId' | 'contact' | 'filePath' | 'previewPath' | 'meshPath' | 'thumbnailPath'
+> & {
   fileName: string
   requester?: Requester
 }

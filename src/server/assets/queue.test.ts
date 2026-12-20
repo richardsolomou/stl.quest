@@ -616,15 +616,33 @@ describe('asset generation queue', () => {
       sourceByteBudget: file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER,
     })
 
-    expect(await queue.measureModel(file.byteLength, async () => file.slice())).toMatchObject({
+    expect(await queue.measureModel('model.stl', file.byteLength, async () => file.slice())).toMatchObject({
       modelDimensions: { widthMm: 10, depthMm: 20, heightMm: 5 },
     })
     const read = vi.fn(async () => new Uint8Array(file.byteLength + 1))
     // Too large to measure: refused before the file is read into memory.
-    await expect(queue.measureModel(file.byteLength + 1, read)).rejects.toBeInstanceOf(SourceTooLargeError)
+    await expect(queue.measureModel('model.stl', file.byteLength + 1, read)).rejects.toBeInstanceOf(SourceTooLargeError)
     expect(read).not.toHaveBeenCalled()
     // Larger than it declared: refused once read.
-    await expect(queue.measureModel(file.byteLength, read)).rejects.toBeInstanceOf(SourceTooLargeError)
+    await expect(queue.measureModel('model.stl', file.byteLength, read)).rejects.toBeInstanceOf(SourceTooLargeError)
+  })
+
+  it('measures a STEP model that belongs to no request by tessellating it', async () => {
+    const step = stepFixture('cube-with-hole.step')
+
+    expect(await queue.measureModel('Bracket.step', step.byteLength, async () => step.slice())).toMatchObject({
+      modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 },
+    })
+  })
+
+  it('refuses to measure a STEP model over its share of the source budget, before reading it', async () => {
+    const step = stepFixture('cube-with-hole.step')
+    // An STL of this size fits; a STEP file may take only 1/64 of the budget.
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: step.byteLength * 64 - 1 })
+    const read = vi.fn(async () => step.slice())
+
+    await expect(queue.measureModel('Bracket.step', step.byteLength, read)).rejects.toBeInstanceOf(SourceTooLargeError)
+    expect(read).not.toHaveBeenCalled()
   })
 
   it('reads a model to measure only once the source budget has room for it', async () => {
@@ -636,8 +654,8 @@ describe('asset generation queue', () => {
     const firstRead = new Promise<Uint8Array>((resolve) => (finishFirstRead = () => resolve(file.slice())))
     const secondRead = vi.fn(async () => file.slice())
 
-    const first = queue.measureModel(file.byteLength, async () => await firstRead)
-    const second = queue.measureModel(file.byteLength, secondRead)
+    const first = queue.measureModel('model.stl', file.byteLength, async () => await firstRead)
+    const second = queue.measureModel('model.stl', file.byteLength, secondRead)
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(secondRead).not.toHaveBeenCalled()
 

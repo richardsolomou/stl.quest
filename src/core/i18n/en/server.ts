@@ -87,7 +87,7 @@ export const server = {
   publicUpload: {
     formTokenRequired: 'open the request form again to upload a model',
     tooLarge: (megabytes: number) => `models sent through the request form can be up to ${megabytes} MB`,
-    unsupported: 'only .stl, .3mf, and .obj files are accepted',
+    unsupported: 'only .stl, .3mf, .obj, .step, and .stp files are accepted',
     workspaceBusy: 'this request form has too many models in progress; try again later',
     tooMany: 'too many uploads from this address; try again later',
     expired: 'this model is no longer available; choose it again',

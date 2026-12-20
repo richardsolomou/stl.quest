@@ -101,6 +101,18 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     expect(await context.repository.listRequests()).toEqual([])
   })
 
+  it('measures a visitor’s STEP model by tessellating it', async () => {
+    const { context, create, send } = await openForm()
+    const bytes = new Uint8Array(fs.readFileSync(new URL('../../e2e/fixtures/step/cube-with-hole.step', import.meta.url)))
+
+    const location = (await create(bytes, 'bracket.step')).headers.get('location')!
+    expect((await send(location, bytes)).status).toBe(204)
+    expect(await context.service.publicModel(location.split('/').at(-1)!)).toEqual({
+      fileName: 'bracket.step',
+      dimensions: { widthMm: 20, depthMm: 20, heightMm: 20 },
+    })
+  })
+
   it('removes a model the worker cannot read, so it holds none of the workspace’s allowance', async () => {
     const { context, create, send } = await openForm()
     const { logger } = await import('./logger')
@@ -349,13 +361,13 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     const location = (await create(bytes)).headers.get('location')!
     const measureModel = context.assetQueue.measureModel.bind(context.assetQueue)
     vi.useFakeTimers({ toFake: ['Date'] })
-    vi.spyOn(context.assetQueue, 'measureModel').mockImplementation(async (size, read) => {
+    vi.spyOn(context.assetQueue, 'measureModel').mockImplementation(async (fileName, size, read) => {
       // A proxy cuts the long final PATCH, and the browser's retry asks where the upload stands, as a HEAD does.
       vi.setSystemTime(Date.now() + 60_000)
       expect(await context.service.keepGuestUploadAlive(location.split('/').at(-1)!)).toBe(true)
       // Other jobs hold the worker's byte budget past the idle window before this model's turn comes.
       vi.setSystemTime(Date.now() + PUBLIC_UPLOAD_LIMITS.idleMs + 60_000)
-      return await measureModel(size, read)
+      return await measureModel(fileName, size, read)
     })
 
     expect((await send(location, bytes)).status).toBe(204)

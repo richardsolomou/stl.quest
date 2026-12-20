@@ -30,7 +30,7 @@ import { isRetryableStorageError } from '../../adapters/retryableError'
 import { isAssetMissing } from '../../adapters/missingFile'
 
 type WorkerConfig = { path: string; execArgv?: string[]; timeoutMs?: number }
-type SourceMemory = { filePath: string; bytes: number; multiplier: number; reservation: number }
+type SourceMemory = { filePath: string; bytes: number; reservation: number }
 type AssetQueueOptions = {
   concurrency?: number
   workerConfig?: WorkerConfig
@@ -304,10 +304,14 @@ export class AssetGenerationQueue {
       size && {
         filePath,
         bytes: size.size,
-        multiplier: assetGenerationMemoryMultiplier(filePath),
         reservation: assetGenerationReservation(filePath, size.size),
       }
     )
+  }
+
+  /** The largest model of this file's format that the memory budget can convert. */
+  private sourceLimit(filePath: string) {
+    return Math.max(1, Math.floor(this.sourceByteBudget / assetGenerationMemoryMultiplier(filePath)))
   }
 
   /**
@@ -320,7 +324,7 @@ export class AssetGenerationQueue {
     for (;;) {
       signal?.throwIfAborted()
       if (!(await this.repository.getRequest(requestId))) return
-      const limit = reserved && Math.max(1, Math.floor(this.sourceByteBudget / reserved.multiplier))
+      const limit = reserved && this.sourceLimit(reserved.filePath)
       if (reserved && limit && reserved.bytes > limit) {
         await this.failOversizedGeneration(requestId, reserved.bytes, limit)
         return
@@ -487,23 +491,26 @@ export class AssetGenerationQueue {
 
   /**
    * Measures a model that belongs to no request yet, such as a visitor's upload to a public form, in the same worker,
-   * deadline, and memory budget as a request's assets, without drawing a thumbnail or preview. The budget is reserved for
+   * deadline, and memory budget as a request's assets, without drawing a thumbnail or preview. `fileName` decides the
+   * format, so a STEP file is tessellated and reserves what a request's STEP model does. The budget is reserved for
    * `size` before `read` loads the file, so uploads finishing together wait their turn rather than all sit in memory. The
    * worker takes the buffer.
    */
   async measureModel(
+    fileName: string,
     size: number,
     read: () => Promise<Uint8Array>,
   ): Promise<Pick<GeneratedAssets, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2'>> {
-    if (size > this.maxSourceBytes) throw new SourceTooLargeError(this.maxSourceBytes, size)
-    const release = await this.sourceBytes.acquire(size * ASSET_GENERATION_MEMORY_MULTIPLIER)
+    const limit = this.sourceLimit(fileName)
+    if (size > limit) throw new SourceTooLargeError(limit, size)
+    const release = await this.sourceBytes.acquire(assetGenerationReservation(fileName, size))
     try {
       const file = await read()
       if (file.byteLength > size) throw new SourceTooLargeError(size, file.byteLength)
       await setImmediate()
       const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 } = await this.runPipeline(
         file,
-        { thumbnail: false, preview: false },
+        { thumbnail: false, preview: false, tessellate: isTessellatedFormat(modelFormat(fileName)) },
         () => undefined,
       )
       return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
@@ -711,7 +718,10 @@ class AssetWriteError extends Error {
 }
 
 export class SourceTooLargeError extends Error {
-  constructor(maxSourceBytes: number, sourceBytes: number) {
+  constructor(
+    readonly maxSourceBytes: number,
+    sourceBytes: number,
+  ) {
     super(`asset source is ${sourceBytes} bytes; generation limit is ${maxSourceBytes} bytes`)
   }
 }

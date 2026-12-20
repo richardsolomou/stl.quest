@@ -94,7 +94,7 @@ export const server: typeof en = {
   publicUpload: {
     formTokenRequired: 'öffnen Sie das Anfrageformular erneut, um ein Modell hochzuladen',
     tooLarge: (megabytes: number) => `über das Anfrageformular gesendete Modelle dürfen bis zu ${megabytes} MB groß sein`,
-    unsupported: 'nur .stl-, .3mf- und .obj-Dateien werden akzeptiert',
+    unsupported: 'nur .stl-, .3mf-, .obj-, .step- und .stp-Dateien werden akzeptiert',
     workspaceBusy: 'dieses Anfrageformular hat zu viele Modelle in Bearbeitung; versuchen Sie es später erneut',
     tooMany: 'zu viele Uploads von dieser Adresse; versuchen Sie es später erneut',
     expired: 'dieses Modell ist nicht mehr verfügbar; wählen Sie es erneut',

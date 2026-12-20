@@ -92,7 +92,7 @@ export const server: typeof en = {
   publicUpload: {
     formTokenRequired: 'ouvrez de nouveau le formulaire de demande pour téléverser un modèle',
     tooLarge: (megabytes: number) => `les modèles envoyés par le formulaire de demande peuvent faire jusqu’à ${megabytes} Mo`,
-    unsupported: 'seuls les fichiers .stl, .3mf et .obj sont acceptés',
+    unsupported: 'seuls les fichiers .stl, .3mf, .obj, .step et .stp sont acceptés',
     workspaceBusy: 'ce formulaire de demande a trop de modèles en cours ; réessayez plus tard',
     tooMany: 'trop de téléversements depuis cette adresse ; réessayez plus tard',
     expired: 'ce modèle n’est plus disponible ; choisissez-le de nouveau',
