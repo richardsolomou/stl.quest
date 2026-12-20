@@ -1,7 +1,10 @@
 import { z } from 'zod'
+import { API_TOKEN_SCOPES, MAX_API_TOKEN_NAME_LENGTH } from '../core/apiTokens'
+import { PINNED_GRAMS_PER_HOUR_LIMITS } from '../core/estimateCalibration'
 import { isSlicerFor, SLICER_IDS } from '../core/slicers'
 import { notificationKinds, type NotificationKind } from '../core/notifications'
 import { onboardingTaskIds } from '../core/onboarding'
+import { EXPO_PUSH_TOKEN, MAX_PUSH_TOKEN_LENGTH } from '../core/pushDevices'
 import { isPastPurchaseDate } from '../core/maintenance'
 import { MAX_AUTO_ARCHIVE_DAYS } from '../core/autoArchive'
 import { MAX_REPORT_DAYS } from '../core/report'
@@ -16,12 +19,20 @@ import {
   validSourceUrl,
 } from '../core/request'
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../core/security'
-import { CLOUD_STORAGE_PROVIDERS, normalizeOidcIssuer, OIDC_NAME_MAX_LENGTH, SOCIAL_AUTH_PROVIDERS } from '../core/auth'
+import {
+  CLOUD_STORAGE_PROVIDERS,
+  normalizeAppleIdentifier,
+  normalizeOidcIssuer,
+  OIDC_NAME_MAX_LENGTH,
+  SOCIAL_AUTH_PROVIDERS,
+} from '../core/auth'
 import { MAX_USER_NAME_LENGTH, normalizeEmail } from '../core/identity'
 import { MAX_PRINT_GROUP_NAME_LENGTH } from '../core/printGroups'
 import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
+import { REQUEST_FORM_LIMITS, validAccentColor, validEmbedOrigins } from '../core/requestForm'
 import { MAX_SPOOLMAN_SPOOLS, type SpoolmanChange } from '../core/spoolman'
+import type { StoreProductLink } from '../core/storeOrders'
 import {
   MAX_PRINT_SKIPPED_OBJECTS,
   MAX_PRINT_SPOOLS,
@@ -34,6 +45,8 @@ import {
 } from '../core/printJobs'
 import { MAX_RESTOCK_SPOOLS, type SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import { workflow } from '../core/workflow'
+import { MAX_WEBHOOK_URL_LENGTH, WEBHOOK_EVENT_TYPES } from '../core/webhooks'
+import { isTrackingToken } from '../core/tracking'
 import { MAX_CONSUMABLES, SUPPLY_UNITS } from '../core/consumables'
 import { ORDER_VENDORS } from '../core/orders/orderEmail'
 import type { OrderRestockInput } from '../core/orders/orderRestock'
@@ -57,6 +70,7 @@ import {
   MAX_EMAIL_TEMPLATE_SUBJECT_LENGTH,
   type EmailTemplateKind,
 } from '../core/email'
+import { stageEmails, type StageEmail } from '../core/stageEmails'
 
 const purchaseDate = z.iso.date().refine((date) => isPastPurchaseDate(date, Date.now()), 'purchase date is in the future')
 
@@ -91,6 +105,17 @@ const coverImage = z
   .string()
   .max(Math.ceil(MAX_COVER_BYTES / 3) * 4)
   .base64()
+/** Someone without an account a request is for; only admins enter one. */
+export const requestContactSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_USER_NAME_LENGTH),
+  email: z.email().max(MAX_EMAIL_ADDRESS_LENGTH).transform(normalizeEmail),
+})
+export const requestContactUpdateSchema = requestContactSchema.extend({ id })
+/** Who a new request is for, when not the person making it; see `Requester`. */
+export const requesterSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('member'), userId: id }),
+  requestContactSchema.extend({ kind: z.literal('contact') }),
+])
 export const createLinkedRequestSchema = z.object({
   name: z.string().trim().min(1).max(MAX_REQUEST_NAME_LENGTH),
   quantity: z.number().int().min(MIN_REQUEST_QUANTITY).max(MAX_REQUEST_QUANTITY),
@@ -98,7 +123,9 @@ export const createLinkedRequestSchema = z.object({
   sourceUrl: requiredSourceUrl,
   requestedPrintType: z.enum(PRINT_TYPES),
   cover: coverImage.optional(),
+  requester: requesterSchema.optional(),
 })
+export const trackedRequestSchema = z.object({ token: z.string().refine(isTrackingToken), view: z.boolean().optional() })
 export const requestCoverSchema = z.object({ id, image: coverImage })
 export const inviteInfoSchema = z.object({ token: inviteToken })
 export const beginProviderInviteSchema = z.object({ token: inviteToken, provider: z.enum(SOCIAL_AUTH_PROVIDERS) })
@@ -241,10 +268,15 @@ export const emailTemplateSchema = z.object({
     )
     .nullable(),
 })
+/** Every stage email's switch, saved together like the rest of a settings form. */
+export const stageEmailSettingsSchema = z.strictObject(
+  Object.fromEntries(stageEmails.map((stage) => [stage.id, z.boolean()])) as Record<StageEmail, z.ZodBoolean>,
+)
 export const notificationPreferenceSchema = z.object({
   kind: z.enum(notificationKinds.map((kind) => kind.id) as [NotificationKind, ...NotificationKind[]]),
   enabled: z.boolean(),
 })
+export const pushDeviceSchema = z.object({ token: z.string().max(MAX_PUSH_TOKEN_LENGTH).regex(EXPO_PUSH_TOKEN) })
 const onboardingTaskSchema = z.enum(onboardingTaskIds)
 export const onboardingUpdateSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('complete'), task: onboardingTaskSchema }),
@@ -261,6 +293,26 @@ export const boardSettingsSchema = z
   .refine(
     (value) => value.privateRequests !== undefined || value.autoArchiveDays !== undefined || value.manualPrinterAssignment !== undefined,
   )
+
+export const requestFormSettingsSchema = z.object({
+  enabled: z.boolean(),
+  showPrices: z.boolean(),
+  minimumOrderPrice: z.number().min(REQUEST_FORM_LIMITS.minimumOrderPrice.min).max(REQUEST_FORM_LIMITS.minimumOrderPrice.max),
+  priceRoundingStep: z.number().min(REQUEST_FORM_LIMITS.priceRoundingStep.min).max(REQUEST_FORM_LIMITS.priceRoundingStep.max),
+  priceNote: z.string().trim().max(REQUEST_FORM_LIMITS.priceNoteLength),
+  // Optional: a settings tab opened before these fields existed autosaves without them, and the stored values stay.
+  accentColor: z.string().refine(validAccentColor).optional(),
+  embedOrigins: z.array(z.string()).refine(validEmbedOrigins).optional(),
+})
+
+export const publicQuoteSchema = z.object({
+  printType: z.enum(PRINT_TYPES),
+  materialId: z.string().min(1).max(100).optional(),
+  quantity: z.number().int().min(MIN_REQUEST_QUANTITY).max(MAX_REQUEST_QUANTITY),
+  uploadId: z.string().uuid(),
+})
+
+export const publicUploadSchema = z.object({ uploadId: z.string().uuid() })
 
 export const printTypeChoiceSchema = z.object({ choice: z.enum(PRINT_TYPE_CHOICES) })
 
@@ -283,6 +335,7 @@ const printerProfileSchema = z.object({
   lifespanHours: z.number().positive().max(10_000_000).optional(),
   purchasedOn: purchaseDate.optional(),
   powerWatts: z.number().positive().max(100_000).optional(),
+  pinnedGramsPerHour: z.number().min(PINNED_GRAMS_PER_HOUR_LIMITS.min).max(PINNED_GRAMS_PER_HOUR_LIMITS.max).optional(),
   slicer: z.enum(SLICER_IDS).optional(),
   addOnPresetIds: z
     .array(id.refine(isPrinterAddOn, 'not a printer add-on'))
@@ -351,8 +404,18 @@ const socialProviderCredentials = {
   clientId: z.string().trim().min(1).max(500),
   clientSecret: z.string().max(1000),
 }
+const appleIdentifier = z
+  .string()
+  .max(20)
+  .transform((value, ctx) => {
+    const identifier = normalizeAppleIdentifier(value)
+    if (!identifier) ctx.addIssue({ code: 'custom', message: 'must be the ten letters and digits Apple shows' })
+    return identifier ?? ''
+  })
 export const socialProviderSettingsSchema = z.discriminatedUnion('provider', [
   z.object({ provider: z.enum(['google', 'discord']), ...socialProviderCredentials }),
+  // `clientSecret` is the .p8 private key; an empty one keeps the stored key.
+  z.object({ provider: z.literal('apple'), ...socialProviderCredentials, teamId: appleIdentifier, keyId: appleIdentifier }),
   z.object({
     provider: z.literal('oidc'),
     allowSignup: z.boolean().optional(),
@@ -679,6 +742,7 @@ export const updateRequestSchema = z.object({
   sourceUrl: optionalSourceUrl.optional(),
   requestedPrintType: z.enum(PRINT_TYPES).optional(),
   printerId: id.nullable().optional(),
+  materialId: id.nullable().optional(),
   estimatedMaterialOverride: z.number().positive().max(1_000_000).nullable().optional(),
   estimatedPrintMinutesOverride: z.number().positive().max(1_000_000).nullable().optional(),
 })
@@ -762,6 +826,10 @@ export const spoolmanRestockResultSchema = z.union([
   z.object({ id, error: z.string().trim().min(1).max(512) }),
 ]) satisfies z.ZodType<SpoolmanRestockResult>
 export const spoolmanRestockIdSchema = z.object({ id })
+export const createApiTokenSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_API_TOKEN_NAME_LENGTH),
+  scope: z.enum(API_TOKEN_SCOPES),
+})
 /** The query of a sliced file the bridge sends: the Bambuddy run it printed, and which plate of the file did. */
 export const bambuddySlicedFileSchema = z
   .object({
@@ -818,7 +886,35 @@ export const bambuddySkipsSchema = z
     runId: run_id,
     objects: objects.map((object): PrintSkippedObject => ({ id: String(object.id), ...(object.name && { name: object.name }) })),
   })) satisfies z.ZodType<PrintSkipsReport>
+const storeConnectionId = z.uuid()
+const storeShop = z.string().trim().min(1).max(255)
+const storeKey = z.string().trim().min(1).max(255)
+export const connectStoreSchema = z.discriminatedUnion('provider', [
+  z.object({
+    provider: z.literal('shopify'),
+    shop: storeShop,
+    clientId: storeKey,
+    clientSecret: storeKey,
+    accessToken: z.string().trim().max(255).optional(),
+  }),
+  z.object({ provider: z.literal('woocommerce'), shop: storeShop, consumerKey: storeKey, consumerSecret: storeKey }),
+])
+export const storeConnectionIdSchema = z.object({ connectionId: storeConnectionId })
+export const linkStoreProductSchema = z.object({
+  connectionId: storeConnectionId,
+  link: z.object({
+    productId: z.string().min(1).max(64),
+    printed: z.boolean(),
+    modelRequestId: id.optional(),
+    consumableId: settingsItemId.optional(),
+  }) satisfies z.ZodType<StoreProductLink>,
+})
 export const linkSpoolmanFilamentSchema = z.object({
   filamentId: spoolmanKey,
   choice: z.union([z.literal('auto'), z.literal('none'), settingsItemId]),
 })
+
+const webhookEvents = z.array(z.enum(WEBHOOK_EVENT_TYPES)).min(1).max(WEBHOOK_EVENT_TYPES.length)
+export const createWebhookEndpointSchema = z.object({ url: z.string().trim().min(1).max(MAX_WEBHOOK_URL_LENGTH), events: webhookEvents })
+export const updateWebhookEndpointSchema = z.object({ id, events: webhookEvents.optional(), enabled: z.boolean().optional() })
+export const webhookIdSchema = z.object({ id })

@@ -288,6 +288,90 @@
       "when": 1797674859708,
       "tag": "0040_copy_stage_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797689415340,
+      "tag": "0041_api_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797692772641,
+      "tag": "0042_push_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797693871111,
+      "tag": "0043_guest_uploads",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797695544473,
+      "tag": "0044_request_material",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797702272404,
+      "tag": "0045_store_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797703767806,
+      "tag": "0046_webhooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797705301490,
+      "tag": "0047_request_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797705304758,
+      "tag": "0048_request_contacts",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797710741492,
+      "tag": "0049_webhook_resend_attempts",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797713551409,
+      "tag": "0050_printer_pinned_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797715169231,
+      "tag": "0051_woocommerce_stores",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797721639242,
+      "tag": "0052_stage_emails",
+      "breakpoints": true
     }
   ]
 }

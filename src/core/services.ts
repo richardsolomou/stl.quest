@@ -1,3 +1,4 @@
+import { EMAIL_LOGO_SETTING, type EmailLogo, emailLogoDataUrl } from './email'
 import { isPrintType, printGroupColors } from './types'
 import type {
   AssignableWorkspaceRole,
@@ -20,6 +21,7 @@ import type {
   PublicRequestQueryResult,
   Repository,
   RepeatOperation,
+  StoreConnectionRecord,
   RequestFilters,
   Telemetry,
   UploadOperation,
@@ -27,7 +29,17 @@ import type {
   UploadStagingArea,
 } from './types'
 import { recordOnboardingTask, type OnboardingTaskId } from './onboarding'
-import { initialStatus, isReadyStatus, requestStarted, statusById } from './workflow'
+import { initialStatus, isReadyStatus, readyCopyCount, requestStarted, statusById } from './workflow'
+import { requestContact, trackingStages, type RequestContact, type TrackedRequest } from './tracking'
+import {
+  STAGE_EMAIL_WINDOW_MS,
+  STAGE_EMAILS_SETTING,
+  stageEmailRecipient,
+  stageEmailSettings,
+  stageEmailsForMoves,
+  type StageEmail,
+} from './stageEmails'
+import { requesterColumns, requesterNeedsAdmin, storedRequester, type Requester } from './requester'
 import { readyPrintsByRequester, type NotificationKind, type NotificationPreferences } from './notifications'
 import {
   automaticallyAssignedPrinter,
@@ -109,8 +121,19 @@ import {
 } from './request'
 import { modelFormat, sourceImageKey } from './assetKeys'
 import { imageContentType, MAX_COVER_BYTES } from './coverImage'
-import { automaticEstimateFields, requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
+import { requestPrintEstimate, type MaterialEstimateSettings } from './printEstimates'
+import {
+  automaticEstimateFields,
+  CALIBRATION_HISTORY_LIMIT,
+  calibratedPrinters,
+  calibrateEstimates,
+  calibrationReport,
+  recordedPrints,
+  type EstimateCalibration,
+} from './estimateCalibration'
+import { filamentDensity } from './filamentDensity'
 import { consumablesOfKind, withConsumablePrice, type Consumable } from './consumables'
+import { requestMaterial, validateRequestMaterial } from './requestMaterial'
 import type { ParsedOrder } from './orders/orderEmail'
 import type { OrderRestockInput } from './orders/orderRestock'
 import { pendingOrderCutoff } from './orders/pendingOrders'
@@ -120,6 +143,15 @@ import { activeItems, INVENTORY_LIMITS, type InventoryItems, type InventoryKind 
 import { dailyUse, USAGE_RATE_DAYS } from './shopping'
 import { landedConsumables, movedToStore, pricedStoreItems, type ShippingTakenOut, type Store } from './stores'
 import { canDeleteInventoryItem, deletedItemKind } from './inventoryDeletion'
+import {
+  MAX_WEBHOOK_ENDPOINTS,
+  WEBHOOK_DELIVERY_LOG_LIMIT,
+  webhookEventSelection,
+  webhookTestData,
+  type NewWebhookEndpoint,
+  type WebhookEndpoint,
+  type WebhookEventType,
+} from './webhooks'
 import { printerLifetimes } from './maintenance'
 import {
   DEFAULT_PRICE_CALCULATOR_SETTINGS,
@@ -154,6 +186,23 @@ import {
   type SpoolmanMatch,
 } from './spoolman'
 import { SPOOLMAN_CATALOGUE } from './spoolmanCatalogue'
+import { MAX_STORE_CONNECTIONS, type StoreOrder, type StoreProductLink, type StoreProvider } from './storeOrders'
+import { apiTokenName, MAX_API_TOKENS, type ApiTokenScope } from './apiTokens'
+import {
+  PUBLIC_UPLOAD_LIMITS,
+  quotePublicRequest,
+  quotingRequestForm,
+  REQUEST_FORM_SETTING,
+  requestFormMaterials,
+  storedRequestFormSettings,
+  validRequestFormSettings,
+  type GuestUploadMeasurement,
+  type PublicModel,
+  type PublicQuoteRequest,
+  type QuoteInput,
+  type RequestFormSettings,
+} from './requestForm'
+import { quotePrint, type PrintQuote } from './printQuote'
 import {
   MAX_SPOOLMAN_RESTOCKS,
   restockFilament,
@@ -162,14 +211,27 @@ import {
   type SpoolmanRestockResult,
 } from './spoolmanRestocks'
 
-export type NewRequestInput = Omit<NewPrintRequest, 'ownerUserId'> & { fileName: string; filePath: string }
-export type NewUploadedRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'filePath' | 'previewPath' | 'thumbnailPath'> & {
+export type NewRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'contact'> & {
   fileName: string
+  filePath: string
+  requester?: Requester
+}
+export type NewUploadedRequestInput = Omit<NewPrintRequest, 'ownerUserId' | 'contact' | 'filePath' | 'previewPath' | 'thumbnailPath'> & {
+  fileName: string
+  requester?: Requester
 }
 export type NewLinkedRequestInput = Pick<
   NewPrintRequest,
-  'name' | 'quantity' | 'notes' | 'sourceUrl' | 'sourceImageUrl' | 'printerId' | 'requestedPrintType' | 'automaticPrinterAssignment'
-> & { sourceUrl: string; cover?: Uint8Array }
+  | 'name'
+  | 'quantity'
+  | 'notes'
+  | 'sourceUrl'
+  | 'sourceImageUrl'
+  | 'printerId'
+  | 'requestedPrintType'
+  | 'automaticPrinterAssignment'
+  | 'materialId'
+> & { sourceUrl: string; cover?: Uint8Array; requester?: Requester }
 type CopyMoveInput = Pick<CopyMove, 'id' | 'from' | 'to' | 'count' | 'tagIds' | 'order'>
 /** What a finished print's run printed: its plate's prints with any copies sent back, those skipped, and those sent back. */
 type PrintRun = { items: PlateItem[]; skipped: SkippedPrint[]; returned?: PrintSkips['returned'] }
@@ -191,6 +253,9 @@ export function oneAtATime(): Serial {
     return run
   }
 }
+
+/** What every estimate reads beyond the print itself (see `STLQuestService.estimateBasis`). */
+type EstimateBasis = { settings: PriceCalculatorSettings; consumables: Consumable[]; calibration: EstimateCalibration }
 
 export class STLQuestService {
   constructor(
@@ -247,7 +312,11 @@ export class STLQuestService {
     const geometryJobs = new Map(
       (await this.repository.listAssetGenerationJobs('geometry')).map((job) => [job.requestId, job.status] as const),
     )
-    const estimateSettings = await this.rates()
+    const estimates = await this.estimateBasis()
+    // One contact's requests share a requester, so queue fairness and shelves count the person once.
+    const contactKeys = result.requests.some(({ contact }) => contact)
+      ? await this.repository.contactRequesterKeys()
+      : new Map<string, string>()
     const mappedRequests = result.requests.map(
       ({
         fileName: _fileName,
@@ -261,10 +330,14 @@ export class STLQuestService {
         previewPath,
         requestedPrintType,
         automaticPrinterAssignment: _automaticPrinterAssignment,
+        materialId,
         modelDimensions,
         modelVolumeMm3,
         modelSurfaceAreaMm2,
         charged,
+        contact,
+        contactUnsubscribedAt,
+        trackingToken,
         ...request
       }) => {
         const mine = ownerUserId === identity.id
@@ -290,14 +363,22 @@ export class STLQuestService {
         return {
           ...request,
           ...(admin && charged && { charged }),
-          requesterId: ownerUserId,
+          ...(admin && contact && { contact }),
+          ...(admin && contactUnsubscribedAt !== undefined && { contactUnsubscribedAt }),
+          ...((admin || mine) && { trackingToken }),
+          requesterId: ownerUserId ?? `contact:${(contact && contactKeys.get(contact.email)) ?? request.id}`,
           requesterName: ownerName,
           mine,
           printType,
           requestedPrintType,
           printer,
+          material: materialId ? { id: materialId } : null,
           fitState,
-          ...automaticEstimateFields({ modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }, printType, estimateSettings),
+          ...this.estimateFields(
+            estimates,
+            { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2, printerId: request.printerId, materialId },
+            printType,
+          ),
           estimateGeometryStatus: geometryStatus,
           groups: allGroups.flatMap((group) => {
             return group.items
@@ -341,16 +422,138 @@ export class STLQuestService {
     return await this.repository.getRequest(id)
   }
 
+  /** One request as the board lists it for this identity, archived or not. */
+  async listedRequest(id: string, identity: Identity) {
+    const request = await this.requiredRequest(id)
+    const { requests } = await this.listRequests(identity, false, { archived: Boolean(request.archivedAt) })
+    const listed = requests.find((candidate) => candidate.id === id)
+    if (!listed) throw new Response(this.text.access.notFound, { status: 404 })
+    return listed
+  }
+
+  /**
+   * Prices a print without making or changing a request, as the request estimate prices it (`quotePrint`): an existing
+   * request on its printer, in its material, at its quantity; or a measured model, unassigned, with the choices given.
+   */
+  async quote(
+    subject:
+      | { requestId: string }
+      | (Omit<QuoteInput, 'geometry'> & { model: Pick<PrintRequest, 'modelVolumeMm3' | 'modelSurfaceAreaMm2' | 'modelDimensions'> }),
+    identity: Identity,
+  ) {
+    this.requireAdmin(identity)
+    // A request another workspace holds is one that does not exist, whether or not this one has saved its pricing.
+    const request = 'requestId' in subject ? await this.listedRequest(subject.requestId, identity) : undefined
+    if (!(await this.pricingSaved())) throw new Response(this.text.api.pricingNotSet, { status: 409 })
+    const rates = await this.rates()
+    const workspace = {
+      rates,
+      consumables: await this.pricedConsumables(),
+      equipment: await this.repository.listInventory('equipment'),
+      printerRuns: printerRunCounts(await this.repository.listPrintJobs()),
+    }
+    let quote: PrintQuote | undefined
+    if (request) {
+      const estimate = requestPrintEstimate(request)
+      const printer = (await this.repository.listInventory('printers')).find(
+        ({ id, printType }) => id === request.printer?.id && printType === request.printType,
+      )
+      quote =
+        request.printType && estimate
+          ? quotePrint(
+              { ...workspace, printer },
+              { printType: request.printType, estimate, quantity: request.quantity, materialId: request.material?.id },
+            )
+          : undefined
+    } else if (!('requestId' in subject)) {
+      // Estimated and priced as a new request with this model would be now: on the printer it would be given, with
+      // calibration and the material's density, so a model's quote and the quote of the request it becomes agree. The
+      // target is resolved first, so a print type the workspace does not offer is refused before its material.
+      const { printerId } = await this.resolveTarget(subject.printType, undefined, undefined, subject.model.modelDimensions)
+      const materialId = await this.checkedMaterial(subject.printType, subject.materialId)
+      const printer = (await this.repository.listInventory('printers')).find(({ id }) => id === printerId)
+      const fields = this.estimateFields(await this.estimateBasis(), { ...subject.model, materialId, printerId }, subject.printType)
+      const estimate = fields.estimatedMaterialUnit && {
+        material: fields.automaticEstimatedMaterial,
+        materialUnit: fields.estimatedMaterialUnit,
+        minutes: fields.automaticEstimatedPrintMinutes,
+      }
+      quote =
+        estimate &&
+        quotePrint({ ...workspace, printer }, { printType: subject.printType, estimate, quantity: subject.quantity, materialId })
+    }
+    if (!quote) throw new Response(this.text.api.noEstimate, { status: 422 })
+    return quote
+  }
+
+  /** What a request's public tracking page shows, or undefined once the workspace no longer has the request. */
+  async trackedRequest(id: string, workspaceName: string, { view = false } = {}): Promise<TrackedRequest | undefined> {
+    const request = await this.repository.getRequest(id)
+    if (!request) return undefined
+    // Opening the page counts once; its background refreshes don't. The request is all the event names.
+    if (view) this.capture(id, 'request_tracking_viewed', {})
+    return {
+      name: request.name,
+      quantity: request.quantity,
+      // A cover only its source has is never fetched for a signed-out page.
+      hasCover: Boolean(request.thumbnailPath || request.sourceImagePath),
+      stages: trackingStages(request.counts),
+      archived: request.archivedAt !== undefined,
+      workspace: { name: workspaceName, hasLogo: Boolean(await this.trackingLogo()) },
+    }
+  }
+
+  /** The logo a tracking page shows: the one the workspace's emails carry. */
+  async trackingLogo() {
+    return await this.repository.getSetting<EmailLogo>(EMAIL_LOGO_SETTING)
+  }
+
+  /** Gives a request a new tracking link; the old one stops working at once. */
+  async rotateTrackingToken(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    const token = await this.repository.rotateTrackingToken(id)
+    if (!token) throw new Response(this.text.access.notFound, { status: 404 })
+    this.changed('request.updated')
+    return token
+  }
+
+  /** Changes a contact request's name and address; a new address starts stage emails again for whoever now has it. */
+  async setRequestContact(id: string, contact: RequestContact, identity: Identity) {
+    this.requireAdmin(identity)
+    const normalized = requestContact(contact.name, contact.email)
+    if (!normalized) throw new Response(this.text.request.invalidContact, { status: 400 })
+    const request = await this.requiredRequest(id)
+    if (!request.contact) throw new Response(this.text.request.notContactRequest, { status: 409 })
+    await this.repository.updateRequest(id, { contact: normalized })
+    this.changed('request.updated')
+  }
+
+  /**
+   * Stops stage emails to a request's contact from an unsubscribe link, when `matches` accepts the address the request
+   * still has. False for a request that is gone or whose contact has changed address since the link was sent.
+   */
+  async unsubscribeContact(requestId: string, matches: (email: string) => boolean) {
+    const request = await this.repository.getRequest(requestId)
+    if (!request?.contact || !matches(request.contact.email)) return false
+    if (!(await this.repository.unsubscribeContact(requestId, request.contact.email, Date.now()))) return false
+    this.changed('request.updated')
+    return true
+  }
+
   async createRequest(input: NewRequestInput, identity: Identity) {
     await this.assertAssetsMutable()
+    const { requester, ...request } = input
+    const owner = await this.requester(requester, identity)
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
-    const id = await this.repository.createRequest({
-      ...input,
-      ownerUserId: identity.id,
-      ...target,
-    })
     const printType = await this.requestPrintType(target)
+    const id = await this.repository.createRequest({
+      ...request,
+      ...owner,
+      ...target,
+      materialId: await this.checkedMaterial(printType, input.materialId),
+    })
     this.changed('request.created')
+    await this.notifyReceived(id, identity)
     this.capture(identity.id, 'request_created', {
       print_type: printType,
       assignment_state: target.printerId ? 'assigned' : 'unassigned',
@@ -372,23 +575,26 @@ export class STLQuestService {
     ) {
       throw new Response(this.text.request.invalidLinkedRequest, { status: 400 })
     }
+    const owner = await this.requester(input.requester, identity)
     if (input.cover) await this.assertCover(input.cover)
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
+    const printType = await this.requestPrintType(target)
     const id = await this.repository.createRequest({
       name,
       quantity: input.quantity,
-      ownerUserId: identity.id,
+      ...owner,
       notes: notes || undefined,
       sourceUrl,
       sourceImageUrl: input.sourceImageUrl,
       ...target,
+      materialId: await this.checkedMaterial(printType, input.materialId),
     })
     if (input.cover) {
       await this.repository.recordSourceImagePath(id, await this.writeCover(id, input.cover))
       this.capture(identity.id, 'request_cover_added', { replaced: false })
     }
-    const printType = await this.requestPrintType(target)
     this.changed('request.created')
+    await this.notifyReceived(id, identity)
     this.capture(identity.id, 'request_created', {
       print_type: printType,
       assignment_state: target.printerId ? 'assigned' : 'unassigned',
@@ -430,13 +636,16 @@ export class STLQuestService {
     await this.assertAssetsMutable()
     const completed = await this.repository.getCompletedUpload(uploadId, identity.id)
     if (completed) return completed
+    const { requester, ...fields } = input
+    const owner = await this.requester(requester, identity)
     const target = await this.resolveTarget(input.requestedPrintType, input.printerId)
+    const printType = await this.requestPrintType(target)
     const request: Omit<NewPrintRequest, 'filePath' | 'previewPath' | 'thumbnailPath'> & { fileName: string } = {
-      ...input,
-      ownerUserId: identity.id,
+      ...fields,
+      ...owner,
       ...target,
+      materialId: await this.checkedMaterial(printType, input.materialId),
     }
-    const printType = await this.requestPrintType(request)
     const requestId = crypto.randomUUID()
     const filePath = this.assets.createPath(requestId, request.fileName)
     const operation: UploadOperation = {
@@ -459,6 +668,7 @@ export class STLQuestService {
     }
     const id = await this.resumeOperation(pending)
     this.changed('request.created')
+    await this.notifyReceived(id!, identity)
     this.capture(identity.id, 'request_created', {
       print_type: printType,
       assignment_state: target.printerId ? 'assigned' : 'unassigned',
@@ -522,22 +732,27 @@ export class STLQuestService {
     if (!validRequestUpdate({ quantity })) throw new Response(this.text.request.invalidQuantity, { status: 400 })
     const source = await this.requiredRequest(id)
     if (identity.role !== 'admin' && source.ownerUserId !== identity.id) throw new Response(this.text.access.forbidden, { status: 403 })
+    // A contact's print repeats for the same contact, who has no account to ask again from; a member's goes to whoever repeats it.
+    const requester = await this.requester(source.contact ? storedRequester(source) : undefined, identity)
+    const materialId = await this.keptMaterial(source)
     if (!source.fileName || !source.filePath) {
       const repeatedId = await this.repository.createRequest({
         name: source.name,
         quantity,
-        ownerUserId: identity.id,
+        ...requester,
         notes: source.notes,
         sourceUrl: source.sourceUrl!,
         sourceImageUrl: source.sourceImageUrl,
         printerId: source.printerId,
         requestedPrintType: source.requestedPrintType,
         automaticPrinterAssignment: source.automaticPrinterAssignment,
+        materialId,
       })
       // Each print keeps its own cover, so a supplied one would otherwise stay behind with the original.
       const cover = await this.cachedSourceImage(source)
       if (cover) await this.cacheSourceImage(repeatedId, cover)
       this.changed('request.created')
+      await this.notifyReceived(repeatedId, identity)
       this.capture(identity.id, 'request_created', {
         print_type: await this.requestPrintType(source),
         assignment_state: source.printerId ? 'assigned' : 'unassigned',
@@ -558,19 +773,21 @@ export class STLQuestService {
         name: source.name,
         fileName: source.fileName,
         quantity,
-        ownerUserId: identity.id,
+        ...requester,
         notes: source.notes,
         sourceUrl: source.sourceUrl,
         sourceImageUrl: source.sourceImageUrl,
         printerId: source.printerId,
         requestedPrintType: source.requestedPrintType,
         automaticPrinterAssignment: source.automaticPrinterAssignment,
+        materialId,
       },
     }
     const operationId = crypto.randomUUID()
     await this.repository.beginOperation(operationId, operation)
     const repeatedId = await this.resumeOperation({ id: operationId, state: 'prepared', payload: operation })
     this.changed('request.created')
+    await this.notifyReceived(repeatedId!, identity)
     this.capture(identity.id, 'request_created', {
       print_type: await this.requestPrintType(source),
       assignment_state: source.printerId ? 'assigned' : 'unassigned',
@@ -848,7 +1065,7 @@ export class STLQuestService {
     if (!request.filePath && fields.sourceUrl !== undefined && !fields.sourceUrl.trim()) {
       throw new Response(this.text.request.sourceUrlRequired, { status: 400 })
     }
-    if (identity.role !== 'admin' && fields.printerId !== undefined) {
+    if (identity.role !== 'admin' && (fields.printerId !== undefined || fields.materialId !== undefined)) {
       throw new Response(this.text.access.forbidden, { status: 403 })
     }
     const previousPrintType = await this.requestPrintType(request)
@@ -888,8 +1105,15 @@ export class STLQuestService {
         estimatedPrintMinutesOverride: fields.estimatedPrintMinutesOverride,
       }
     }
+    const materialId =
+      fields.materialId !== undefined
+        ? ((await this.checkedMaterial(printType, fields.materialId)) ?? null)
+        : printTypeChanged && request.materialId
+          ? null
+          : undefined
     await this.repository.updateRequest(id, {
       ...fields,
+      materialId,
       name: fields.name?.trim(),
       notes: fields.notes?.trim(),
       sourceUrl: fields.sourceUrl?.trim(),
@@ -980,6 +1204,11 @@ export class STLQuestService {
       archive ? Date.now() : null,
     )
     this.changed(archive ? 'request.archived' : 'request.unarchived')
+    if (archive)
+      await this.notifyStages(
+        targets.map((request) => ({ request, stage: 'archived', count: request.quantity })),
+        identity,
+      )
     for (const request of targets) {
       this.capture(identity.id, archive ? 'request_archived' : 'request_unarchived', {
         print_type: await this.requestPrintType(request),
@@ -997,6 +1226,7 @@ export class STLQuestService {
     const ids = await this.repository.archiveRequestsStillDue(candidates, now, due)
     if (ids.length === 0) return 0
     this.changed('request.archived')
+    await this.notifyStages({ stage: 'archived', requestIds: ids }, undefined)
     this.capture('server', 'requests_auto_archived', { request_count: ids.length, auto_archive_days: days })
     return ids.length
   }
@@ -1146,7 +1376,7 @@ export class STLQuestService {
     const operation: DeleteOperation = {
       kind: 'delete',
       requestId: request.id,
-      ownerUserId: request.ownerUserId,
+      ownerUserId: request.ownerUserId ?? undefined,
       purgeBeforeDelete,
       assets: this.requestTrashAssets(request, operationId),
     }
@@ -1163,6 +1393,84 @@ export class STLQuestService {
       if (!pendingDelete) throw error
       await this.resumeOperation(pendingDelete)
     }
+  }
+
+  async storeConnections(identity: Identity) {
+    this.requireAdmin(identity)
+    const [connections, products, models] = await Promise.all([
+      this.repository.listStoreConnections(),
+      this.repository.listStoreProducts(),
+      this.repository.listStoreModels(),
+    ])
+    return { connections, products, models }
+  }
+
+  /**
+   * Connects an online store: `register` sets up its webhook to the URL of the connection's new ID and hands back the
+   * encrypted credentials to keep, so nothing is stored for a store that refused.
+   */
+  async connectStore(
+    provider: StoreProvider,
+    shop: string,
+    register: (id: string) => Promise<Pick<StoreConnectionRecord, 'credentialsJson' | 'webhookId'>>,
+    identity: Identity,
+  ) {
+    this.requireAdmin(identity)
+    const connections = await this.repository.listStoreConnections()
+    if (connections.length >= MAX_STORE_CONNECTIONS) {
+      throw new Response(this.text.stores.tooMany(MAX_STORE_CONNECTIONS), { status: 409 })
+    }
+    // A second connection to one store would record each of its orders twice.
+    if (connections.some((connection) => connection.provider === provider && connection.shop === shop)) {
+      throw new Response(this.text.stores.alreadyConnected, { status: 409 })
+    }
+    const id = crypto.randomUUID()
+    const registered = await register(id)
+    await this.repository.createStoreConnection({ id, provider, shop, ...registered }, Date.now())
+    this.changed('stores.changed')
+    this.capture(identity.id, 'store_connected', { provider })
+    return id
+  }
+
+  /** Forgets a store, its product links, and its order lines, after `unregister` tried to remove its webhook. */
+  async disconnectStore(id: string, unregister: (connection: StoreConnectionRecord) => Promise<void>, identity: Identity) {
+    this.requireAdmin(identity)
+    const connection = await this.repository.storeConnection(id)
+    if (!connection) throw new Response(this.text.stores.notFound, { status: 404 })
+    await unregister(connection).catch((error: unknown) => this.telemetry.exception(error, { source: 'store_disconnect' }))
+    await this.repository.deleteStoreConnection(id)
+    this.changed('stores.changed')
+  }
+
+  /**
+   * Decides what a store product prints as: a request whose model it prints, a print type and material, or nothing. A
+   * product that is not printed keeps its model and material, so printing it again restores them.
+   */
+  async linkStoreProduct(connectionId: string, link: StoreProductLink, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.storeConnection(connectionId))) throw new Response(this.text.stores.notFound, { status: 404 })
+    await this.assertStoreLink(connectionId, link)
+    await this.repository.setStoreProductLink(connectionId, link, Date.now())
+    this.changed('stores.changed')
+  }
+
+  /** A newly chosen material must be in use; one archived after the product chose it stays while the rest changes. */
+  private async assertStoreLink(connectionId: string, link: StoreProductLink) {
+    const invalid = new Response(this.text.stores.invalidLink, { status: 400 })
+    if (link.modelRequestId && !(await this.repository.getRequest(link.modelRequestId))?.filePath) throw invalid
+    if (!link.consumableId) return
+    const material = (await this.repository.listInventory('consumables')).find((consumable) => consumable.id === link.consumableId)
+    if (!material || (material.kind !== 'filament' && material.kind !== 'resin')) throw invalid
+    if (material.archived && (await this.repository.storeProductLink(connectionId, link.productId))?.consumableId !== material.id)
+      throw invalid
+  }
+
+  /** Records the lines of a paid order a store sent, once each, so their products can be linked. */
+  async receiveStoreOrder(connectionId: string, provider: StoreProvider, order: StoreOrder) {
+    const recorded = await this.repository.recordStoreOrder(connectionId, order, Date.now())
+    if (!recorded) return
+    this.changed('stores.changed')
+    this.capture('server', 'store_order_received', { provider, line_count: recorded })
   }
 
   async recoverOperations() {
@@ -1367,11 +1675,13 @@ export class STLQuestService {
     const items = await this.repository.listInventory('equipment')
     const equipment = unique(input.equipmentIds ?? []).map((id) => items.find((item) => item.id === id))
     if (equipment.some((item) => !item)) throw new Response(this.text.usage.unknownEquipment, { status: 400 })
-    const rates = await this.rates()
+    const estimates = await this.estimateBasis()
+    // The step is estimated on the printer and in the material it ran with, where it names them.
+    const ran = { ...request, printerId: printer?.id ?? request.printerId, materialId: material?.id ?? request.materialId }
     const drafts = stepUsageDrafts(input, {
-      rates,
+      rates: estimates.settings,
       printer,
-      estimate: requestPrintEstimate({ ...request, printType, ...automaticEstimateFields(request, printType, rates) }),
+      estimate: requestPrintEstimate({ ...request, printType, ...this.estimateFields(estimates, ran, printType) }),
       material,
       equipment: equipment.filter((item): item is EquipmentItem => item !== undefined),
       consumables,
@@ -1646,6 +1956,54 @@ export class STLQuestService {
     }
   }
 
+  /** A workspace inventory list, for admins and the API tokens that act as one. */
+  async inventory<Kind extends InventoryKind>(kind: Kind, identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.repository.listInventory(kind)
+  }
+
+  async listApiTokens(identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.repository.listApiTokens()
+  }
+
+  /** Stores the hash of a new API token that acts as the admin who creates it; the secret itself is never stored. */
+  async createApiToken(input: { name: string; scope: ApiTokenScope }, tokenHash: string, identity: Identity) {
+    this.requireAdmin(identity)
+    // A token outlives the session that made it, so impersonating an admin must not leave one behind in their name.
+    if (identity.impersonatedBy) throw new Response(this.text.api.impersonating, { status: 403 })
+    const name = apiTokenName(input.name)
+    if (!name) throw new Response(this.text.api.invalidTokenName, { status: 400 })
+    const id = crypto.randomUUID()
+    if (
+      !(await this.repository.createApiToken(
+        { id, name, scope: input.scope, tokenHash, createdBy: identity.id },
+        Date.now(),
+        MAX_API_TOKENS,
+      ))
+    )
+      throw new Response(this.text.api.tooManyTokens(MAX_API_TOKENS), { status: 409 })
+    this.changed('settings.changed')
+    this.capture(identity.id, 'api_token_created', { scope: input.scope })
+    return { id }
+  }
+
+  async revokeApiToken(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.revokeApiToken(id))) throw new Response(this.text.api.tokenNotFound, { status: 404 })
+    this.changed('settings.changed')
+  }
+
+  /** Records that an API call finished, by its route and status alone. */
+  apiRequestCompleted(identity: Identity, endpoint: string, status: number) {
+    this.capture(identity.id, 'api_request_completed', { endpoint, status })
+  }
+
+  /** Records an MCP tool call that succeeded, by the tool's name alone. */
+  mcpToolCalled(identity: Identity, tool: string) {
+    this.capture(identity.id, 'mcp_tool_called', { tool })
+  }
+
   /** Starts or replaces the workspace's connection with the hash of a new token; the old token stops working at once. */
   async connectSpoolman(tokenHash: string, identity: Identity) {
     this.requireAdmin(identity)
@@ -1661,6 +2019,75 @@ export class STLQuestService {
     await this.repository.disconnectSpoolman()
     this.changed('settings.changed')
     this.capture(identity.id, 'spoolman_disconnected', {})
+  }
+
+  /** The workspace's webhook endpoints, without their secrets. */
+  async webhookEndpoints(identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.repository.listWebhookEndpoints()
+  }
+
+  /**
+   * Adds an endpoint and returns it with its signing secret. `prepare` checks the URL and events and makes the
+   * encrypted secret on the server; it runs only once the caller is known to be an admin. The endpoint limit is checked
+   * under the workspace lock, so two admins saving at once cannot pass it.
+   */
+  async createWebhookEndpoint(
+    prepare: () => { endpoint: NewWebhookEndpoint; secret: string },
+    identity: Identity,
+  ): Promise<{ endpoint: WebhookEndpoint; secret: string }> {
+    this.requireAdmin(identity)
+    const { endpoint, secret } = prepare()
+    if (!(await this.repository.createWebhookEndpoint(endpoint, Date.now())))
+      throw new Response(this.text.webhooks.tooMany(MAX_WEBHOOK_ENDPOINTS), { status: 409 })
+    const created = (await this.repository.listWebhookEndpoints()).find(({ id }) => id === endpoint.id)
+    if (!created) throw new Response(this.text.webhooks.notFound, { status: 404 })
+    this.changed('settings.changed')
+    this.capture(identity.id, 'webhook_endpoint_created', { event_count: endpoint.events.length })
+    return { endpoint: created, secret }
+  }
+
+  /** Changes the events an endpoint wants or its switch; switching it on clears an automatic switch-off. */
+  async updateWebhookEndpoint(id: string, changes: { events?: readonly WebhookEventType[]; enabled?: boolean }, identity: Identity) {
+    this.requireAdmin(identity)
+    const update: { events?: WebhookEventType[]; enabled?: boolean } = {}
+    if (changes.events !== undefined) {
+      const events = webhookEventSelection(changes.events)
+      if (!events) throw new Response(this.text.webhooks.noEvents, { status: 400 })
+      update.events = events
+    }
+    if (changes.enabled !== undefined) update.enabled = changes.enabled
+    if (!(await this.repository.updateWebhookEndpoint(id, update, Date.now())))
+      throw new Response(this.text.webhooks.notFound, { status: 404 })
+    this.changed('settings.changed')
+  }
+
+  /** Deletes an endpoint and its delivery log; deliveries still waiting are never sent. */
+  async deleteWebhookEndpoint(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.deleteWebhookEndpoint(id))) throw new Response(this.text.webhooks.notFound, { status: 404 })
+    this.changed('settings.changed')
+  }
+
+  /** An endpoint's delivery log: its newest deliveries, kept for 30 days. */
+  async webhookDeliveries(endpointId: string, identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.repository.listWebhookDeliveries(endpointId, WEBHOOK_DELIVERY_LOG_LIMIT)
+  }
+
+  /** Queues the test event for one endpoint; the delivery sweep sends it within seconds and the log shows how it went. */
+  async sendWebhookTestEvent(endpointId: string, identity: Identity) {
+    this.requireAdmin(identity)
+    const endpoint = (await this.repository.listWebhookEndpoints()).find(({ id }) => id === endpointId)
+    if (!endpoint) throw new Response(this.text.webhooks.notFound, { status: 404 })
+    if (!(await this.repository.queueWebhookTestEvent(endpointId, webhookTestData(endpointId), Date.now())))
+      throw new Response(this.text.webhooks.switchedOff, { status: 409 })
+  }
+
+  /** Sends a failed delivery again from its first attempt, with the same `id` so a receiver can still dedupe. */
+  async resendWebhookDelivery(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    if (!(await this.repository.resendWebhookDelivery(id, Date.now()))) throw new Response(this.text.webhooks.notFailed, { status: 409 })
   }
 
   /** Links a Spoolman filament to a library filament by its ID, to none with `none`, or back to matching with `auto`. */
@@ -1812,7 +2239,7 @@ export class STLQuestService {
     await this.requireUsageTracking(identity)
     const requests = new Map((await this.repository.listRequests()).map((request) => [request.id, request]))
     const printers = await this.repository.listInventory('printers')
-    const estimateSettings = await this.rates()
+    const estimates = await this.estimateBasis()
     const jobs = await this.repository.listPrintJobs()
     const plates = await this.repository.listPlates()
     const uses = await this.repository.plateMaterialUse(plates.flatMap(({ recording }) => (recording ? [recording.transactionId] : [])))
@@ -1844,7 +2271,7 @@ export class STLQuestService {
         }),
         items: plate.items.map((item) => {
           const request = requests.get(item.requestId)
-          const estimate = request && this.platePrintEstimate(request, printType, printers, estimateSettings)
+          const estimate = request && this.platePrintEstimate(request, printType, printers, estimates)
           return {
             ...item,
             name: request?.name ?? '',
@@ -1932,7 +2359,13 @@ export class STLQuestService {
       start.moves.map((move) => ({ ...move, filePath: requests.get(move.id)?.filePath, movedAt: createdAt })),
     )
     this.changed('plate.changed')
-    if (start.moves.length > 0) this.changed('request.copiesMoved')
+    if (start.moves.length > 0) {
+      this.changed('request.copiesMoved')
+      await this.notifyReady(
+        start.moves.map(({ id, to, count }) => ({ request: requests.get(id)!, to, count })),
+        identity,
+      )
+    }
     this.capture(identity.id, 'plate_created', {
       print_count: start.items.length,
       copy_count: start.items.reduce((total, item) => total + item.copies, 0),
@@ -2102,14 +2535,15 @@ export class STLQuestService {
     const printers = await this.repository.listInventory('printers')
     const printer = printers.find(({ id }) => id === plate.printerId)
     const requests = await Promise.all(items.map(({ requestId }) => this.repository.getRequest(requestId)))
-    const rates = await this.rates()
+    const estimates = await this.estimateBasis()
+    const rates = estimates.settings
     const measured = byRecording && plate.recording?.method === 'measured'
     const split = splitPlate(
       input,
       minutes,
       items.map((item, index) => {
         const request = requests[index]
-        const estimate = request && this.platePrintEstimate(request, printType, printers, rates)
+        const estimate = request && this.platePrintEstimate(request, printType, printers, estimates)
         return {
           requestId: item.requestId,
           copies: item.copies,
@@ -2121,6 +2555,7 @@ export class STLQuestService {
       Math.max(1, materials.length),
     )
     return {
+      calibration: estimates.calibration,
       split: splitWithSkips(split, skipped),
       drafts: plateUsageDrafts(splitWithSkips(split, skipped), {
         plateId: plate.id,
@@ -2145,7 +2580,7 @@ export class STLQuestService {
     run?: PrintRun,
     printJobId?: string,
   ) {
-    const { split, drafts } = await this.plateRunUsage(plate, printType, input, minutes, materials, run)
+    const { calibration, split, drafts } = await this.plateRunUsage(plate, printType, input, minutes, materials, run)
     const { transactionId, events } = await this.stampUsage(drafts, identity)
     const at = Date.now()
     const recorded = await this.repository.recordPlate(
@@ -2180,6 +2615,11 @@ export class STLQuestService {
       when,
       printJobId,
     )
+    if (recorded) {
+      const before = calibratedPrinters(calibration)
+      const after = calibratedPrinters((await this.estimateBasis()).calibration)
+      if (after > before) this.capture(identity?.id ?? 'server', 'estimate_calibration_applied', { printer_count: after })
+    }
     return { split, recorded }
   }
 
@@ -2711,11 +3151,11 @@ export class STLQuestService {
     request: PrintRequest,
     printType: PrintType | undefined,
     printers: PrinterProfile[],
-    settings: MaterialEstimateSettings,
+    estimates: EstimateBasis,
   ) {
     const type = printType ?? printers.find(({ id }) => id === request.printerId)?.printType ?? request.requestedPrintType
     return type
-      ? requestPrintEstimate({ ...request, printType: type, ...automaticEstimateFields(request, type, settings) })?.material
+      ? requestPrintEstimate({ ...request, printType: type, ...this.estimateFields(estimates, request, type) })?.material
       : undefined
   }
 
@@ -2836,6 +3276,7 @@ export class STLQuestService {
       equipment_count: references.supplies,
       part_count: references.parts,
       consumable_count: references.bought,
+      material_count: references.materials,
     })
     return items
   }
@@ -3002,13 +3443,203 @@ export class STLQuestService {
     return { transactionId, events }
   }
 
+  /** The public request form's settings, with whether the workspace has priced its work so the form can show prices. */
+  async requestFormSettings(identity: Identity) {
+    this.requireAdmin(identity)
+    return { settings: await this.storedRequestForm(), pricingSaved: await this.pricingSaved() }
+  }
+
+  /** Stores the form's settings; an accent or site list left out keeps the stored one, as a tab opened before they existed sends. */
+  async saveRequestFormSettings(
+    identity: Identity,
+    changes: Omit<RequestFormSettings, 'accentColor' | 'embedOrigins'> & Partial<Pick<RequestFormSettings, 'accentColor' | 'embedOrigins'>>,
+  ) {
+    this.requireAdmin(identity)
+    const stored = await this.storedRequestForm()
+    const settings: RequestFormSettings = {
+      ...changes,
+      accentColor: changes.accentColor ?? stored.accentColor,
+      embedOrigins: changes.embedOrigins ?? stored.embedOrigins,
+    }
+    if (!validRequestFormSettings(settings)) throw new Response(this.text.requestForm.invalidSettings, { status: 400 })
+    await this.repository.setSetting(REQUEST_FORM_SETTING, settings)
+    this.changed('settings.changed')
+    return settings
+  }
+
+  /**
+   * What the public request form shows a signed-out visitor: what the workspace prints, in which materials, and how its
+   * estimate reads. Until the form takes requests it only quotes, so a closed form and one without prices both answer as
+   * a workspace that does not exist, and reveal nothing.
+   */
+  async publicRequestForm() {
+    const form = await this.quotingRequestForm()
+    const printTypes = await storedWorkspacePrintTypes(this.repository)
+    const logo = await this.repository.getSetting<EmailLogo>(EMAIL_LOGO_SETTING)
+    return {
+      printTypes,
+      materials: requestFormMaterials(await this.consumables(), printTypes),
+      priceNote: form.priceNote,
+      accentColor: form.accentColor,
+      ...(logo && { logo: emailLogoDataUrl(logo) }),
+    }
+  }
+
+  /**
+   * Starts a visitor's model upload to the public form, before any request exists: the form must be open, the model must be
+   * a format and size the form takes, and the workspace and the visitor (`client`, an opaque key for their address) must
+   * hold fewer guest uploads than their caps. The upload expires once it stops arriving, and a few hours after it is
+   * measured whether or not a request takes it.
+   */
+  async startGuestUpload(upload: { id: string; fileName: string; bytes: number; client: string }, now = Date.now()) {
+    await this.quotingRequestForm()
+    if (!modelFormat(upload.fileName)) throw new Response(this.text.publicUpload.unsupported, { status: 415 })
+    if (!(upload.bytes > 0) || upload.bytes > PUBLIC_UPLOAD_LIMITS.maxBytes)
+      throw new Response(this.text.publicUpload.tooLarge(PUBLIC_UPLOAD_LIMITS.maxBytes / 1024 / 1024), { status: 413 })
+    const reservation = await this.repository.reserveGuestUpload(
+      { ...upload, createdAt: now, expiresAt: now + PUBLIC_UPLOAD_LIMITS.idleMs },
+      { ...PUBLIC_UPLOAD_LIMITS.perWorkspace, perClient: PUBLIC_UPLOAD_LIMITS.perClient.held },
+    )
+    if (reservation === 'workspaceFull') throw new Response(this.text.publicUpload.workspaceBusy, { status: 429 })
+    if (reservation === 'clientFull') throw new Response(this.text.publicUpload.tooMany, { status: 429 })
+  }
+
+  /** Gives a guest upload still arriving another idle period as its next chunk starts; false once it expired or is gone. */
+  async keepGuestUploadAlive(id: string, now = Date.now()) {
+    return await this.repository.keepGuestUploadAlive(id, now, now + PUBLIC_UPLOAD_LIMITS.idleMs)
+  }
+
+  /**
+   * Holds a guest upload whose last byte arrived as long as a measured one, so a busy asset queue cannot expire it while it
+   * waits to be measured; false when it expired before it finished.
+   */
+  async receivedGuestUpload(id: string, now = Date.now()) {
+    return await this.repository.keepGuestUploadAlive(id, now, now + PUBLIC_UPLOAD_LIMITS.ttlMs)
+  }
+
+  /** Records what the asset worker measured of a finished guest upload; false when it expired meanwhile. */
+  async measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now = Date.now()) {
+    return await this.repository.measureGuestUpload(id, measurement, now, now + PUBLIC_UPLOAD_LIMITS.ttlMs)
+  }
+
+  async removeGuestUpload(id: string) {
+    await this.repository.removeGuestUpload(id)
+  }
+
+  /** A visitor's measured model, as the public form shows it back; null once it expired or before it is measured. */
+  async publicModel(uploadId: string, now = Date.now()): Promise<PublicModel | null> {
+    await this.quotingRequestForm()
+    const upload = await this.measuredGuestUpload(uploadId, now)
+    return upload ? { fileName: upload.fileName, dimensions: upload.measurement.dimensions } : null
+  }
+
+  /**
+   * The estimate the public form shows for a visitor's measured upload and their choices: `expired` once the upload is
+   * gone, and a null quote for a model with no closed volume to price.
+   */
+  async quotePublicRequest(input: PublicQuoteRequest, now = Date.now()) {
+    const form = await this.quotingRequestForm()
+    if (!(await storedWorkspacePrintTypes(this.repository)).includes(input.printType))
+      throw new Response(this.text.request.printTypeNotOffered, { status: 400 })
+    const upload = await this.measuredGuestUpload(input.uploadId, now)
+    if (!upload) return { status: 'expired' as const }
+    const { measurement } = upload
+    const quote =
+      measurement.volumeMm3 === undefined
+        ? undefined
+        : quotePublicRequest(
+            {
+              rates: await this.rates(),
+              consumables: await this.pricedConsumables(),
+              equipment: await this.repository.listInventory('equipment'),
+              form,
+            },
+            {
+              printType: input.printType,
+              materialId: input.materialId,
+              quantity: input.quantity,
+              geometry: {
+                volumeMm3: measurement.volumeMm3,
+                surfaceAreaMm2: measurement.surfaceAreaMm2,
+                heightMm: measurement.dimensions.heightMm,
+              },
+            },
+          )
+    if (quote)
+      this.capture('server', 'public_quote_shown', {
+        print_type: input.printType,
+        quantity: input.quantity,
+        minimum_applied: quote.minimumApplied,
+      })
+    return { status: 'quoted' as const, quote: quote ?? null }
+  }
+
+  private async measuredGuestUpload(uploadId: string, now: number) {
+    const upload = await this.repository.guestUpload(uploadId, now)
+    return upload?.measurement ? { ...upload, measurement: upload.measurement } : undefined
+  }
+
+  private async storedRequestForm() {
+    return storedRequestFormSettings(await this.repository.getSetting<Partial<RequestFormSettings>>(REQUEST_FORM_SETTING))
+  }
+
+  private async quotingRequestForm() {
+    const form = await quotingRequestForm(this.repository)
+    if (!form) throw new Response(this.text.workspace.notFound, { status: 404 })
+    return form
+  }
+
+  private async pricingSaved() {
+    return (await this.repository.getSetting(PRICE_CALCULATOR_SETTING)) !== undefined
+  }
+
   private async pastPrintUsage() {
+    const { settings, calibration } = await this.estimateBasis()
     return usageBackfill(await this.repository.listRequests(), {
-      rates: await this.rates(),
+      rates: settings,
+      calibration,
       printers: await this.repository.listInventory('printers'),
       consumables: await this.pricedConsumables(),
       recorded: new Set(await this.repository.usageRequestIds()),
     })
+  }
+
+  /** What every estimate reads now: the workspace's estimate settings, its library, and its calibration. */
+  private async estimateBasis(): Promise<EstimateBasis> {
+    const settings = await this.rates()
+    const consumables = await this.consumables()
+    return { settings, consumables, calibration: await this.calibration(settings, consumables) }
+  }
+
+  /** A print's automatic estimate on its printer and in the density of the material it is made in. */
+  private estimateFields(
+    { settings, consumables, calibration }: EstimateBasis,
+    request: Pick<PrintRequest, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2' | 'printerId' | 'materialId'>,
+    printType: PrintType | undefined,
+  ) {
+    const material = printType && requestMaterial(consumables, printType, request.materialId)
+    return automaticEstimateFields({ ...request, densityGramsPerCm3: filamentDensity(material) }, printType, settings, calibration)
+  }
+
+  /** Fits the estimate to what the workspace's recorded plates measured (see core/estimateCalibration). */
+  private async calibration(settings: MaterialEstimateSettings, consumables: Consumable[]): Promise<EstimateCalibration> {
+    return calibrateEstimates(await this.recordedPrints(consumables), await this.repository.listInventory('printers'), settings)
+  }
+
+  /** Each filament printer's rate and where it came from, the fitted allowances, and how close estimates land. */
+  async calibrationReport() {
+    const settings = await this.rates()
+    const consumables = await this.consumables()
+    return calibrationReport(await this.recordedPrints(consumables), await this.repository.listInventory('printers'), settings)
+  }
+
+  /** The prints recorded plates measured for themselves, each in the density of the filament it names. */
+  private async recordedPrints(consumables: Consumable[]) {
+    const items = (await this.repository.recordedPlateItems(CALIBRATION_HISTORY_LIMIT)).map((item) => ({
+      ...item,
+      densityGramsPerCm3: filamentDensity(requestMaterial(consumables, 'filament', item.materialId)),
+    }))
+    return recordedPrints(items)
   }
 
   /** The business rates usage is priced at now. */
@@ -3019,12 +3650,46 @@ export class STLQuestService {
     }
   }
 
+  /**
+   * Who a new request belongs to, apart from who makes it: the actor's own unless named. Only an admin names someone else,
+   * whether another workspace member or a contact without an account.
+   */
+  private async requester(requested: Requester | undefined, actor: Identity) {
+    const requester = requested ?? { kind: 'member', userId: actor.id }
+    if (!requesterNeedsAdmin(requester, actor.id)) return requesterColumns(requester)
+    this.requireAdmin(actor)
+    if (requester.kind === 'member' && !(await this.repository.listPeople()).some(({ id }) => id === requester.userId)) {
+      throw new Response(this.text.account.notFound, { status: 404 })
+    }
+    return requesterColumns(requester)
+  }
+
   private requireAdmin(identity: Pick<Identity, 'role'>) {
     if (identity.role !== 'admin') throw new Response(this.text.access.forbidden, { status: 403 })
   }
 
   private async printer(id: string) {
     return (await this.repository.listInventory('printers')).find((printer) => printer.id === id)
+  }
+
+  /** The material a request may be made or changed to name, refused unless `validateRequestMaterial` accepts it. */
+  private async checkedMaterial(printType: PrintType | undefined, materialId: string | null | undefined) {
+    const check = validateRequestMaterial({ consumables: await this.consumables() }, printType, materialId)
+    if (check.ok) return check.material?.id
+    const message = {
+      unknown: this.text.request.materialUnknown,
+      printType: this.text.request.materialPrintType,
+      archived: this.text.request.materialArchived,
+    }
+    throw new Response(message[check.reason], { status: 400 })
+  }
+
+  /** A repeat keeps the material of the print it repeats while that material may still be chosen. */
+  private async keptMaterial(source: PrintRequest) {
+    const printType = await this.requestPrintType(source)
+    return validateRequestMaterial({ consumables: await this.consumables() }, printType, source.materialId).ok
+      ? source.materialId
+      : undefined
   }
 
   private async resolveTarget(
@@ -3088,11 +3753,15 @@ export class STLQuestService {
     return await this.notificationPreferences(identity)
   }
 
+  /** Emails each requester about the stages their copies just reached, then pushes ready copies to their phones. */
   private async notifyReady(moves: { request: PrintRequest; to: string; count: number }[], actor: Identity) {
+    await this.notifyStages(stageEmailsForMoves(moves), actor)
     const ready = moves.filter(({ to }) => isReadyStatus(to))
     if (!this.notifier || ready.length === 0 || !(await this.notifier.canSend())) return
     const requesters = readyPrintsByRequester(
-      ready.map(({ request, count }) => ({ requestId: request.id, name: request.name, ownerUserId: request.ownerUserId, count })),
+      ready.flatMap(({ request, count }) =>
+        request.ownerUserId ? [{ requestId: request.id, name: request.name, ownerUserId: request.ownerUserId, count }] : [],
+      ),
       actor.id,
     )
     for (const [ownerUserId, prints] of requesters) {
@@ -3100,6 +3769,46 @@ export class STLQuestService {
       const { ownerEmail: email, ownerName: name } = ready.find(({ request }) => request.ownerUserId === ownerUserId)!.request
       void this.notifier.printsReady({ id: ownerUserId, email, name }, prints).catch(() => undefined)
     }
+  }
+
+  private async notifyReceived(id: string, actor: Identity) {
+    await this.notifyStages({ stage: 'received', requestIds: [id] }, actor)
+  }
+
+  /**
+   * Emails each request's requester about a stage it reached, when the workspace sends that stage's email: the member,
+   * unless they made the change or turned these emails off, else the contact, unless they unsubscribed. A request emails
+   * about each stage at most once a window, however many batches of copies arrive, and a failure never fails the change,
+   * including a failure to read the requests it names. Saved requests are read only once their stage's email is due. The
+   * ready email counts every copy then in Ready, so it stays true when the window holds back the batches that follow it.
+   */
+  private async notifyStages(source: StageEmailBatch | SavedRequestsStage, actor: Identity | undefined) {
+    if (!this.notifier) return
+    try {
+      const enabled = stageEmailSettings(await this.repository.getSetting(STAGE_EMAILS_SETTING))
+      const wanted = Array.isArray(source) ? source.some(({ stage }) => enabled[stage]) : enabled[source.stage]
+      if (!wanted || !(await this.notifier.canEmail())) return
+      const emails = Array.isArray(source) ? source : await this.savedRequestEmails(source)
+      const due = emails.filter(({ stage }) => enabled[stage])
+      const now = Date.now()
+      for (const { request, stage, count } of due) {
+        const recipient = stageEmailRecipient(request, actor?.id)
+        if (!recipient) continue
+        if (recipient.kind === 'member' && !(await this.repository.notificationPreferences(recipient.userId))?.['print-ready']) continue
+        if (!(await this.repository.claimStageEmail(request.id, stage, now, STAGE_EMAIL_WINDOW_MS))) continue
+        const current = stage === 'ready' ? await this.repository.getRequest(request.id) : undefined
+        const delivery = { id: request.id, name: request.name, trackingToken: request.trackingToken, quantity: request.quantity }
+        const copies = current ? Math.max(readyCopyCount(current.counts), count) : count
+        void this.notifier.stageEmail({ stage, request: delivery, count: copies, recipient, actorId: actor?.id }).catch(() => undefined)
+      }
+    } catch (error) {
+      this.telemetry.exception(error, { event: 'stage_email_failed' })
+    }
+  }
+
+  private async savedRequestEmails({ stage, requestIds }: SavedRequestsStage): Promise<StageEmailBatch> {
+    const requests = await Promise.all(requestIds.map((id) => this.repository.getRequest(id)))
+    return requests.filter((request) => request !== undefined).map((request) => ({ request, stage, count: request.quantity }))
   }
 
   private changed(event: AppEvent) {
@@ -3114,6 +3823,10 @@ export class STLQuestService {
     this.telemetry.capture(identity, event, properties)
   }
 }
+
+type StageEmailBatch = { request: PrintRequest; stage: StageEmail; count: number }[]
+/** Requests already saved that reached a stage as a whole, which the email counts every copy of. */
+type SavedRequestsStage = { stage: 'received' | 'archived'; requestIds: string[] }
 
 function unique<T extends string | undefined>(values: T[]) {
   return [...new Set(values)]

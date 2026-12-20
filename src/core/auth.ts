@@ -2,10 +2,10 @@ import { classifySignInFailure } from './authFailures'
 import { errorMessage } from './error'
 import type { Messages } from './i18n'
 import type { StorageConfig } from './types'
+import type { SocialAuthProvider } from './socialAuthProviders'
 
-export const SOCIAL_AUTH_PROVIDERS = ['google', 'discord', 'oidc'] as const
-export type SocialAuthProvider = (typeof SOCIAL_AUTH_PROVIDERS)[number]
-export const SOCIAL_AUTH_PROVIDER_NAMES = { google: 'Google', discord: 'Discord', oidc: 'SSO' } as const satisfies Record<
+export { SOCIAL_AUTH_PROVIDERS, type SocialAuthProvider } from './socialAuthProviders'
+export const SOCIAL_AUTH_PROVIDER_NAMES = { apple: 'Apple', google: 'Google', discord: 'Discord', oidc: 'SSO' } as const satisfies Record<
   SocialAuthProvider,
   string
 >
@@ -102,31 +102,51 @@ export type OidcProviderConfig = SocialProviderConfig & {
   name: string
 }
 
+/**
+ * Sign in with Apple has no client secret to copy: STL Quest signs one with the team's key. `clientId` is the Services
+ * ID and `clientSecret` holds the key's private key, so it is stored and masked like every other provider's secret.
+ */
+export type AppleProviderConfig = SocialProviderConfig & {
+  teamId: string
+  keyId: string
+}
+
+/** Apple's team and key identifiers: ten letters and digits, which Apple shows in upper case. */
+export function normalizeAppleIdentifier(value: string): string | undefined {
+  const normalized = value.trim().toUpperCase()
+  return /^[A-Z0-9]{10}$/.test(normalized) ? normalized : undefined
+}
+
 export type SocialProviderConfigs = {
+  apple?: AppleProviderConfig
   google?: SocialProviderConfig
   discord?: SocialProviderConfig
   oidc?: OidcProviderConfig
 }
 
-export function socialProviderCredentialsChanged(
-  current: IntegrationConfig[SocialAuthProvider],
-  clientId: string,
-  clientSecret: string,
-  issuer?: string,
-) {
+type ProviderCredentials = { clientId: string; clientSecret: string; issuer?: string; teamId?: string; keyId?: string }
+/** Fields besides the client that decide whose accounts a provider signs in, or with which key. */
+const PROVIDER_IDENTITY_FIELDS = ['issuer', 'teamId', 'keyId'] as const
+
+/** An empty `clientSecret` keeps the stored one. */
+export function socialProviderCredentialsChanged(current: IntegrationConfig[SocialAuthProvider], next: ProviderCredentials) {
   return (
-    current?.clientId !== clientId ||
-    (clientSecret !== '' && current?.clientSecret !== clientSecret) ||
-    (issuer !== undefined && (current && 'issuer' in current ? current.issuer : undefined) !== issuer)
+    current?.clientId !== next.clientId ||
+    (next.clientSecret !== '' && current?.clientSecret !== next.clientSecret) ||
+    PROVIDER_IDENTITY_FIELDS.some(
+      (field) =>
+        next[field] !== undefined &&
+        (current && field in current ? (current as Record<string, unknown>)[field] : undefined) !== next[field],
+    )
   )
 }
 
 export function socialProviderNeedsRetest(
-  current: SocialProviderConfig | OidcProviderConfig | undefined,
-  next: { clientId: string; clientSecret: string; issuer?: string; scopes?: string[] },
+  current: IntegrationConfig[SocialAuthProvider],
+  next: ProviderCredentials & { scopes?: string[] },
 ) {
   return (
-    socialProviderCredentialsChanged(current, next.clientId, next.clientSecret, next.issuer) ||
+    socialProviderCredentialsChanged(current, next) ||
     (next.scopes !== undefined &&
       JSON.stringify(current && 'scopes' in current ? current.scopes : undefined) !== JSON.stringify(next.scopes))
   )
@@ -225,6 +245,8 @@ export type PublicSocialProviderConfig = {
   issuer?: string
   scopes?: string[]
   name?: string
+  teamId?: string
+  keyId?: string
 }
 
 export type PublicSmtpConfig = {

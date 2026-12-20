@@ -1,0 +1,39 @@
+import type { ConfigContext, ExpoConfig } from 'expo/config'
+import { appLinkHost, appLinkPaths, mobileAppId } from '../src/contracts/appLinks.ts'
+
+function updates(config: ConfigContext['config']): ExpoConfig['updates'] {
+  const projectId = (config.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId
+  const channel = process.env.MOBILE_UPDATE_CHANNEL
+  return {
+    ...config.updates,
+    ...(projectId ? { url: `https://u.expo.dev/${projectId}` } : {}),
+    ...(channel ? { requestHeaders: { 'expo-channel-name': channel } } : {}),
+  }
+}
+
+/**
+ * `app.json` with the app's identity and verified links, from the contract the hosted service's association files read,
+ * so the app claims exactly the paths the server vouches for. It also points updates at the Expo project in `app.json`
+ * and names the channel a delivery build listens on.
+ */
+export default ({ config }: ConfigContext): ExpoConfig => ({
+  ...(config as ExpoConfig),
+  updates: updates(config),
+  ios: { ...config.ios, bundleIdentifier: mobileAppId, associatedDomains: [`applinks:${appLinkHost}`] },
+  android: {
+    ...config.android,
+    package: mobileAppId,
+    intentFilters: [
+      {
+        action: 'VIEW',
+        autoVerify: true,
+        category: ['BROWSABLE', 'DEFAULT'],
+        data: appLinkPaths.map((link) => ({
+          scheme: 'https',
+          host: appLinkHost,
+          ...('path' in link ? { path: link.path } : { pathPrefix: link.prefix }),
+        })),
+      },
+    ],
+  },
+})

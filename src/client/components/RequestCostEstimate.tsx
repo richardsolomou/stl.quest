@@ -26,7 +26,7 @@ export function RequestCostEstimate({ request }: { request: PublicPrintRequest }
   const estimate = requestPrintEstimate(request)
   if (!request.printType || !estimate || !query.data?.saved) return null
   const { settings } = query.data
-  const input = { ...estimate, printType: request.printType, quantity: request.quantity }
+  const input = { ...estimate, printType: request.printType, quantity: request.quantity, materialId: request.material?.id }
   const assigned = printers.find((printer) => printer.id === request.printer?.id && printer.printType === request.printType)
   const quote = priceRequest({ rates: settings, consumables, printer: assigned, equipment, printerRuns }, input)
   if (!quote) return null
@@ -37,6 +37,11 @@ export function RequestCostEstimate({ request }: { request: PublicPrintRequest }
     .sort((a, b) => a.cost - b.cost)
   const cheapest = others[0]?.cost
   const dearest = others.at(-1)?.cost
+  // Only a filament time the estimate set itself has a rate behind it; an entered time does not.
+  const timeSource =
+    request.printType === 'filament' && request.estimatedPrintMinutesOverride === undefined
+      ? request.automaticEstimateTimeSource
+      : undefined
   return (
     <DetailRow label={t.requests.cost.label}>
       <span className="flex items-start gap-1.5">
@@ -46,6 +51,7 @@ export function RequestCostEstimate({ request }: { request: PublicPrintRequest }
           <span className="block text-xs text-muted-foreground">
             {t.requests.cost.suggested(money(quote.result.suggestedPrice), request.quantity)}
           </span>
+          {timeSource && <span className="block text-xs text-muted-foreground">{t.requests.cost.timeSource[timeSource]}</span>}
         </span>
         <Tooltip>
           <TooltipTrigger

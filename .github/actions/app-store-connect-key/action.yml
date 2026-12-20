@@ -1,0 +1,28 @@
+name: App Store Connect key
+description: Write the App Store Connect API key to a file and expose it to Fastlane, the EAS CLI and the version check.
+inputs:
+  key-id:
+    required: true
+  issuer-id:
+    required: true
+  key-base64:
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        KEY_ID: ${{ inputs.key-id }}
+        ISSUER_ID: ${{ inputs.issuer-id }}
+        KEY_BASE64: ${{ inputs.key-base64 }}
+      run: |
+        key_path="$RUNNER_TEMP/AuthKey_$KEY_ID.p8"
+        (umask 077 && printf '%s' "$KEY_BASE64" | base64 --decode > "$key_path")
+        {
+          echo "APP_STORE_CONNECT_KEY_PATH=$key_path"
+          echo "APP_STORE_CONNECT_KEY_ID=$KEY_ID"
+          echo "APP_STORE_CONNECT_ISSUER_ID=$ISSUER_ID"
+          echo "EXPO_ASC_API_KEY_PATH=$key_path"
+          echo "EXPO_ASC_KEY_ID=$KEY_ID"
+          echo "EXPO_ASC_ISSUER_ID=$ISSUER_ID"
+        } >> "$GITHUB_ENV"

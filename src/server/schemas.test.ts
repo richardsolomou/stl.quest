@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_EMAIL_TEMPLATE_PLACEHOLDERS } from '../core/email'
+import { PINNED_GRAMS_PER_HOUR_LIMITS } from '../core/estimateCalibration'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS } from '../core/priceCalculator'
 import { MAX_BULK_CARDS } from '../core/request'
 import { MAX_COVER_BYTES } from '../core/coverImage'
+import { DEFAULT_REQUEST_FORM_SETTINGS, REQUEST_FORM_LIMITS } from '../core/requestForm'
 import {
   archiveRequestsSchema,
+  createWebhookEndpointSchema,
+  updateWebhookEndpointSchema,
+  publicQuoteSchema,
+  publicUploadSchema,
+  requestFormSettingsSchema,
   deleteRequestsSchema,
   moveCopiesBatchSchema,
   updatePrintCopyTagsSchema,
@@ -28,6 +35,8 @@ import {
   updateRequestSchema,
   restockFromOrderSchema,
   recordPlateSchema,
+  connectStoreSchema,
+  linkStoreProductSchema,
 } from './schemas'
 
 describe('board settings schema', () => {
@@ -173,6 +182,9 @@ describe('server input schemas', () => {
       requestedPrintType: 'resin',
       printerId: 'printer',
     })
+    expect(updateRequestSchema.parse({ id: 'request', materialId: 'material' })).toEqual({ id: 'request', materialId: 'material' })
+    expect(updateRequestSchema.parse({ id: 'request', materialId: null })).toEqual({ id: 'request', materialId: null })
+    expect(() => updateRequestSchema.parse({ id: 'request', materialId: '' })).toThrow()
   })
 
   it('validates and normalizes linked requests', () => {
@@ -366,6 +378,14 @@ describe('server input schemas', () => {
     const addOn = 'accessory-heygears-pulsing-release-module'
     expect(printer({ id: 'rs', name: 'Reflex RS', printType: 'resin', addOnPresetIds: [addOn, addOn] }).success).toBe(false)
   })
+
+  it('takes a pinned print rate only inside what an operator may set', () => {
+    const pinned = (pinnedGramsPerHour: number) => printer({ id: 'x1', name: 'X1C', printType: 'filament', pinnedGramsPerHour })
+    expect(pinned(PINNED_GRAMS_PER_HOUR_LIMITS.min).data?.item).toMatchObject({ pinnedGramsPerHour: PINNED_GRAMS_PER_HOUR_LIMITS.min })
+    expect(pinned(PINNED_GRAMS_PER_HOUR_LIMITS.max).success).toBe(true)
+    expect(pinned(PINNED_GRAMS_PER_HOUR_LIMITS.min - 0.5).success).toBe(false)
+    expect(pinned(PINNED_GRAMS_PER_HOUR_LIMITS.max + 1).success).toBe(false)
+  })
 })
 
 describe('email sender schema', () => {
@@ -427,6 +447,15 @@ describe('OIDC account creation settings', () => {
         allowSignup,
       }),
     ).toMatchObject({ allowSignup })
+  })
+
+  it('reads Apple’s team and key identifiers as Apple shows them, and refuses anything else', () => {
+    const apple = (teamId: string, keyId: string) =>
+      socialProviderSettingsSchema.safeParse({ provider: 'apple', clientId: 'quest.stl.web', clientSecret: '', teamId, keyId })
+
+    expect(apple(' abcde12345 ', 'FGHIJ67890').data).toMatchObject({ teamId: 'ABCDE12345', keyId: 'FGHIJ67890' })
+    expect(apple('ABCDE1234', 'FGHIJ67890').success).toBe(false)
+    expect(apple('ABCDE12345', 'FGHIJ-6789').success).toBe(false)
   })
 })
 
@@ -650,5 +679,114 @@ describe('record plate schema', () => {
 
   it('rejects a time that is not finite', () => {
     expect([record(Number.POSITIVE_INFINITY).success, record(Number.NaN).success]).toEqual([false, false])
+  })
+})
+
+describe('online store schemas', () => {
+  const connectionId = '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b01'
+  const credentials = { provider: 'shopify', shop: ' my-shop ', clientId: ' client ', clientSecret: ' secret ' }
+
+  it('trims what someone types to connect a store, the access token optional', () => {
+    expect(connectStoreSchema.parse(credentials)).toEqual({
+      provider: 'shopify',
+      shop: 'my-shop',
+      clientId: 'client',
+      clientSecret: 'secret',
+    })
+  })
+
+  it('refuses a store without its client secret, or of a provider it does not know', () => {
+    expect([
+      connectStoreSchema.safeParse({ ...credentials, clientSecret: '  ' }).success,
+      connectStoreSchema.safeParse({ ...credentials, provider: 'elsewhere' }).success,
+    ]).toEqual([false, false])
+  })
+
+  it('reads a WooCommerce store by its REST API key, and only the fields of its own provider', () => {
+    const woo = { provider: 'woocommerce', shop: ' https://shop.example.com ', consumerKey: 'ck_key', consumerSecret: 'cs_secret' }
+
+    expect({
+      parsed: connectStoreSchema.parse(woo),
+      withoutSecret: connectStoreSchema.safeParse({ ...woo, consumerSecret: '' }).success,
+      withShopifyKeys: connectStoreSchema.safeParse({ ...credentials, provider: 'woocommerce' }).success,
+    }).toEqual({
+      parsed: { provider: 'woocommerce', shop: 'https://shop.example.com', consumerKey: 'ck_key', consumerSecret: 'cs_secret' },
+      withoutSecret: false,
+      withShopifyKeys: false,
+    })
+  })
+
+  it('keeps the model and material of a product, printed or not', () => {
+    const printed = { productId: 'dragon', printed: true, modelRequestId: 'model', consumableId: 'red' }
+    expect([
+      linkStoreProductSchema.parse({ connectionId, link: printed }).link,
+      linkStoreProductSchema.parse({ connectionId, link: { ...printed, printed: false } }).link,
+    ]).toEqual([printed, { ...printed, printed: false }])
+  })
+
+  it('refuses a link for a connection that is not a UUID, or without whether it prints', () => {
+    expect([
+      linkStoreProductSchema.safeParse({ connectionId: 'store', link: { productId: 'dragon', printed: false } }).success,
+      linkStoreProductSchema.safeParse({ connectionId, link: { productId: 'dragon' } }).success,
+    ]).toEqual([false, false])
+  })
+})
+
+describe('public request form schemas', () => {
+  const uploadId = '6f1c9a52-8b0e-4f4d-9a57-3c1e0d2b7a11'
+
+  it('takes request form settings within their limits, trimming the note', () => {
+    expect(requestFormSettingsSchema.parse({ ...DEFAULT_REQUEST_FORM_SETTINGS, priceNote: '  Excludes shipping  ' }).priceNote).toBe(
+      'Excludes shipping',
+    )
+    expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, minimumOrderPrice: -1 }).success).toBe(false)
+    expect(
+      requestFormSettingsSchema.safeParse({
+        ...DEFAULT_REQUEST_FORM_SETTINGS,
+        priceRoundingStep: REQUEST_FORM_LIMITS.priceRoundingStep.max + 1,
+      }).success,
+    ).toBe(false)
+    expect(
+      requestFormSettingsSchema.safeParse({
+        ...DEFAULT_REQUEST_FORM_SETTINGS,
+        priceNote: 'x'.repeat(REQUEST_FORM_LIMITS.priceNoteLength + 1),
+      }).success,
+    ).toBe(false)
+  })
+
+  it('takes request form settings without the embed fields, as a tab opened before they existed saves', () => {
+    const { accentColor: _, embedOrigins: __, ...earlier } = DEFAULT_REQUEST_FORM_SETTINGS
+    const parsed = requestFormSettingsSchema.parse(earlier)
+    expect(['accentColor' in parsed, 'embedOrigins' in parsed]).toEqual([false, false])
+    expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, embedOrigins: ['https://*'] }).success).toBe(false)
+    expect(requestFormSettingsSchema.safeParse({ ...DEFAULT_REQUEST_FORM_SETTINGS, accentColor: 'red' }).success).toBe(false)
+  })
+
+  it('takes a quote for an upload id, a print type, and a whole quantity within the request limits', () => {
+    expect(publicQuoteSchema.safeParse({ uploadId, printType: 'resin', quantity: 2 }).success).toBe(true)
+    expect(publicQuoteSchema.safeParse({ uploadId: 'bracket.stl', printType: 'resin', quantity: 2 }).success).toBe(false)
+    expect(publicQuoteSchema.safeParse({ uploadId, printType: 'laser', quantity: 2 }).success).toBe(false)
+    expect(publicQuoteSchema.safeParse({ uploadId, printType: 'resin', quantity: 0 }).success).toBe(false)
+    expect(publicQuoteSchema.safeParse({ uploadId, printType: 'resin', quantity: 1.5 }).success).toBe(false)
+    expect(publicUploadSchema.safeParse({ uploadId: '../etc/passwd' }).success).toBe(false)
+  })
+})
+
+describe('webhook endpoint schemas', () => {
+  it('takes a URL and at least one known event for a new endpoint', () => {
+    expect(createWebhookEndpointSchema.parse({ url: ' https://hooks.example.com/stl ', events: ['request.created'] }).url).toBe(
+      'https://hooks.example.com/stl',
+    )
+    expect(createWebhookEndpointSchema.safeParse({ url: 'https://hooks.example.com/stl', events: [] }).success).toBe(false)
+    expect(createWebhookEndpointSchema.safeParse({ url: 'https://hooks.example.com/stl', events: ['webhook.test'] }).success).toBe(false)
+    expect(createWebhookEndpointSchema.safeParse({ url: ' ', events: ['request.created'] }).success).toBe(false)
+  })
+
+  it('changes only the events and the switch of an endpoint, never its URL', () => {
+    expect(updateWebhookEndpointSchema.parse({ id: 'endpoint-1', url: 'https://elsewhere.example.com', enabled: false })).toEqual({
+      id: 'endpoint-1',
+      enabled: false,
+    })
+    expect(updateWebhookEndpointSchema.safeParse({ id: 'endpoint-1', events: [] }).success).toBe(false)
   })
 })

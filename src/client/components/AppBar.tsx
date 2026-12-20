@@ -209,11 +209,13 @@ function StorageRemaining({ side }: { side: 'bottom' | 'top' }) {
           />
         </div>
         {level !== 'ok' && <p className="text-sm">{level === 'full' ? t.shell.rail.storageFull : t.shell.rail.storageNearlyFull}</p>}
-        <div className="border-t border-border pt-3">
-          <Link to="/plan" className={cn(buttonVariants({ size: 'sm' }), 'w-full')} onClick={() => setOpen(false)}>
-            {upgrade ? t.shell.rail.upgradeTo(t.settings.plan.names[upgrade]) : t.shell.rail.viewPlan}
-          </Link>
-        </div>
+        {data.billing?.available && (
+          <div className="border-t border-border pt-3">
+            <Link to="/plan" className={cn(buttonVariants({ size: 'sm' }), 'w-full')} onClick={() => setOpen(false)}>
+              {upgrade ? t.shell.rail.upgradeTo(t.settings.plan.names[upgrade]) : t.shell.rail.viewPlan}
+            </Link>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   )

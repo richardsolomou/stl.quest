@@ -1,7 +1,10 @@
 import type { BeforeSendFn, CaptureResult } from 'posthog-js'
 import { isExpectedStorageProblem } from '../core/storageProblems'
+import { stripBasePath } from '../core/basePath'
+import { isSecretLinkPage } from '../core/tracking'
 import type { PublicPrintRequest } from '../core/types'
 import type { ReportPeriodPreset } from '../core/report'
+import { basePath } from '../basePath'
 import { appPlatform } from './nativeBridge'
 
 function exceptionList(event: CaptureResult | null) {
@@ -76,4 +79,21 @@ export function requestViewedProperties(request: Pick<PublicPrintRequest, 'print
 /** The report's period preset and nothing else: custom dates could narrow down who looked. */
 export function reportViewedProperties(period: ReportPeriodPreset) {
   return { period }
+}
+
+/**
+ * A tracking or unsubscribe page's URL is the link that opens it, so nothing captured there may leave the browser. The page
+ * never starts PostHog when opened directly; this catches an app tab that navigates to one.
+ */
+export function dropTrackingPages(event: CaptureResult | null) {
+  const url: unknown = event?.properties?.['$current_url']
+  if (typeof url !== 'string') return event
+  let pathname: string
+  try {
+    pathname = new URL(url).pathname
+  } catch {
+    return event
+  }
+  const appPathname = stripBasePath(basePath(), pathname)
+  return appPathname !== undefined && isSecretLinkPage(appPathname) ? null : event
 }

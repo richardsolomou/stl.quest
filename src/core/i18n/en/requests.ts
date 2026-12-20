@@ -71,6 +71,15 @@ export const requests = {
     discardDescription: 'Your unsaved edits will be lost.',
     discard: 'Discard',
   },
+  material: {
+    defaultChoice: (name: string) => `${name} (default)`,
+    defaultUnnamed: 'Default material',
+    archived: 'Archived · priced as the default',
+    madeIn: (name: string) => `Made in ${name}`,
+    archivedChoice: (name: string) => `${name} (archived)`,
+    loading: 'Loading materials…',
+    loadFailed: 'Could not load the materials',
+  },
   details: {
     anyCompatiblePrinter: 'Any compatible printer',
     decideLater: 'Decide later',
@@ -131,6 +140,11 @@ export const requests = {
     openCalculator: 'Open in calculator',
     onPrinter: (printer: string) => `on ${printer}`,
     compare: (count: number, range: string) => `${range} across ${count} printers`,
+    timeSource: {
+      calibrated: 'Print time from this printer’s measured rate',
+      pinned: 'Print time from this printer’s pinned rate',
+      default: 'Print time from the default rate',
+    },
   },
   repeat: {
     title: 'Print again',

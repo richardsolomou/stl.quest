@@ -25,6 +25,11 @@ export const server: typeof en = {
     includedStorageFull: (workspaces, limit) =>
       `die anderen Eigentümer von ${workspaces.join(', ')} nutzen den inklusiven Speicher bereits für ${limit} Arbeitsbereiche. Verschieben Sie ${workspaces.length === 1 ? 'diesen Arbeitsbereich' : 'diese Arbeitsbereiche'} zuerst in einen anderen Speicher`,
     activeSubscription: 'diese Person hat ein aktives Abonnement. Kündigen Sie es zuerst in Stripe',
+    lastSuperAdmin:
+      'Sie sind der einzige Super-Administrator, daher könnte niemand sonst diese Installation verwalten. Löschen Sie zuerst die anderen Benutzer',
+    impersonatedDeletion: 'beenden Sie die Identitätsübernahme, bevor Sie ein Konto löschen',
+    subscriptionNotCancelled:
+      'Ihr Abonnement konnte nicht gekündigt werden, daher wurde nichts gelöscht. Versuchen Sie es in ein paar Minuten erneut',
     passwordAuthDisabled: 'die Anmeldung mit Passwort ist deaktiviert',
     alreadyHasPassword: 'dieses Konto hat bereits ein Passwort',
     passwordBeforeEmailChange: 'legen Sie ein Passwort fest, bevor Sie Ihre E-Mail-Adresse ändern',
@@ -49,6 +54,10 @@ export const server: typeof en = {
     providerNotEnabled: (provider) => `die Authentifizierung über ${provider} ist nicht aktiviert`,
     oidcDiscoveryUnavailable: 'das OpenID-Connect-Discovery-Dokument konnte nicht vom Aussteller geladen werden',
     oidcIssuerMismatch: (found, expected) => `das OpenID-Connect-Discovery-Dokument nennt den Aussteller ${found} statt ${expected}`,
+    appleRevocationFailed:
+      'Apple hat nicht bestätigt, dass „Mit Apple anmelden“ für dieses Konto beendet ist, daher wurde nichts gelöscht. Versuchen Sie es gleich noch einmal.',
+    applePrivateKeyInvalid:
+      'der private Schlüssel ist kein gültiger Schlüssel für „Mit Apple anmelden“; fügen Sie den ganzen Inhalt der .p8-Datei ein',
   },
   invite: {
     invalid: 'dieser Einladungslink ist nicht mehr gültig',
@@ -82,7 +91,21 @@ export const server: typeof en = {
     remoteStorageRequired: 'ein Administrator muss Cloud- oder S3-kompatiblen Speicher konfigurieren, bevor Uploads möglich sind',
     storageNotReady: 'der Speicher ist nicht bereit – ein Administrator muss zuerst Einstellungen → Speicher korrigieren',
   },
+  publicUpload: {
+    formTokenRequired: 'öffnen Sie das Anfrageformular erneut, um ein Modell hochzuladen',
+    tooLarge: (megabytes: number) => `über das Anfrageformular gesendete Modelle dürfen bis zu ${megabytes} MB groß sein`,
+    unsupported: 'nur .stl-, .3mf- und .obj-Dateien werden akzeptiert',
+    workspaceBusy: 'dieses Anfrageformular hat zu viele Modelle in Bearbeitung; versuchen Sie es später erneut',
+    tooMany: 'zu viele Uploads von dieser Adresse; versuchen Sie es später erneut',
+    expired: 'dieses Modell ist nicht mehr verfügbar; wählen Sie es erneut',
+    unreadable: 'dieses Modell konnte nicht gelesen oder vermessen werden',
+  },
+  requestForm: {
+    invalidSettings: 'ungültige Einstellungen des Anfrageformulars',
+  },
   request: {
+    invalidContact: 'geben Sie einen Namen und eine gültige E-Mail-Adresse für den Kontakt ein',
+    notContactRequest: 'dieser Druck gehört einem Mitglied und hat daher keinen Kontakt zum Ändern',
     coverTooLarge: (megabytes: number) => `das Titelbild ist größer als ${megabytes} MB`,
     coverNotImage: 'das Titelbild muss ein PNG-, JPEG-, GIF-, WebP- oder AVIF-Bild sein',
     coverHasModel: 'dieser Druck hat ein Modell, daher dient sein Vorschaubild als Bild',
@@ -107,6 +130,9 @@ export const server: typeof en = {
     printTypeNotOffered: 'dieser Arbeitsbereich druckt diese Druckart nicht',
     unknownPrinter: 'unbekannter Drucker',
     printerArchived: 'der Drucker ist archiviert',
+    materialUnknown: 'unbekanntes Material',
+    materialPrintType: 'wähle ein Harz oder Filament, das zur Druckart passt',
+    materialArchived: 'das Material ist archiviert',
   },
   inventory: {
     notFound: 'dieser Eintrag existiert nicht mehr; laden Sie die Seite neu',
@@ -123,6 +149,48 @@ export const server: typeof en = {
     trackingOff: 'Verbrauchs- und Bestandserfassung ist für diesen Arbeitsbereich aus',
     managedBySpoolman: 'Den Bestand dieses Filaments verwaltet Spoolman',
     pendingOrderNotFound: 'keine solche Bestellung wartet auf Bestätigung',
+  },
+  stores: {
+    tooMany: (max: number) => `verbinde höchstens ${max} Shops`,
+    notFound: 'Shop-Verbindung nicht gefunden',
+    alreadyConnected: 'dieser Shop ist bereits verbunden',
+    invalidLink: 'wähle einen Druck mit Modelldatei und ein Material seiner Druckart',
+    invalidSignature: 'diese Zustellung ist nicht vom verbundenen Shop signiert',
+    invalid: 'sende die Shop-Bestellung als JSON',
+    tooLarge: (megabytes: number) => `sende höchstens ${megabytes} MB auf einmal`,
+    rateLimited: 'zu viele Zustellungen; warte eine Minute und sende erneut',
+    invalidShop: {
+      shopify: 'gib den Shop mit seiner myshopify.com-Adresse an',
+      woocommerce: 'gib die Website mit ihrer https://-Adresse an, etwa https://shop.example.com',
+    },
+    unreachable: (detail: string) => `der Shop hat die Verbindung abgelehnt: ${detail}`,
+  },
+  api: {
+    invalidTokenName: 'geben Sie dem Token einen Namen mit höchstens 80 Zeichen',
+    tooManyTokens: (max: number) => `ein Arbeitsbereich kann höchstens ${max} API-Tokens haben; widerrufen Sie zuerst eines`,
+    tokenNotFound: 'dieses API-Token gibt es nicht',
+    impersonating:
+      'beenden Sie den Identitätswechsel, um ein API-Token zu erstellen; ein jetzt erstelltes Token würde diese Sitzung überdauern',
+    unauthorized: 'senden Sie ein gültiges STL-Quest-API-Token als Bearer-Token',
+    readOnly: 'dieses Token kann nur lesen; erstellen Sie ein Token zum Lesen und Schreiben, um etwas zu ändern',
+    rateLimited: 'zu viele Anfragen mit diesem Token; warten Sie eine Minute und versuchen Sie es erneut',
+    notFound: 'diesen Endpunkt gibt es nicht',
+    methodNotAllowed: 'dieser Endpunkt nimmt diese Methode nicht an',
+    unsupportedMediaType: 'sende JSON oder multipart/form-data mit dem Modell in einem Teil namens file',
+    invalidBody: (detail: string) => `ungültige Anfrage: ${detail}`,
+    modelTooLarge: (megabytes: number) => `über die API gesendete Modelle dürfen bis zu ${megabytes} MB groß sein`,
+    pricingNotSet: 'speichere die Preise des Arbeitsbereichs unter Einstellungen → Preise, bevor du ein Angebot anforderst',
+    noEstimate: 'für diesen Druck gibt es noch keine Schätzung: Er braucht eine Druckart und ein von STL Quest vermessenes Modell',
+    uploadsBusy: 'in diesem Arbeitsbereich kommen gerade zu viele Modelle gleichzeitig an; versuche es gleich erneut',
+  },
+  webhooks: {
+    invalidUrl: 'gib eine http- oder https-Adresse ohne Benutzername und Passwort ein',
+    privateAddress: 'gib eine öffentliche Adresse ein; dieser Dienst kann nicht an private oder Loopback-Adressen senden',
+    noEvents: 'wähle mindestens ein Ereignis',
+    tooMany: (max: number) => `ein Arbeitsbereich kann höchstens ${max} Webhook-Endpunkte haben`,
+    notFound: 'dieser Webhook-Endpunkt existiert nicht mehr',
+    switchedOff: 'schalte den Endpunkt ein, bevor du ein Testereignis sendest',
+    notFailed: 'nur eine fehlgeschlagene Zustellung kann erneut gesendet werden',
   },
   spoolman: {
     notConnected: 'dieses Spoolman-Token ist mit keinem Arbeitsbereich verbunden',
@@ -159,5 +227,14 @@ export const server: typeof en = {
     invalidSlicedFile: 'sende die Bytes der geslicten Datei mit ?run_id=… und bei mehreren Druckplatten &plate=…',
     slicedUnreadable: 'das ist keine geslicte Bambu-Studio- oder OrcaSlicer-Datei mit benannten Objekten',
     slicedPlateUnknown: 'diese Datei enthält mehrere geslicte Druckplatten; sende die gedruckte mit &plate=…',
+  },
+  push: {
+    printReady: {
+      title: (copies) => (copies === 1 ? 'Ihr Druck ist fertig' : 'Ihre Drucke sind fertig'),
+      body: (copies) =>
+        copies === 1
+          ? 'Eine Kopie Ihrer Anfragen liegt zur Abholung bereit.'
+          : `${copies} Kopien Ihrer Anfragen liegen zur Abholung bereit.`,
+    },
   },
 }

@@ -2,6 +2,7 @@ import {
   and,
   asc,
   count,
+  countDistinct,
   desc,
   eq,
   gt,
@@ -34,6 +35,7 @@ import type {
   RequestFilters,
   RequestQuery,
   RepeatOperation,
+  StoreConnectionRecord,
   Role,
   UploadOperation,
   AttachOperation,
@@ -66,9 +68,12 @@ import type { InventoryItems, InventoryKind } from '../core/inventory'
 import type { Consumable } from '../core/consumables'
 import type { Store } from '../core/stores'
 import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type InventoryReferences } from '../core/inventoryDeletion'
+import type { ApiToken, ApiTokenScope } from '../core/apiTokens'
 import type { SpoolmanChange, SpoolmanLink, SpoolmanSpool } from '../core/spoolman'
 import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRestocks'
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
+import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView } from '../core/storeOrders'
+import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from '../core/requestForm'
 import { supportsDatabaseBackup, type DatabaseBackend } from './backend'
 import type { MigrationLog } from './dataMigrations/types'
 import { SQLiteBackend } from './backends/sqlite'
@@ -76,9 +81,11 @@ import { configuredDatabaseBackend } from './config'
 import type { STLQuestDatabase } from './connection'
 import {
   account as authAccount,
+  apiTokens,
   assetGenerationJobs,
   assetMigrations,
   deploymentSettings,
+  guestUploads,
   invites,
   member,
   memberNotificationPreferences,
@@ -89,18 +96,26 @@ import {
   printGroups,
   requests,
   requestStatuses,
+  requestStageEmails,
   session as authSession,
   settings,
   spoolmanConnections,
   spoolmanLinks,
   spoolmanRestocks,
   spoolmanSpools,
+  storeConnections,
+  storeOrderLines,
+  storeProductLinks,
   uploadSessions,
   usageEvents,
+  webhookDeliveries,
+  webhookEndpoints,
+  webhookOutbox,
   plateItems,
   plates,
   printJobs,
   printers,
+  pushDevice,
   consumables,
   copyStageChanges,
   equipment,
@@ -113,6 +128,7 @@ import {
   workspaceOnboarding,
 } from './schema'
 import { notificationPreferences, type NotificationKind } from '../core/notifications'
+import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { messagesFor, type Messages } from '../core/i18n'
 import { isLocale, type Locale } from '../core/i18n/locales'
 import { normalizeOnboardingTasks, onboardingTaskScope, type OnboardingProgress } from '../core/onboarding'
@@ -123,6 +139,7 @@ import {
   mapPlate,
   mapPrintJob,
   mapRequest,
+  mapStoreProductLink,
   mapUsageEvent,
   mapUserIdentity,
   parseOperationPayload,
@@ -136,6 +153,29 @@ import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage 
 import { MAX_PRINT_JOBS, type PrintJob, type PrintJobChanges, type PrintSkips } from '../core/printJobs'
 import { inventoryColumns, inventoryItem, inventoryTables } from './repository/inventory'
 import { requestConditions, requestOrderBy, requestSelection, type RequestFilterOptions } from './repository/requestQuery'
+import { newTrackingToken, type RequestContact } from '../core/tracking'
+import type { StageEmail } from '../core/stageEmails'
+import {
+  copyMoveEvents,
+  plateMoveEvent,
+  requestDeletedEvent,
+  requestEvent,
+  MAX_WEBHOOK_ENDPOINTS,
+  WEBHOOK_TEST_EVENT_TYPE,
+  type WebhookDeliveryLogEntry,
+  type WebhookEventData,
+  type WebhookEventType,
+  type WebhookSentType,
+  type WebhookTestData,
+  webhookSwitchOffDue,
+} from '../core/webhooks'
+import {
+  mapWebhookEndpoint,
+  webhookEndpointEvents,
+  type DueWebhookDelivery,
+  type WebhookAttemptRecord,
+  type WebhookDestination,
+} from './repository/webhooks'
 
 type DatabaseTransaction = Parameters<Parameters<STLQuestDatabase['transaction']>[0]>[0]
 type DatabaseExecutor = STLQuestDatabase | DatabaseTransaction
@@ -256,7 +296,7 @@ export class DrizzleRepository implements Repository {
     const rows = await this.database
       .select(requestSelection)
       .from(requests)
-      .innerJoin(user, eq(user.id, requests.ownerUserId))
+      .leftJoin(user, eq(user.id, requests.ownerUserId))
       .where(eq(requests.workspaceId, workspaceId))
       .orderBy(desc(requests.createdAt))
       .all()
@@ -276,7 +316,7 @@ export class DrizzleRepository implements Repository {
     const rows = await this.database
       .select(requestSelection)
       .from(requests)
-      .innerJoin(user, eq(user.id, requests.ownerUserId))
+      .leftJoin(user, eq(user.id, requests.ownerUserId))
       .where(await this.requestConditions(filters, query))
       .orderBy(...requestOrderBy(filters.sort))
       .all()
@@ -284,6 +324,7 @@ export class DrizzleRepository implements Repository {
     const requesters = await this.database
       .select({ value: user.id, label: user.name, count: count() })
       .from(requests)
+      // A contact is not a member to filter by, so only members' requests make the requester list.
       .innerJoin(user, eq(user.id, requests.ownerUserId))
       .where(await this.requestConditions(filters, query, { omitRequester: true }))
       .groupBy(user.id, user.name)
@@ -293,7 +334,7 @@ export class DrizzleRepository implements Repository {
     const available = await this.database
       .select({ count: count() })
       .from(requests)
-      .innerJoin(user, eq(user.id, requests.ownerUserId))
+      .leftJoin(user, eq(user.id, requests.ownerUserId))
       .where(await this.requestConditions({}, query, { includeOwner: false }))
       .get()
 
@@ -623,7 +664,7 @@ export class DrizzleRepository implements Repository {
     const row = await database
       .select(requestSelection)
       .from(requests)
-      .innerJoin(user, eq(user.id, requests.ownerUserId))
+      .leftJoin(user, eq(user.id, requests.ownerUserId))
       .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
       .get()
     return row ? await this.hydrate(database, row) : undefined
@@ -771,6 +812,122 @@ export class DrizzleRepository implements Repository {
       )
       const ids = (await tx.select({ id: uploadSessions.id }).from(uploadSessions).where(expired).all()).map(({ id }) => id)
       await tx.delete(uploadSessions).where(expired).run()
+      return ids
+    })
+  }
+
+  async reserveGuestUpload(
+    upload: Omit<GuestUpload, 'measurement'> & { client: string },
+    limits: { uploads: number; bytes: number; perClient: number },
+  ): Promise<GuestUploadReservation> {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      // Concurrent uploads to one workspace take turns, so each sees the others' rows before it counts against the caps.
+      await this.lockWorkspace(tx, workspaceId)
+      const unexpired = and(eq(guestUploads.workspaceId, workspaceId), gt(guestUploads.expiresAt, upload.createdAt))
+      const held = (await tx
+        .select({ count: count(), bytes: sql<number>`coalesce(sum(${guestUploads.bytes}),0)`.mapWith(Number) })
+        .from(guestUploads)
+        .where(unexpired)
+        .get()) ?? { count: 0, bytes: 0 }
+      if (held.count + 1 > limits.uploads || held.bytes + upload.bytes > limits.bytes) return 'workspaceFull'
+      const byClient = (await tx
+        .select({ count: count() })
+        .from(guestUploads)
+        .where(and(unexpired, eq(guestUploads.client, upload.client)))
+        .get()) ?? { count: 0 }
+      if (byClient.count + 1 > limits.perClient) return 'clientFull'
+      await tx
+        .insert(guestUploads)
+        .values({
+          id: upload.id,
+          workspaceId,
+          fileName: upload.fileName,
+          client: upload.client,
+          bytes: upload.bytes,
+          createdAt: upload.createdAt,
+          expiresAt: upload.expiresAt,
+        })
+        .run()
+      return 'reserved'
+    })
+  }
+
+  async keepGuestUploadAlive(id: string, now: number, expiresAt: number) {
+    const workspaceId = await this.workspace()
+    const current = and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now))
+    return await this.database.transaction(async (tx) => {
+      const row = await tx
+        .select({ widthMm: guestUploads.widthMm, expiresAt: guestUploads.expiresAt })
+        .from(guestUploads)
+        .where(current)
+        .get()
+      if (!row) return false
+      // Never sooner: a finished upload waiting to be measured holds a longer expiry than a retry's idle window.
+      if (row.widthMm === null && expiresAt > row.expiresAt) await tx.update(guestUploads).set({ expiresAt }).where(current).run()
+      return true
+    })
+  }
+
+  async measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now: number, expiresAt: number) {
+    const workspaceId = await this.workspace()
+    const updated = await this.database
+      .update(guestUploads)
+      .set({
+        expiresAt,
+        widthMm: measurement.dimensions.widthMm,
+        depthMm: measurement.dimensions.depthMm,
+        heightMm: measurement.dimensions.heightMm,
+        volumeMm3: measurement.volumeMm3 ?? null,
+        surfaceAreaMm2: measurement.surfaceAreaMm2 ?? null,
+      })
+      .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now)))
+      .returning({ id: guestUploads.id })
+      .all()
+    return updated.length > 0
+  }
+
+  async guestUpload(id: string, now: number): Promise<GuestUpload | undefined> {
+    const workspaceId = await this.workspace()
+    const row = await this.database
+      .select()
+      .from(guestUploads)
+      .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id), gt(guestUploads.expiresAt, now)))
+      .get()
+    if (!row) return undefined
+    const measured = row.widthMm !== null && row.depthMm !== null && row.heightMm !== null
+    return {
+      id: row.id,
+      fileName: row.fileName,
+      bytes: row.bytes,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      ...(measured
+        ? {
+            measurement: {
+              dimensions: { widthMm: row.widthMm!, depthMm: row.depthMm!, heightMm: row.heightMm! },
+              ...(row.volumeMm3 === null ? {} : { volumeMm3: row.volumeMm3 }),
+              ...(row.surfaceAreaMm2 === null ? {} : { surfaceAreaMm2: row.surfaceAreaMm2 }),
+            },
+          }
+        : {}),
+    }
+  }
+
+  async removeGuestUpload(id: string) {
+    const workspaceId = await this.workspace()
+    await this.database
+      .delete(guestUploads)
+      .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, id)))
+      .run()
+  }
+
+  async expireGuestUploads(now: number) {
+    const workspaceId = await this.workspace()
+    const expired = and(eq(guestUploads.workspaceId, workspaceId), lte(guestUploads.expiresAt, now))
+    return await this.database.transaction(async (tx) => {
+      const ids = (await tx.select({ id: guestUploads.id }).from(guestUploads).where(expired).all()).map(({ id }) => id)
+      await tx.delete(guestUploads).where(expired).run()
       return ids
     })
   }
@@ -1504,8 +1661,10 @@ export class DrizzleRepository implements Repository {
       requestedPrintType?: PrintType | null
       printerId?: string | null
       automaticPrinterAssignment?: boolean
+      materialId?: string | null
       estimatedMaterialOverride?: number | null
       estimatedPrintMinutesOverride?: number | null
+      contact?: RequestContact
     },
   ) {
     await this.database.transaction(async (tx) => {
@@ -1567,23 +1726,40 @@ export class DrizzleRepository implements Repository {
           printType: fields.requestedPrintType === undefined ? (request.requestedPrintType ?? null) : fields.requestedPrintType,
           printerId: fields.printerId === undefined ? (request.printerId ?? null) : fields.printerId,
           automaticPrinterAssignment: fields.automaticPrinterAssignment ?? request.automaticPrinterAssignment ?? false,
+          materialId: fields.materialId === undefined ? (request.materialId ?? null) : fields.materialId,
           estimatedMaterialOverride:
             fields.estimatedMaterialOverride === undefined ? (request.estimatedMaterialOverride ?? null) : fields.estimatedMaterialOverride,
           estimatedPrintMinutesOverride:
             fields.estimatedPrintMinutesOverride === undefined
               ? (request.estimatedPrintMinutesOverride ?? null)
               : fields.estimatedPrintMinutesOverride,
+          ...(fields.contact && {
+            contactName: fields.contact.name,
+            contactEmail: fields.contact.email,
+            ...(fields.contact.email !== request.contact?.email && { contactUnsubscribedAt: null }),
+          }),
           updatedAt: Date.now(),
         })
         .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
         .run()
+      await this.recordRequestEvent(tx, 'request.updated', id)
     })
   }
 
   async deleteRequest(id: string, database?: DatabaseExecutor): Promise<void> {
-    // The log rows and the delete land together or not at all.
-    if (!database) return await this.database.transaction((tx) => this.deleteRequest(id, tx))
+    // The log rows, the webhook event, and the delete land together or not at all.
+    if (!database) return await this.database.transaction(async (tx) => await this.deleteRequest(id, tx))
     const workspaceId = await this.workspace()
+    await this.recordWebhookEvents(database, ['request.deleted'], async () => {
+      const request = await this.getRequestFrom(database, id)
+      return request ? [requestDeletedEvent(request)] : []
+    })
+    // Store products printing its model lose it.
+    await database
+      .update(storeProductLinks)
+      .set({ modelRequestId: null })
+      .where(and(eq(storeProductLinks.workspaceId, workspaceId), eq(storeProductLinks.modelRequestId, id)))
+      .run()
     // The stage log outlives the print, so the copies it finished stay in the report's past periods.
     const stages = await database
       .select({ status: requestStatuses.statusId, quantity: requestStatuses.quantity })
@@ -1618,11 +1794,14 @@ export class DrizzleRepository implements Repository {
 
   async setRequestsArchived(ids: string[], archivedAt: number | null) {
     if (ids.length === 0) return
-    await this.database
-      .update(requests)
-      .set(archivedAt === null ? { archivedAt, unarchivedAt: Date.now() } : { archivedAt })
-      .where(and(eq(requests.workspaceId, await this.workspace()), inArray(requests.id, ids)))
-      .run()
+    await this.database.transaction(async (tx) => {
+      await tx
+        .update(requests)
+        .set(archivedAt === null ? { archivedAt, unarchivedAt: Date.now() } : { archivedAt })
+        .where(and(eq(requests.workspaceId, await this.workspace()), inArray(requests.id, ids)))
+        .run()
+      for (const id of ids) await this.recordRequestEvent(tx, archivedAt === null ? 'request.updated' : 'request.archived', id)
+    })
   }
 
   async archiveRequestsStillDue(
@@ -1679,6 +1858,7 @@ export class DrizzleRepository implements Repository {
           .set({ archivedAt })
           .where(and(eq(requests.workspaceId, workspaceId), inArray(requests.id, archived)))
           .run()
+      for (const id of archived) await this.recordRequestEvent(tx, 'request.archived', id)
       return archived
     })
   }
@@ -1740,6 +1920,7 @@ export class DrizzleRepository implements Repository {
           .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id), gt(requests.quantity, total)))
           .run()
         if (requestUpdate.changes !== 1) throw new Response('invalid group delete', { status: 409 })
+        await this.recordRequestEvent(tx, 'request.updated', id)
       }
     })
   }
@@ -2957,6 +3138,73 @@ export class DrizzleRepository implements Repository {
     return await this.platesWith(this.database, await this.workspace())
   }
 
+  async recordedPlateItems(limit: number) {
+    const workspaceId = await this.workspace()
+    const ownFigures = and(isNotNull(plates.unit), or(eq(plates.method, 'measured'), eq(plates.otherAmount, 0)))
+    // Picking the latest plates first by number keeps the read on the plate index however long the history grows.
+    const recentPlates = this.database
+      .select({ id: plates.id })
+      .from(plates)
+      .where(and(eq(plates.workspaceId, workspaceId), ownFigures))
+      .orderBy(desc(plates.number))
+      .limit(limit)
+    const rows = await this.database
+      .select({
+        printerId: plates.printerId,
+        method: plates.method,
+        unit: plates.unit,
+        otherAmount: plates.otherAmount,
+        plateMinutes: plates.minutes,
+        requestId: plateItems.requestId,
+        copies: plateItems.copies,
+        amount: plateItems.amount,
+        minutes: plateItems.minutes,
+        modelVolumeMm3: requests.modelVolumeMm3,
+        modelSurfaceAreaMm2: requests.modelSurfaceAreaMm2,
+        modelHeightMm: requests.modelHeightMm,
+        materialId: requests.materialId,
+      })
+      .from(plateItems)
+      .innerJoin(plates, and(eq(plates.workspaceId, plateItems.workspaceId), eq(plates.id, plateItems.plateId)))
+      .innerJoin(requests, and(eq(requests.workspaceId, plateItems.workspaceId), eq(requests.id, plateItems.requestId)))
+      .where(and(eq(plateItems.workspaceId, workspaceId), inArray(plateItems.plateId, recentPlates)))
+      .all()
+    return rows.flatMap(
+      ({
+        method,
+        unit,
+        otherAmount,
+        plateMinutes,
+        printerId,
+        amount,
+        minutes,
+        modelVolumeMm3,
+        modelSurfaceAreaMm2,
+        modelHeightMm,
+        materialId,
+        ...row
+      }) =>
+        method && unit
+          ? [
+              {
+                ...row,
+                method,
+                unit,
+                otherAmount: otherAmount ?? 0,
+                ...(plateMinutes !== null && { plateMinutes }),
+                ...(printerId !== null && { printerId }),
+                ...(amount !== null && { amount }),
+                ...(minutes !== null && { minutes }),
+                ...(modelVolumeMm3 !== null && { modelVolumeMm3 }),
+                ...(modelSurfaceAreaMm2 !== null && { modelSurfaceAreaMm2 }),
+                ...(modelHeightMm !== null && { modelHeightMm }),
+                ...(materialId !== null && { materialId }),
+              },
+            ]
+          : [],
+    )
+  }
+
   private async platesWith(database: DatabaseExecutor, workspaceId: string, id?: string) {
     const rows = await database
       .select()
@@ -3015,21 +3263,23 @@ export class DrizzleRepository implements Repository {
         .values(plate.items.map(({ requestId, copies }) => ({ workspaceId, plateId: plate.id, requestId, copies })))
         .run()
       await this.moveCards(tx, moves, 'invalid move')
-      // A running plate's prints print on its printer, so the board shows them on its station.
-      if (plate.stage && plate.printerId)
-        await tx
-          .update(requests)
-          .set({ printerId: plate.printerId, automaticPrinterAssignment: false })
-          .where(
-            and(
-              eq(requests.workspaceId, workspaceId),
-              inArray(
-                requests.id,
-                plate.items.map(({ requestId }) => requestId),
-              ),
-            ),
-          )
-          .run()
+      // A running plate's prints print on its printer, so the board shows them on its station. Assigned after the
+      // copies move, in the order every copy move locks its rows (stages, then the request), so the two cannot
+      // deadlock; receivers hear the new printer from the request.updated that follows the move's events.
+      if (plate.stage && plate.printerId) {
+        const plated = and(
+          eq(requests.workspaceId, workspaceId),
+          inArray(
+            requests.id,
+            plate.items.map(({ requestId }) => requestId),
+          ),
+        )
+        const reassigned = (await tx.select({ id: requests.id, printerId: requests.printerId }).from(requests).where(plated).all())
+          .filter((request) => request.printerId !== plate.printerId)
+          .map(({ id }) => id)
+        await tx.update(requests).set({ printerId: plate.printerId, automaticPrinterAssignment: false }).where(plated).run()
+        for (const id of reassigned) await this.recordRequestEvent(tx, 'request.updated', id)
+      }
       return (await this.platesWith(tx, workspaceId, plate.id))[0]
     })
   }
@@ -3038,7 +3288,24 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       await this.assertNoActiveOperation(tx, moves)
+      const plate = await tx
+        .select({ number: plates.number, printerId: plates.printerId, stage: plates.statusId })
+        .from(plates)
+        .where(and(eq(plates.workspaceId, workspaceId), eq(plates.id, id)))
+        .get()
       await this.moveCards(tx, moves, 'invalid move')
+      const from = plate?.stage
+      const to = moves[0]?.to
+      if (plate && from && to)
+        await this.recordWebhookEvents(tx, ['plate.finished', 'plate.failed'], async () => {
+          const event = plateMoveEvent(
+            { id, number: plate.number, printerId: plate.printerId ?? undefined },
+            from,
+            to,
+            moves.map((move) => ({ requestId: move.id, count: move.count })),
+          )
+          return event ? [event] : []
+        })
       await tx
         .update(plates)
         .set({ statusId: stage ?? null, updatedAt: at })
@@ -3231,6 +3498,52 @@ export class DrizzleRepository implements Repository {
     })
   }
 
+  /** Gives a request a new tracking token, which ends the old link; undefined when the workspace has no such request. */
+  async rotateTrackingToken(id: string) {
+    const trackingToken = newTrackingToken()
+    const updated = await this.database
+      .update(requests)
+      .set({ trackingToken })
+      .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
+      .returning({ id: requests.id })
+      .all()
+    return updated.length ? trackingToken : undefined
+  }
+
+  async contactRequesterKeys() {
+    const rows = await this.database
+      .select({ email: requests.contactEmail, id: sql<string>`min(${requests.id})` })
+      .from(requests)
+      .where(and(eq(requests.workspaceId, await this.workspace()), isNotNull(requests.contactEmail)))
+      .groupBy(requests.contactEmail)
+      .all()
+    return new Map(rows.flatMap(({ email, id }) => (email ? [[email, id] as const] : [])))
+  }
+
+  async claimStageEmail(requestId: string, stage: StageEmail, now: number, windowMs: number) {
+    const claimed = await this.database
+      .insert(requestStageEmails)
+      .values({ workspaceId: await this.workspace(), requestId, stage, sentAt: now })
+      .onConflictDoUpdate({
+        target: [requestStageEmails.workspaceId, requestStageEmails.requestId, requestStageEmails.stage],
+        set: { sentAt: now },
+        setWhere: lte(requestStageEmails.sentAt, now - windowMs),
+      })
+      .returning({ requestId: requestStageEmails.requestId })
+      .all()
+    return claimed.length > 0
+  }
+
+  async unsubscribeContact(requestId: string, email: string, now: number) {
+    const updated = await this.database
+      .update(requests)
+      .set({ contactUnsubscribedAt: sql`coalesce(${requests.contactUnsubscribedAt}, ${now})` })
+      .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, requestId), eq(requests.contactEmail, email)))
+      .returning({ id: requests.id })
+      .all()
+    return updated.length > 0
+  }
+
   async setRequestCharge(id: string, charged: PrintCharge | null) {
     await this.database
       .update(requests)
@@ -3315,7 +3628,8 @@ export class DrizzleRepository implements Repository {
   /**
    * Deletes one item once `check` accepts it (it may throw a `Response`), with everything naming it unlinked in the same
    * transaction under the workspace lock: usage keeps the item's name and kind where it was what the event used
-   * (`keepsDeletedName`), prints and plates lose their printer but keep its print type, and equipment stops using a
+   * (`keepsDeletedName`), prints and plates lose their printer but keep its print type, prints made in a deleted material
+   * name none and so use the first active one of their print type, and equipment stops using a
    * deleted supply, and what a deleted store sold becomes `leaveStore` of itself with no store. Wear parts bound to a
    * deleted printer keep their `printer_id`, which has no foreign key.
    */
@@ -3342,11 +3656,14 @@ export class DrizzleRepository implements Repository {
       if (kind !== 'stores') await this.unlinkUsage(tx, workspaceId, kind, item)
       if (kind === 'printers') {
         const { printType } = item as PrinterProfile
+        const assigned = and(eq(requests.workspaceId, workspaceId), eq(requests.printerId, id))
+        const unassigned = await tx.select({ id: requests.id }).from(requests).where(assigned).all()
         await tx
           .update(requests)
           .set({ printerId: null, printType: sql`coalesce(${requests.printType}, ${printType})` })
-          .where(and(eq(requests.workspaceId, workspaceId), eq(requests.printerId, id)))
+          .where(assigned)
           .run()
+        for (const request of unassigned) await this.recordRequestEvent(tx, 'request.updated', request.id)
         await tx
           .update(plates)
           .set({ printerId: null })
@@ -3359,7 +3676,17 @@ export class DrizzleRepository implements Repository {
           .run()
       }
       if (kind === 'consumables') {
+        await tx
+          .update(requests)
+          .set({ materialId: null })
+          .where(and(eq(requests.workspaceId, workspaceId), eq(requests.materialId, id)))
+          .run()
         const now = Date.now()
+        await tx
+          .update(storeProductLinks)
+          .set({ consumableId: null, updatedAt: now })
+          .where(and(eq(storeProductLinks.workspaceId, workspaceId), eq(storeProductLinks.consumableId, id)))
+          .run()
         for (const equipmentItem of await this.inventoryWith(tx, 'equipment')) {
           if (!equipmentItem.supplies.some(({ consumableId }) => consumableId === id)) continue
           await tx
@@ -3456,7 +3783,17 @@ export class DrizzleRepository implements Repository {
       const supplied = (await this.inventoryWith(database, 'equipment')).filter((item) =>
         item.supplies.some(({ consumableId }) => consumableId === id),
       )
-      return { ...references, supplies: supplied.length }
+      const linked = await database
+        .select({ count: count() })
+        .from(storeProductLinks)
+        .where(and(eq(storeProductLinks.workspaceId, workspaceId), eq(storeProductLinks.consumableId, id)))
+        .get()
+      const madeIn = await database
+        .select({ count: count() })
+        .from(requests)
+        .where(and(eq(requests.workspaceId, workspaceId), eq(requests.materialId, id)))
+        .get()
+      return { ...references, supplies: supplied.length, materials: madeIn?.count ?? 0, storeProducts: linked?.count ?? 0 }
     }
     if (kind !== 'printers') return references
     const [assigned, plated, parts] = await Promise.all([
@@ -3660,6 +3997,55 @@ export class DrizzleRepository implements Repository {
       .run()
   }
 
+  async registerPushDevice(device: { token: string; userId: string; sessionId: string }, now: number) {
+    const { userId, sessionId } = device
+    await this.database.transaction(async (transaction) => {
+      // Serializes one account's registrations so two at once cannot both stay under the cap.
+      await this.lockUserRow(transaction, userId)
+      await transaction
+        .insert(pushDevice)
+        .values({ ...device, lastSeenAt: now })
+        .onConflictDoUpdate({ target: pushDevice.token, set: { userId, sessionId, lastSeenAt: now } })
+        .run()
+      const devices = await transaction
+        .select({ token: pushDevice.token })
+        .from(pushDevice)
+        .where(eq(pushDevice.userId, userId))
+        .orderBy(desc(pushDevice.lastSeenAt), desc(pushDevice.token))
+        .all()
+      const forgotten = devices.slice(PUSH_DEVICES_PER_USER).map(({ token }) => token)
+      if (forgotten.length > 0) {
+        await transaction
+          .delete(pushDevice)
+          .where(and(eq(pushDevice.userId, userId), inArray(pushDevice.token, forgotten)))
+          .run()
+      }
+    })
+  }
+
+  async unregisterPushDevice(userId: string, token: string) {
+    await this.database
+      .delete(pushDevice)
+      .where(and(eq(pushDevice.token, token), eq(pushDevice.userId, userId)))
+      .run()
+  }
+
+  async forgetPushTokens(tokens: string[]) {
+    if (tokens.length === 0) return
+    await this.database.delete(pushDevice).where(inArray(pushDevice.token, tokens)).run()
+  }
+
+  /** The account's devices whose session is still live: nothing deletes a session that lapses unused, so its device stays until then. */
+  async pushTokens(userId: string) {
+    const devices = await this.database
+      .select({ token: pushDevice.token })
+      .from(pushDevice)
+      .innerJoin(authSession, eq(authSession.id, pushDevice.sessionId))
+      .where(and(eq(pushDevice.userId, userId), gt(authSession.expiresAt, new Date())))
+      .all()
+    return devices.map(({ token }) => token)
+  }
+
   async countOwnedWorkspaces(userId: string) {
     return await this.countOwnedWorkspacesWith(this.database, userId)
   }
@@ -3695,12 +4081,34 @@ export class DrizzleRepository implements Repository {
   }
 
   async hasBillableSubscription(userId: string) {
+    return (await this.listBillableSubscriptions(userId)).length > 0
+  }
+
+  async otherAccountCounts(userId: string) {
     const row = await this.database
-      .select({ id: subscription.id })
+      .select({ accounts: count(), superAdmins: count(sql`CASE WHEN ${user.role} = 'super_admin' THEN 1 END`) })
+      .from(user)
+      .where(ne(user.id, userId))
+      .get()
+    return { accounts: row?.accounts ?? 0, superAdmins: row?.superAdmins ?? 0 }
+  }
+
+  async listBillableSubscriptions(userId: string) {
+    return await this.database
+      .select({ id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId })
       .from(subscription)
       .where(and(eq(subscription.referenceId, userId), inArray(subscription.status, BILLABLE_SUBSCRIPTION_STATUSES)))
-      .get()
-    return row !== undefined
+      .orderBy(subscription.id)
+      .all()
+  }
+
+  async markSubscriptionsCanceled(ids: string[], at: Date) {
+    if (ids.length === 0) return
+    await this.database
+      .update(subscription)
+      .set({ status: 'canceled', canceledAt: at, endedAt: at, updatedAt: at })
+      .where(inArray(subscription.id, ids))
+      .run()
   }
 
   async deleteWorkspaceRecord(workspaceId: string) {
@@ -3728,6 +4136,36 @@ export class DrizzleRepository implements Repository {
       .get()
   }
 
+  /**
+   * The API token with this hash, its workspace, and the member it acts as, with their current role; global, since the
+   * token is all the request carries.
+   */
+  async apiTokenForHash(tokenHash: string) {
+    return await this.database
+      .select({
+        id: apiTokens.id,
+        scope: apiTokens.scope,
+        lastUsedAt: apiTokens.lastUsedAt,
+        workspace: { id: organization.id, name: organization.name, slug: organization.slug },
+        role: member.role,
+        user: { id: user.id, email: user.email, name: user.name },
+      })
+      .from(apiTokens)
+      .innerJoin(organization, eq(organization.id, apiTokens.workspaceId))
+      .innerJoin(member, and(eq(member.organizationId, apiTokens.workspaceId), eq(member.userId, apiTokens.createdBy)))
+      .innerJoin(user, eq(user.id, apiTokens.createdBy))
+      .where(eq(apiTokens.tokenHash, tokenHash))
+      .get()
+  }
+
+  async recordApiTokenUse(workspaceId: string, id: string, now: number) {
+    await this.database
+      .update(apiTokens)
+      .set({ lastUsedAt: now })
+      .where(and(eq(apiTokens.workspaceId, workspaceId), eq(apiTokens.id, id)))
+      .run()
+  }
+
   /** The workspace a Spoolman token sends to; global, since the token is all the request carries. */
   async workspaceForSpoolmanToken(tokenHash: string) {
     return await this.database
@@ -3735,6 +4173,16 @@ export class DrizzleRepository implements Repository {
       .from(spoolmanConnections)
       .innerJoin(organization, eq(organization.id, spoolmanConnections.workspaceId))
       .where(eq(spoolmanConnections.tokenHash, tokenHash))
+      .get()
+  }
+
+  /** The request a tracking link opens, with its workspace; global, since the token is all the link carries. */
+  async requestForTrackingToken(token: string) {
+    return await this.database
+      .select({ requestId: requests.id, workspace: { id: organization.id, name: organization.name, slug: organization.slug } })
+      .from(requests)
+      .innerJoin(organization, eq(organization.id, requests.workspaceId))
+      .where(eq(requests.trackingToken, token))
       .get()
   }
 
@@ -3958,11 +4406,20 @@ export class DrizzleRepository implements Repository {
     if (!current) throw new Response('member not found', { status: 404 })
     if (current.role === 'owner') throw new Response('transfer workspace ownership before changing the owner role', { status: 409 })
     if (role === 'owner') throw new Response('ownership transfer is not supported here', { status: 400 })
-    await this.database
-      .update(member)
-      .set({ role })
-      .where(and(eq(member.organizationId, await this.workspace()), eq(member.userId, userId)))
-      .run()
+    const workspaceId = await this.workspace()
+    await this.database.transaction(async (tx) => {
+      await tx
+        .update(member)
+        .set({ role })
+        .where(and(eq(member.organizationId, workspaceId), eq(member.userId, userId)))
+        .run()
+      // A token acts as the admin who created it, so it goes with their admin role rather than waiting for it to return.
+      if (role === 'member')
+        await tx
+          .delete(apiTokens)
+          .where(and(eq(apiTokens.workspaceId, workspaceId), eq(apiTokens.createdBy, userId)))
+          .run()
+    })
   }
 
   async removeWorkspaceMember(userId: string) {
@@ -4053,6 +4510,56 @@ export class DrizzleRepository implements Repository {
       await this.addWorkspaceMemberWith(tx, workspaceId, identity.id, invite.role === 'admin' ? 'admin' : 'member')
       return { ...mapInvite(invite), usedAt: now }
     })
+  }
+
+  async listApiTokens(): Promise<ApiToken[]> {
+    const rows = await this.database
+      .select({
+        id: apiTokens.id,
+        name: apiTokens.name,
+        scope: apiTokens.scope,
+        createdAt: apiTokens.createdAt,
+        lastUsedAt: apiTokens.lastUsedAt,
+        createdById: apiTokens.createdBy,
+        createdByName: user.name,
+      })
+      .from(apiTokens)
+      .innerJoin(user, eq(user.id, apiTokens.createdBy))
+      .where(eq(apiTokens.workspaceId, await this.workspace()))
+      .orderBy(asc(apiTokens.createdAt), asc(apiTokens.id))
+      .all()
+    return rows.map(({ createdById, createdByName, lastUsedAt, ...token }) => ({
+      ...token,
+      createdBy: { id: createdById, name: createdByName },
+      ...(lastUsedAt !== null && { lastUsedAt }),
+    }))
+  }
+
+  async createApiToken(
+    token: { id: string; name: string; scope: ApiTokenScope; tokenHash: string; createdBy: string },
+    now: number,
+    maxTokens: number,
+  ) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const held = (await tx.select({ total: count() }).from(apiTokens).where(eq(apiTokens.workspaceId, workspaceId)).get())?.total ?? 0
+      if (held >= maxTokens) return false
+      await tx
+        .insert(apiTokens)
+        .values({ ...token, workspaceId, createdAt: now })
+        .run()
+      return true
+    })
+  }
+
+  async revokeApiToken(id: string) {
+    const removed = await this.database
+      .delete(apiTokens)
+      .where(and(eq(apiTokens.workspaceId, await this.workspace()), eq(apiTokens.id, id)))
+      .returning({ id: apiTokens.id })
+      .all()
+    return removed.length > 0
   }
 
   async spoolmanConnection() {
@@ -4289,6 +4796,196 @@ export class DrizzleRepository implements Repository {
     return deleted.changes > 0
   }
 
+  async listStoreConnections(): Promise<StoreConnectionView[]> {
+    const rows = await this.database
+      .select({
+        id: storeConnections.id,
+        provider: storeConnections.provider,
+        shop: storeConnections.shop,
+        createdAt: storeConnections.createdAt,
+        receivedAt: storeConnections.receivedAt,
+      })
+      .from(storeConnections)
+      .where(eq(storeConnections.workspaceId, await this.workspace()))
+      .orderBy(asc(storeConnections.createdAt), asc(storeConnections.id))
+      .all()
+    return rows.map(({ receivedAt, ...row }) => ({ ...row, ...(receivedAt !== null && { receivedAt }) }))
+  }
+
+  async createStoreConnection(connection: StoreConnectionRecord, now: number) {
+    await this.database
+      .insert(storeConnections)
+      .values({ ...connection, workspaceId: await this.workspace(), createdAt: now })
+      .run()
+  }
+
+  async storeConnection(id: string): Promise<StoreConnectionRecord | undefined> {
+    const row = await this.database
+      .select({
+        id: storeConnections.id,
+        provider: storeConnections.provider,
+        shop: storeConnections.shop,
+        credentialsJson: storeConnections.credentialsJson,
+        webhookId: storeConnections.webhookId,
+      })
+      .from(storeConnections)
+      .where(and(eq(storeConnections.workspaceId, await this.workspace()), eq(storeConnections.id, id)))
+      .get()
+    return row && { ...row, webhookId: row.webhookId ?? undefined }
+  }
+
+  /** The workspace a store webhook names by its connection, with the connection; global, since the URL is all it carries. */
+  async storeConnectionForWebhook(id: string) {
+    const row = await this.database
+      .select({
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+        provider: storeConnections.provider,
+        shop: storeConnections.shop,
+        credentialsJson: storeConnections.credentialsJson,
+        webhookId: storeConnections.webhookId,
+      })
+      .from(storeConnections)
+      .innerJoin(organization, eq(organization.id, storeConnections.workspaceId))
+      .where(eq(storeConnections.id, id))
+      .get()
+    if (!row) return undefined
+    const { provider, shop, credentialsJson, webhookId, ...workspace } = row
+    return {
+      workspace,
+      connection: { id, provider, shop, credentialsJson, webhookId: webhookId ?? undefined } satisfies StoreConnectionRecord,
+    }
+  }
+
+  async deleteStoreConnection(id: string) {
+    const deleted = await this.database
+      .delete(storeConnections)
+      .where(and(eq(storeConnections.workspaceId, await this.workspace()), eq(storeConnections.id, id)))
+      .run()
+    return deleted.changes > 0
+  }
+
+  async setStoreProductLink(connectionId: string, link: StoreProductLink, now: number) {
+    const values = {
+      printed: link.printed,
+      modelRequestId: link.modelRequestId ?? null,
+      consumableId: link.consumableId ?? null,
+      updatedAt: now,
+    }
+    await this.database
+      .insert(storeProductLinks)
+      .values({ workspaceId: await this.workspace(), connectionId, productId: link.productId, ...values })
+      .onConflictDoUpdate({
+        target: [storeProductLinks.workspaceId, storeProductLinks.connectionId, storeProductLinks.productId],
+        set: values,
+      })
+      .run()
+  }
+
+  async storeProductLink(connectionId: string, productId: string) {
+    const row = await this.database
+      .select()
+      .from(storeProductLinks)
+      .where(
+        and(
+          eq(storeProductLinks.workspaceId, await this.workspace()),
+          eq(storeProductLinks.connectionId, connectionId),
+          eq(storeProductLinks.productId, productId),
+        ),
+      )
+      .get()
+    return row && mapStoreProductLink(row)
+  }
+
+  async listStoreProducts(): Promise<StoreProductView[]> {
+    const workspaceId = await this.workspace()
+    // One row per product, so the list costs the products orders named, not every line ever received.
+    const seen = this.database
+      .select({
+        connectionId: storeOrderLines.connectionId,
+        productId: storeOrderLines.productId,
+        orders: countDistinct(storeOrderLines.orderId).as('orders'),
+        latestAt: max(storeOrderLines.receivedAt).as('latest_at'),
+      })
+      .from(storeOrderLines)
+      .where(and(eq(storeOrderLines.workspaceId, workspaceId), isNotNull(storeOrderLines.productId)))
+      .groupBy(storeOrderLines.connectionId, storeOrderLines.productId)
+      .as('store_products')
+    // The lines of each product's latest delivery give its title; the first of them by order and line wins.
+    const latest = await this.database
+      .select({
+        connectionId: seen.connectionId,
+        productId: seen.productId,
+        orders: seen.orders,
+        latestAt: seen.latestAt,
+        title: storeOrderLines.title,
+      })
+      .from(seen)
+      .innerJoin(
+        storeOrderLines,
+        and(
+          eq(storeOrderLines.workspaceId, workspaceId),
+          eq(storeOrderLines.connectionId, seen.connectionId),
+          eq(storeOrderLines.productId, seen.productId),
+          eq(storeOrderLines.receivedAt, seen.latestAt),
+        ),
+      )
+      .orderBy(desc(seen.latestAt), asc(storeOrderLines.orderId), asc(storeOrderLines.lineId))
+      .all()
+    const links = await this.database.select().from(storeProductLinks).where(eq(storeProductLinks.workspaceId, workspaceId)).all()
+    const linked = new Map(links.map((link) => [`${link.connectionId}\u0000${link.productId}`, mapStoreProductLink(link)]))
+    const products = new Map<string, StoreProductView>()
+    for (const { connectionId, productId, orders, title } of latest) {
+      const key = `${connectionId}\u0000${productId}`
+      if (products.has(key)) continue
+      const link = linked.get(key)
+      products.set(key, { connectionId, productId: productId!, title, orders, ...(link && { link }) })
+    }
+    return [...products.values()]
+  }
+
+  async listStoreModels(): Promise<StoreModelView[]> {
+    const rows = await this.database
+      .select({ id: requests.id, name: requests.name, fileName: requests.fileName, archivedAt: requests.archivedAt })
+      .from(requests)
+      .where(and(eq(requests.workspaceId, await this.workspace()), isNotNull(requests.filePath), isNotNull(requests.fileName)))
+      .orderBy(desc(requests.updatedAt), asc(requests.id))
+      .all()
+    return rows.map(({ archivedAt, fileName, ...row }) => ({ ...row, fileName: fileName!, archived: archivedAt !== null }))
+  }
+
+  async recordStoreOrder(connectionId: string, order: StoreOrder, now: number) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      let recorded = 0
+      for (const line of order.lines) {
+        const inserted = await tx
+          .insert(storeOrderLines)
+          .values({
+            workspaceId,
+            connectionId,
+            orderId: order.id,
+            lineId: line.id,
+            orderNumber: order.number,
+            productId: line.productId,
+            title: line.title,
+            quantity: line.quantity,
+            receivedAt: now,
+          })
+          .onConflictDoNothing()
+          .run()
+        recorded += inserted.changes
+      }
+      await tx
+        .update(storeConnections)
+        .set({ receivedAt: now })
+        .where(and(eq(storeConnections.workspaceId, workspaceId), eq(storeConnections.id, connectionId)))
+        .run()
+      return recorded
+    })
+  }
+
   async listPendingOrders(since: number): Promise<PendingOrder[]> {
     const rows = await this.database
       .select()
@@ -4336,6 +5033,355 @@ export class DrizzleRepository implements Repository {
     const pruned = await this.database
       .delete(pendingOrders)
       .where(and(eq(pendingOrders.workspaceId, await this.workspace()), lte(pendingOrders.receivedAt, before)))
+      .run()
+    return pruned.changes
+  }
+
+  async listWebhookEndpoints() {
+    const rows = await this.database
+      .select()
+      .from(webhookEndpoints)
+      .where(eq(webhookEndpoints.workspaceId, await this.workspace()))
+      .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id))
+      .all()
+    return rows.map(mapWebhookEndpoint)
+  }
+
+  /** Adds an endpoint unless the workspace already has the most it may; false when it has, checked under the workspace lock. */
+  async createWebhookEndpoint(endpoint: { id: string; url: string; events: WebhookEventType[]; secretEncrypted: string }, now: number) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const existing = await tx
+        .select({ id: webhookEndpoints.id })
+        .from(webhookEndpoints)
+        .where(eq(webhookEndpoints.workspaceId, workspaceId))
+        .all()
+      if (existing.length >= MAX_WEBHOOK_ENDPOINTS) return false
+      await tx
+        .insert(webhookEndpoints)
+        .values({
+          workspaceId,
+          id: endpoint.id,
+          url: endpoint.url,
+          eventsJson: JSON.stringify(endpoint.events),
+          enabled: true,
+          secretEncrypted: endpoint.secretEncrypted,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      return true
+    })
+  }
+
+  /**
+   * Changes an endpoint's events or switch; turning it on starts its failing streak afresh and clears an automatic
+   * switch-off. Its URL never changes, so its signing secret is only ever shared with the receiver it was made for.
+   */
+  async updateWebhookEndpoint(id: string, changes: { events?: WebhookEventType[]; enabled?: boolean }, now: number) {
+    const updated = await this.database
+      .update(webhookEndpoints)
+      .set({
+        ...(changes.events === undefined ? {} : { eventsJson: JSON.stringify(changes.events) }),
+        ...(changes.enabled === undefined ? {} : { enabled: changes.enabled, failingSince: null, switchedOffAt: null }),
+        updatedAt: now,
+      })
+      .where(and(eq(webhookEndpoints.workspaceId, await this.workspace()), eq(webhookEndpoints.id, id)))
+      .run()
+    return updated.changes === 1
+  }
+
+  /** Deletes an endpoint with its deliveries; events no other delivery needs go with the next prune. */
+  async deleteWebhookEndpoint(id: string) {
+    const deleted = await this.database
+      .delete(webhookEndpoints)
+      .where(and(eq(webhookEndpoints.workspaceId, await this.workspace()), eq(webhookEndpoints.id, id)))
+      .run()
+    return deleted.changes === 1
+  }
+
+  /** An endpoint's newest deliveries with the type of event each carries, for its delivery log. */
+  async listWebhookDeliveries(endpointId: string, limit: number): Promise<WebhookDeliveryLogEntry[]> {
+    const workspaceId = await this.workspace()
+    const rows = await this.database
+      .select({
+        id: webhookDeliveries.id,
+        type: webhookOutbox.type,
+        status: webhookDeliveries.status,
+        attempts: webhookDeliveries.attempts,
+        attemptBase: webhookDeliveries.attemptBase,
+        responseStatus: webhookDeliveries.responseStatus,
+        durationMs: webhookDeliveries.durationMs,
+        error: webhookDeliveries.error,
+        createdAt: webhookDeliveries.createdAt,
+        nextAttemptAt: webhookDeliveries.nextAttemptAt,
+      })
+      .from(webhookDeliveries)
+      .innerJoin(
+        webhookOutbox,
+        and(eq(webhookOutbox.workspaceId, webhookDeliveries.workspaceId), eq(webhookOutbox.id, webhookDeliveries.eventId)),
+      )
+      .where(and(eq(webhookDeliveries.workspaceId, workspaceId), eq(webhookDeliveries.endpointId, endpointId)))
+      .orderBy(desc(webhookDeliveries.createdAt), desc(webhookDeliveries.id))
+      .limit(limit)
+      .all()
+    return rows.map((row) => ({
+      id: row.id,
+      type: row.type as WebhookSentType,
+      status: row.status,
+      attempts: row.attempts - row.attemptBase,
+      responseStatus: row.responseStatus ?? undefined,
+      durationMs: row.durationMs ?? undefined,
+      error: row.error ?? undefined,
+      createdAt: row.createdAt,
+      nextAttemptAt: row.status === 'pending' ? (row.nextAttemptAt ?? undefined) : undefined,
+    }))
+  }
+
+  /**
+   * Queues the test event for one endpoint alone, due at once; false when the endpoint is gone or off, since a claim
+   * would refuse it. Its `id` is new each time, so a receiver that dedupes still sees every test.
+   */
+  async queueWebhookTestEvent(endpointId: string, data: WebhookTestData, now: number) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      const endpoint = await tx
+        .select({ id: webhookEndpoints.id })
+        .from(webhookEndpoints)
+        .where(and(eq(webhookEndpoints.workspaceId, workspaceId), eq(webhookEndpoints.id, endpointId), eq(webhookEndpoints.enabled, true)))
+        .get()
+      if (!endpoint) return false
+      const eventId = crypto.randomUUID()
+      await tx
+        .insert(webhookOutbox)
+        .values({ workspaceId, id: eventId, type: WEBHOOK_TEST_EVENT_TYPE, payloadJson: JSON.stringify(data), createdAt: now })
+        .run()
+      await tx
+        .insert(webhookDeliveries)
+        .values({
+          workspaceId,
+          id: crypto.randomUUID(),
+          endpointId,
+          eventId,
+          status: 'pending',
+          attempts: 0,
+          nextAttemptAt: now,
+          createdAt: now,
+        })
+        .run()
+      return true
+    })
+  }
+
+  /**
+   * Makes a failed delivery pending again with a fresh run of attempts, due at once. It keeps its `id` and its event's,
+   * so a receiver that handled it after all can dedupe. Its attempt counter carries on from where it stopped, with the
+   * run counted from `attemptBase`, so a sender still holding an earlier attempt can never record over a new one. It
+   * counts as made now, so the delivery log keeps it, and its event, for the whole retention period after the resend.
+   */
+  async resendWebhookDelivery(id: string, now: number) {
+    const resent = await this.database
+      .update(webhookDeliveries)
+      .set({
+        status: 'pending',
+        attemptBase: sql`${webhookDeliveries.attempts}`,
+        createdAt: now,
+        nextAttemptAt: now,
+        completedAt: null,
+        lastAttemptAt: null,
+        responseStatus: null,
+        durationMs: null,
+        error: null,
+      })
+      .where(
+        and(
+          eq(webhookDeliveries.workspaceId, await this.workspace()),
+          eq(webhookDeliveries.id, id),
+          eq(webhookDeliveries.status, 'failed'),
+        ),
+      )
+      .run()
+    return resent.changes === 1
+  }
+
+  /** Every workspace with a delivery due on an enabled endpoint; deployment-wide, so the delivery sweep can scope to each. */
+  async workspacesWithDueWebhookDeliveries(now: number) {
+    const rows = await this.database
+      .selectDistinct({ workspaceId: webhookDeliveries.workspaceId })
+      .from(webhookDeliveries)
+      .innerJoin(
+        webhookEndpoints,
+        and(eq(webhookEndpoints.workspaceId, webhookDeliveries.workspaceId), eq(webhookEndpoints.id, webhookDeliveries.endpointId)),
+      )
+      .where(and(eq(webhookDeliveries.status, 'pending'), lte(webhookDeliveries.nextAttemptAt, now), eq(webhookEndpoints.enabled, true)))
+      .all()
+    return rows.map(({ workspaceId }) => workspaceId)
+  }
+
+  /** Pending deliveries to enabled endpoints whose next attempt is due, longest waiting first. */
+  async dueWebhookDeliveries(now: number, limit: number): Promise<DueWebhookDelivery[]> {
+    const workspaceId = await this.workspace()
+    const rows = await this.database
+      .select({
+        id: webhookDeliveries.id,
+        endpointId: webhookDeliveries.endpointId,
+        attempts: webhookDeliveries.attempts,
+        attemptBase: webhookDeliveries.attemptBase,
+        eventId: webhookOutbox.id,
+        type: webhookOutbox.type,
+        payloadJson: webhookOutbox.payloadJson,
+        createdAt: webhookOutbox.createdAt,
+      })
+      .from(webhookDeliveries)
+      .innerJoin(
+        webhookEndpoints,
+        and(eq(webhookEndpoints.workspaceId, webhookDeliveries.workspaceId), eq(webhookEndpoints.id, webhookDeliveries.endpointId)),
+      )
+      .innerJoin(
+        webhookOutbox,
+        and(eq(webhookOutbox.workspaceId, webhookDeliveries.workspaceId), eq(webhookOutbox.id, webhookDeliveries.eventId)),
+      )
+      .where(
+        and(
+          eq(webhookDeliveries.workspaceId, workspaceId),
+          eq(webhookDeliveries.status, 'pending'),
+          lte(webhookDeliveries.nextAttemptAt, now),
+          eq(webhookEndpoints.enabled, true),
+        ),
+      )
+      .orderBy(asc(webhookDeliveries.nextAttemptAt), asc(webhookDeliveries.createdAt), asc(webhookDeliveries.id))
+      .limit(limit)
+      .all()
+    return rows.map((row) => ({
+      id: row.id,
+      endpointId: row.endpointId,
+      attempts: row.attempts,
+      attemptBase: row.attemptBase,
+      event: {
+        id: row.eventId,
+        type: row.type as WebhookSentType,
+        createdAt: row.createdAt,
+        data: JSON.parse(row.payloadJson) as unknown,
+      },
+    }))
+  }
+
+  /**
+   * Takes a due delivery's next attempt, unless another sweep took it first or its endpoint is off: counts the attempt,
+   * holds the delivery until `heldUntil`, so a sender that dies mid-attempt leaves it due again then instead of losing
+   * it, and returns where to send it. The endpoint's row is locked first, so switching it off either lands before the
+   * claim, which then fails, or waits until the claim is made.
+   */
+  async claimWebhookDelivery(id: string, attempts: number, now: number, heldUntil: number): Promise<WebhookDestination | undefined> {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      const delivery = await tx
+        .select({ endpointId: webhookDeliveries.endpointId })
+        .from(webhookDeliveries)
+        .where(and(eq(webhookDeliveries.workspaceId, workspaceId), eq(webhookDeliveries.id, id)))
+        .get()
+      if (!delivery) return undefined
+      const endpoint = and(eq(webhookEndpoints.workspaceId, workspaceId), eq(webhookEndpoints.id, delivery.endpointId))
+      const enabled = await tx
+        .update(webhookEndpoints)
+        .set({ updatedAt: sql`${webhookEndpoints.updatedAt}` })
+        .where(and(endpoint, eq(webhookEndpoints.enabled, true)))
+        .run()
+      if (enabled.changes !== 1) return undefined
+      const claimed = await tx
+        .update(webhookDeliveries)
+        .set({ attempts: attempts + 1, nextAttemptAt: heldUntil, lastAttemptAt: now })
+        .where(
+          and(
+            eq(webhookDeliveries.workspaceId, workspaceId),
+            eq(webhookDeliveries.id, id),
+            eq(webhookDeliveries.status, 'pending'),
+            eq(webhookDeliveries.attempts, attempts),
+            lte(webhookDeliveries.nextAttemptAt, now),
+          ),
+        )
+        .run()
+      if (claimed.changes !== 1) return undefined
+      return await tx
+        .select({ url: webhookEndpoints.url, secretEncrypted: webhookEndpoints.secretEncrypted })
+        .from(webhookEndpoints)
+        .where(endpoint)
+        .get()
+    })
+  }
+
+  /**
+   * Records attempt number `attempt` of a delivery, unless a later attempt has been claimed since, and keeps its
+   * endpoint's failing streak: a delivered event ends it, and a failed attempt starts it if none is running. A failed
+   * attempt that finds the streak long enough switches the endpoint off in the same transaction, so a delivery that
+   * succeeded meanwhile always wins; `switchedOff` is true only for the attempt that switched it off.
+   */
+  async recordWebhookAttempt(id: string, attempt: number, record: WebhookAttemptRecord, now: number) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx): Promise<{ switchedOff: boolean }> => {
+      const delivery = and(
+        eq(webhookDeliveries.workspaceId, workspaceId),
+        eq(webhookDeliveries.id, id),
+        eq(webhookDeliveries.attempts, attempt),
+      )
+      const row = await tx.select({ endpointId: webhookDeliveries.endpointId }).from(webhookDeliveries).where(delivery).get()
+      if (!row) return { switchedOff: false }
+      const done = record.outcome !== 'retry'
+      const recorded = await tx
+        .update(webhookDeliveries)
+        .set({
+          status: record.outcome === 'retry' ? 'pending' : record.outcome,
+          nextAttemptAt: done ? null : record.retryAt,
+          responseStatus: record.responseStatus ?? null,
+          durationMs: Math.round(record.durationMs),
+          error: record.error ?? null,
+          completedAt: done ? now : null,
+        })
+        .where(delivery)
+        .run()
+      if (recorded.changes !== 1) return { switchedOff: false }
+      const endpoint = and(eq(webhookEndpoints.workspaceId, workspaceId), eq(webhookEndpoints.id, row.endpointId))
+      if (record.outcome === 'succeeded') {
+        await tx.update(webhookEndpoints).set({ failingSince: null }).where(endpoint).run()
+        return { switchedOff: false }
+      }
+      await tx
+        .update(webhookEndpoints)
+        .set({ failingSince: sql`coalesce(${webhookEndpoints.failingSince}, ${now})` })
+        .where(endpoint)
+        .run()
+      const failing = await tx.select({ failingSince: webhookEndpoints.failingSince }).from(webhookEndpoints).where(endpoint).get()
+      if (!failing?.failingSince || !webhookSwitchOffDue(failing.failingSince, now)) return { switchedOff: false }
+      const switched = await tx
+        .update(webhookEndpoints)
+        .set({ enabled: false, switchedOffAt: now, updatedAt: now })
+        .where(and(endpoint, eq(webhookEndpoints.enabled, true), eq(webhookEndpoints.failingSince, failing.failingSince)))
+        .run()
+      return { switchedOff: switched.changes === 1 }
+    })
+  }
+
+  /** Deletes deliveries made, or last resent, before `before`, then events no delivery needs any more. */
+  async pruneWebhookDeliveries(before: number) {
+    const workspaceId = await this.workspace()
+    const pruned = await this.database
+      .delete(webhookDeliveries)
+      .where(and(eq(webhookDeliveries.workspaceId, workspaceId), lt(webhookDeliveries.createdAt, before)))
+      .run()
+    await this.database
+      .delete(webhookOutbox)
+      .where(
+        and(
+          eq(webhookOutbox.workspaceId, workspaceId),
+          notExists(
+            this.database
+              .select({ id: webhookDeliveries.id })
+              .from(webhookDeliveries)
+              .where(and(eq(webhookDeliveries.workspaceId, workspaceId), eq(webhookDeliveries.eventId, webhookOutbox.id))),
+          ),
+        ),
+      )
       .run()
     return pruned.changes
   }
@@ -4491,7 +5537,7 @@ export class DrizzleRepository implements Repository {
       const completed = await this.getCompletedUploadFrom(tx, operation.payload.uploadId, operation.payload.ownerId)
       if (completed) return completed
       await this.insertRequest(tx, operation.payload.requestId, {
-        ...(await this.withStoredPrinter(tx, operation.payload.request)),
+        ...(await this.withStoredInventory(tx, operation.payload.request)),
         filePath: operation.payload.destinationPath,
       })
       await tx
@@ -4574,6 +5620,7 @@ export class DrizzleRepository implements Repository {
         .set({ state: 'committed', updatedAt: Date.now() })
         .where(and(eq(operations.workspaceId, await this.workspace()), eq(operations.id, id)))
         .run()
+      await this.recordRequestEvent(tx, 'request.updated', operation.payload.requestId)
       return operation.payload.requestId
     })
   }
@@ -4587,7 +5634,7 @@ export class DrizzleRepository implements Repository {
       const existing = await this.getRequestFrom(tx, operation.payload.newRequestId)
       if (!existing) {
         await this.insertRequest(tx, operation.payload.newRequestId, {
-          ...(await this.withStoredPrinter(tx, operation.payload.request)),
+          ...(await this.withStoredInventory(tx, operation.payload.request)),
           filePath: operation.payload.destinationPath,
         })
       }
@@ -4693,15 +5740,27 @@ export class DrizzleRepository implements Repository {
     const profiles = filters.printType ? await this.listInventory('printers') : []
     return requestConditions(await this.workspace(), filters, query, profiles, options)
   }
-  /** A journaled request without its printer once that was deleted, so replaying the journal lands it unassigned. */
-  private async withStoredPrinter<Request extends Pick<NewPrintRequest, 'printerId'>>(db: DatabaseExecutor, request: Request) {
-    if (!request.printerId) return request
-    const stored = await db
-      .select({ id: printers.id })
-      .from(printers)
-      .where(and(eq(printers.workspaceId, await this.workspace()), eq(printers.id, request.printerId)))
-      .get()
-    return stored ? request : { ...request, printerId: undefined }
+  /** A journaled request without the printer or material that was deleted since, so replaying the journal lands it unassigned and in the default material. */
+  private async withStoredInventory<Request extends Pick<NewPrintRequest, 'printerId' | 'materialId'>>(
+    db: DatabaseExecutor,
+    request: Request,
+  ) {
+    const workspaceId = await this.workspace()
+    const printer = request.printerId
+      ? await db
+          .select({ id: printers.id })
+          .from(printers)
+          .where(and(eq(printers.workspaceId, workspaceId), eq(printers.id, request.printerId)))
+          .get()
+      : undefined
+    const material = request.materialId
+      ? await db
+          .select({ id: consumables.id })
+          .from(consumables)
+          .where(and(eq(consumables.workspaceId, workspaceId), eq(consumables.id, request.materialId)))
+          .get()
+      : undefined
+    return { ...request, printerId: printer?.id, materialId: material?.id }
   }
 
   private async insertRequest(db: DatabaseExecutor, id: string, request: NewPrintRequest) {
@@ -4738,6 +5797,9 @@ export class DrizzleRepository implements Repository {
         filePath: request.filePath,
         quantity: request.quantity,
         ownerUserId: request.ownerUserId,
+        contactName: request.contact?.name,
+        contactEmail: request.contact?.email,
+        trackingToken: newTrackingToken(),
         notes: request.notes,
         sourceUrl: request.sourceUrl,
         sourceImageUrl: request.sourceImageUrl,
@@ -4746,6 +5808,7 @@ export class DrizzleRepository implements Repository {
         printType: request.printerId ? null : request.requestedPrintType,
         printerId: request.printerId,
         automaticPrinterAssignment: request.automaticPrinterAssignment ?? false,
+        materialId: request.materialId,
         createdAt: now,
         updatedAt: now,
       })
@@ -4791,6 +5854,7 @@ export class DrizzleRepository implements Repository {
         ])
         .run()
     }
+    await this.recordRequestEvent(db, 'request.created', id)
   }
 
   async reconcileWorkflow() {
@@ -4972,6 +6036,58 @@ export class DrizzleRepository implements Repository {
       .set({ ...(input.filePath ? { filePath: input.filePath } : {}), updatedAt: Date.now() })
       .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, input.id)))
       .run()
+    await this.recordWebhookEvents(db, ['copies.moved', 'copies.ready'], async () => {
+      const request = await this.getRequestFrom(db, input.id)
+      return request ? copyMoveEvents(request, input) : []
+    })
+  }
+
+  private async recordRequestEvent(db: DatabaseExecutor, type: 'request.created' | 'request.updated' | 'request.archived', id: string) {
+    await this.recordWebhookEvents(db, [type], async () => {
+      const request = await this.getRequestFrom(db, id)
+      return request ? [requestEvent(type, request)] : []
+    })
+  }
+
+  /**
+   * Writes events to the webhook outbox with a pending delivery for each enabled endpoint that wants them, in the
+   * caller's transaction, so a change and its events commit together. Builds nothing when no endpoint wants any of `types`.
+   */
+  private async recordWebhookEvents(db: DatabaseExecutor, types: readonly WebhookEventType[], events: () => Promise<WebhookEventData[]>) {
+    const workspaceId = await this.workspace()
+    const endpoints = (
+      await db
+        .select({ id: webhookEndpoints.id, eventsJson: webhookEndpoints.eventsJson })
+        .from(webhookEndpoints)
+        .where(and(eq(webhookEndpoints.workspaceId, workspaceId), eq(webhookEndpoints.enabled, true)))
+        .all()
+    ).map((endpoint) => ({ id: endpoint.id, events: webhookEndpointEvents(endpoint.eventsJson) }))
+    if (!endpoints.some((endpoint) => types.some((type) => endpoint.events.includes(type)))) return
+    const now = Date.now()
+    for (const event of await events()) {
+      const subscribers = endpoints.filter((endpoint) => endpoint.events.includes(event.type))
+      if (subscribers.length === 0) continue
+      const eventId = crypto.randomUUID()
+      await db
+        .insert(webhookOutbox)
+        .values({ workspaceId, id: eventId, type: event.type, payloadJson: JSON.stringify(event.data), createdAt: now })
+        .run()
+      await db
+        .insert(webhookDeliveries)
+        .values(
+          subscribers.map((endpoint) => ({
+            workspaceId,
+            id: crypto.randomUUID(),
+            endpointId: endpoint.id,
+            eventId,
+            status: 'pending' as const,
+            attempts: 0,
+            nextAttemptAt: now,
+            createdAt: now,
+          })),
+        )
+        .run()
+    }
   }
 }
 

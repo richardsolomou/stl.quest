@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type { Locator, Page } from '@playwright/test'
+import type { BrowserContext, Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures/test'
 import { createAssetKey } from '../src/core/assetKeys'
 import { e2eContainer, e2eDataRoot } from './fixtures/environment'
@@ -24,9 +25,14 @@ test.beforeAll(async () => {
   if (captureScreenshots) await fs.mkdir(screenshots, { recursive: true })
 })
 
+// The journey runs as chapters, in order, against one deployment. Each chapter starts from the data and signed-in browser
+// the one before it left, so a chapter skips when the one before it did not finish. Keep each chapter well inside its
+// timeout: a check that needs no journey state goes in an isolated spec instead (see docs/development/e2e-testing.md).
+const multipleSelectionModifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+let journeyBrowser: Awaited<ReturnType<BrowserContext['storageState']>> | undefined
+
 test('manages a fair print queue and assigns work to printers', async ({ page }) => {
   test.setTimeout(180_000)
-  const multipleSelectionModifier = process.platform === 'darwin' ? 'Meta' : 'Control'
   const printerName = 'Resin Station With A Long Descriptive Name'
   await optimizePageForE2E(page)
   await page.goto('/')
@@ -1381,84 +1387,9 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await screenshot(page, 'card-move-closes-dialog')
   await dragCard(page, 'first-model', 'up_next', 'todo')
 
-  // Regression: a stalled model fetch must surface an error with a retry instead of
-  // sitting on "loading model…" forever and leaving the modal dead to clicks.
-  await page.route('**/api/files/**', () => {}) // never fulfils — simulates a hung asset-store read
-  await requestCard(page, 'first-model').click()
-  await expect(page.getByText('loading model…')).toBeVisible()
-  // The modal's controls stay usable while the model load is in flight.
-  await page.getByRole('button', { name: 'Edit' }).click()
-  await expect(page.getByRole('button', { name: 'Save changes' })).toBeEnabled()
-  await expect(page.getByText("couldn't load this model")).toBeVisible({ timeout: 30_000 })
-  const retryModel = page.getByRole('button', { name: 'retry' })
-  await expect(retryModel).toBeVisible()
-  await screenshot(page, 'stl-viewer-load-error')
-  // Retrying re-initiates the load — still stalled here, so it returns to the loading state.
-  await retryModel.click()
-  await expect(page.getByText('loading model…')).toBeVisible()
-  await page.unroute('**/api/files/**')
-  // The modal still responds to input despite the failed load.
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0)
-
   await upload(page, { name: 'oversized-model', printType: 'Resin', buffer: boxStl('oversized-model', 150, 150, 100) })
   await expect(requestCard(page, 'oversized-model').getByLabel('Fits no printer')).toBeVisible({ timeout: 30_000 })
   await screenshot(page, 'oversized-model-alert')
-
-  await page.route('**/api/upload', async (route) => {
-    await route.fulfill({
-      status: 423,
-      contentType: 'application/json',
-      body: JSON.stringify({ error: 'storage migration is in progress — uploads are temporarily paused' }),
-    })
-  })
-  await page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' }).click()
-  await page.getByRole('button', { name: 'Upload files' }).click()
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({ name: 'paused-upload.stl', mimeType: 'model/stl', buffer: boxStl('paused-upload', 10, 10, 10) })
-  await page.getByRole('button', { name: 'Add 1 print' }).click()
-  await expect(page.getByText('Uploads are paused while storage is moving. Wait for the migration to finish.')).toBeVisible({
-    timeout: 15_000,
-  })
-  await screenshot(page, 'upload-paused-during-migration')
-  await page.unroute('**/api/upload')
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('alertdialog', { name: 'Discard this draft?' }).getByRole('button', { name: 'Discard' }).click()
-
-  // A file moved away mid-upload fails with an explanation, and its upload is deleted so it frees the owner's slot.
-  const movingModel = test.info().outputPath('moved-upload.stl')
-  await fs.writeFile(movingModel, boxStl('moved-upload', 10, 10, 10))
-  await page.route('**/api/upload/*', async (route) => {
-    if (route.request().method() !== 'PATCH') return await route.continue()
-    await fs.rename(movingModel, `${movingModel}.moved`).catch(() => undefined)
-    await route.abort('connectionreset')
-  })
-  await page.getByRole('button', { name: 'Add a print' }).click()
-  await page.getByRole('button', { name: 'Upload files' }).click()
-  await page.locator('input[type=file]').setInputFiles(movingModel)
-  const movedPrintType = page.getByLabel('Print type for moved-upload')
-  if (await movedPrintType.count()) await choose(movedPrintType, 'Resin')
-  const deleted = page.waitForRequest((request) => request.method() === 'DELETE' && request.url().includes('/api/upload/'))
-  await page.getByRole('button', { name: 'Add 1 print' }).click()
-  await deleted
-  const movedMessage = page.getByText('This file was moved, renamed, or changed after you added it. Remove it and add it again.')
-  await expect(movedMessage).toBeVisible({ timeout: 30_000 })
-  await movedMessage.scrollIntoViewIfNeeded()
-  await screenshot(page, 'upload-file-moved')
-  await page.unroute('**/api/upload/*')
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('alertdialog', { name: 'Discard this draft?' }).getByRole('button', { name: 'Discard' }).click()
-
-  // A model the browser cannot render keeps its placeholder, which names the model's own format.
-  await page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' }).click()
-  await page.getByRole('button', { name: 'Upload files' }).click()
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({ name: 'unreadable.obj', mimeType: 'model/obj', buffer: Buffer.from('v 0 0 0\nf 1 2 3\n') })
-  await expect(page.getByRole('dialog', { name: 'Add a print' }).getByText('obj', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('alertdialog', { name: 'Discard this draft?' }).getByRole('button', { name: 'Discard' }).click()
 
   await page.setViewportSize({ width: 760, height: 480 })
   const pageHeightBeforeFilters = await documentHeight(page)
@@ -1603,7 +1534,14 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Choose where your models live' })).toHaveCount(0)
   await expect(page.locator('[data-status="todo"]').first()).toBeVisible()
+  journeyBrowser = await page.context().storageState()
+})
 
+test('prints, stocks, and connects the queue, then opens a second workspace', async ({ page }) => {
+  test.skip(!journeyBrowser, 'Picks up where the queue chapter ends, so it runs only straight after it.')
+  test.setTimeout(180_000)
+  await page.context().setStorageState(journeyBrowser!)
+  await optimizePageForE2E(page)
   await page.goto('/about')
   await expect(page.getByText('STL Quest is open source under the GNU Affero General Public License v3.0.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Source code' })).toHaveAttribute(
@@ -2119,6 +2057,47 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menuitem', { name: 'Assign printer' })).toHaveCount(0)
+  // An admin picks the filament a print is made in, and its card shows that filament's colour.
+  await requestCard(page, 'plate-hull').click()
+  const hullDialog = page.getByRole('dialog', { name: 'plate-hull' })
+  await expect(hullDialog.getByRole('definition').filter({ hasText: 'Prusament PLA · Galaxy Silver (default)' })).toBeVisible()
+  await hullDialog.getByRole('button', { name: 'Edit' }).click()
+  const filamentChoice = hullDialog.getByRole('combobox', { name: 'Filament', exact: true })
+  await expect(filamentChoice).toContainText('Prusament PLA · Galaxy Silver (default)')
+  await filamentChoice.click()
+  await expect(page.getByRole('option', { name: 'Prusament PLA · Lipstick Red', exact: true })).toBeVisible()
+  await screenshotThemes(page, 'request-material-picker')
+  // At phone width the long material names still fit the open list; resizing closes it, so it opens again.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('option', { name: 'Prusament PLA · Lipstick Red', exact: true })).toHaveCount(0)
+  await filamentChoice.click()
+  await expect(page.getByRole('option', { name: 'Prusament PLA · Lipstick Red', exact: true })).toBeInViewport()
+  await screenshot(page, 'request-material-picker-narrow')
+  await page.getByRole('option', { name: 'Prusament PLA · Lipstick Red', exact: true }).click()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(filamentChoice).toContainText('Prusament PLA · Lipstick Red')
+  await screenshotThemes(page, 'request-material-chosen')
+  // A filament is no material for resin, so moving the print to a resin printer clears it, and so does changing the print type.
+  const hullPrinter = hullDialog.getByRole('combobox', { name: 'Printer', exact: true })
+  await choose(hullPrinter, 'Elegoo Mars 3')
+  await choose(hullPrinter, 'Bambu Lab X1 Carbon')
+  await expect(filamentChoice).toContainText('Prusament PLA · Galaxy Silver (default)')
+  await choose(filamentChoice, 'Prusament PLA · Lipstick Red')
+  const hullPrintType = hullDialog.getByRole('combobox', { name: 'Print type', exact: true })
+  await choose(hullPrintType, 'Resin')
+  await choose(hullPrintType, 'Filament')
+  await expect(filamentChoice).toContainText('Prusament PLA · Galaxy Silver (default)')
+  await choose(hullPrinter, 'Bambu Lab X1 Carbon')
+  await choose(filamentChoice, 'Prusament PLA · Lipstick Red')
+  await hullDialog.getByRole('button', { name: 'Save changes' }).click()
+  await expect(hullDialog).toBeHidden()
+  await expect(requestCard(page, 'plate-hull').getByTitle('Made in Prusament PLA · Lipstick Red')).toBeVisible()
+  await screenshotThemes(page, 'request-material-card')
+  await requestCard(page, 'plate-hull').click()
+  await expect(hullDialog.getByRole('definition').filter({ hasText: 'Prusament PLA · Lipstick Red' })).toBeVisible()
+  await screenshotThemes(page, 'request-material-details')
+  await page.keyboard.press('Escape')
+  await expect(hullDialog).toBeHidden()
   await selectRequestCards(page, ['plate-hull', 'plate-turret'], multipleSelectionModifier)
   // Less frequent actions wait in More, so the bar stays the same size.
   await page.getByRole('toolbar', { name: 'Selection actions' }).getByRole('button', { name: 'More' }).click()
@@ -2226,6 +2205,30 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
       .click()
     await expect(requestCard(page, name)).toHaveCount(0)
   }
+  // An API token reads the workspace from outside the app, shown once, and stops working once revoked.
+  await page.goto('/settings/api')
+  await page.getByRole('button', { name: 'New token' }).click()
+  const tokenDialog = page.getByRole('dialog', { name: 'New API token' })
+  await tokenDialog.getByLabel('Name').fill('Order form')
+  await tokenDialog.getByRole('button', { name: 'Create token' }).click()
+  const apiToken = (await page
+    .getByRole('dialog', { name: 'Copy your token' })
+    .getByText(/^stlq_api_/)
+    .textContent())!
+  await screenshot(page, 'api-token')
+  await page.getByRole('dialog', { name: 'Copy your token' }).getByRole('button', { name: 'Done' }).click()
+  const listPrinters = () => page.request.get('/api/v1/printers', { headers: { authorization: `Bearer ${apiToken}` } })
+  const printersRead = await listPrinters()
+  expect(printersRead.status()).toBe(200)
+  expect(((await printersRead.json()) as { data: unknown[] }).data.length).toBeGreaterThan(0)
+  await page.reload()
+  await expect(page.getByText('Order form')).toBeVisible()
+  await expect(page.getByText(/Last used/)).toBeVisible()
+  await screenshot(page, 'api-tokens')
+  await page.getByRole('button', { name: 'Revoke', exact: true }).click()
+  await page.getByRole('alertdialog', { name: 'Revoke “Order form”?' }).getByRole('button', { name: 'Revoke token' }).click()
+  await expect(page.getByText('No tokens yet.')).toBeVisible()
+  expect((await listPrinters()).status()).toBe(401)
   // Spoolman sends its spools with a write-only token, and a filament they match takes its stock from them.
   await page.goto('/settings/spoolman')
   await page.getByRole('button', { name: 'Create token' }).click()
@@ -2281,6 +2284,67 @@ test('manages a fair print queue and assigns work to printers', async ({ page })
   await unlinkedPrints.getByRole('button', { name: 'Mark personal' }).click()
   await expect(page.getByText('Every print found its plate.')).toBeVisible()
   await expect(page.getByRole('list', { name: 'Recent prints' })).toContainText('Personal')
+  // A Shopify store signs each paid order with its app's client secret; the products it names wait for a model and material.
+  const storeSecret = 'e2e-shopify-client-secret'
+  const storeId = await seedStoreConnection('northside-prints.myshopify.com', storeSecret)
+  const paidOrder = await fs.readFile(path.join(process.cwd(), 'src/adapters/stores/fixtures/shopify-orders-paid.json'))
+  const sendOrder = (secret: string) =>
+    page.request.post(`/api/stores/shopify/${storeId}`, {
+      headers: {
+        'content-type': 'application/json',
+        'x-shopify-topic': 'orders/paid',
+        'x-shopify-hmac-sha256': crypto.createHmac('sha256', secret).update(paidOrder).digest('base64'),
+      },
+      data: paidOrder,
+    })
+  expect((await sendOrder('not-the-client-secret')).status()).toBe(401)
+  expect((await sendOrder(storeSecret)).status()).toBe(204)
+  await page.getByLabel('Settings sections').getByRole('link', { name: 'Online stores' }).click()
+  await expect(page.getByRole('region', { name: 'northside-prints.myshopify.com' })).toContainText('Receiving')
+  const storeProducts = page.getByRole('group', { name: 'Products' })
+  const storeProduct = (title: string) => storeProducts.getByRole('listitem').filter({ hasText: title })
+  await expect(storeProduct('Articulated Dragon')).toContainText('1 order · Not chosen yet')
+  await screenshot(page, 'online-stores-products')
+  await storeProduct('Articulated Dragon').getByRole('button', { name: 'Choose what Articulated Dragon prints as' }).click()
+  const productDialog = page.getByRole('dialog', { name: 'What Articulated Dragon prints as' })
+  await productDialog.getByRole('combobox', { name: 'Model' }).click()
+  await productDialog.getByRole('combobox', { name: 'Model' }).press('ArrowDown')
+  const modelOption = page.getByRole('option').first()
+  const modelFile = (await modelOption.textContent())!.match(/\(([^)]+)\)/)![1]
+  await modelOption.click()
+  await productDialog.getByRole('combobox', { name: 'Material' }).click()
+  const materialOption = page.getByRole('option').nth(1)
+  const materialName = (await materialOption.textContent())!.trim()
+  await materialOption.click()
+  await expect(productDialog).toContainText('Saved')
+  await screenshot(page, 'online-stores-product')
+  await productDialog.getByRole('button', { name: 'Done' }).click()
+  await storeProduct('Sticker pack').getByRole('button', { name: 'Choose what Sticker pack prints as' }).click()
+  await page.getByRole('dialog', { name: 'What Sticker pack prints as' }).getByRole('switch', { name: 'Print this product' }).click()
+  await page.getByRole('dialog', { name: 'What Sticker pack prints as' }).getByRole('button', { name: 'Done' }).click()
+  await page.reload()
+  await expect(storeProduct('Articulated Dragon')).toContainText(`${modelFile} · ${materialName}`)
+  await expect(storeProduct('Sticker pack')).toContainText('Not printed')
+  await expect(storeProduct('Planter')).toContainText('Not chosen yet')
+  // A replayed delivery records nothing twice.
+  expect((await sendOrder(storeSecret)).status()).toBe(204)
+  await page.reload()
+  await expect(storeProduct('Planter')).toContainText('1 order ·')
+  // Only a myshopify.com address serves the Admin API, so a custom domain is refused before anything is sent.
+  await page.getByRole('button', { name: 'Connect store' }).click()
+  const connectStoreDialog = page.getByRole('dialog', { name: 'Connect a store' })
+  await connectStoreDialog.getByLabel('Store address').fill('shop.example.com')
+  await connectStoreDialog.getByLabel('Client ID').fill('client-id')
+  await connectStoreDialog.getByLabel('Client secret').fill('client-secret')
+  await expect(connectStoreDialog.getByRole('alert')).toHaveText(
+    'Enter the store’s myshopify.com address; a custom domain doesn’t work here.',
+  )
+  await expect(connectStoreDialog.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled()
+  await connectStoreDialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('region', { name: 'northside-prints.myshopify.com' }).getByRole('button', { name: 'Disconnect' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect' }).click()
+  await expect(page.getByText('No stores connected yet.')).toBeVisible()
+  expect((await sendOrder(storeSecret)).status()).toBe(401)
   await page.getByLabel('Settings sections').getByRole('link', { name: 'Spoolman' }).click()
   await page.getByLabel('Settings sections').getByRole('link', { name: 'Consumables' }).click()
   await page.getByRole('button', { expanded: false }).filter({ hasText: '3 colours' }).click()
@@ -2803,6 +2867,41 @@ async function longPress(card: Locator) {
 async function screenshot(page: Page, name: string) {
   if (!captureScreenshots) return
   await page.screenshot({ path: path.join(screenshots, `${name}.png`), fullPage: true })
+}
+
+/**
+ * Connects a Shopify store the way the connect dialog stores one, without reaching Shopify: its credentials encrypted with
+ * the deployment's key and no webhook to remove on disconnect.
+ */
+async function seedStoreConnection(shop: string, clientSecret: string) {
+  const id = crypto.randomUUID()
+  const script = [
+    "const crypto=require('node:crypto');const fs=require('node:fs');const path=require('node:path');const {DatabaseSync}=require('node:sqlite')",
+    'const [dataDir,id,shop,clientSecret]=process.argv.slice(1)',
+    "const keyFile=path.join(dataDir,'integration-secrets.key')",
+    'const configured=process.env.INTEGRATIONS_ENCRYPTION_KEY?.trim()',
+    "if(!configured&&!fs.existsSync(keyFile))fs.writeFileSync(keyFile,crypto.randomBytes(32),{mode:0o600,flag:'wx'})",
+    "const key=configured?Buffer.from(configured,'base64url'):fs.readFileSync(keyFile)",
+    "const iv=crypto.randomBytes(12);const cipher=crypto.createCipheriv('aes-256-gcm',key,iv)",
+    "const ciphertext=Buffer.concat([cipher.update(JSON.stringify({clientId:'e2e-client-id',clientSecret}),'utf8'),cipher.final()])",
+    "const credentials=JSON.stringify({version:1,iv:iv.toString('base64url'),tag:cipher.getAuthTag().toString('base64url'),ciphertext:ciphertext.toString('base64url')})",
+    "const db=new DatabaseSync(path.join(dataDir,'stlquest.sqlite'));db.exec('PRAGMA busy_timeout=5000')",
+    "const workspaces=db.prepare('SELECT id FROM organization').all();if(workspaces.length!==1)throw new Error('expected one workspace')",
+    "db.prepare('INSERT INTO store_connections (workspace_id,id,provider,shop,credentials_json,created_at) VALUES (?,?,?,?,?,?)').run(workspaces[0].id,id,'shopify',shop,credentials,Date.now())",
+  ].join(';')
+  const args = ['-e', script, path.join(e2eDataRoot, 'data'), id, shop, clientSecret]
+  if (process.env.PLAYWRIGHT_DEV_SERVER || process.env.PLAYWRIGHT_FAST_SERVER) await execFileAsync('node', args)
+  else await execFileAsync('docker', ['exec', e2eContainer('main'), 'node', ...args])
+  return id
+}
+
+/** The light screenshot, then the same state in the dark theme the journey runs in. */
+async function screenshotThemes(page: Page, name: string) {
+  if (!captureScreenshots) return
+  await page.emulateMedia({ colorScheme: 'light' })
+  await screenshot(page, name)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await screenshot(page, `${name}-dark`)
 }
 
 async function writeStoredModel(modelPath: string, contents: Buffer) {

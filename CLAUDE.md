@@ -51,7 +51,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it defines the layout (`src/core`
 - Schema change → `changing-the-database` skill (generate migrations, never edit applied ones).
 - Anything an operator configures (env vars, volumes, ports, upload formats) → `shipping-deploy-config` skill (README, `.env.example`, docker-compose, TrueNAS, Unraid all move together).
 - TrueNAS and Unraid are self-hosted packages. Never expose hosted-service-only configuration in either installer.
-- Features extend the e2e journey spec and add colocated `*.test.ts`; bug fixes carry a regression test in the same PR.
+- Features add e2e coverage, in an isolated spec unless they need state the journey built (`extending-e2e` skill), and add colocated `*.test.ts`; bug fixes carry a regression test in the same PR.
 
 ## Changesets and releases
 
@@ -68,7 +68,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it defines the layout (`src/core`
 
 ## Landing page
 
-- The hosted service's public pages are app routes: `/` for signed-out visitors, `/home`, `/terms`, `/privacy`, plus `/sitemap.xml`, `/robots.txt`, and `/llms.txt`. They exist only when `STLQUEST_HOSTED=true`; a self-hosted install keeps its sign-in and setup screen at `/`, redirects `/home`, and returns 404 for the rest. `src/client/landing/site.ts` decides (`showsLanding`) and lists the pages.
+- The hosted service's public pages are app routes: `/` for signed-out visitors, `/home`, `/terms`, `/privacy`, `/delete-account` (the deletion page app stores link to), plus `/sitemap.xml`, `/robots.txt`, and `/llms.txt`. They exist only when `STLQUEST_HOSTED=true`; a self-hosted install keeps its sign-in and setup screen at `/`, redirects `/home`, and returns 404 for the rest. `src/client/landing/site.ts` decides (`showsLanding`) and lists the pages.
 - Every other page carries `noindex` through the root `robots` meta tag, and `/api/**` responses through `X-Robots-Tag`; landing routes override the meta tag through `landingHead`.
 - Product facts on the landing page and in `llms.txt` come from `src/core` (workflow, plans, storage providers, model formats). When a feature changes something the page only states in prose, update `src/client/landing/` in the same PR. Read `docs/landing/PRODUCT.md` and `docs/landing/DESIGN.md` before changing it.
 

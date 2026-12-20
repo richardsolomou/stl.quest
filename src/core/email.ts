@@ -31,16 +31,25 @@ export type EmailContent = {
   note: string
   /** The closing line naming who sent the email, in the recipient's language. */
   footer: string
+  /** A link below the footer that stops these emails, for recipients without an account to turn them off in. */
+  unsubscribe?: { label: string; url: string }
   /** Raw markup for the header and list, used only to lay out the default custom template around its placeholders. */
   brandHtml?: string
   itemsHtml?: string
 }
 
 export type EmailTemplate = { subject: string; html: string }
-export type EmailPlaceholder = 'name' | 'workspace' | 'prints' | 'link' | 'logo'
+export type EmailPlaceholder = 'name' | 'workspace' | 'prints' | 'link' | 'logo' | 'trackingLink' | 'stage'
+
+/** Every stage email offers the print-ready email's placeholders, plus the request's tracking link and the stage's name. */
+const stagePlaceholders = ['name', 'workspace', 'prints', 'link', 'logo', 'trackingLink', 'stage'] as const
 
 export const emailTemplateKinds = [
-  { id: 'print-ready', placeholders: ['name', 'workspace', 'prints', 'link', 'logo'] },
+  { id: 'request-received', placeholders: stagePlaceholders },
+  { id: 'request-printing', placeholders: stagePlaceholders },
+  { id: 'request-finishing', placeholders: stagePlaceholders },
+  { id: 'print-ready', placeholders: stagePlaceholders },
+  { id: 'request-archived', placeholders: stagePlaceholders },
   { id: 'invite', placeholders: ['workspace', 'link', 'logo'] },
 ] as const satisfies readonly { id: string; placeholders: readonly EmailPlaceholder[] }[]
 
@@ -92,6 +101,7 @@ function emailText(content: EmailContent) {
     content.note,
     '',
     content.footer,
+    ...(content.unsubscribe ? [`${content.unsubscribe.label}: ${content.unsubscribe.url}`] : []),
   ].join('\n')
 }
 
@@ -148,18 +158,39 @@ function emailHtml(content: EmailContent) {
     `<p style="margin:0 0 16px;${font};font-size:13px;line-height:20px;color:#5f645c">${escapeHtml(content.note)}</p>`,
     '</td></tr></table>',
     `<p style="margin:16px 0 0;${font};font-size:12px;line-height:18px;color:#8a8e86">${escapeHtml(content.footer)}</p>`,
+    content.unsubscribe ? unsubscribeHtml(content.unsubscribe) : '',
     '</td></tr></table></body></html>',
   ].join('')
+}
+
+/** The unsubscribe line, which the standard layout puts under the footer and a custom template gets appended. */
+export function unsubscribeHtml(unsubscribe: { label: string; url: string }) {
+  return `<p style="margin:8px 0 0;${font};font-size:12px;line-height:18px;color:#8a8e86"><a href="${escapeHtml(unsubscribe.url)}" style="color:#5f645c">${escapeHtml(unsubscribe.label)}</a></p>`
+}
+
+/**
+ * A custom template's HTML with the unsubscribe line added before the body closes, or at the end without one, so no
+ * template can leave out a recipient's way to stop the emails.
+ */
+export function withUnsubscribeHtml(html: string, unsubscribe: { label: string; url: string }) {
+  const line = unsubscribeHtml(unsubscribe)
+  const closing = html.toLowerCase().lastIndexOf('</body>')
+  return closing === -1 ? `${html}${line}` : `${html.slice(0, closing)}${line}${html.slice(closing)}`
 }
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`)
 }
 
+/** Whether a trimmed address is shaped like one and fits; the server checks it fully on save. */
+export function plausibleEmailAddress(address: string) {
+  return address.length <= MAX_EMAIL_ADDRESS_LENGTH && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)
+}
+
 /** A reply-to address that can be stored: empty, or shaped like an address. The server checks it fully on save. */
 export function plausibleReplyTo(value: string) {
   const address = value.trim()
-  return address === '' || (address.length <= MAX_EMAIL_ADDRESS_LENGTH && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))
+  return address === '' || plausibleEmailAddress(address)
 }
 
 /** A sender name that can be stored: one line, within the length a From header allows here. */

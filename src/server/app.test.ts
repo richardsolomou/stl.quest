@@ -1,10 +1,22 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAssetKey } from '../core/assetKeys'
-import { member, organization, subscription, user } from '../db/schema'
+import {
+  account as accountTable,
+  member,
+  organization,
+  subscription,
+  user,
+  webhookDeliveries,
+  webhookEndpoints,
+  webhookOutbox,
+} from '../db/schema'
+import type { AuthContext } from 'better-auth'
 import type { WorkLocker } from './workLock'
 
 async function signUp(instance: Awaited<ReturnType<typeof import('./app').app>>, email: string, name: string) {
@@ -15,6 +27,17 @@ async function signUp(instance: Awaited<ReturnType<typeof import('./app').app>>,
       .map((cookie) => cookie.split(';')[0])
       .join('; '),
   })
+}
+
+/** Stores a webhook endpoint for `request.created` straight through a workspace's repository, as a seed. */
+async function seedWebhookEndpoint(
+  repository: { createWebhookEndpoint(endpoint: import('../core/webhooks').NewWebhookEndpoint, now: number): Promise<boolean> },
+  url: string,
+) {
+  const { webhookEndpointInput } = await import('./webhooks')
+  const { endpoint } = webhookEndpointInput({ url, events: ['request.created'] }, { publicOnly: false })
+  expect(await repository.createWebhookEndpoint(endpoint, Date.now())).toBe(true)
+  return endpoint
 }
 
 async function stubManagedStorage() {
@@ -366,6 +389,127 @@ describe('app initialization', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('delivers due webhooks and prunes old deliveries in workspaces nobody opened since the restart, until it closes', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-webhooks-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const received: string[] = []
+    const server = http.createServer((request, response) => {
+      received.push(String(request.headers['stlquest-event-id']))
+      request.resume().on('end', () => response.writeHead(204).end())
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as { port: number }
+    const { DrizzleRepository } = await import('../db/repository')
+    const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    await seed.database.insert(organization).values({ id: 'farm', name: 'Farm', slug: 'farm', createdAt: new Date() }).run()
+    const endpoint = await seedWebhookEndpoint(await seed.scoped('farm'), `http://127.0.0.1:${port}/hooks`)
+    const queue = async (database: typeof seed.database, id: string, createdAt: number) => {
+      await database.insert(webhookOutbox).values({ workspaceId: 'farm', id, type: 'request.created', payloadJson: '{}', createdAt }).run()
+      await database
+        .insert(webhookDeliveries)
+        .values({
+          workspaceId: 'farm',
+          id: `delivery-${id}`,
+          endpointId: endpoint.id,
+          eventId: id,
+          status: 'pending',
+          nextAttemptAt: createdAt,
+          createdAt,
+        })
+        .run()
+    }
+    await queue(seed.database, 'due', Date.now())
+    // Older than the delivery log keeps, so the first prune removes it before any sweep can send it.
+    await queue(seed.database, 'expired', 0)
+    await seed.close()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const { app } = await import('./app')
+      const instance = await app()
+      const deliveries = async () =>
+        (await instance.repository.database.select().from(webhookDeliveries).all()).map(({ eventId, status }) => [eventId, status])
+
+      await vi.waitFor(async () => expect(await deliveries()).toEqual([['due', 'succeeded']]))
+      expect(received).toEqual(['due'])
+      await queue(instance.repository.database, 'later', Date.now())
+      await vi.advanceTimersByTimeAsync(5_000)
+      await vi.waitFor(() => expect(received).toEqual(['due', 'later']))
+
+      await instance.close()
+      // Every sweep stopped with the app, so none is left to run on its closed database.
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('emails the admins of a workspace whose endpoint its delivery sweep switches off', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-webhook-switch-off-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    // A port nothing listens on, so every attempt fails to connect.
+    const closed = http.createServer()
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve))
+    const { port } = closed.address() as { port: number }
+    await new Promise((resolve) => closed.close(resolve))
+    const { DrizzleRepository } = await import('../db/repository')
+    const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    const joined = new Date()
+    await seed.database.insert(organization).values({ id: 'farm', name: 'Farm', slug: 'farm', createdAt: joined }).run()
+    await seed.database
+      .insert(user)
+      .values({ id: 'owner', name: 'Owner', email: 'owner@example.com', emailVerified: true, createdAt: joined, updatedAt: joined })
+      .run()
+    await seed.database
+      .insert(member)
+      .values({ id: 'farm-owner', organizationId: 'farm', userId: 'owner', role: 'owner', createdAt: joined })
+      .run()
+    const url = `http://127.0.0.1:${port}/hooks`
+    const endpoint = await seedWebhookEndpoint(await seed.scoped('farm'), url)
+    const now = Date.now()
+    await seed.database
+      .update(webhookEndpoints)
+      .set({ failingSince: now - 4 * 24 * 3_600_000 })
+      .where(eq(webhookEndpoints.id, endpoint.id))
+      .run()
+    await seed.database
+      .insert(webhookOutbox)
+      .values({ workspaceId: 'farm', id: 'due', type: 'request.created', payloadJson: '{}', createdAt: now })
+      .run()
+    await seed.database
+      .insert(webhookDeliveries)
+      .values({
+        workspaceId: 'farm',
+        id: 'delivery-due',
+        endpointId: endpoint.id,
+        eventId: 'due',
+        status: 'pending',
+        nextAttemptAt: now,
+        createdAt: now,
+      })
+      .run()
+    await seed.close()
+    // The deployment's mail server, standing in for SMTP: it records each message the app sends through it.
+    const sent: import('../adapters/email').EmailMessage[] = []
+    const email = await import('../adapters/email')
+    vi.spyOn(email, 'buildEmailDelivery').mockReturnValue({
+      send: async (message) => void sent.push(message),
+      verify: async () => undefined,
+    })
+
+    const { app } = await import('./app')
+    const instance = await app()
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 10_000 })
+    expect(sent[0]).toMatchObject({ to: 'owner@example.com', subject: 'A webhook endpoint in Farm was switched off' })
+    expect(sent[0].text).toContain(`127.0.0.1:${port}/hooks`)
+    const [stored] = await instance.repository.database.select().from(webhookEndpoints).all()
+    expect(stored).toMatchObject({ enabled: false })
+    await instance.close()
+    expect(sent).toHaveLength(1)
   })
 
   it('reloads only the workspace whose storage migration completes', async () => {
@@ -1208,9 +1352,14 @@ describe('app initialization', () => {
     await (await instance.workspace(makerHeaders, makerFarm.slug)).assets.write('todo/own.stl', new Uint8Array([1, 2, 3]))
     const makerStorage = path.join(process.env.PRINTS_DIR, makerFarm.id)
 
+    const capture = vi.spyOn(instance.telemetry, 'capture')
+
     await expect(instance.deleteAccount(adminHeaders, admin.identity.id)).rejects.toThrow()
     await expect(instance.deleteAccount(adminHeaders, maker.identity.id)).resolves.toEqual({ deletedWorkspaceCount: 1 })
 
+    expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([
+      [admin.identity.id, 'account_deleted', { deleted_by: 'super_admin', deleted_workspace_count: 1 }],
+    ])
     expect(await instance.repository.workspaceById(makerFarm.id)).toBeUndefined()
     await expect(fs.promises.stat(makerStorage)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await (await instance.repository.scoped(adminFarm.id)).getRequest(sharedRequestId)).toBeUndefined()
@@ -1300,6 +1449,220 @@ describe('app initialization', () => {
       .run()
 
     await expect(instance.deleteAccount(adminHeaders, former.identity.id)).resolves.toEqual({ deletedWorkspaceCount: 1 })
+  })
+
+  it('lets a signed-in user delete their own account and the workspaces only they use', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-own-account-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    const makerHeaders = await signUp(instance, 'maker@example.com', 'Maker')
+    await instance.workspace(adminHeaders)
+    const maker = await instance.workspace(makerHeaders)
+    const makerFarm = await instance.createWorkspace(makerHeaders, 'Maker farm')
+
+    expect(await instance.accountDeletionPreview(makerHeaders)).toEqual({
+      deletedWorkspaces: ['Maker farm'],
+      blockingWorkspaces: [],
+      lastSuperAdmin: false,
+      cancelsSubscription: false,
+    })
+    const capture = vi.spyOn(instance.telemetry, 'capture')
+
+    await expect(instance.deleteOwnAccount(makerHeaders)).resolves.toEqual({ deletedWorkspaceCount: 1 })
+
+    expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([
+      [maker.identity.id, 'account_deleted', { deleted_by: 'self', deleted_workspace_count: 1 }],
+    ])
+    expect(await instance.repository.workspaceById(makerFarm.id)).toBeUndefined()
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.identity.id }))
+    expect(await instance.auth.api.getSession({ headers: makerHeaders })).toBeNull()
+  })
+
+  it('keeps the only super admin from deleting their account while other accounts remain', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-own-last-super-admin-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    await signUp(instance, 'maker@example.com', 'Maker')
+    const admin = await instance.workspace(adminHeaders)
+    expect(admin.identity.superAdmin).toBe(true)
+
+    expect(await instance.accountDeletionPreview(adminHeaders)).toMatchObject({ lastSuperAdmin: true })
+    await expect(instance.deleteOwnAccount(adminHeaders)).rejects.toMatchObject({ status: 409 })
+
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: admin.identity.id, role: 'super_admin' }))
+    expect(await instance.auth.api.getSession({ headers: adminHeaders })).toMatchObject({ user: { id: admin.identity.id } })
+  })
+
+  it('shows the owner of a shared workspace what blocks deleting their account, and deletes nothing', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-own-shared-owner-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    const ownerHeaders = await signUp(instance, 'owner@example.com', 'Owner')
+    const requesterHeaders = await signUp(instance, 'requester@example.com', 'Requester')
+    await instance.workspace(adminHeaders)
+    const owner = await instance.workspace(ownerHeaders)
+    const ownerFarm = await instance.createWorkspace(ownerHeaders, 'Owner farm')
+    await instance.createWorkspace(ownerHeaders, 'Solo farm')
+    const requester = await instance.workspace(requesterHeaders)
+    await instance.repository.database
+      .insert(member)
+      .values({
+        id: 'requester-in-owner-farm',
+        organizationId: ownerFarm.id,
+        userId: requester.identity.id,
+        role: 'member',
+        createdAt: new Date(),
+      })
+      .run()
+
+    expect(await instance.accountDeletionPreview(ownerHeaders)).toEqual({
+      deletedWorkspaces: ['Solo farm'],
+      blockingWorkspaces: ['Owner farm'],
+      lastSuperAdmin: false,
+      cancelsSubscription: false,
+    })
+    await expect(instance.deleteOwnAccount(ownerHeaders)).rejects.toMatchObject({ status: 409 })
+
+    expect(await instance.repository.workspaceById(ownerFarm.id)).toBeDefined()
+    expect(await instance.auth.api.getSession({ headers: ownerHeaders })).toMatchObject({ user: { id: owner.identity.id } })
+  })
+
+  it('refuses to delete the account of a user a super admin is impersonating', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-own-impersonated-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const superAdminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    const makerHeaders = await signUp(instance, 'maker@example.com', 'Maker')
+    await instance.workspace(superAdminHeaders)
+    const maker = await instance.workspace(makerHeaders)
+    const impersonated = await instance.auth.api.impersonateUser({
+      body: { userId: maker.identity.id },
+      headers: superAdminHeaders,
+      returnHeaders: true,
+    })
+
+    await expect(instance.deleteOwnAccount(new Headers({ cookie: sessionCookies(impersonated.headers) }))).rejects.toMatchObject({
+      status: 403,
+    })
+
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.identity.id }))
+  })
+
+  describe('with Stripe billing', () => {
+    const cancelledInStripe: string[] = []
+    let stripeFails = false
+    let stripeFailsFor: string | undefined
+
+    beforeEach(() => {
+      cancelledInStripe.length = 0
+      stripeFails = false
+      stripeFailsFor = undefined
+      vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_secret')
+      vi.stubEnv('STRIPE_WEBHOOK_SECRET', 'whsec_secret')
+      vi.stubEnv('STRIPE_SUPPORTER_PRICE_ID', 'price_supporter')
+      vi.stubEnv('STRIPE_PRO_PRICE_ID', 'price_pro')
+      // Stripe is the one dependency a test cannot run; this stands in for its subscriptions API.
+      vi.doMock('stripe', () => ({
+        Stripe: class {
+          subscriptions = {
+            cancel: async (id: string) => {
+              if (stripeFails || id === stripeFailsFor) throw new Error('Stripe is unreachable')
+              cancelledInStripe.push(id)
+              return { id, status: 'canceled' }
+            },
+          }
+        },
+      }))
+    })
+
+    afterEach(() => vi.doUnmock('stripe'))
+
+    async function subscriber(slug: string) {
+      temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), `stlquest-app-${slug}-`))
+      vi.stubEnv('DATA_DIR', path.join(temporary, 'data'))
+      vi.stubEnv('PRINTS_DIR', path.join(temporary, 'prints'))
+      await stubManagedStorage()
+      const { app } = await import('./app')
+      const instance = await app()
+      const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+      const subscriberHeaders = await signUp(instance, 'subscriber@example.com', 'Subscriber')
+      await instance.workspace(adminHeaders)
+      const { identity } = await instance.workspace(subscriberHeaders)
+      const now = new Date()
+      await instance.repository.database
+        .insert(subscription)
+        .values({
+          id: 'subscriber-plan',
+          plan: 'supporter',
+          referenceId: identity.id,
+          stripeSubscriptionId: 'sub_supporter',
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      return { instance, headers: subscriberHeaders, identity }
+    }
+
+    it('cancels an active subscription at once when a paying user deletes their own account', async () => {
+      const { instance, headers, identity } = await subscriber('delete-own-subscriber')
+
+      expect(await instance.accountDeletionPreview(headers)).toMatchObject({ cancelsSubscription: true })
+      await expect(instance.deleteOwnAccount(headers)).resolves.toMatchObject({ deletedWorkspaceCount: expect.any(Number) })
+
+      expect(cancelledInStripe).toEqual(['sub_supporter'])
+      expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: identity.id }))
+      expect(await instance.repository.hasBillableSubscription(identity.id)).toBe(false)
+    })
+
+    it('keeps a plan Stripe already cancelled from looking billable when a later cancellation fails', async () => {
+      const { instance, headers, identity } = await subscriber('delete-own-subscriber-partial-cancel')
+      const now = new Date()
+      await instance.repository.database
+        .insert(subscription)
+        .values({
+          id: 'subscriber-pro',
+          plan: 'pro',
+          referenceId: identity.id,
+          stripeSubscriptionId: 'sub_pro',
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      stripeFailsFor = 'sub_pro'
+
+      await expect(instance.deleteOwnAccount(headers)).rejects.toMatchObject({ status: 502 })
+
+      expect(await instance.repository.listBillableSubscriptions(identity.id)).toEqual([
+        { id: 'subscriber-pro', stripeSubscriptionId: 'sub_pro' },
+      ])
+    })
+
+    it('deletes nothing and keeps the user signed in when Stripe cannot cancel the subscription', async () => {
+      const { instance, headers, identity } = await subscriber('delete-own-subscriber-stripe-down')
+      stripeFails = true
+
+      const capture = vi.spyOn(instance.telemetry, 'capture')
+
+      await expect(instance.deleteOwnAccount(headers)).rejects.toMatchObject({ status: 502 })
+
+      expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([])
+
+      expect(await instance.auth.api.getSession({ headers })).toMatchObject({ user: { id: identity.id } })
+      expect(await instance.repository.hasBillableSubscription(identity.id)).toBe(true)
+    })
   })
 
   it('keeps included storage working in a surviving co-owned workspace after deleting the account that claimed it', async () => {
@@ -1397,6 +1760,218 @@ describe('app initialization', () => {
     )
 
     expect(response.status).toBe(423)
+  })
+})
+
+describe('Sign in with Apple accounts', () => {
+  let temporary: string | undefined
+  /** What Apple's revocation endpoint was sent, and whether the Apple link still held its token at that moment. */
+  let revocations: { token: string; storedAtRevocation: boolean }[]
+  let appleAnswer: 'confirms' | 'unavailable' | 'unknown-token'
+
+  beforeEach(async () => {
+    revocations = []
+    appleAnswer = 'confirms'
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-apple-'))
+    vi.stubEnv('DATA_DIR', path.join(temporary, 'data'))
+    vi.stubEnv('PRINTS_DIR', path.join(temporary, 'prints'))
+    vi.stubEnv('AUTH_APPLE_CLIENT_ID', 'quest.stl.web')
+    vi.stubEnv('AUTH_APPLE_TEAM_ID', 'ABCDE12345')
+    vi.stubEnv('AUTH_APPLE_KEY_ID', 'KEY1234567')
+    vi.stubEnv(
+      'AUTH_APPLE_PRIVATE_KEY',
+      crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' }),
+    )
+  })
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    await (await import('./app')).resetApp()
+    vi.resetModules()
+    if (temporary) await fs.promises.rm(temporary, { recursive: true, force: true })
+  })
+
+  /** An app with an admin and a maker who linked Apple, and Apple's revocation endpoint standing by. */
+  async function appleMember() {
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    const makerHeaders = await signUp(instance, 'maker@example.com', 'Maker')
+    await instance.workspace(adminHeaders)
+    const { identity } = await instance.workspace(makerHeaders)
+    const context = await instance.auth.$context
+    const { setTokenUtil } = await import('better-auth/oauth2')
+    await context.internalAdapter.createAccount({
+      userId: identity.id,
+      providerId: 'apple',
+      accountId: '001234.apple',
+      accessToken: await setTokenUtil('apple-access', context as unknown as AuthContext),
+      refreshToken: await setTokenUtil('apple-refresh', context as unknown as AuthContext),
+    })
+    const appleLink = async () =>
+      await instance.repository.database
+        .select({ refreshToken: accountTable.refreshToken, accessToken: accountTable.accessToken })
+        .from(accountTable)
+        .where(and(eq(accountTable.userId, identity.id), eq(accountTable.providerId, 'apple')))
+        .get()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if ((input instanceof Request ? input.url : input.toString()) !== 'https://appleid.apple.com/auth/revoke')
+          return new Response('not found', { status: 404 })
+        const token = new URLSearchParams(init?.body as URLSearchParams).get('token')!
+        revocations.push({ token, storedAtRevocation: Boolean((await appleLink())?.refreshToken) })
+        if (appleAnswer === 'unavailable') return Response.json({ error: 'server_error' }, { status: 503 })
+        if (appleAnswer === 'unknown-token') return Response.json({ error: 'invalid_grant' }, { status: 400 })
+        return new Response(null, { status: 200 })
+      }),
+    )
+    return { instance, adminHeaders, makerHeaders, maker: identity, appleLink }
+  }
+
+  it('revokes the Apple grant before a user’s own deletion removes their credentials', async () => {
+    const { instance, makerHeaders, maker } = await appleMember()
+
+    await expect(instance.deleteOwnAccount(makerHeaders)).resolves.toMatchObject({ deletedWorkspaceCount: expect.any(Number) })
+
+    expect(revocations).toEqual([{ token: 'apple-refresh', storedAtRevocation: true }])
+    expect(await instance.repository.database.select().from(accountTable).where(eq(accountTable.userId, maker.id)).all()).toEqual([])
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
+  })
+
+  it('revokes the Apple grant before a super admin’s deletion removes the account’s credentials', async () => {
+    const { instance, adminHeaders, maker } = await appleMember()
+
+    await expect(instance.deleteAccount(adminHeaders, maker.id)).resolves.toMatchObject({ deletedWorkspaceCount: expect.any(Number) })
+
+    expect(revocations).toEqual([{ token: 'apple-refresh', storedAtRevocation: true }])
+    expect(await instance.repository.database.select().from(accountTable).where(eq(accountTable.userId, maker.id)).all()).toEqual([])
+  })
+
+  it('deletes nothing and keeps the user signed in when Apple does not confirm the revocation', async () => {
+    const { instance, adminHeaders, makerHeaders, maker, appleLink } = await appleMember()
+    appleAnswer = 'unavailable'
+
+    await expect(instance.deleteOwnAccount(makerHeaders)).rejects.toMatchObject({ status: 502 })
+    await expect(instance.deleteAccount(adminHeaders, maker.id)).rejects.toMatchObject({ status: 502 })
+
+    expect(revocations).toHaveLength(2)
+    expect(await appleLink()).toEqual({ refreshToken: expect.any(String), accessToken: expect.any(String) })
+    expect(await instance.auth.api.getSession({ headers: makerHeaders })).toMatchObject({ user: { id: maker.id } })
+  })
+
+  it('deletes the account when Apple no longer knows its token, as after the Services ID changes', async () => {
+    const { instance, makerHeaders, maker } = await appleMember()
+    appleAnswer = 'unknown-token'
+
+    await expect(instance.deleteOwnAccount(makerHeaders)).resolves.toMatchObject({ deletedWorkspaceCount: expect.any(Number) })
+
+    expect(revocations).toHaveLength(1)
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
+  })
+
+  it('signs the person out and forgets the Apple tokens when they stop using Apple with STL Quest', async () => {
+    const { instance, makerHeaders, maker, appleLink } = await appleMember()
+
+    await instance.appleAccountChanged({ type: 'consent-revoked', sub: '001234.apple' })
+
+    expect(await instance.auth.api.getSession({ headers: makerHeaders })).toBeNull()
+    expect(await appleLink()).toEqual({ refreshToken: null, accessToken: null })
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.id }))
+    // Apple already ended the grant, so there is nothing left to revoke.
+    expect(revocations).toEqual([])
+  })
+
+  it('removes a deleted Apple account’s link, keeping an account with another way in', async () => {
+    const { instance, makerHeaders, maker, appleLink } = await appleMember()
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' })
+
+    expect(await appleLink()).toBeUndefined()
+    expect(await instance.auth.api.getSession({ headers: makerHeaders })).toBeNull()
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.id }))
+  })
+
+  it('deletes the account a deleted Apple account was the only way into', async () => {
+    const { instance, maker } = await appleMember()
+    await instance.repository.database
+      .delete(accountTable)
+      .where(and(eq(accountTable.userId, maker.id), eq(accountTable.providerId, 'credential')))
+      .run()
+
+    const capture = vi.spyOn(instance.telemetry, 'capture')
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' })
+
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
+    expect(revocations).toEqual([])
+    expect(capture.mock.calls.filter(([, event]) => event === 'account_deleted')).toEqual([
+      [maker.id, 'account_deleted', { deleted_by: 'apple', deleted_workspace_count: expect.any(Number) }],
+    ])
+  })
+
+  it('keeps the account when its other sign-in method is switched off here, since an admin can switch it back on', async () => {
+    const { instance, maker, appleLink } = await appleMember()
+    await instance.repository.database
+      .update(accountTable)
+      .set({ providerId: 'google', accountId: 'google-subject' })
+      .where(and(eq(accountTable.userId, maker.id), eq(accountTable.providerId, 'credential')))
+      .run()
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' })
+
+    expect(await appleLink()).toBeUndefined()
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.id }))
+  })
+
+  it('keeps the Apple link for Apple’s next notice when a deletion check can only refuse for now', async () => {
+    const { instance, makerHeaders, maker, appleLink } = await appleMember()
+    await instance.repository.database
+      .delete(accountTable)
+      .where(and(eq(accountTable.userId, maker.id), eq(accountTable.providerId, 'credential')))
+      .run()
+    const shared = await instance.workspace(makerHeaders)
+
+    const refused = shared.storageMigration.withAssetsLocked(
+      async () => await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' }),
+    )
+
+    await expect(refused).rejects.toMatchObject({ status: 423 })
+    expect(await appleLink()).toEqual({ refreshToken: null, accessToken: null })
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: maker.id }))
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: '001234.apple' })
+
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
+    expect(revocations).toEqual([])
+  })
+
+  it('keeps the last super admin’s account when the Apple account that was its only way in is deleted', async () => {
+    const { instance, adminHeaders } = await appleMember()
+    const { identity: admin } = await instance.workspace(adminHeaders)
+    const context = await instance.auth.$context
+    await context.internalAdapter.createAccount({ userId: admin.id, providerId: 'apple', accountId: 'admin.apple' })
+    await instance.repository.database
+      .delete(accountTable)
+      .where(and(eq(accountTable.userId, admin.id), eq(accountTable.providerId, 'credential')))
+      .run()
+
+    await instance.appleAccountChanged({ type: 'account-deleted', sub: 'admin.apple' })
+
+    expect(admin.superAdmin).toBe(true)
+    expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: admin.id }))
+  })
+
+  it('ignores a notification for an Apple account nobody linked, and email forwarding changes', async () => {
+    const { instance, makerHeaders, appleLink } = await appleMember()
+
+    await instance.appleAccountChanged({ type: 'consent-revoked', sub: 'someone-else' })
+    await instance.appleAccountChanged({ type: 'email-disabled', sub: '001234.apple' })
+
+    expect(await instance.auth.api.getSession({ headers: makerHeaders })).not.toBeNull()
+    expect(await appleLink()).toEqual({ refreshToken: expect.any(String), accessToken: expect.any(String) })
   })
 })
 

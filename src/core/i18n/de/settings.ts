@@ -95,10 +95,15 @@ export const settings: typeof en = {
     equipment: 'Ausrüstung',
     pricing: 'Preise',
     users: 'Mitglieder',
+    'request-form': 'Anfrageformular',
+    notifications: 'Benachrichtigungen',
     email: 'E-Mail',
     storage: 'Speicher',
     spoolman: 'Spoolman',
     bambuddy: 'Bambuddy',
+    'online-stores': 'Onlineshops',
+    api: 'API',
+    webhooks: 'Webhooks',
   },
   pricing: {
     title: 'Preise',
@@ -175,7 +180,8 @@ export const settings: typeof en = {
       emailed: 'Einladung per E-Mail gesendet',
       emailedHint: (email: string) => `An ${email} gesendet. Der Link unten ist derselbe.`,
       label: 'Einladungslink — teilen Sie ihn mit einer Person; er funktioniert einmal und läuft in 7 Tagen ab',
-      shownOnce: 'Der Link wird nur dieses eine Mal angezeigt. Die Person kann mit einem Passwort, Google oder Discord fortfahren.',
+      shownOnce:
+        'Der Link wird nur dieses eine Mal angezeigt. Die Person kann mit jeder Anmeldemethode fortfahren, die dieser Server anbietet.',
     },
     create: {
       title: 'Einladungslink erstellen',
@@ -904,6 +910,51 @@ export const settings: typeof en = {
       error: 'Die Spule konnte nicht geändert werden.',
     },
   },
+  api: {
+    title: 'API',
+    description:
+      'Lassen Sie Ihre Website, Skripte, Hausautomation oder einen KI-Agenten mit diesem Arbeitsbereich arbeiten. Jedes Token handelt als der Admin, der es erstellt, und funktioniert nicht mehr, sobald diese Person hier kein Eigentümer oder Admin mehr ist.',
+    loading: 'API-Tokens werden geladen…',
+    loadError: 'API-Tokens konnten nicht geladen werden',
+    tokens: {
+      title: 'Tokens',
+      description:
+        'Senden Sie ein Token als Bearer-Token. Ein Token nur zum Lesen kann nur ansehen; ein Token zum Lesen und Schreiben kann auch Änderungen vornehmen.',
+      empty: 'Noch keine Tokens.',
+      scopes: { read: 'Nur lesen', write: 'Lesen und schreiben' },
+      created: (name, date) => `Erstellt von ${name} am ${date}`,
+      lastUsed: (date) => `Zuletzt verwendet am ${date}`,
+      neverUsed: 'Nie verwendet',
+      revoke: 'Widerrufen',
+    },
+    endpoint: {
+      title: 'Endpunkt',
+      description: 'Jede Anfrage geht an diese Adresse, gefolgt vom Pfad des Endpunkts.',
+      url: 'API-URL',
+      docs: 'API-Dokumentation',
+    },
+    create: {
+      open: 'Neues Token',
+      title: 'Neues API-Token',
+      description: 'Benennen Sie es nach dem, was es verwendet, damit Sie später wissen, welches Sie widerrufen.',
+      nameLabel: 'Name',
+      namePlaceholder: 'Bestellformular der Website',
+      scopeLabel: 'Zugriff',
+      scopeHint: 'Wählen Sie „Nur lesen“, außer das Werkzeug muss Änderungen vornehmen.',
+      submit: 'Token erstellen',
+      error: 'Das Token konnte nicht erstellt werden.',
+      createdTitle: 'Token kopieren',
+      token: 'Token',
+      tokenHint:
+        'Wird nur jetzt angezeigt. Bewahren Sie es dort auf, wo das Werkzeug seine Geheimnisse speichert; wenn Sie es verlieren, widerrufen Sie es und erstellen Sie ein neues.',
+    },
+    revoke: {
+      title: (name) => `„${name}“ widerrufen?`,
+      description: 'Alles, was dieses Token verwendet, funktioniert sofort nicht mehr. Dies kann nicht rückgängig gemacht werden.',
+      confirm: 'Token widerrufen',
+      error: 'Das Token konnte nicht widerrufen werden.',
+    },
+  },
   bambuddy: {
     title: 'Bambuddy',
     description:
@@ -948,6 +999,191 @@ export const settings: typeof en = {
     },
     unknownPrinter: (name) => `${name} · kein Drucker hier hat diesen Namen`,
     untitled: 'Unbenannter Druck',
+  },
+  onlineStores: {
+    title: 'Onlineshops',
+    description:
+      'Verbinde einen Shopify- oder WooCommerce-Shop, um die Produkte seiner bezahlten Bestellungen zu sammeln, und lege fest, was jedes davon druckt.',
+    loading: 'Onlineshops werden geladen…',
+    loadError: 'Onlineshops konnten nicht geladen werden',
+    connect: 'Shop verbinden',
+    docs: 'So verbindest du einen Shop',
+    connections: {
+      title: 'Shops',
+      description: 'Jeder Shop sendet seine Bestellungen hierher, sobald sie bezahlt sind.',
+      empty: 'Noch keine Shops verbunden.',
+      receiving: 'Empfängt',
+      waiting: 'Wartet',
+      received: (when: string) => `Letzte Bestellung ${when}`,
+      none: 'Wartet auf die erste bezahlte Bestellung',
+      disconnect: 'Trennen',
+      disconnectConfirm: {
+        title: (shop: string) => `${shop} trennen?`,
+        description: 'STL Quest entfernt seinen Webhook aus dem Shop und vergisst die Produkte seiner Bestellungen und was sie drucken.',
+        confirm: 'Trennen',
+      },
+      error: 'Der Shop konnte nicht getrennt werden',
+      errorHint: 'Laden Sie die Seite neu, um zu sehen, ob der Shop noch verbunden ist, und versuchen Sie es dann erneut.',
+    },
+    dialog: {
+      title: 'Shop verbinden',
+      provider: 'Shop-Plattform',
+      providers: { shopify: 'Shopify', woocommerce: 'WooCommerce' },
+      intro: 'Erstelle eine App für deinen Shop mit dem Scope read_orders, installiere sie und kopiere ihre Zugangsdaten hierher.',
+      shop: 'Shop-Adresse',
+      shopHint: 'Seine myshopify.com-Adresse, etwa my-shop.myshopify.com.',
+      shopInvalid: 'Geben Sie die myshopify.com-Adresse des Shops ein; eine eigene Domain funktioniert hier nicht.',
+      clientId: 'Client-ID',
+      clientSecret: 'Client-Secret',
+      clientSecretHint: 'Damit signiert Shopify jede Bestellung, die es sendet.',
+      accessToken: 'Admin-API-Zugriffstoken',
+      accessTokenHint: 'Nur Apps, die vor 2026 im Shop-Admin erstellt wurden, haben eines. Lass es für eine Dev-Dashboard-App leer.',
+      submit: 'Verbinden',
+      notConnected: 'Shop nicht verbunden',
+      notConnectedHint: 'Prüfe Adresse und Zugangsdaten und ob die App mit dem Scope read_orders installiert ist.',
+      woocommerce: {
+        intro:
+          'Lege in WooCommerce einen REST-API-Schlüssel mit Lese-/Schreibrechten an und kopiere ihn hierher. STL Quest richtet damit einen Webhook für bezahlte Bestellungen ein.',
+        site: 'Website-Adresse',
+        siteHint:
+          'Ihre https://-Adresse mit dem Ordner, in dem WordPress läuft, falls es einen gibt, etwa https://shop.example.com oder https://example.com/store.',
+        siteInvalid:
+          'Gib die https://-Adresse der Website ohne Query, #Fragment oder Anmeldedaten ein; WooCommerce nimmt Schlüssel nur über https an.',
+        consumerKey: 'Consumer Key',
+        consumerSecret: 'Consumer Secret',
+        consumerSecretHint:
+          'WooCommerce zeigt es nur einmal, wenn du den Schlüssel erzeugst. Bestellungen werden mit einem eigenen Secret signiert, das STL Quest wählt.',
+        notConnectedHint: 'Prüfe Adresse und Schlüssel und ob der Schlüssel Lese-/Schreibrechte hat.',
+      },
+    },
+    products: {
+      title: 'Produkte',
+      description: 'Produkte erscheinen hier, sobald bezahlte Bestellungen sie nennen. Wähle Modell und Material für jedes.',
+      empty: 'Noch keine bezahlten Bestellungen. Ihre Produkte erscheinen hier.',
+      orders: (count: number) => `${count} ${count === 1 ? 'Bestellung' : 'Bestellungen'}`,
+      notLinked: 'Noch nicht gewählt',
+      notPrinted: 'Wird nicht gedruckt',
+      noModel: 'Kein Modell',
+      defaultMaterial: 'Standardmaterial',
+      choose: 'Wählen',
+      chooseLabel: (title: string) => `Wählen, was ${title} druckt`,
+    },
+    productDialog: {
+      title: (title: string) => `Was ${title} druckt`,
+      printed: 'Dieses Produkt drucken',
+      printedHint: 'Schalte es für Produkte aus, die du ohne Druck verkaufst.',
+      model: 'Modell',
+      modelHint: 'Eine Anfrage, deren Modelldatei dieses Produkt druckt.',
+      modelSearch: 'Anfragen mit Modell durchsuchen',
+      noModels: 'Keine Anfrage mit Modelldatei passt.',
+      archived: 'Archiviert',
+      material: 'Material',
+      defaultMaterial: 'Standardmaterial seiner Druckart',
+      materialUnavailable: 'Material nicht mehr in Gebrauch',
+      materialsLoading: 'Materialien werden geladen…',
+      materialsFailed: 'Die Materialien konnten nicht geladen werden.',
+    },
+  },
+  notifications: {
+    title: 'Benachrichtigungen',
+    description: 'Legen Sie fest, wann anfragende Personen von diesem Arbeitsbereich per E-Mail hören.',
+    loading: 'Benachrichtigungseinstellungen werden geladen…',
+    loadError: 'Benachrichtigungseinstellungen konnten nicht geladen werden',
+    stages: {
+      title: 'E-Mails an anfragende Personen',
+      description:
+        'Jede E-Mail verlinkt die Tracking-Seite der Anfrage. Eine Anfrage sendet jede E-Mail höchstens alle 10 Minuten, egal wie viele Exemplare sich bewegen.',
+      recipients:
+        'Mitglieder erhalten sie, solange sie „Meine Anfragen“ in ihren Kontoeinstellungen nicht ausschalten. Jemand ohne Konto erhält sie an die eingetragene Adresse, mit einem Link zum Abbestellen.',
+      kinds: {
+        received: { name: 'Anfrage erhalten', description: 'Wenn eine Anfrage gestellt wird, egal auf welchem Weg.' },
+        printing: { name: 'Im Druck', description: 'Wenn Exemplare zu Im Druck wechseln.' },
+        finishing: { name: 'Nachbearbeitung', description: 'Wenn Exemplare zur Nachbearbeitung wechseln.' },
+        ready: { name: 'Exemplare fertig', description: 'Wenn Exemplare zu Fertig wechseln.' },
+        archived: { name: 'Anfrage archiviert', description: 'Wenn die Anfrage archiviert wird.' },
+      },
+    },
+    notConfigured: 'Der E-Mail-Versand ist noch nicht eingerichtet, daher warten diese E-Mails, bis er es ist.',
+    templatesNone: 'Verbinden Sie Ihren eigenen Mailserver, um diese E-Mails selbst zu schreiben.',
+    emailSettings: 'E-Mail-Einstellungen',
+  },
+  webhooks: {
+    title: 'Webhooks',
+    description:
+      'Sende Ereignisse an deinen eigenen Dienst, wenn in diesem Arbeitsbereich etwas passiert: eine Anfrage kommt an, Exemplare wandern weiter oder sind fertig, eine Platte ist fertig oder fehlgeschlagen. Jede Zustellung ist signiert, damit dein Dienst prüfen kann, dass sie von STL Quest kommt.',
+    loading: 'Webhooks werden geladen…',
+    loadError: 'Webhooks konnten nicht geladen werden',
+    add: 'Endpunkt hinzufügen',
+    full: (max) => `Ein Arbeitsbereich kann bis zu ${max} Endpunkte haben.`,
+    docs: 'Ereignisse, Nutzdaten und wie die Signatur geprüft wird',
+    endpoints: {
+      title: 'Endpunkte',
+      description:
+        'Jeder Endpunkt erhält die Ereignisse, die er abonniert. Eine fehlgeschlagene Zustellung wird etwa einen Tag lang wiederholt, und ein Endpunkt, bei dem drei Tage lang jeder Versuch fehlschlägt, wird abgeschaltet und die Admins erhalten eine E-Mail.',
+      empty: 'Noch keine Endpunkte. Füge einen hinzu, um Ereignisse zu senden.',
+    },
+    status: { on: 'An', off: 'Aus', switchedOff: 'Abgeschaltet', failing: 'Fehlerhaft' },
+    detail: {
+      events: (count) => `${count} ${count === 1 ? 'Ereignis' : 'Ereignisse'}`,
+      failing: (when) => `Fehlerhaft seit ${when}`,
+      switchedOff: (when) =>
+        `Am ${when} nach drei Tagen fehlgeschlagener Zustellungen abgeschaltet. Schalte ihn ein, um das Wartende zu senden.`,
+    },
+    enabled: (url) => `Ereignisse an ${url} senden`,
+    eventsLegend: 'Ereignisse',
+    events: {
+      'request.created': 'Anfrage erstellt',
+      'request.updated': 'Anfrage geändert',
+      'request.archived': 'Anfrage archiviert',
+      'request.deleted': 'Anfrage gelöscht',
+      'copies.moved': 'Exemplare verschoben',
+      'copies.ready': 'Exemplare fertig',
+      'plate.finished': 'Platte fertig',
+      'plate.failed': 'Platte fehlgeschlagen',
+      'webhook.test': 'Testereignis',
+    },
+    sendTest: 'Testereignis senden',
+    testQueued: 'Testereignis eingereiht. Seine Zustellung erscheint in wenigen Sekunden unten.',
+    showDeliveries: 'Zustellungen anzeigen',
+    hideDeliveries: 'Zustellungen ausblenden',
+    remove: 'Löschen',
+    removeConfirm: {
+      title: 'Diesen Endpunkt löschen?',
+      description:
+        'Er erhält sofort keine Ereignisse mehr, und sein Zustellprotokoll und alle noch wartenden Zustellungen werden gelöscht.',
+      confirm: 'Endpunkt löschen',
+    },
+    error: 'Der Endpunkt konnte nicht geändert werden.',
+    create: {
+      title: 'Endpunkt hinzufügen',
+      description:
+        'Wohin Ereignisse gesendet werden und welche. Um später an eine andere Adresse zu senden, füge einen weiteren Endpunkt hinzu.',
+      url: 'URL',
+      urlHint: (publicOnly) =>
+        publicOnly
+          ? 'Eine öffentliche http- oder https-Adresse.'
+          : 'Eine http- oder https-Adresse, die auch in deinem eigenen Netzwerk liegen kann.',
+      submit: 'Endpunkt hinzufügen',
+      error: 'Der Endpunkt konnte nicht hinzugefügt werden.',
+      secret: 'Signaturgeheimnis',
+      secretHint: 'Nur jetzt sichtbar. Dein Dienst prüft damit den STLQuest-Signature-Header jeder Zustellung.',
+      done: 'Fertig',
+    },
+    deliveries: {
+      title: 'Zustellungen',
+      description: 'Die letzten 30 Tage, neueste zuerst.',
+      loadError: 'Zustellungen konnten nicht geladen werden',
+      empty: 'Noch keine Zustellungen.',
+      status: { pending: 'Ausstehend', succeeded: 'Zugestellt', failed: 'Fehlgeschlagen' },
+      attempts: (count) => `${count} ${count === 1 ? 'Versuch' : 'Versuche'}`,
+      next: (when) => `Nächster Versuch ${when}`,
+      response: (code) => `HTTP ${code}`,
+      errors: { timeout: 'Zeitüberschreitung', network: 'Keine Verbindung', signing: 'Signieren fehlgeschlagen' },
+      duration: (milliseconds) => `${milliseconds} ms`,
+      resend: 'Erneut senden',
+      resendLabel: (event) => `Zustellung ${event} erneut senden`,
+      error: 'Die Zustellung konnte nicht erneut gesendet werden.',
+    },
   },
   email: {
     title: 'E-Mail',
@@ -1012,14 +1248,24 @@ export const settings: typeof en = {
       descriptionOwnServer: 'Schreiben Sie Betreff und HTML selbst. Die Nur-Text-Version behält den Standardwortlaut.',
       descriptionSaved: 'Ihre gespeicherten Vorlagen werden wieder verwendet, sobald Sie Ihren eigenen Mailserver verbinden.',
       descriptionNone: 'Verbinden Sie Ihren eigenen Mailserver, um eigene E-Mail-Vorlagen zu schreiben.',
-      kinds: { 'print-ready': 'Drucke fertig', invite: 'Einladung' },
+      kinds: {
+        'request-received': 'Anfrage erhalten',
+        'request-printing': 'Im Druck',
+        'request-finishing': 'Nachbearbeitung',
+        'print-ready': 'Exemplare fertig',
+        'request-archived': 'Anfrage archiviert',
+        invite: 'Einladung',
+      },
       placeholderDescriptions: {
         name: 'der Name der anfragenden Person',
         workspace: 'der Name dieses Arbeitsbereichs',
-        prints: 'die Liste der fertigen Drucke',
-        link: 'der Link zurück zu STL Quest',
+        prints: 'die Anfrage und wie viele Exemplare fertig sind',
+        link: 'der Link zurück zu STL Quest oder die Tracking-Seite für jemanden ohne Konto',
+        trackingLink: 'die Tracking-Seite der Anfrage',
+        stage: 'der Name der Phase, etwa Im Druck',
         logo: 'Ihr Logo oder, falls keins vorhanden ist, der Name des Arbeitsbereichs',
       },
+      inviteTitle: 'Einladungsvorlage',
       kindLabel: 'E-Mail',
       subjectLabel: 'Betreff',
       htmlLabel: 'HTML',
@@ -1037,7 +1283,7 @@ export const settings: typeof en = {
   smtp: {
     title: 'Ausgehende E-Mail',
     description:
-      'Optional. SMTP versendet Einladungen in Arbeitsbereiche, Passwort-Zurücksetzungen per Selbstbedienung und „Druck fertig“-E-Mails.',
+      'Optional. SMTP versendet Einladungen in Arbeitsbereiche, Passwort-Zurücksetzungen per Selbstbedienung und E-Mails an Anfragende.',
     sending: 'Aktiv',
     notSetUp: 'Nicht eingerichtet',
     sentFrom: (from: string) => `Nachrichten werden von ${from} gesendet.`,
@@ -1070,7 +1316,7 @@ export const settings: typeof en = {
   signIn: {
     title: 'Anmeldemethoden',
     description:
-      'Passwort, Google, Discord und OpenID Connect können gleichzeitig aktiviert werden. Bestehende Konten können einem Arbeitsbereich per Einladung beitreten oder von einem Super-Admin direkt hinzugefügt werden.',
+      'Passwort, Apple, Google, Discord und OpenID Connect können gleichzeitig aktiviert werden. Bestehende Konten können einem Arbeitsbereich per Einladung beitreten oder von einem Super-Admin direkt hinzugefügt werden.',
     status: {
       enabled: 'Aktiviert',
       disabled: 'Deaktiviert',
@@ -1119,6 +1365,13 @@ export const settings: typeof en = {
       clientId: 'Client-ID',
       clientSecret: 'Client-Secret',
       secretKeep: 'Leer lassen, um das aktuelle Secret zu behalten',
+      servicesId: 'Services ID',
+      teamId: 'Team ID',
+      keyId: 'Schlüssel-ID',
+      privateKey: 'Privater Schlüssel',
+      privateKeyKeep: 'Leer lassen, um den aktuellen Schlüssel zu behalten',
+      privateKeyHint:
+        'Fügen Sie den gesamten Inhalt der .p8-Datei ein. STL Quest signiert damit das Client-Secret für Apple und erneuert es selbst.',
       issuer: 'Issuer-URL',
       allowSignup: 'Kontoerstellung bei der Anmeldung erlauben',
       allowSignupHint:
@@ -1139,7 +1392,20 @@ export const settings: typeof en = {
     instructionsLabel: (provider: string) => `Einrichtungsanleitung für ${provider}`,
     openConsole: (console: string) => `${console} öffnen`,
     originLabel: 'STL-Quest-URL',
+    domainLabel: 'Domain',
     callbackLabel: 'Callback-URL',
+    notificationsLabel: 'Benachrichtigungs-URL',
+    apple: {
+      description: 'Mit einem Apple Account anmelden.',
+      consoleName: 'Apple Developer',
+      steps: [
+        'Erstellen Sie unter „Certificates, Identifiers & Profiles“ eine Services ID und aktivieren Sie dafür „Sign in with Apple“.',
+        'Konfigurieren Sie sie mit der Domain unten und fügen Sie die Callback-URL unten genau wie angezeigt als „Return URL“ hinzu.',
+        'Erstellen Sie unter „Keys“ einen Schlüssel mit aktiviertem „Sign in with Apple“ und laden Sie dessen .p8-Datei herunter. Apple erlaubt den Download nur einmal.',
+        'Tragen Sie in den „Sign in with Apple“-Einstellungen Ihrer App ID die Benachrichtigungs-URL unten als „Server-to-Server Notification Endpoint“ ein.',
+        'Kopieren Sie Services ID, Ihre Team ID, die Schlüssel-ID und den Inhalt der .p8-Datei in STL Quest.',
+      ],
+    },
     google: {
       description: 'Mit einem Google-Konto anmelden.',
       consoleName: 'Google Auth Platform',
@@ -1310,6 +1576,8 @@ export const settings: typeof en = {
     countFailed: 'Die Verwendung konnte nicht geprüft werden.',
     used: 'Das Löschen ändert außerdem:',
     requests: (count: number) => (count === 1 ? `${count} Druck verliert seinen Drucker` : `${count} Drucke verlieren ihren Drucker`),
+    materials: (count: number) =>
+      count === 1 ? `${count} Druck nutzt wieder das Standardmaterial` : `${count} Drucke nutzen wieder das Standardmaterial`,
     plates: (count: number) => (count === 1 ? `${count} Platte verliert ihren Drucker` : `${count} Platten verlieren ihren Drucker`),
     usage: (count: number) =>
       count === 1
@@ -1324,6 +1592,8 @@ export const settings: typeof en = {
         ? `${count} Verschleißteil bleibt ohne Drucker in den Verbrauchsmaterialien`
         : `${count} Verschleißteile bleiben ohne Drucker in den Verbrauchsmaterialien`,
     bought: (count: number) => `${count} ${count === 1 ? 'Verbrauchsmaterial nennt' : 'Verbrauchsmaterialien nennen'} keinen Shop mehr`,
+    storeProducts: (count: number) =>
+      `${count} ${count === 1 ? 'Onlineshop-Produkt druckt stattdessen im Standardmaterial seiner' : 'Onlineshop-Produkte drucken stattdessen im Standardmaterial ihrer'} Druckart`,
     pending: 'Wird gelöscht…',
     failed: 'Nicht gelöscht',
     failedHint: 'Es wurde nichts gelöscht. Versuchen Sie es erneut.',

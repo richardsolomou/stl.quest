@@ -1,0 +1,2 @@
+ALTER TABLE "store_connections" DROP CONSTRAINT "store_connections_provider_check";--> statement-breakpoint
+ALTER TABLE "store_connections" ADD CONSTRAINT "store_connections_provider_check" CHECK ("store_connections"."provider" IN ('shopify', 'woocommerce'));

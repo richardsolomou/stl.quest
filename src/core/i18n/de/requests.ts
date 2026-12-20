@@ -73,6 +73,15 @@ export const requests: typeof en = {
     discardDescription: 'Ihre nicht gespeicherten Änderungen gehen verloren.',
     discard: 'Verwerfen',
   },
+  material: {
+    defaultChoice: (name: string) => `${name} (Standard)`,
+    defaultUnnamed: 'Standardmaterial',
+    archived: 'Archiviert · wie das Standardmaterial berechnet',
+    madeIn: (name: string) => `Aus ${name}`,
+    archivedChoice: (name: string) => `${name} (archiviert)`,
+    loading: 'Materialien werden geladen…',
+    loadFailed: 'Die Materialien konnten nicht geladen werden',
+  },
   details: {
     anyCompatiblePrinter: 'Beliebiger kompatibler Drucker',
     decideLater: 'Später entscheiden',
@@ -133,6 +142,11 @@ export const requests: typeof en = {
     openCalculator: 'Im Rechner öffnen',
     onPrinter: (printer: string) => `auf ${printer}`,
     compare: (count: number, range: string) => `${range} auf ${count} Druckern`,
+    timeSource: {
+      calibrated: 'Druckzeit aus der gemessenen Rate dieses Druckers',
+      pinned: 'Druckzeit aus der festgelegten Rate dieses Druckers',
+      default: 'Druckzeit aus der Standardrate',
+    },
   },
   repeat: {
     title: 'Erneut drucken',

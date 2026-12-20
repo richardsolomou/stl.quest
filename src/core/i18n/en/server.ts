@@ -23,6 +23,9 @@ export const server = {
     includedStorageFull: (workspaces: string[], limit: number) =>
       `the other owners of ${workspaces.join(', ')} already use included storage for ${limit} workspaces. Move ${workspaces.length === 1 ? 'that workspace' : 'those workspaces'} to other storage first`,
     activeSubscription: 'this user has an active subscription. Cancel it in Stripe first',
+    lastSuperAdmin: 'you are the only super admin, so nobody else could run this installation. Delete the other users first',
+    impersonatedDeletion: 'stop impersonating before deleting an account',
+    subscriptionNotCancelled: 'your subscription could not be cancelled, so nothing was deleted. Try again in a few minutes',
     passwordAuthDisabled: 'password authentication is disabled',
     alreadyHasPassword: 'this account already has a password',
     passwordBeforeEmailChange: 'create a password before changing your email address',
@@ -46,6 +49,9 @@ export const server = {
     oidcDiscoveryUnavailable: 'could not load the OpenID Connect discovery document from the issuer',
     oidcIssuerMismatch: (found: string, expected: string) =>
       `the OpenID Connect discovery document names the issuer ${found} instead of ${expected}`,
+    appleRevocationFailed:
+      'Apple did not confirm that it ended this account’s Sign in with Apple, so nothing was deleted. Try again shortly.',
+    applePrivateKeyInvalid: 'the private key is not a valid Sign in with Apple key; paste the whole contents of the .p8 file',
   },
   invite: {
     invalid: 'this invite link is no longer valid',
@@ -78,7 +84,21 @@ export const server = {
     remoteStorageRequired: 'an admin must configure cloud or S3-compatible storage before uploads are allowed',
     storageNotReady: 'storage is not ready — an admin needs to fix Settings → Storage first',
   },
+  publicUpload: {
+    formTokenRequired: 'open the request form again to upload a model',
+    tooLarge: (megabytes: number) => `models sent through the request form can be up to ${megabytes} MB`,
+    unsupported: 'only .stl, .3mf, and .obj files are accepted',
+    workspaceBusy: 'this request form has too many models in progress; try again later',
+    tooMany: 'too many uploads from this address; try again later',
+    expired: 'this model is no longer available; choose it again',
+    unreadable: 'this model could not be read or measured',
+  },
+  requestForm: {
+    invalidSettings: 'invalid request form settings',
+  },
   request: {
+    invalidContact: 'enter a name and a valid email for the contact',
+    notContactRequest: 'this print belongs to a member, so it has no contact to change',
     coverTooLarge: (megabytes: number) => `the cover image is larger than ${megabytes} MB`,
     coverNotImage: 'the cover must be a PNG, JPEG, GIF, WebP, or AVIF image',
     coverHasModel: 'this print has a model, so its thumbnail is its picture',
@@ -103,6 +123,9 @@ export const server = {
     printTypeNotOffered: 'this workspace does not print that type',
     unknownPrinter: 'unknown printer',
     printerArchived: 'printer is archived',
+    materialUnknown: 'unknown material',
+    materialPrintType: 'choose a resin or filament that matches this print’s type',
+    materialArchived: 'material is archived',
   },
   inventory: {
     notFound: 'this item no longer exists; refresh the page',
@@ -119,6 +142,47 @@ export const server = {
     trackingOff: 'usage and stock tracking is off for this workspace',
     managedBySpoolman: 'Spoolman manages the stock of this filament',
     pendingOrderNotFound: 'no such order is waiting to be confirmed',
+  },
+  stores: {
+    tooMany: (max: number) => `connect at most ${max} stores`,
+    notFound: 'store connection not found',
+    alreadyConnected: 'this store is already connected',
+    invalidLink: 'choose a print with a model file and a material of its print type',
+    invalidSignature: 'this delivery is not signed by the connected store',
+    invalid: 'send the store order as JSON',
+    tooLarge: (megabytes: number) => `send at most ${megabytes} MB at once`,
+    rateLimited: 'too many deliveries; wait a minute and send again',
+    invalidShop: {
+      shopify: 'enter the shop as its myshopify.com address',
+      woocommerce: 'enter the site as its https:// address, such as https://shop.example.com',
+    },
+    unreachable: (detail: string) => `the store refused the connection: ${detail}`,
+  },
+  api: {
+    invalidTokenName: 'name the token in 80 characters or fewer',
+    tooManyTokens: (max: number) => `a workspace can hold at most ${max} API tokens; revoke one first`,
+    tokenNotFound: 'no such API token',
+    impersonating: 'stop impersonating to create an API token; one made now would outlive this session',
+    unauthorized: 'send a valid STL Quest API token as a Bearer token',
+    readOnly: 'this token can only read; create a read and write token to make changes',
+    rateLimited: 'too many requests with this token; wait a minute and try again',
+    notFound: 'no such endpoint',
+    methodNotAllowed: 'this endpoint does not take that method',
+    unsupportedMediaType: 'send JSON, or multipart/form-data with the model in a part named file',
+    invalidBody: (detail: string) => `invalid request: ${detail}`,
+    modelTooLarge: (megabytes: number) => `models sent through the API can be up to ${megabytes} MB`,
+    pricingNotSet: 'save the workspace’s pricing in Settings → Pricing before asking for a quote',
+    noEstimate: 'this print has no estimate yet: it needs a print type and a model STL Quest has measured',
+    uploadsBusy: 'too many models are arriving in this workspace at once; try again shortly',
+  },
+  webhooks: {
+    invalidUrl: 'enter an http or https address without a user name or password',
+    privateAddress: 'enter a public address; this service cannot post to a private or loopback address',
+    noEvents: 'choose at least one event',
+    tooMany: (max: number) => `a workspace can have at most ${max} webhook endpoints`,
+    notFound: 'this webhook endpoint no longer exists',
+    switchedOff: 'switch the endpoint on before sending a test event',
+    notFailed: 'only a failed delivery can be resent',
   },
   spoolman: {
     notConnected: 'this Spoolman token is not connected to a workspace',
@@ -154,5 +218,13 @@ export const server = {
     invalidSlicedFile: 'send the sliced file’s bytes with ?run_id=…, and &plate=… for a file of several plates',
     slicedUnreadable: 'this is not a sliced Bambu Studio or OrcaSlicer file with labelled objects',
     slicedPlateUnknown: 'this file holds several sliced plates; send the plate that printed with &plate=…',
+  },
+  /** Shown on a lock screen, so it names no request, person, or workspace. */
+  push: {
+    printReady: {
+      title: (copies: number): string => (copies === 1 ? 'Your print is ready' : 'Your prints are ready'),
+      body: (copies: number) =>
+        copies === 1 ? 'A copy of your requests is ready to collect.' : `${copies} copies of your requests are ready to collect.`,
+    },
   },
 }

@@ -6,8 +6,9 @@ import { imageContentType } from '../core/coverImage'
 import { sourceCoverChange } from '../core/request'
 import { inviteIsActive } from '../core/invites'
 import { createServerFn } from '@tanstack/react-start'
+import { STAGE_EMAILS_SETTING, stageEmails, stageEmailSettings } from '../core/stageEmails'
 import { getRequest } from '@tanstack/react-start/server'
-import { resolveAuthAdapterConfig } from '../adapters/auth'
+import { resolveAuthAdapterConfig, socialProviderSetByEnvironment } from '../adapters/auth'
 import {
   brandedEmailParts,
   buildEmailDelivery,
@@ -47,6 +48,7 @@ import {
 import { managedStorageAvailable } from './managedStorage'
 import { storagePlans } from '../core/plans'
 import { billingAvailable } from './billing'
+import { nativePlatformFromUserAgent } from '../contracts/nativeBridge'
 import { workflow } from '../core/workflow'
 import { activeItems } from '../core/inventory'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, PRICE_CALCULATOR_SETTING } from '../core/priceCalculator'
@@ -77,7 +79,9 @@ import {
   oidcDiscoveryProblem,
 } from './integrations'
 import { userImage } from './avatar'
+import { appleClientSecret } from './appleAuth'
 import { readEmailBranding, readWorkspaceSmtp, sendInviteEmail, workspaceEmailConfigured, workspaceMailer } from './notifications'
+import { registerPushDeviceRequest, unregisterPushDeviceRequest } from './pushDevices'
 import {
   acceptInviteSchema,
   addAdminWorkspaceMemberSchema,
@@ -91,11 +95,14 @@ import {
   changeOwnEmailSchema,
   createInviteSchema,
   createLinkedRequestSchema,
+  trackedRequestSchema,
   requestCoverSchema,
   createPrintGroupSchema,
   emailLogoSchema,
   emailSenderSchema,
   emailTemplateSchema,
+  stageEmailSettingsSchema,
+  requestContactUpdateSchema,
   deletePrintGroupSchema,
   deleteRequestsSchema,
   idSchema,
@@ -108,7 +115,13 @@ import {
   restockFromOrderSchema,
   confirmPendingOrderSchema,
   linkSpoolmanFilamentSchema,
+  connectStoreSchema,
+  linkStoreProductSchema,
+  storeConnectionIdSchema,
   spoolmanRestockIdSchema,
+  createWebhookEndpointSchema,
+  updateWebhookEndpointSchema,
+  webhookIdSchema,
   movePlateSchema,
   attachPrintJobSchema,
   printJobPersonalSchema,
@@ -148,12 +161,17 @@ import {
   telemetrySettingsSchema,
   selfSignupSettingsSchema,
   priceCalculatorSettingsSchema,
+  publicQuoteSchema,
+  publicUploadSchema,
+  requestFormSettingsSchema,
   onboardingUpdateSchema,
   notificationPreferenceSchema,
+  pushDeviceSchema,
   unlinkOwnAccountSchema,
   updateRequestSchema,
   slicerLinkSchema,
   plateSlicerLinkSchema,
+  createApiTokenSchema,
 } from './schemas'
 import { authorizedRequestAsset, requestPrintType } from './requestAssetAccess'
 import { beginCloudStorageAuthorization } from './cloudConnections'
@@ -186,8 +204,14 @@ import { mutationRpc, rpc } from './rpc'
 import { requestLocale, serverMessages } from './locale'
 import { LOCALES } from '../core/i18n/locales'
 import { workspaceMutation } from './workspaceRpc'
+import { webhookEndpointFormInput } from './webhooks'
 import { resolveSourceImage } from './sourcePreview'
 import { SPOOLMAN_TOKEN_PREFIX } from '../core/spoolman'
+import { storeShop } from '../core/storeOrders'
+import { registerStore, unregisterStore } from './stores'
+import { clientAddress, publicFormLimiter } from './publicRequestForm'
+import { requestFormPath } from '../core/requestForm'
+import { API_TOKEN_PREFIX } from '../core/apiTokens'
 
 const INVITE_TTL = 7 * 24 * 60 * 60 * 1000
 
@@ -235,8 +259,7 @@ async function resolvedOnboardingProgress(
 }
 
 function assertSocialProviderMutable(provider: (typeof SOCIAL_AUTH_PROVIDERS)[number]) {
-  const prefix = `AUTH_${provider.toUpperCase()}`
-  if (process.env[`${prefix}_CLIENT_ID`] || process.env[`${prefix}_CLIENT_SECRET`]) {
+  if (socialProviderSetByEnvironment(provider)) {
     throw new Response(errors().auth.providerControlledByEnvironment(provider), { status: 409 })
   }
 }
@@ -343,6 +366,10 @@ export const sessionInfo = createServerFn({ method: 'GET' })
           ? await context.repository.managedStorageEligible(workspaceOwnerId, HOSTED_OWNED_WORKSPACE_LIMIT)
           : false
       const managedStoragePlan = authenticated ? await instance.repository.managedStoragePlan(authenticated.id) : 'free'
+      // The native app's web view names its platform in every request's user agent, server rendering included. App store
+      // rules forbid selling plans outside their own billing, so the app offers none, though a plan bought on the web still counts.
+      const nativeApp = nativePlatformFromUserAgent(getRequest().headers.get('user-agent')) !== null
+      const sellsPlans = billingAvailable() && !nativeApp
       // Uploads are enforced against the entitlement owner's plan, so usage must be measured
       // against the same allowance rather than the signed-in user's own subscription.
       const managedStorageOwnerId = context ? await context.repository.managedStorageOwnerId() : undefined
@@ -391,12 +418,12 @@ export const sessionInfo = createServerFn({ method: 'GET' })
               },
         billing: authenticated
           ? {
-              available: billingAvailable(),
+              available: sellsPlans,
               plan: managedStoragePlan,
               plans: storagePlans,
               workspacePlan: workspaceStoragePlan,
               // Only the entitlement owner's subscription can raise this workspace's allowance.
-              canUpgrade: billingAvailable() && managedStorageOwnerId === authenticated.id,
+              canUpgrade: sellsPlans && managedStorageOwnerId === authenticated.id,
             }
           : undefined,
         managedStorageUnavailableReason:
@@ -416,6 +443,7 @@ export const sessionInfo = createServerFn({ method: 'GET' })
         ownRequestsOnly: context ? await memberSeesOnlyOwnRequests(context.repository, context.identity) : false,
         auth: await currentAuthCapabilities(instance),
         hosted: hostedDeployment(),
+        nativeApp,
         email: {
           configured: instance.authCapabilities.emailLinks,
           workspaceConfigured: await workspaceEmailConfigured(instance.emailCapabilities.configured, context?.repository),
@@ -665,11 +693,15 @@ export const saveSocialProvider = createServerFn({ method: 'POST' })
       assertSocialProviderMutable(data.provider)
       const config = await integrationConfig(deploymentSettings(instance.repository))
       const current = config[data.provider]
-      const issuer = data.provider === 'oidc' ? data.issuer : undefined
-      const requiresRetest = socialProviderNeedsRetest(current, {
+      const credentials = {
         clientId: data.clientId,
         clientSecret: data.clientSecret,
-        issuer,
+        issuer: data.provider === 'oidc' ? data.issuer : undefined,
+        teamId: data.provider === 'apple' ? data.teamId : undefined,
+        keyId: data.provider === 'apple' ? data.keyId : undefined,
+      }
+      const requiresRetest = socialProviderNeedsRetest(current, {
+        ...credentials,
         scopes: data.provider === 'oidc' ? parseOidcScopes(data.scopes) : undefined,
       })
       const enabled = Boolean(current?.enabled && !requiresRetest)
@@ -681,7 +713,15 @@ export const saveSocialProvider = createServerFn({ method: 'POST' })
       if (!clientSecret) throw new Response(errors().auth.clientSecretRequired, { status: 400 })
       const discoveryProblem = data.provider === 'oidc' && requiresRetest ? await oidcDiscoveryProblem(data.issuer) : undefined
       if (discoveryProblem) throw new Response(discoveryProblem, { status: 400 })
-      if (current && socialProviderCredentialsChanged(current, data.clientId, data.clientSecret, issuer)) {
+      if (data.provider === 'apple') {
+        // Sign with the key now, so a bad paste is refused here rather than leaving Apple unavailable after the restart.
+        try {
+          appleClientSecret({ clientId: data.clientId, clientSecret, teamId: data.teamId, keyId: data.keyId })
+        } catch {
+          throw new Response(errors().auth.applePrivateKeyInvalid, { status: 400 })
+        }
+      }
+      if (current && socialProviderCredentialsChanged(current, credentials)) {
         const linked = await instance.auth.manageAccount.linkedProviders(getRequestHeaders())
         if (linked.includes(data.provider)) {
           await instance.auth.manageAccount.unlinkAccount({ headers: getRequestHeaders(), providerId: data.provider })
@@ -703,7 +743,9 @@ export const saveSocialProvider = createServerFn({ method: 'POST' })
                 scopes: parseOidcScopes(data.scopes),
                 name: oidcDisplayName(data.name),
               }
-            : { enabled, clientId: data.clientId, clientSecret },
+            : data.provider === 'apple'
+              ? { enabled, clientId: data.clientId, clientSecret, teamId: data.teamId, keyId: data.keyId }
+              : { enabled, clientId: data.clientId, clientSecret },
       })
       await resetApp()
       return { provider: data.provider, configured: true, enabled }
@@ -926,10 +968,17 @@ export const deleteAccount = createServerFn({ method: 'POST' })
       const identity = await superAdmin(instance)
       if (identity.id === data.id) throw new Response(errors().account.cannotDeleteSelf, { status: 409 })
       const result = await instance.deleteAccount(getRequestHeaders(), data.id)
-      instance.telemetry.capture(identity.id, 'account_deleted', { deleted_workspace_count: result.deletedWorkspaceCount })
       return result
     }),
   )
+
+export const getAccountDeletionPreview = createServerFn({ method: 'GET' }).handler(async () =>
+  rpc(async () => await (await app()).accountDeletionPreview(getRequestHeaders())),
+)
+
+export const deleteOwnAccount = createServerFn({ method: 'POST' }).handler(async () =>
+  mutationRpc(async () => await (await app()).deleteOwnAccount(getRequestHeaders())),
+)
 
 export const updateWorkspaceMemberRole = createServerFn({ method: 'POST' })
   .validator(z.object({ workspaceSlug: workspaceSlugSchema, userId: z.string().min(1), role: z.enum(['admin', 'member']) }))
@@ -1175,6 +1224,14 @@ export const updateNotificationPreference = createServerFn({ method: 'POST' })
     ),
   )
 
+export const registerPushDevice = createServerFn({ method: 'POST' })
+  .validator(pushDeviceSchema)
+  .handler(async ({ data }) => registerPushDeviceRequest(getRequest(), data.token))
+
+export const unregisterPushDevice = createServerFn({ method: 'POST' })
+  .validator(pushDeviceSchema)
+  .handler(async ({ data }) => unregisterPushDeviceRequest(getRequest(), data.token))
+
 export const updateTelemetrySettings = createServerFn({ method: 'POST' })
   .validator(telemetrySettingsSchema)
   .handler(async ({ data }) =>
@@ -1249,6 +1306,17 @@ export const getPriceCalculatorSettings = createServerFn({ method: 'GET' })
     }),
   )
 
+/** Admin-only, like the rates it sits beside in Settings → Pricing. */
+export const getEstimateCalibration = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
+      return await context.service.calibrationReport()
+    }),
+  )
+
 export function storedPriceCalculatorSettings(stored: object | undefined) {
   const settings = priceCalculatorSettingsSchema.safeParse({ ...DEFAULT_PRICE_CALCULATOR_SETTINGS, ...stored })
   return { settings: settings.success ? settings.data : DEFAULT_PRICE_CALCULATOR_SETTINGS, saved: stored !== undefined }
@@ -1271,6 +1339,87 @@ export const savePriceCalculatorSettings = createServerFn({ method: 'POST' })
     }),
   )
 
+export const getRequestFormSettings = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
+      return {
+        ...(await context.service.requestFormSettings(context.identity)),
+        url: publicUrl(getRequest(), requestFormPath(context.workspace.slug)),
+      }
+    }),
+  )
+
+export const saveRequestFormSettings = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(requestFormSettingsSchema))
+  .handler(async ({ data }) =>
+    mutationRpc(async () => {
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
+      const { workspaceSlug: _, ...settings } = data
+      return await context.service.saveRequestFormSettings(context.identity, settings)
+    }),
+  )
+
+// Public: the signed-out request form, or null, which the page answers with 404, for a workspace that does not exist or
+// keeps its form closed. Its token authorises the visitor's model uploads to this workspace's form.
+export const getPublicRequestForm = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) => rpc(async () => await publicRequestFormFor(await app(), data.workspaceSlug)))
+
+export async function publicRequestFormFor(instance: Awaited<ReturnType<typeof app>>, workspaceSlug: string) {
+  const context = await instance.publicFormBySlug(workspaceSlug)
+  if (!context) return null
+  const { workspace } = context
+  return {
+    workspaceName: workspace.name,
+    ...(await context.service.publicRequestForm()),
+    formToken: instance.signPublicFormToken(workspace.id),
+  }
+}
+
+/** The workspace at `slug` while its public form quotes visitors; otherwise the 404 of a workspace that does not exist. */
+async function publicForm(instance: Awaited<ReturnType<typeof app>>, workspaceSlug: string) {
+  const context = await instance.publicFormBySlug(workspaceSlug)
+  if (!context) throw new Response(errors().workspace.notFound, { status: 404 })
+  return context
+}
+
+const takePublicQuote = publicFormLimiter()
+
+// Public: the visitor's model as the asset worker measured it once their upload to the form finished, or null once it expired.
+export const getPublicModel = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(publicUploadSchema))
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await publicForm(await app(), data.workspaceSlug)
+      return await context.service.publicModel(data.uploadId)
+    }),
+  )
+
+// Public and read-only: it prices the visitor's measured upload with their choices, and stores nothing.
+export const quotePublicRequest = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(publicQuoteSchema))
+  .handler(async ({ data }) => rpc(async () => await quotePublicFormRequest(await app(), getRequest(), data)))
+
+/** Prices a visitor's upload unless the visitor or the workspace has used its share of quotes this minute. */
+export async function quotePublicFormRequest(
+  instance: Awaited<ReturnType<typeof app>>,
+  request: Request,
+  { workspaceSlug, ...input }: z.infer<typeof publicQuoteSchema> & { workspaceSlug: string },
+  take = takePublicQuote,
+) {
+  const workspace = await instance.repository.workspaceBySlug(workspaceSlug)
+  // Guessed slugs spend the visitor's share too, so a visitor over it gets the same answer for every slug and cannot tell
+  // which workspaces exist.
+  const limit = take(workspace?.id ?? 'unknown-workspace', clientAddress(request))
+  if (!limit.allowed) return { status: 'rate-limited' as const, retryAfterSeconds: limit.retryAfterSeconds }
+  const context = await publicForm(instance, workspaceSlug)
+  return await context.service.quotePublicRequest(input)
+}
+
 export const getEmailBranding = createServerFn({ method: 'GET' })
   .validator(workspaceInputSchema)
   .handler(async ({ data }) =>
@@ -1282,8 +1431,26 @@ export const getEmailBranding = createServerFn({ method: 'GET' })
         logo: logo ?? null,
         sender: sender ?? {},
         templates: templates ?? {},
+        stageEmails: stageEmailSettings(await context.repository.getSetting(STAGE_EMAILS_SETTING)),
         smtp: publicSmtpConfig(await readWorkspaceSmtp(context.repository)),
       }
+    }),
+  )
+
+export const saveStageEmails = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(stageEmailSettingsSchema))
+  .handler(async ({ data }) =>
+    mutationRpc(async () => {
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
+      const { workspaceSlug: _, ...next } = data
+      const current = stageEmailSettings(await context.repository.getSetting(STAGE_EMAILS_SETTING))
+      await context.repository.setSetting(STAGE_EMAILS_SETTING, next)
+      context.events.publish('settings.changed')
+      for (const { id } of stageEmails)
+        if (current[id] !== next[id])
+          instance.telemetry.capture(context.identity.id, 'stage_email_toggled', { stage: id, enabled: next[id] })
+      return { stageEmails: next }
     }),
   )
 
@@ -1954,6 +2121,33 @@ export function spoolmanUrls(request: Request) {
   }
 }
 
+export const getApiTokens = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return { tokens: await context.service.listApiTokens(context.identity), apiUrl: publicUrl(getRequest(), '/api/v1') }
+    }),
+  )
+
+export const createApiToken = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(createApiTokenSchema))
+  .handler(async ({ data }) => {
+    const { workspaceSlug, ...input } = data
+    return workspaceMutation(workspaceSlug, async (context) => {
+      // The raw token exists only in this response; the database keeps a hash.
+      const token = `${API_TOKEN_PREFIX}${crypto.randomBytes(32).toString('base64url')}`
+      await context.service.createApiToken(input, hashToken(token), context.identity)
+      return { token }
+    })
+  })
+
+export const revokeApiToken = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(idSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.revokeApiToken(data.id, context.identity)),
+  )
+
 export const getSpoolman = createServerFn({ method: 'GET' })
   .validator(workspaceInputSchema)
   .handler(async ({ data }) =>
@@ -1996,6 +2190,94 @@ export const removeSpoolmanRestock = createServerFn({ method: 'POST' })
   .validator(inWorkspace(spoolmanRestockIdSchema))
   .handler(async ({ data }) =>
     workspaceMutation(data.workspaceSlug, (context) => context.service.removeSpoolmanRestock(data.id, context.identity)),
+  )
+
+export const getStoreConnections = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return await context.service.storeConnections(context.identity)
+    }),
+  )
+
+export const connectStore = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(connectStoreSchema))
+  .handler(async ({ data }) => {
+    const { workspaceSlug, provider, shop, ...credentials } = data
+    return workspaceMutation(workspaceSlug, async (context) => {
+      const domain = storeShop(provider, shop)
+      if (!domain) throw new Response(errors().stores.invalidShop[provider], { status: 400 })
+      const register = registerStore(getRequest(), provider, domain, credentials, errors().stores.unreachable)
+      return { id: await context.service.connectStore(provider, domain, register, context.identity) }
+    })
+  })
+
+export const disconnectStore = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(storeConnectionIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) =>
+      context.service.disconnectStore(data.connectionId, unregisterStore, context.identity),
+    ),
+  )
+
+export const linkStoreProduct = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(linkStoreProductSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.linkStoreProduct(data.connectionId, data.link, context.identity)),
+  )
+
+export const getWebhookEndpoints = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return { endpoints: await context.service.webhookEndpoints(context.identity), publicOnly: hostedDeployment() }
+    }),
+  )
+
+export const createWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(createWebhookEndpointSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) =>
+      // The hosted service refuses private and loopback addresses; a self-hosted install may post to its own network.
+      // The secret exists in plain text only in this response; the database keeps it encrypted.
+      context.service.createWebhookEndpoint(() => webhookEndpointFormInput(data, { publicOnly: hostedDeployment() }), context.identity),
+    ),
+  )
+
+export const updateWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(updateWebhookEndpointSchema))
+  .handler(async ({ data }) => {
+    const { workspaceSlug, id, ...changes } = data
+    return workspaceMutation(workspaceSlug, (context) => context.service.updateWebhookEndpoint(id, changes, context.identity))
+  })
+
+export const deleteWebhookEndpoint = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.deleteWebhookEndpoint(data.id, context.identity)),
+  )
+
+export const getWebhookDeliveries = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), data.workspaceSlug)
+      return await context.service.webhookDeliveries(data.id, context.identity)
+    }),
+  )
+
+export const sendWebhookTestEvent = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.sendWebhookTestEvent(data.id, context.identity)),
+  )
+
+export const resendWebhookDelivery = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(webhookIdSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.resendWebhookDelivery(data.id, context.identity)),
   )
 
 export const getPrinterLifetimes = createServerFn({ method: 'GET' })
@@ -2103,6 +2385,32 @@ export const deletePlate = createServerFn({ method: 'POST' })
   .validator(inWorkspace(plateIdSchema))
   .handler(async ({ data }) =>
     workspaceMutation(data.workspaceSlug, (context) => context.service.deletePlate(data.plateId, context.identity)),
+  )
+
+/** A request's public tracking page: anyone with its link sees it, so it reads nothing about who is asking. */
+export const trackedRequest = createServerFn({ method: 'GET' })
+  .validator(trackedRequestSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await (await app()).trackingWorkspace(data.token)
+      const tracked = context && (await context.service.trackedRequest(context.requestId, context.workspace.name, { view: data.view }))
+      // Null rather than an error: a link replaced while its page is open is an expected state, not a failure.
+      return tracked ?? null
+    }),
+  )
+
+export const rotateTrackingLink = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(idSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) => context.service.rotateTrackingToken(data.id, context.identity)),
+  )
+
+export const setRequestContact = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(requestContactUpdateSchema))
+  .handler(async ({ data }) =>
+    workspaceMutation(data.workspaceSlug, (context) =>
+      context.service.setRequestContact(data.id, { name: data.name, email: data.email }, context.identity),
+    ),
   )
 
 export const setRequestCharge = createServerFn({ method: 'POST' })

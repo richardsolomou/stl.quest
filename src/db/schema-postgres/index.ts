@@ -4,6 +4,7 @@ import {
   member,
   memberNotificationPreferences,
   organization,
+  pushDevice,
   rateLimit,
   session,
   subscription,
@@ -38,19 +39,27 @@ import {
   printJobs,
   requests,
   requestStatuses,
+  requestStageEmails,
+  storeConnections,
+  storeOrderLines,
+  storeProductLinks,
+  guestUploads,
   uploadSessions,
   usageEvents,
 } from './production'
-import { assetMigrations, dataMigrations, deploymentSettings, invites, settings } from './settings'
+import { apiTokens, assetMigrations, dataMigrations, deploymentSettings, invites, settings } from './settings'
+import { webhookDeliveries, webhookEndpoints, webhookOutbox } from './webhooks'
 
 export * from './analysis'
 export * from './auth'
 export * from './inventory'
 export * from './production'
 export * from './settings'
+export * from './webhooks'
 
 export const schema = {
   account,
+  apiTokens,
   assetGenerationJobs,
   assetMigrations,
   consumables,
@@ -58,6 +67,7 @@ export const schema = {
   dataMigrations,
   deploymentSettings,
   equipment,
+  guestUploads,
   invites,
   invitation,
   member,
@@ -74,9 +84,11 @@ export const schema = {
   printJobs,
   printers,
   organization,
+  pushDevice,
   rateLimit,
   requests,
   requestStatuses,
+  requestStageEmails,
   session,
   settings,
   stores,
@@ -84,6 +96,9 @@ export const schema = {
   spoolmanLinks,
   spoolmanRestocks,
   spoolmanSpools,
+  storeConnections,
+  storeOrderLines,
+  storeProductLinks,
   subscription,
   twoFactor,
   uploadSessions,
@@ -91,5 +106,8 @@ export const schema = {
   user,
   userOnboarding,
   verification,
+  webhookDeliveries,
+  webhookEndpoints,
+  webhookOutbox,
   workspaceOnboarding,
 }

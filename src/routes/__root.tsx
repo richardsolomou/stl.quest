@@ -24,10 +24,12 @@ import { translationGuardScript } from '../client/translationGuard'
 import { PostHogIntegration } from '../client/posthog'
 import { PostHogIdentity } from '../client/postHogIdentity'
 import { themeScript } from '../client/theme'
+import { NativePush } from '../client/components/NativePush'
 import { WorkspaceProvider } from '../client/workspace'
 import { faviconHref } from '../favicon'
 import { appPath, assetPath, basePath, basePathMetaName } from '../basePath'
 import { DEFAULT_LOCALE, messagesFor } from '../core/i18n'
+import { isSecretLinkPage } from '../core/tracking'
 import { showsEnglishLandingPage } from '../client/landing/site'
 import { I18nProvider } from '../client/i18n'
 import appCss from '../styles.css?url'
@@ -93,6 +95,7 @@ function RootComponent() {
   const content = (
     <>
       <PostHogIdentity properties={identity ? { role: identity.role, super_admin: identity.superAdmin ?? false } : undefined} />
+      {identity && <NativePush userId={identity.id} workspaceId={identity.workspaceId} />}
       <TooltipProvider>
         {outlet}
         {identity?.impersonatedBy && <ImpersonationBanner identity={identity} />}
@@ -101,7 +104,9 @@ function RootComponent() {
   )
   const observedContent = (
     <PostHogIntegration
-      enabled={telemetryEnabled}
+      // A tracking page's URL is its link's secret, and the native sign-in page carries the shell's answer in its
+      // address, so PostHog never starts on either.
+      enabled={telemetryEnabled && !isSecretLinkPage(pathname) && pathname !== '/native-auth'}
       fallback={
         <main className="mx-auto mt-[15vh] p-6 text-center">
           <h1>{t.common.somethingWentWrong}</h1>

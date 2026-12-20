@@ -201,7 +201,7 @@ jobs:
           for _ in {1..30}; do docker exec postgres pg_isready -U postgres -d stlquest_distributed_test && exit 0; sleep 2; done
           docker logs postgres
           exit 1
-      - run: pnpm exec vitest run src/adapters/storeContract.test.ts src/adapters/distributedUploads.integration.test.ts src/server/distributedUploadFlow.integration.test.ts
+      - run: pnpm exec vitest run src/adapters/storeContract.test.ts src/adapters/distributedUploads.integration.test.ts src/server/distributedUploadFlow.integration.test.ts src/server/webhookDelivery.integration.test.ts
         env:
           MINIO_TEST_URL: http://127.0.0.1:9000
           MINIO_TEST_ACCESS_KEY: minioadmin
@@ -469,6 +469,42 @@ jobs:
     uses: richardsolomou/ras-stack/.github/workflows/release-changesets.yml@v1
     secrets:
       CHANGESETS_TOKEN: ${{ secrets.CHANGESETS_TOKEN }}
+
+  # Starts mobile delivery for a release whose mobile inputs differ from what a channel that is set up last received. The
+  # delivery run plans each channel itself, so this only spares a run when nothing changed.
+  mobile-delivery:
+    name: Dispatch mobile delivery
+    if: ${{ !cancelled() && needs.release.outputs.created == 'true' }}
+    needs: [release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          fetch-depth: 0
+      - uses: richardsolomou/ras-stack/actions/setup-js@v1
+      - name: Check the mobile inputs
+        id: mobile
+        # Only whether each secret exists reaches this job, never its value.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_EXPO_TOKEN: ${{ secrets.EXPO_TOKEN != '' }}
+          HAS_APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID != '' }}
+          HAS_APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID != '' }}
+          HAS_APP_STORE_CONNECT_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_BASE64 != '' }}
+          HAS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        run: pnpm exec tsx scripts/mobileDeliveryPlan.ts changed
+      - name: Deliver the changed mobile applications
+        if: steps.mobile.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REVISION: ${{ needs.release.outputs.sha }}
+        run: gh workflow run mobile.yml --repo "$GITHUB_REPOSITORY" --ref main -f revision="$RELEASE_REVISION" -f force_build=false
 
   # Publishes a created release or republishes a recorded one. Other main and manual runs without
   # pending changesets take the same path with verified-<commit> as the only tag, which proves the

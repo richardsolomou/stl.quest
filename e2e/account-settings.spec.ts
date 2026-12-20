@@ -63,7 +63,7 @@ test('manages profile details through the protected account surface', async ({ p
   await expect(page).not.toHaveURL(/\/account$/)
 
   await page.goto('/account')
-  await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
   const protectedEmail = page.getByRole('button', { name: 'Reveal email address' })
   const protectedEmailText = protectedEmail.locator('span').last()
   await expect(protectedEmailText).toHaveCSS('filter', /blur\(5px\)/)
@@ -83,13 +83,13 @@ test('manages profile details through the protected account surface', async ({ p
   await expect(profileDialog).toHaveCount(0)
   await expect(page.getByText('Owner Updated', { exact: true })).toBeVisible()
 
-  const printsReady = page.getByRole('switch', { name: 'Prints ready' })
+  const printsReady = page.getByRole('switch', { name: 'My requests' })
   await expect(printsReady).toBeChecked()
   await printsReady.click()
   await expect(printsReady).not.toBeChecked()
   if (captureScreenshots) await page.screenshot({ path: path.join(screenshots, 'account-notifications.png'), fullPage: true })
   await page.reload()
-  await expect(page.getByRole('switch', { name: 'Prints ready' })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: 'My requests' })).not.toBeChecked()
 
   const html = page.locator('html')
   await expect(html).toHaveAttribute('data-theme', 'dark')
@@ -103,14 +103,14 @@ test('manages profile details through the protected account surface', async ({ p
 
   await page.getByRole('combobox', { name: 'Interface language' }).click()
   await page.getByRole('option', { name: 'Français' }).click()
-  await expect(page.getByRole('heading', { name: 'Compte' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Compte', exact: true })).toBeVisible()
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Compte' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Compte', exact: true })).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('lang', 'fr')
   if (captureScreenshots) await page.screenshot({ path: path.join(screenshots, 'account-language-french.png'), fullPage: true })
   await page.getByRole('combobox', { name: 'Langue de l’interface' }).click()
   await page.getByRole('option', { name: /^Langue du navigateur/ }).click()
-  await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
 
   // A tab opened before a release keeps calling server functions by id, including ones the release removed.
   await page.route('**/_serverFn/*', (route) =>
@@ -118,10 +118,10 @@ test('manages profile details through the protected account surface', async ({ p
       ? route.continue({ url: new URL(removedServerFunction, route.request().url()).href })
       : route.fallback(),
   )
-  await page.getByRole('switch', { name: 'Prints ready' }).click()
+  await page.getByRole('switch', { name: 'My requests' }).click()
   await expect(page.locator('[data-sonner-toast]', { hasText: 'STL Quest has been updated. Refresh the page to continue.' })).toBeVisible()
   await expect(page.locator('[data-sonner-toaster]')).toHaveAttribute('data-sonner-theme', 'light')
-  await expect(page.getByRole('switch', { name: 'Prints ready' })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: 'My requests' })).not.toBeChecked()
   await page.unroute('**/_serverFn/*')
 
   await page.getByRole('combobox', { name: 'Theme' }).click()

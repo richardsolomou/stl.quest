@@ -356,6 +356,61 @@ describe('tus upload transport', () => {
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error), event: 'upload_failed' }), 'upload failed')
   })
 
+  it('refuses a requester naming someone else before any bytes arrive', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-tus-requester-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    const { DrizzleRepository } = await import('../db/repository')
+    const repository = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    await repository.setSetting('storage', { adapter: 'local', root: path.join(temporary, 'prints') })
+    await repository.close()
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminSignup = await instance.auth.api.signUpEmail({
+      body: { email: 'admin@example.com', password: 'password1234', name: 'Admin' },
+      returnHeaders: true,
+    })
+    const { withAuthProvisioning } = await import('./authInvite')
+    const created = await withAuthProvisioning(() =>
+      instance.auth.api.createUser({
+        body: { email: 'member@example.com', password: 'password1234', name: 'Member', role: 'requester' },
+        headers: new Headers({ cookie: cookies(adminSignup.headers) }),
+      }),
+    )
+    const farm = await instance.defaultWorkspaceRuntime()
+    await farm.repository.addWorkspaceMember(created.user.id, 'member')
+    const memberSignin = await instance.auth.api.signInEmail({
+      body: { email: 'member@example.com', password: 'password1234' },
+      returnHeaders: true,
+    })
+    const [adminFarm] = await instance.repository.listWorkspaces()
+    await instance.setActiveWorkspace(adminFarm!.id, new Headers({ cookie: cookies(memberSignin.headers) }))
+    const { handleUpload } = await import('./uploads')
+    const create = (cookie: string) =>
+      handleUpload(
+        new Request('http://print.test/api/upload', {
+          method: 'POST',
+          headers: {
+            cookie,
+            origin: 'http://print.test',
+            'sec-fetch-site': 'same-origin',
+            'tus-resumable': '1.0.0',
+            'upload-length': '1024',
+            'upload-metadata': metadata({
+              filename: 'model.stl',
+              name: 'Model',
+              quantity: '1',
+              requestedPrintType: 'resin',
+              contactName: 'Casey Customer',
+              contactEmail: 'casey@example.com',
+            }),
+          },
+        }),
+      )
+
+    expect((await create(cookies(memberSignin.headers))).status).toBe(403)
+    expect((await create(cookies(adminSignup.headers))).status).toBe(201)
+  })
+
   it('removes incomplete TUS data and metadata when the owner account is deleted', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-tus-delete-'))
     process.env.DATA_DIR = path.join(temporary, 'data')

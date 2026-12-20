@@ -393,6 +393,97 @@
       "when": 1797674858610,
       "tag": "0055_copy_stage_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797689413893,
+      "tag": "0056_api_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1797692771579,
+      "tag": "0057_push_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1797693869868,
+      "tag": "0058_guest_uploads",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1797695542366,
+      "tag": "0059_request_material",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1797695543371,
+      "tag": "0060_request_material_fk",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1797702271365,
+      "tag": "0061_store_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1797703766766,
+      "tag": "0062_webhooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "6",
+      "when": 1797705300163,
+      "tag": "0063_request_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1797705303470,
+      "tag": "0064_request_contacts",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1797710739983,
+      "tag": "0065_webhook_resend_attempts",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1797713550390,
+      "tag": "0066_printer_pinned_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1797715167744,
+      "tag": "0067_woocommerce_stores",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1797721638202,
+      "tag": "0068_stage_emails",
+      "breakpoints": true
     }
   ]
 }

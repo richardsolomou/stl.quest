@@ -6,8 +6,9 @@
  * script, and every request the page makes carries it. The page checks one capability at a time and never a version, so it
  * keeps working in an ordinary browser and in an older shell that lacks a capability.
  *
- * Store policy keys on the platform alone. Anything an app store rules on, such as hiding purchases and purchase links,
- * asks `isNativeShell()` in `src/client/nativeBridge.ts`, never `supportsNative`. The platform is in every shell's token,
+ * Store policy keys on the platform alone, never `supportsNative`. Purchases follow the session's `billing.available`,
+ * which the session server function turns off for the app from the request's user agent, so server-rendered pages hide
+ * them too; client code that needs the check elsewhere asks `isNativeShell()` in `src/client/nativeBridge.ts`. The platform is in every shell's token,
  * old or new, and `nativePlatformFromUserAgent` reads it even from a token this page cannot otherwise parse, so the policy
  * fails closed in every shell version.
  *
@@ -17,6 +18,9 @@
  * shell's web view an `onMessage` handler; react-native-webview adds `window.ReactNativeWebView` only then, so until it does
  * `supportsNative()` is false everywhere.
  */
+
+import type { SocialAuthProvider } from '../core/socialAuthProviders'
+import type { NativeAuthAction } from './nativeAuth'
 
 /** The product token the shell adds to its web view's user agent. */
 export const NATIVE_USER_AGENT_PRODUCT = 'STLQuestNative'
@@ -28,13 +32,90 @@ export type NativePlatform = (typeof NATIVE_PLATFORMS)[number]
 /** Where the page runs, as telemetry's anonymous `app_platform` property reports it. */
 export type AppPlatform = NativePlatform | 'web'
 
-/** What a shell can do for the page, as fixed names. No capability has shipped yet. */
-export const NATIVE_CAPABILITIES = [] as const
+/**
+ * What a shell can do for the page, as fixed names.
+ *
+ * - `auth-session`: signs in to or links a provider in the system browser, since providers refuse an embedded web view.
+ * - `auth-session-apple`: the shell's `auth-session` also runs Sign in with Apple. A shell built before Apple drops the
+ *   request silently, so the page sends Apple there only on this capability and otherwise starts the web redirect.
+ * - `push`: the shell answers `push-token` with this device's Expo push token, showing the system prompt only when the page
+ *   says so, and opens the app-relative destination of a tapped notification inside the web view.
+ * - `push-question-ids`: the shell's `push-token` answer carries the id of the question it answers. A shell built before
+ *   it answers without one, so the page matches answers by id only on this capability and otherwise takes any answer.
+ */
+export const NATIVE_CAPABILITIES = ['auth-session', 'auth-session-apple', 'push', 'push-question-ids'] as const
 
 export type NativeCapability = (typeof NATIVE_CAPABILITIES)[number]
 
+/**
+ * Asks the shell to run a provider's sign-in, or a link to the account the web view is signed in as, in the system
+ * browser. The shell makes the PKCE pair itself, so the page never holds the verifier that collects the answer.
+ */
+export type NativeAuthSessionMessage = {
+  type: 'auth-session'
+  action: NativeAuthAction
+  provider: SocialAuthProvider
+  /** Where the web view lands once the answer is collected, as a path inside the application, before its base path. */
+  next: string
+  requestSignUp: boolean
+}
+
 /** A message the page posts to the shell; each capability adds its own. */
-export type NativeMessage = never
+export type NativeMessage = NativeAuthSessionMessage | NativePushQuestion
+
+/**
+ * Asks the shell for this device's push answer. `id` names the question, and the shell repeats it in its answer, so a late
+ * answer to a question the page gave up on never answers a later one. A page built before ids sends none, and its answer
+ * carries none.
+ */
+export type NativePushQuestion = { type: 'push-token'; prompt: boolean; id?: string }
+
+/** A push question's id: long enough that a page never repeats one, even across reloads. */
+export const NATIVE_PUSH_QUESTION_ID = /^[\w-]{16,64}$/
+
+/** Events the shell dispatches on `window` to answer the page, with the answer as the event's `detail`. */
+export const NATIVE_EVENTS = { push: 'stlquest-native-push' } as const
+
+/**
+ * What the shell said about notifications on this device: a token once they are allowed, or why there is none. `unavailable`
+ * means this app build can never have a token; `failed` means it could not get one this time, such as while offline.
+ */
+export type NativePushAnswer = { status: 'granted'; token: string } | { status: 'denied' | 'undetermined' | 'unavailable' | 'failed' }
+
+/** Longer than any Expo push token; the server checks the exact shape. */
+const MAX_PUSH_TOKEN_LENGTH = 256
+
+/** Longer than any message the page sends, so the shell never parses an unbounded string. */
+const MAX_MESSAGE_LENGTH = 1_024
+
+/** The page's message, or null for anything this shell does not understand. */
+export function parseNativeMessage(raw: unknown): NativeMessage | null {
+  if (typeof raw !== 'string' || raw.length > MAX_MESSAGE_LENGTH) return null
+  let message: unknown
+  try {
+    message = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!message || typeof message !== 'object') return null
+  const { type, prompt, id } = message as Record<string, unknown>
+  if (type !== 'push-token' || typeof prompt !== 'boolean') return null
+  if (id === undefined) return { type, prompt }
+  return typeof id === 'string' && NATIVE_PUSH_QUESTION_ID.test(id) ? { type, prompt, id } : null
+}
+
+/**
+ * The shell's answer to the push question `id`, or null for anything else: an answer to another question or to none, or
+ * a token that is not text or is too long. Without `id`, for a shell that names no questions, any answer counts.
+ */
+export function parseNativePushAnswer(detail: unknown, id: string | undefined): NativePushAnswer | null {
+  if (!detail || typeof detail !== 'object') return null
+  const { status, token, id: answered } = detail as Record<string, unknown>
+  if (id !== undefined && answered !== id) return null
+  if (status === 'granted')
+    return typeof token === 'string' && token.length > 0 && token.length <= MAX_PUSH_TOKEN_LENGTH ? { status, token } : null
+  return status === 'denied' || status === 'undetermined' || status === 'unavailable' || status === 'failed' ? { status } : null
+}
 
 /**
  * What the shell tells the page about itself. `capabilities` stays a list of strings because a newer shell may name

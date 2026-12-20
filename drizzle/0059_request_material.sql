@@ -1,0 +1,1 @@
+ALTER TABLE `requests` ADD `material_id` text;

@@ -1,11 +1,18 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
+import type { PublicQuoteRequest } from '../core/requestForm'
 import {
   getBoardSettings,
+  getEstimateCalibration,
   getPriceCalculatorSettings,
+  getPublicModel,
+  getPublicRequestForm,
+  quotePublicRequest,
+  getRequestFormSettings,
   getConsumables,
   getEquipment,
   getInventoryReferences,
   getAuthCapabilities,
+  getAccountDeletionPreview,
   getAccountMethods,
   getAdminAccount,
   getAdminWorkspace,
@@ -31,16 +38,21 @@ import {
   sessionInfo,
   listUsage,
   getStockLevels,
+  getApiTokens,
   getSpoolman,
+  getWebhookDeliveries,
+  getWebhookEndpoints,
   getPendingOrders,
   getPrinterLifetimes,
   getStores,
+  getStoreConnections,
   getPrintJobs,
   getUsagePrefills,
   getUsageBackfillPreview,
   getChargedPrints,
   getProductionReport,
   getPlates,
+  trackedRequest,
 } from '../server/fns'
 import type { ElectricityPricePreset } from '../core/electricityPresets'
 import type { InventoryKind } from '../core/inventory'
@@ -85,6 +97,9 @@ export async function preloadSessionQueries(queryClient: QueryClient) {
 
 export const accountMethodsQuery = () => queryOptions({ queryKey: ['account-methods'], queryFn: () => getAccountMethods() })
 
+export const accountDeletionPreviewQuery = () =>
+  queryOptions({ queryKey: ['account-deletion-preview'], queryFn: () => getAccountDeletionPreview() })
+
 export const authCapabilitiesQuery = () => queryOptions({ queryKey: ['auth-capabilities'], queryFn: () => getAuthCapabilities() })
 
 export const planOverviewQuery = () => queryOptions({ queryKey: ['plan-overview'], queryFn: () => getPlanOverview() })
@@ -94,9 +109,22 @@ export const requestsQuery = (workspaceSlug: string, filters: RequestFilters = {
     queryFn: () => listRequests({ data: { ...filters, workspaceSlug } }),
     placeholderData: (previousData, previousQuery) => (previousQuery?.queryKey[1] === workspaceSlug ? previousData : undefined),
   })
+const TRACKING_REFRESH_MS = 30_000
 // Realtime normally reports the finished estimate, but a proxy that drops the WebSocket would leave the board's cards pending for good.
 export const pendingEstimateRefetchInterval = (query: { state: { data?: PublicRequestQueryResult } }) =>
   query.state.data?.requests.some(estimatePending) ? 5_000 : false
+/**
+ * A request's public tracking page; null once its link is wrong or replaced. Whoever holds the link has no realtime
+ * connection, so the page refetches on a timer while it is open and whenever they come back to it.
+ */
+export const trackedRequestQuery = (token: string) =>
+  queryOptions({
+    queryKey: ['tracked-request', token],
+    queryFn: () => trackedRequest({ data: { token } }),
+    refetchInterval: TRACKING_REFRESH_MS,
+    refetchOnWindowFocus: 'always',
+  })
+
 export const peopleQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['people', workspaceSlug], queryFn: () => listPeople({ data: { workspaceSlug } }) })
 export const usersQuery = (workspaceSlug: string) =>
@@ -175,9 +203,28 @@ export const printerLifetimesQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['printer-lifetimes', workspaceSlug], queryFn: () => getPrinterLifetimes({ data: { workspaceSlug } }) })
 export const pendingOrdersQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['pending-orders', workspaceSlug], queryFn: () => getPendingOrders({ data: { workspaceSlug } }) })
+export const apiTokensQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['apiTokens', workspaceSlug], queryFn: () => getApiTokens({ data: { workspaceSlug } }) })
+export type ApiTokensView = Awaited<ReturnType<typeof getApiTokens>>
 export const spoolmanQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['spoolman', workspaceSlug], queryFn: () => getSpoolman({ data: { workspaceSlug } }) })
 export type SpoolmanView = Awaited<ReturnType<typeof getSpoolman>>
+export const storeConnectionsQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['store-connections', workspaceSlug], queryFn: () => getStoreConnections({ data: { workspaceSlug } }) })
+export type StoreConnectionsView = Awaited<ReturnType<typeof getStoreConnections>>
+export const webhookEndpointsQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['webhooks', workspaceSlug], queryFn: () => getWebhookEndpoints({ data: { workspaceSlug } }) })
+/**
+ * An endpoint's delivery log. While the endpoint is on and a delivery waits on its next attempt, it refreshes on its own
+ * to show how it went; an endpoint that is off sends nothing, so there is nothing to wait for.
+ */
+export const webhookDeliveriesQuery = (workspaceSlug: string, endpointId: string, endpointEnabled: boolean) =>
+  queryOptions({
+    queryKey: ['webhooks', workspaceSlug, 'deliveries', endpointId],
+    queryFn: () => getWebhookDeliveries({ data: { workspaceSlug, id: endpointId } }),
+    refetchInterval: (query) => (endpointEnabled && query.state.data?.some(({ status }) => status === 'pending') ? 5_000 : false),
+  })
+export type WebhookDeliveryView = Awaited<ReturnType<typeof getWebhookDeliveries>>[number]
 export const usagePrefillsQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['usage-prefills', workspaceSlug], queryFn: () => getUsagePrefills({ data: { workspaceSlug } }) })
 export const platesQuery = (workspaceSlug: string) =>
@@ -201,6 +248,35 @@ export const priceCalculatorSettingsQuery = (workspaceSlug: string) =>
   queryOptions({
     queryKey: ['price-calculator-settings', workspaceSlug],
     queryFn: () => getPriceCalculatorSettings({ data: { workspaceSlug } }),
+  })
+export const requestFormSettingsQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['request-form-settings', workspaceSlug], queryFn: () => getRequestFormSettings({ data: { workspaceSlug } }) })
+/** The signed-out request form of the workspace whose slug is in its link, which the visitor need not belong to. */
+export const publicRequestFormQuery = (workspaceSlug: string) =>
+  queryOptions({ queryKey: ['public-request-form', workspaceSlug], queryFn: () => getPublicRequestForm({ data: { workspaceSlug } }) })
+export type PublicRequestFormView = NonNullable<Awaited<ReturnType<typeof getPublicRequestForm>>>
+/** The visitor's upload to the public form as the server measured it. */
+export const publicModelQuery = (workspaceSlug: string, uploadId: string) =>
+  queryOptions({
+    queryKey: ['public-model', workspaceSlug, uploadId],
+    queryFn: () => getPublicModel({ data: { workspaceSlug, uploadId } }),
+    staleTime: Infinity,
+    retry: false,
+  })
+export const publicQuoteQuery = (workspaceSlug: string, input: PublicQuoteRequest) =>
+  queryOptions({
+    queryKey: ['public-quote', workspaceSlug, input],
+    queryFn: () => quotePublicRequest({ data: { workspaceSlug, ...input } }),
+    // Each ask counts against the visitor's limit, so the same model and choices are priced once a visit; a refusal is
+    // asked again once the limit's window has passed.
+    staleTime: (query) => (query.state.data?.status === 'rate-limited' ? 0 : Infinity),
+    refetchInterval: (query) => (query.state.data?.status === 'rate-limited' ? query.state.data.retryAfterSeconds * 1000 : false),
+    retry: false,
+  })
+export const estimateCalibrationQuery = (workspaceSlug: string) =>
+  queryOptions({
+    queryKey: ['estimate-calibration', workspaceSlug],
+    queryFn: () => getEstimateCalibration({ data: { workspaceSlug } }),
   })
 export const diagnosticsQuery = (workspaceSlug: string) =>
   queryOptions({
@@ -271,9 +347,12 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
         ...(usageTracking ? [prefetch(stockQuery(workspaceSlug)), prefetch(pendingOrdersQuery(workspaceSlug))] : []),
       ]
     case 'pricing':
-      return [prefetch(priceCalculatorSettingsQuery(workspaceSlug))]
+      return [prefetch(priceCalculatorSettingsQuery(workspaceSlug)), prefetch(estimateCalibrationQuery(workspaceSlug))]
+    case 'request-form':
+      return [prefetch(requestFormSettingsQuery(workspaceSlug))]
     case 'users':
       return [prefetch(usersQuery(workspaceSlug)), prefetch(invitesQuery(workspaceSlug))]
+    case 'notifications':
     case 'email':
       return [prefetch(emailBrandingQuery(workspaceSlug))]
     case 'storage':
@@ -284,11 +363,17 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
       ]
     case 'spoolman':
       return [prefetch(spoolmanQuery(workspaceSlug)), prefetch(consumablesQuery(workspaceSlug))]
+    case 'online-stores':
+      return [prefetch(storeConnectionsQuery(workspaceSlug)), prefetch(consumablesQuery(workspaceSlug))]
+    case 'api':
+      return [prefetch(apiTokensQuery(workspaceSlug))]
     case 'bambuddy':
       return [
         prefetch(spoolmanQuery(workspaceSlug)),
         ...(usageTracking ? [prefetch(printJobsQuery(workspaceSlug)), prefetch(platesQuery(workspaceSlug))] : []),
       ]
+    case 'webhooks':
+      return [prefetch(webhookEndpointsQuery(workspaceSlug))]
   }
 }
 

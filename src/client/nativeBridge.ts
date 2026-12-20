@@ -1,11 +1,15 @@
 import {
+  NATIVE_EVENTS,
   nativePlatformFromUserAgent,
+  parseNativePushAnswer,
   parseNativeUserAgent,
   type AppPlatform,
   type NativeCapability,
   type NativeMessage,
+  type NativePushAnswer,
   type NativeShell,
 } from '../contracts/nativeBridge'
+import { createId } from './id'
 
 declare global {
   interface Window {
@@ -50,4 +54,29 @@ export function postNative(capability: NativeCapability, message: NativeMessage)
   if (!supportsNative(capability) || !window.ReactNativeWebView) return false
   window.ReactNativeWebView.postMessage(JSON.stringify(message))
   return true
+}
+
+/**
+ * Asks the shell for this device's push token, showing the system prompt only when `prompt` says so. Null in a browser or a
+ * shell without `push`, and when no answer comes in time: a prompt waits on a person, a silent check only on the system.
+ */
+export function requestNativePush(prompt: boolean, timeoutMs = prompt ? 120_000 : 10_000): Promise<NativePushAnswer | null> {
+  if (!supportsNative('push')) return Promise.resolve(null)
+  const id = createId()
+  // A shell built before question ids answers without one; it keeps answering the latest question as before.
+  const namesQuestions = supportsNative('push-question-ids')
+  return new Promise((resolve) => {
+    const finish = (answer: NativePushAnswer | null) => {
+      clearTimeout(timer)
+      window.removeEventListener(NATIVE_EVENTS.push, listener)
+      resolve(answer)
+    }
+    const listener = (event: Event) => {
+      const answer = parseNativePushAnswer((event as CustomEvent<unknown>).detail, namesQuestions ? id : undefined)
+      if (answer) finish(answer)
+    }
+    const timer = setTimeout(() => finish(null), timeoutMs)
+    window.addEventListener(NATIVE_EVENTS.push, listener)
+    postNative('push', { type: 'push-token', prompt, id })
+  })
 }

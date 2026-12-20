@@ -1,12 +1,15 @@
 import { QueryClient } from '@tanstack/react-query'
+import type { quotePublicRequest } from '../server/fns'
 import { describe, expect, it, vi } from 'vitest'
 import type { PublicPrintRequest, PublicRequestQueryResult } from '../core/types'
 import {
   pendingEstimateRefetchInterval,
   preloadSessionQueries,
   preloadSettingsSection,
+  publicQuoteQuery,
   removeRequestFromQueries,
   restoreRequestQueries,
+  webhookDeliveriesQuery,
 } from './queries'
 import type { SettingsSection } from './settingsSections'
 
@@ -29,6 +32,7 @@ const request = {
   hasFile: true,
   hasSourceImage: false,
   hasPreview: false,
+  material: null,
   groups: [],
 } satisfies PublicPrintRequest
 
@@ -143,6 +147,17 @@ describe('preloadSettingsSection', () => {
     ])
   })
 
+  it('loads the pricing section with its rates and the print-rate calibration', async () => {
+    expect(await preloadedKeys('pricing')).toEqual([
+      ['price-calculator-settings', 'workshop'],
+      ['estimate-calibration', 'workshop'],
+    ])
+  })
+
+  it('loads the request form section with its settings', async () => {
+    expect(await preloadedKeys('request-form')).toEqual([['request-form-settings', 'workshop']])
+  })
+
   it('loads the consumables section with its stock when usage is tracked', async () => {
     expect(await preloadedKeys('consumables')).toContainEqual(['stock', 'workshop'])
   })
@@ -154,6 +169,17 @@ describe('preloadSettingsSection', () => {
   it('loads the Spoolman section with the library filaments it links to', async () => {
     expect(await preloadedKeys('spoolman')).toEqual([
       ['spoolman', 'workshop'],
+      ['consumables', 'workshop'],
+    ])
+  })
+
+  it('loads the webhooks section with its endpoints', async () => {
+    expect(await preloadedKeys('webhooks')).toEqual([['webhooks', 'workshop']])
+  })
+
+  it('loads the online stores section with the materials its products print in', async () => {
+    expect(await preloadedKeys('online-stores')).toEqual([
+      ['store-connections', 'workshop'],
       ['consumables', 'workshop'],
     ])
   })
@@ -182,5 +208,55 @@ describe('preloadSettingsSection', () => {
 
   it('loads nothing for a member, whom the page sends away', async () => {
     expect(await preloadedKeys('equipment', { identity: { role: 'member', workspaceSlug: 'workshop' } })).toEqual([])
+  })
+})
+
+describe('public quote query', () => {
+  type PublicQuoteResult = Awaited<ReturnType<typeof quotePublicRequest>>
+  const choices = { uploadId: '6f1c9a52-8b0e-4f4d-9a57-3c1e0d2b7a11', printType: 'filament' as const, quantity: 1 }
+
+  it('asks again once a rate limit has passed, and keeps a price for the visit', () => {
+    // Query core runs no refetch interval outside a browser, so the policy is read from the options themselves.
+    const options = publicQuoteQuery('farm', choices)
+    const client = new QueryClient()
+    const policy = (data: PublicQuoteResult) => {
+      client.setQueryData(options.queryKey, data)
+      // The cache types its queries by an untagged key; the options read nothing but the query's data.
+      const query = client.getQueryCache().find({ queryKey: options.queryKey }) as unknown as Parameters<
+        Extract<typeof options.staleTime, Function>
+      >[0]
+      return {
+        staleTime: typeof options.staleTime === 'function' ? options.staleTime(query) : options.staleTime,
+        refetchInterval: typeof options.refetchInterval === 'function' ? options.refetchInterval(query) : options.refetchInterval,
+      }
+    }
+
+    expect(policy({ status: 'rate-limited', retryAfterSeconds: 2 })).toEqual({ staleTime: 0, refetchInterval: 2_000 })
+    expect(policy({ status: 'quoted', quote: { currency: 'EUR', perCopy: 4, total: 4, minimumApplied: false } })).toEqual({
+      staleTime: Infinity,
+      refetchInterval: false,
+    })
+    expect(options.retry).toBe(false)
+  })
+})
+
+describe('webhookDeliveriesQuery', () => {
+  const refetchInterval = (statuses: string[] | undefined, endpointEnabled = true) => {
+    const interval = webhookDeliveriesQuery('workshop', 'endpoint-1', endpointEnabled).refetchInterval as (query: unknown) => number | false
+    return interval({ state: { data: statuses?.map((status) => ({ status })) } })
+  }
+
+  it('keys an endpoint log by workspace and endpoint', () => {
+    expect(webhookDeliveriesQuery('workshop', 'endpoint-1', true).queryKey).toEqual(['webhooks', 'workshop', 'deliveries', 'endpoint-1'])
+  })
+
+  it('refreshes every 5 seconds only while a delivery is pending', () => {
+    expect(refetchInterval(['succeeded', 'pending'])).toBe(5_000)
+    expect(refetchInterval(['succeeded', 'failed'])).toBe(false)
+    expect(refetchInterval(undefined)).toBe(false)
+  })
+
+  it('stops refreshing while the endpoint is off, since nothing is sent to it', () => {
+    expect(refetchInterval(['pending'], false)).toBe(false)
   })
 })

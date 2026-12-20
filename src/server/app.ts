@@ -17,16 +17,21 @@ import { OptionalPostHogTelemetry, setRpcTelemetry, withTelemetryContext } from 
 import { resolveAuthAdapterConfig } from '../adapters/auth'
 import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../adapters/email'
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
+import { apiTokenUseDue } from '../core/apiTokens'
 import { errorMessage } from '../core/error'
 import { oneAtATime, STLQuestService, type Serial } from '../core/services'
 import { normalizeBoardConfig, seesOnlyOwnRequests } from '../core/visibility'
 import { workflow } from '../core/workflow'
-import { accountDeletionWorkspaces, MEMBER_ACTIVITY_INTERVAL_MS } from '../core/workspaces'
+import { accountDeletionWorkspaces, leavesNoSuperAdmin, MEMBER_ACTIVITY_INTERVAL_MS } from '../core/workspaces'
 import { AssetGenerationQueue, resolveAssetQueueLimits } from './assets/queue'
 import { PlateFiles, sweepPlateDirectories } from './plateFile'
 import { APIError } from 'better-auth/api'
 import { createAuth } from './auth'
+import { signUnsubscribeToken, unsubscribeAddress, verifyUnsubscribeToken } from './stageEmailUnsubscribe'
+import type { AppleAccountEvent } from './appleAuth'
 import { deliveryTracker, emailNotifier, readEmailBranding, workspaceMailer, type DeliveryTracker } from './notifications'
+import { everyChannel, pushNotifier } from './pushNotifications'
+import { expoPushSenderFromEnvironment, type PushSender } from '../adapters/expoPush'
 import type {
   AssignableWorkspaceRole,
   BoardConfig,
@@ -71,11 +76,22 @@ import { channelPolicy } from './realtimeChannels'
 import { withWorkLease, type WorkLocker, type WorkLockOptions } from './workLock'
 import { startLeasedSweep } from './leasedSweep'
 import { prunePendingOrders } from './pendingOrderPrune'
+import {
+  deliverDueWebhooks,
+  emailWebhookSwitchedOff,
+  pruneWebhookDeliveries,
+  WEBHOOK_PRUNE_INTERVAL_MS,
+  WEBHOOK_SWEEP_INTERVAL_MS,
+} from './webhooks'
+import { webhookSender } from './webhookSender'
 import { WorkspaceRuntimeRegistry } from './workspaceRuntimeRegistry'
 import { buildManagedAssetStore, clearManagedStoragePrefix, QuotaAssetStore, QuotaUploadStaging } from './managedStorage'
 import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
+import { cancelStripeSubscriptionNow } from './billing'
 import { basePath } from '../basePath'
 import { signSlicerLink, verifySlicerLink, type SlicerLinkClaims } from './slicerLinks'
+import { guestClientKey, signPublicFormToken, verifyPublicFormToken } from './publicRequestForm'
+import { quotingRequestForm } from '../core/requestForm'
 import { normalizeBasePath } from '../core/basePath'
 
 const workflowVersion = workflow.statuses.map((status) => status.id).join(':')
@@ -89,6 +105,7 @@ const LEGACY_DISTRIBUTED_RUNTIME_SETTING = 'distributed-runtime-enabled'
 const NOTIFICATION_SHUTDOWN_TIMEOUT_MS = 5_000
 const AUTO_ARCHIVE_INTERVAL_MS = 60 * 60_000
 const PENDING_ORDER_PRUNE_INTERVAL_MS = 60 * 60_000
+const GUEST_UPLOAD_EXPIRY_INTERVAL_MS = 10 * 60_000
 const STORAGE_FAILURE_RECOVERY_INTERVAL_MS = 10 * 60_000
 const STORAGE_FAILURE_RECOVERY_BATCH = 25
 export async function resolveStorageConfig(repository: Repository): Promise<StorageConfig> {
@@ -329,6 +346,10 @@ async function createApp() {
     const smtpConfig = resolveSmtpConfig(storedIntegrations)
     const email = buildEmailDelivery(smtpConfig)
     const notificationDeliveries = deliveryTracker()
+    const push = expoPushSenderFromEnvironment({
+      onUnregistered: (tokens) => repository!.forgetPushTokens(tokens),
+      log: (event, detail) => logger.warn({ event, ...detail }, 'push delivery problem'),
+    })
     type WorkspaceRuntime = Awaited<ReturnType<typeof createWorkspaceRuntime>>
     let runtimeRegistry: WorkspaceRuntimeRegistry<WorkspaceRecord, WorkspaceRuntime>
 
@@ -409,7 +430,13 @@ async function createApp() {
           workLocker: distributedRuntime?.workLocker,
           publish: realtime.publish,
           replicaEvents: distributedRuntime?.events,
-          notifications: { email, appUrl: () => appUrl(authUrl ?? currentRequestOrigin()), deliveries: notificationDeliveries },
+          notifications: {
+            email,
+            push,
+            appUrl: () => appUrl(authUrl ?? currentRequestOrigin()),
+            deliveries: notificationDeliveries,
+            unsubscribeToken: (requestId, address) => signUnsubscribeToken(authSecret, workspace.id, requestId, address),
+          },
           invalidate: async () => await runtimeRegistry.invalidate(workspace.id),
         }),
       current: async (runtime) => await storageRuntimeIsCurrent(runtime.repository, runtime.storageRevision),
@@ -511,6 +538,25 @@ async function createApp() {
         link: claims,
         identity: { id: claims.userId, role: identityRole(membership.role) },
       }
+    }
+
+    /**
+     * Stops a contact's stage emails from the link in one of them. False for a link that does not verify, a request or
+     * workspace that is gone, or a contact whose address changed since the email was sent.
+     */
+    const unsubscribeContact = async (token: string) => {
+      const claims = verifyUnsubscribeToken(authSecret, token)
+      const found = claims && (await repository!.workspaceById(claims.workspaceId))
+      if (!claims || !found) return false
+      const { service } = await runtime(found)
+      return await service.unsubscribeContact(claims.requestId, (address) => unsubscribeAddress(authSecret, address) === claims.address)
+    }
+
+    /** The workspace whose public form page issued `token`, or undefined once the token no longer verifies or the workspace is gone. */
+    const publicFormWorkspace = async (token: string) => {
+      const workspaceId = verifyPublicFormToken(authSecret, token)
+      const found = workspaceId ? await repository!.workspaceById(workspaceId) : undefined
+      return found ? { ...(await runtime(found)), workspace: found } : undefined
     }
 
     realtimeViewer = async (request) => {
@@ -632,7 +678,8 @@ async function createApp() {
     }
 
     // Better Auth deletes sessions before onUserDeleting runs, so every check that can refuse the deletion lives here and runs first.
-    const accountDeletionPlan = async (userId: string) => {
+    // A user deleting their own account cancels their subscription as part of it; a super admin must cancel it in Stripe first.
+    const accountDeletionPlan = async (userId: string, { cancelsSubscription = false } = {}) => {
       const { blocking, removed } = accountDeletionWorkspaces(await repository!.listOwnedWorkspaces(userId))
       if (blocking.length > 0) throw new Response(serverMessages().server.soleWorkspaceOwner(blocking), { status: 409 })
       const stranded = await repository!.managedStorageHandoverBlockers(
@@ -643,17 +690,101 @@ async function createApp() {
       if (stranded.length > 0) {
         throw new Response(serverMessages().server.account.includedStorageFull(stranded, HOSTED_OWNED_WORKSPACE_LIMIT), { status: 409 })
       }
-      if (await repository!.hasBillableSubscription(userId)) {
+      if (!cancelsSubscription && (await repository!.hasBillableSubscription(userId))) {
         throw new Response(serverMessages().server.account.activeSubscription, { status: 409 })
       }
       for (const record of await repository!.listWorkspaces()) await (await runtime(record)).assertAssetsMutable()
       return removed
     }
 
+    // Apple asks for its grant to end with the account. It goes first, after the checks that can refuse the deletion and
+    // before anything else changes, so an unconfirmed revocation leaves the account, its sessions and its credentials as they were.
+    const revokeAppleGrant = async (userId: string) => {
+      try {
+        await auth.manageAccount.revokeAppleGrant(userId)
+      } catch (error) {
+        if (error instanceof APIError) throw new Response(error.message, { status: 502 })
+        throw error
+      }
+    }
+
     const deleteAccount = async (headers: Headers, userId: string) => {
+      const actor = await requireIdentity(headers)
       const removed = await accountDeletionPlan(userId)
+      await revokeAppleGrant(userId)
       await auth.api.removeUser({ body: { userId }, headers: normalizeAuthHeaders(headers) })
+      appTelemetry.capture(actor.id, 'account_deleted', { deleted_by: 'super_admin', deleted_workspace_count: removed.length })
       return { deletedWorkspaceCount: removed.length }
+    }
+
+    const isLastSuperAdmin = async (self: Identity) =>
+      leavesNoSuperAdmin(Boolean(self.superAdmin), await repository!.otherAccountCounts(self.id))
+
+    const accountDeletionPreview = async (headers: Headers) => {
+      const self = await requireIdentity(headers)
+      const { blocking, removed } = accountDeletionWorkspaces(await repository!.listOwnedWorkspaces(self.id))
+      return {
+        deletedWorkspaces: removed.map(({ name }) => name),
+        blockingWorkspaces: blocking,
+        lastSuperAdmin: await isLastSuperAdmin(self),
+        cancelsSubscription: await repository!.hasBillableSubscription(self.id),
+      }
+    }
+
+    const cancelSubscriptionsNow = async (userId: string) => {
+      // Each row is marked as soon as Stripe cancels it, so a failure partway leaves no cancelled plan looking billable.
+      for (const { id, stripeSubscriptionId } of await repository!.listBillableSubscriptions(userId)) {
+        try {
+          if (stripeSubscriptionId) await cancelStripeSubscriptionNow(stripeSubscriptionId)
+        } catch (error) {
+          logger.error({ err: error, event: 'subscription_cancel_failed' }, 'could not cancel a subscription for account deletion')
+          throw new Response(serverMessages().server.account.subscriptionNotCancelled, { status: 502 })
+        }
+        await repository!.markSubscriptionsCanceled([id], new Date())
+      }
+    }
+
+    // Every account deletion, this one and a super admin's, ends in onUserDeleting, which runs the cleanup.
+    const deleteOwnAccount = async (headers: Headers) => {
+      const self = await requireIdentity(headers)
+      if (self.impersonatedBy) throw new Response(serverMessages().server.account.impersonatedDeletion, { status: 403 })
+      if (await isLastSuperAdmin(self)) throw new Response(serverMessages().server.account.lastSuperAdmin, { status: 409 })
+      const removed = await accountDeletionPlan(self.id, { cancelsSubscription: true })
+      await revokeAppleGrant(self.id)
+      await cancelSubscriptionsNow(self.id)
+      const { internalAdapter } = await auth.$context
+      await internalAdapter.deleteUser(self.id)
+      await internalAdapter.deleteUserSessions(self.id)
+      appTelemetry.capture(self.id, 'account_deleted', { deleted_by: 'self', deleted_workspace_count: removed.length })
+      return { deletedWorkspaceCount: removed.length }
+    }
+
+    // Apple tells us when someone stops using Apple with STL Quest or deletes their Apple account. A deleted Apple account
+    // that was the only way into an STL Quest account takes that account with it, unless a deletion check refuses. A check
+    // that refuses for now, such as during a storage migration or while Stripe fails, answers Apple with its error and keeps
+    // the Apple link, so Apple's next notice tries again; a refusal for good keeps the account and drops the link.
+    const appleAccountChanged = async (event: AppleAccountEvent) => {
+      const stranded = await auth.manageAccount.appleAccountChanged(event)
+      if (!stranded) return
+      const { userId, superAdmin } = stranded
+      const { internalAdapter } = await auth.$context
+      try {
+        if (leavesNoSuperAdmin(superAdmin, await repository!.otherAccountCounts(userId))) {
+          throw new Response(serverMessages().server.account.lastSuperAdmin, { status: 409 })
+        }
+        const removed = await accountDeletionPlan(userId, { cancelsSubscription: true })
+        await cancelSubscriptionsNow(userId)
+        await internalAdapter.deleteUser(userId)
+        await internalAdapter.deleteUserSessions(userId)
+        appTelemetry.capture(userId, 'account_deleted', { deleted_by: 'apple', deleted_workspace_count: removed.length })
+      } catch (error) {
+        if (!(error instanceof Response) || error.status !== 409) throw error
+        await stranded.removeLink()
+        logger.warn(
+          { event: 'apple_account_deletion_refused', status: error.status },
+          'kept an account whose Apple account was deleted because a deletion check refused',
+        )
+      }
     }
 
     const publicWorkspace = async (slug: string) => {
@@ -662,10 +793,52 @@ async function createApp() {
       return runtime(found)
     }
 
+    /** The request a tracking link opens and its workspace's runtime, or undefined for a wrong or rotated token. */
+    const trackingWorkspace = async (token: string) => {
+      const found = await repository!.requestForTrackingToken(token)
+      return found && { ...(await runtime(found.workspace)), workspace: found.workspace, requestId: found.requestId }
+    }
+
+    /**
+     * The workspace at `slug` while its public form quotes visitors, else undefined. It checks the form before building
+     * the workspace's runtime, so a guessed slug, or a workspace whose form is closed, builds nothing.
+     */
+    const publicFormBySlug = async (slug: string) => {
+      const found = await repository!.workspaceBySlug(slug)
+      if (!found || !(await quotingRequestForm(await repository!.scoped(found.id)))) return undefined
+      return { ...(await runtime(found)), workspace: found }
+    }
+
     const spoolmanWorkspace = async (tokenHash: string) => {
       const found = await repository!.workspaceForSpoolmanToken(tokenHash)
       if (!found) throw new Response(serverMessages().server.spoolman.notConnected, { status: 401 })
       return runtime(found)
+    }
+
+    /** The workspace and connection a store webhook names; undefined for a connection that is gone. */
+    const storeWebhookTarget = async (connectionId: string) => {
+      const found = await repository!.storeConnectionForWebhook(connectionId)
+      return found && { runtime: await runtime(found.workspace), connection: found.connection }
+    }
+
+    /**
+     * The workspace an API token opens, as the admin who created it, or undefined once the token is revoked or that
+     * member is no longer an owner or admin there. Records the token's use, at most once a minute.
+     */
+    const apiWorkspace = async (tokenHash: string) => {
+      const found = await repository!.apiTokenForHash(tokenHash)
+      if (!found || identityRole(found.role) !== 'admin') return undefined
+      const now = Date.now()
+      if (apiTokenUseDue(found.lastUsedAt ?? undefined, now)) await repository!.recordApiTokenUse(found.workspace.id, found.id, now)
+      const apiIdentity: Identity = {
+        ...found.user,
+        role: 'admin',
+        workspaceRole: found.role,
+        workspaceId: found.workspace.id,
+        workspaceSlug: found.workspace.slug,
+      }
+      setRequestIdentity(apiIdentity)
+      return { ...(await runtime(found.workspace)), workspace: found.workspace, identity: apiIdentity, token: { scope: found.scope } }
     }
 
     const defaultWorkspaceRuntime = async () => {
@@ -675,12 +848,15 @@ async function createApp() {
     }
     let closed = false
     let pendingOrderPrune: ReturnType<typeof startLeasedSweep> | undefined
+    let webhookDelivery: ReturnType<typeof startLeasedSweep> | undefined
+    let webhookPrune: ReturnType<typeof startLeasedSweep> | undefined
+    let guestUploadExpiry: ReturnType<typeof startLeasedSweep> | undefined
     const close = async () => {
       if (closed) return
       closed = true
       logger.info({ event: 'application_stopping', active_workspaces: runtimeRegistry.size }, 'application stopping')
       try {
-        await pendingOrderPrune?.stop()
+        await Promise.all([pendingOrderPrune?.stop(), guestUploadExpiry?.stop(), webhookDelivery?.stop(), webhookPrune?.stop()])
         await runtimeRegistry.close()
       } finally {
         if (!(await notificationDeliveries.drain(NOTIFICATION_SHUTDOWN_TIMEOUT_MS))) {
@@ -712,6 +888,63 @@ async function createApp() {
       workLocker: distributedRuntime?.workLocker,
       onError: (error) => logger.warn({ err: error, event: 'pending_order_prune_failed' }, 'pruning expired orders failed'),
     })
+    // Visitors abandon most public form uploads, so their rows and files go once they expire, in every workspace.
+    guestUploadExpiry = startLeasedSweep({
+      lockId: 'guest-upload-expiry',
+      sweep: async () => {
+        for (const { id } of await repository!.listWorkspaces()) {
+          const expired = await (await repository!.scoped(id)).expireGuestUploads(Date.now())
+          for (const uploadId of expired) await uploadDatastore.remove(uploadId).catch(() => undefined)
+        }
+      },
+      intervalMs: GUEST_UPLOAD_EXPIRY_INTERVAL_MS,
+      workLocker: distributedRuntime?.workLocker,
+      onError: (error) => logger.warn({ err: error, event: 'guest_upload_expiry_failed' }, 'removing expired guest uploads failed'),
+    })
+    const sendWebhook = webhookSender({ guarded: hostedDeployment() })
+    webhookDelivery = startLeasedSweep({
+      lockId: 'webhook-delivery',
+      sweep: async () =>
+        await deliverDueWebhooks(repository!, {
+          send: sendWebhook,
+          telemetry: appTelemetry,
+          onSwitchedOff: (workspaceId, endpointId) => {
+            logger.warn(
+              { event: 'webhook_endpoint_switched_off', workspace_id: workspaceId, endpoint_id: endpointId },
+              'a webhook endpoint failed every attempt for three days and was switched off',
+            )
+            // Tracked rather than awaited, so a slow mail server holds no sender; shutdown waits for it like other mail.
+            const onError = (error: unknown) =>
+              logger.warn(
+                { err: error, event: 'webhook_switch_off_email_failed', workspace_id: workspaceId },
+                'could not email admins about a switched-off webhook endpoint',
+              )
+            void notificationDeliveries.track(
+              emailWebhookSwitchedOff({
+                repository: repository!,
+                workspaceId,
+                endpointId,
+                email,
+                hosted: hostedDeployment(),
+                appUrl: appUrl(authUrl),
+                onError,
+              }).then(() => undefined, onError),
+            )
+          },
+          onError: (error, workspaceId) =>
+            logger.warn({ err: error, event: 'webhook_delivery_failed', workspace_id: workspaceId }, 'delivering webhooks failed'),
+        }),
+      intervalMs: WEBHOOK_SWEEP_INTERVAL_MS,
+      workLocker: distributedRuntime?.workLocker,
+      onError: (error) => logger.warn({ err: error, event: 'webhook_delivery_failed' }, 'delivering webhooks failed'),
+    })
+    webhookPrune = startLeasedSweep({
+      lockId: 'webhook-prune',
+      sweep: async () => await pruneWebhookDeliveries(repository!, Date.now()),
+      intervalMs: WEBHOOK_PRUNE_INTERVAL_MS,
+      workLocker: distributedRuntime?.workLocker,
+      onError: (error) => logger.warn({ err: error, event: 'webhook_prune_failed' }, 'pruning old webhook deliveries failed'),
+    })
 
     return {
       repository,
@@ -737,12 +970,24 @@ async function createApp() {
       addWorkspaceMemberAsSuperAdmin,
       removeWorkspaceMemberAsSuperAdmin,
       deleteAccount,
+      accountDeletionPreview,
+      deleteOwnAccount,
+      appleAccountChanged,
+      appleNotificationAudiences: auth.appleNotificationAudiences,
       setActiveWorkspace,
       workspace,
       signSlicerLink: (claims: SlicerLinkClaims) => signSlicerLink(authSecret, claims),
       slicerLinkWorkspace,
       publicWorkspace,
+      trackingWorkspace,
+      unsubscribeContact,
+      signPublicFormToken: (workspaceId: string) => signPublicFormToken(authSecret, workspaceId),
+      guestClientKey: (address: string) => guestClientKey(authSecret, address),
+      publicFormWorkspace,
+      publicFormBySlug,
       spoolmanWorkspace,
+      storeWebhookTarget,
+      apiWorkspace,
       defaultWorkspaceRuntime,
       listWorkspaces: async (userId: string) => await repository!.listWorkspacesForUser(userId),
       close,
@@ -781,7 +1026,13 @@ type WorkspaceRuntimeOptions = {
   workLocker?: WorkLocker
   publish?: RealtimePublish
   replicaEvents?: import('../adapters/replicaEvents').ReplicaStorageEvents
-  notifications?: { email?: EmailDelivery; appUrl: () => string | undefined; deliveries: DeliveryTracker }
+  notifications?: {
+    email?: EmailDelivery
+    push?: PushSender
+    appUrl: () => string | undefined
+    deliveries: DeliveryTracker
+    unsubscribeToken: (requestId: string, email: string) => string
+  }
 }
 
 /** A workspace's print reports one at a time, in this process and, with a work locker, across replicas. */
@@ -830,16 +1081,31 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
   const notifications = options.notifications
   const notifier =
     notifications &&
-    emailNotifier({
-      appUrl: notifications.appUrl,
-      deliveries: notifications.deliveries,
-      mailer: () => workspaceMailer(repository, notifications.email, hostedDeployment()),
-      telemetry: workspaceTelemetry,
-      workspaceId: workspace.id,
-      workspaceName: async () => (await rootRepository.workspaceById(workspace.id))?.name ?? workspace.name,
-      branding: () => readEmailBranding(repository),
-      recipientLocale: (userId) => repository.userLocale(userId),
-    })
+    everyChannel([
+      emailNotifier({
+        appUrl: notifications.appUrl,
+        deliveries: notifications.deliveries,
+        mailer: () => workspaceMailer(repository, notifications.email, hostedDeployment()),
+        telemetry: workspaceTelemetry,
+        workspaceId: workspace.id,
+        workspaceName: async () => (await rootRepository.workspaceById(workspace.id))?.name ?? workspace.name,
+        branding: () => readEmailBranding(repository),
+        recipientLocale: (userId) => repository.userLocale(userId),
+        unsubscribeToken: notifications.unsubscribeToken,
+      }),
+      ...(notifications.push
+        ? [
+            pushNotifier({
+              sender: notifications.push,
+              pushTokens: (userId) => rootRepository.pushTokens(userId),
+              workspaceId: workspace.id,
+              telemetry: workspaceTelemetry,
+              deliveries: notifications.deliveries,
+              recipientLocale: (userId) => repository.userLocale(userId),
+            }),
+          ]
+        : []),
+    ])
   const service = new STLQuestService(
     repository,
     assets,

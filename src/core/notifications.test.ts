@@ -4,11 +4,14 @@ import { emailTemplateKinds, emailTemplatePlaceholderCount, MAX_EMAIL_TEMPLATE_P
 import {
   defaultEmailTemplate,
   inviteEmail,
-  MAX_EMAIL_LISTED_PRINTS,
+  notificationDestination,
   notificationPreferences,
-  printReadyEmail,
+  printReadyDestination,
+  printReadyPush,
   readyPrintsByRequester,
+  stageEmailMessage,
 } from './notifications'
+import { stageEmails } from './stageEmails'
 import { messagesFor } from './i18n'
 
 const t = messagesFor('en').email
@@ -45,58 +48,77 @@ describe('ready prints by requester', () => {
   })
 })
 
-describe('print ready email', () => {
-  it('lists each ready print with its copy count', () => {
-    const email = printReadyEmail({ t, workspaceName: 'Lab', prints: [{ name: 'Bracket', count: 2 }], url: 'https://print.example' })
+describe('stage emails', () => {
+  const base = {
+    t,
+    workspaceName: 'Lab',
+    name: 'Maya',
+    request: { name: 'Bracket', quantity: 2 },
+    count: 2,
+    trackingUrl: 'https://print.example/track/token',
+    link: 'https://print.example',
+  }
+
+  it('counts the ready copies of the request', () => {
+    const email = stageEmailMessage({ ...base, stage: 'ready' })
     expect(email.text).toContain('- Bracket (2 copies)')
   })
 
-  it('uses a singular subject for one copy', () => {
-    expect(printReadyEmail({ t, workspaceName: 'Lab', prints: [{ name: 'Bracket', count: 1 }] }).subject).toBe('Your print is ready in Lab')
+  it('says how many of the request’s copies are ready while some are still to come', () => {
+    const email = stageEmailMessage({ ...base, stage: 'ready', count: 1, request: { name: 'Bracket', quantity: 5 } })
+    expect(email.text).toContain('- Bracket (1 of 5 copies)')
+  })
+
+  it('uses a singular subject for one ready copy', () => {
+    expect(stageEmailMessage({ ...base, stage: 'ready', count: 1 }).subject).toBe('Your print is ready in Lab')
+  })
+
+  it('names the request in a stage subject', () => {
+    expect(stageEmailMessage({ ...base, stage: 'printing' }).subject).toBe('Bracket is printing')
+  })
+
+  it.each(stageEmails.map(({ id }) => id))('links the tracking page from the %s email', (stage) => {
+    const email = stageEmailMessage({ ...base, stage })
+    expect(email.html).toContain('href="https://print.example/track/token"')
+    expect(email.text).toContain('https://print.example/track/token')
   })
 
   it('escapes request names in the HTML body', () => {
-    expect(printReadyEmail({ t, workspaceName: 'Lab', prints: [{ name: '<b>x</b>', count: 1 }] }).html).not.toContain('<b>x</b>')
-  })
-
-  it('counts the prints past the listed limit instead of naming them', () => {
-    const prints = Array.from({ length: MAX_EMAIL_LISTED_PRINTS + 2 }, (_, index) => ({ name: `Part ${index}`, count: 1 }))
-    expect(printReadyEmail({ t, workspaceName: 'Lab', prints }).text.split('\n').slice(-6, -4)).toEqual([
-      `- Part ${MAX_EMAIL_LISTED_PRINTS - 1} (1 copy)`,
-      '- and 2 more requests',
-    ])
+    expect(stageEmailMessage({ ...base, stage: 'ready', request: { name: '<b>x</b>', quantity: 2 } }).html).not.toContain('<b>x</b>')
   })
 
   it('cuts an over-long requester name in a custom template', () => {
     const template = { subject: 'Ready', html: '{{name}}' }
-    const email = printReadyEmail({
-      t,
-      workspaceName: 'Lab',
-      name: 'a'.repeat(MAX_USER_NAME_LENGTH + 1),
-      prints: [{ name: 'Bracket', count: 1 }],
-      template,
-    })
+    const email = stageEmailMessage({ ...base, stage: 'ready', name: 'a'.repeat(MAX_USER_NAME_LENGTH + 1), template })
     expect(email.html).toBe('a'.repeat(MAX_USER_NAME_LENGTH))
   })
 
-  it('names every print at the listed limit', () => {
-    const prints = Array.from({ length: MAX_EMAIL_LISTED_PRINTS }, (_, index) => ({ name: `Part ${index}`, count: 1 }))
-    expect(printReadyEmail({ t, workspaceName: 'Lab', prints }).text).not.toContain('more request')
+  it('carries an unsubscribe link for a contact', () => {
+    const email = stageEmailMessage({ ...base, stage: 'received', unsubscribeUrl: 'https://print.example/unsubscribe/x' })
+    expect(email.text).toContain('Stop emails about this request: https://print.example/unsubscribe/x')
+    expect(email.html).toContain('href="https://print.example/unsubscribe/x"')
   })
 
-  it('counts a single print past the listed limit', () => {
-    const prints = Array.from({ length: MAX_EMAIL_LISTED_PRINTS + 1 }, (_, index) => ({ name: `Part ${index}`, count: 1 }))
-    expect(printReadyEmail({ t, workspaceName: 'Lab', prints }).text).toContain('- and 1 more request\n')
+  it('tells a contact why they get the email', () => {
+    const email = stageEmailMessage({ ...base, stage: 'received', unsubscribeUrl: 'https://print.example/unsubscribe/x' })
+    expect(email.text).toContain('You get these emails because Lab took a print request from you.')
   })
 
-  it('still counts every ready copy past the listed limit', () => {
-    const prints = Array.from({ length: MAX_EMAIL_LISTED_PRINTS + 2 }, (_, index) => ({ name: `Part ${index}`, count: 1 }))
-    expect(printReadyEmail({ t, workspaceName: 'Lab', prints }).text).toContain(`${MAX_EMAIL_LISTED_PRINTS + 2} copies of your requests`)
+  it('carries no unsubscribe link for a member, who has account settings', () => {
+    expect(stageEmailMessage({ ...base, stage: 'received' }).text).not.toContain('Stop emails')
   })
 
-  it('links back to the requests in the HTML body', () => {
-    const email = printReadyEmail({ t, workspaceName: 'Lab', prints: [{ name: 'Bracket', count: 1 }], url: 'https://print.example' })
-    expect(email.html).toContain('href="https://print.example"')
+  it('adds the unsubscribe link to a custom template that leaves it out', () => {
+    const template = { subject: 'Hi', html: '<html><body><p>{{stage}}</p></body></html>' }
+    const email = stageEmailMessage({ ...base, stage: 'printing', template, unsubscribeUrl: 'https://print.example/unsubscribe/x' })
+    expect(email.html).toMatch(/<p>Printing<\/p>.*href="https:\/\/print\.example\/unsubscribe\/x".*<\/body>/s)
+  })
+
+  it('fills the tracking link and stage placeholders', () => {
+    const template = { subject: '{{stage}}', html: '<a href="{{trackingLink}}">{{link}}</a>' }
+    const email = stageEmailMessage({ ...base, stage: 'finishing', template })
+    expect(email.subject).toBe('Finishing')
+    expect(email.html).toBe('<a href="https://print.example/track/token">https://print.example</a>')
   })
 })
 
@@ -115,14 +137,23 @@ describe('invite email', () => {
 describe('French emails', () => {
   const fr = messagesFor('fr').email
 
+  const french = {
+    t: fr,
+    workspaceName: 'Lab',
+    name: 'Maya',
+    request: { name: 'Bracket', quantity: 2 },
+    trackingUrl: 'https://print.example/track/token',
+    link: 'https://print.example',
+  }
+
   it('writes the print-ready subject in French', () => {
-    expect(printReadyEmail({ t: fr, workspaceName: 'Lab', prints: [{ name: 'Bracket', count: 2 }] }).subject).toBe(
-      'Vos impressions sont prêtes dans Lab',
-    )
+    expect(stageEmailMessage({ ...french, stage: 'ready', count: 2 }).subject).toBe('Vos impressions sont prêtes dans Lab')
   })
 
   it('treats a single copy as singular in French', () => {
-    expect(printReadyEmail({ t: fr, workspaceName: 'Lab', prints: [{ name: 'Bracket', count: 1 }] }).text).toContain('- Bracket (1 copie)')
+    expect(stageEmailMessage({ ...french, stage: 'ready', count: 1, request: { name: 'Bracket', quantity: 1 } }).text).toContain(
+      '- Bracket (1 copie)',
+    )
   })
 
   it('writes the default template in French', () => {
@@ -132,18 +163,27 @@ describe('French emails', () => {
 
 describe('custom email templates', () => {
   const template = { subject: 'Hi {{name}}', html: '<p>{{prints}} at <a href="{{link}}">{{workspace}}</a></p>' }
-  const input = { t, workspaceName: 'Lab', name: 'Maya', prints: [{ name: 'Bracket', count: 2 }], url: 'https://print.example' }
+  const input = {
+    t,
+    stage: 'ready' as const,
+    workspaceName: 'Lab',
+    name: 'Maya',
+    request: { name: 'Bracket', quantity: 2 },
+    count: 2,
+    trackingUrl: 'https://print.example/track/token',
+    link: 'https://print.example',
+  }
 
   it('replaces the subject', () => {
-    expect(printReadyEmail({ ...input, template }).subject).toBe('Hi Maya')
+    expect(stageEmailMessage({ ...input, template }).subject).toBe('Hi Maya')
   })
 
   it('fills the HTML body', () => {
-    expect(printReadyEmail({ ...input, template }).html).toContain('<a href="https://print.example">Lab</a>')
+    expect(stageEmailMessage({ ...input, template }).html).toContain('<a href="https://print.example">Lab</a>')
   })
 
   it('keeps the standard plain-text part', () => {
-    expect(printReadyEmail({ ...input, template }).text).toBe(printReadyEmail(input).text)
+    expect(stageEmailMessage({ ...input, template }).text).toBe(stageEmailMessage(input).text)
   })
 
   it('replaces the invitation subject', () => {
@@ -151,12 +191,17 @@ describe('custom email templates', () => {
     expect(inviteEmail({ t, workspaceName: 'Lab', url: 'https://print.example/invite/t', template: invite }).subject).toBe('Join Lab')
   })
 
-  it('starts from a default that fills every print-ready placeholder', () => {
-    expect(printReadyEmail({ ...input, template: defaultEmailTemplate('print-ready', t) }).html).not.toMatch(/\{\{\w+\}\}/)
+  it.each(stageEmails)('starts the $id email from a default that fills every placeholder', (stage) => {
+    const standard = defaultEmailTemplate(stage.template, t)
+    expect(stageEmailMessage({ ...input, stage: stage.id, template: standard }).html).not.toMatch(/\{\{\w+\}\}/)
+  })
+
+  it.each(stageEmails)('links the tracking page from the default $id template', (stage) => {
+    expect(defaultEmailTemplate(stage.template, t).html).toContain('href="{{trackingLink}}"')
   })
 
   it('greets the requester by name in the default template', () => {
-    expect(printReadyEmail({ ...input, template: defaultEmailTemplate('print-ready', t) }).html).toContain('Hi Maya')
+    expect(stageEmailMessage({ ...input, template: defaultEmailTemplate('print-ready', t) }).html).toContain('Hi Maya')
   })
 
   it.each(emailTemplateKinds.map((kind) => kind.id))('keeps the default %s template within the placeholder limit', (kind) => {
@@ -177,7 +222,50 @@ describe('custom email templates', () => {
     ).not.toMatch(/\{\{\w+\}\}/)
   })
 
+  it.each(stageEmails.map((stage) => stage.template))(
+    'starts the %s template from a note that fits a requester without an account',
+    (kind) => {
+      const html = defaultEmailTemplate(kind, t).html
+      expect(html).toContain('You get these emails because {{workspace}} took a print request from you.')
+      expect(html).not.toContain('account settings')
+    },
+  )
+
   it('lists the ready prints in the default template', () => {
-    expect(printReadyEmail({ ...input, template: defaultEmailTemplate('print-ready', t) }).html).toContain('<li>Bracket (2 copies)</li>')
+    expect(stageEmailMessage({ ...input, template: defaultEmailTemplate('print-ready', t) }).html).toContain('<li>Bracket (2 copies)</li>')
+  })
+})
+
+describe('print ready push', () => {
+  it('counts copies without naming a request', () => {
+    const push = printReadyPush(messagesFor('en').server.push, [{ count: 2 }, { count: 1 }])
+
+    expect(push).toEqual({ title: 'Your prints are ready', body: '3 copies of your requests are ready to collect.' })
+  })
+
+  it('speaks the recipient’s language', () => {
+    expect(printReadyPush(messagesFor('fr').server.push, [{ count: 1 }]).title).toBe('Votre impression est prête')
+    expect(printReadyPush(messagesFor('de').server.push, [{ count: 2 }])).toEqual({
+      title: 'Ihre Drucke sind fertig',
+      body: '2 Kopien Ihrer Anfragen liegen zur Abholung bereit.',
+    })
+  })
+})
+
+describe('notification destinations', () => {
+  it('opens the workspace a print-ready notification names', () => {
+    expect(notificationDestination(printReadyDestination('a1b2-c3'))).toEqual({ workspaceId: 'a1b2-c3' })
+  })
+
+  it.each([
+    ['another site', 'https://example.com/?workspace=a1'],
+    ['a protocol-relative link', '//example.com/?workspace=a1'],
+    ['another page', '/settings?workspace=a1'],
+    ['an extra parameter', '/?workspace=a1&next=https://example.com'],
+    ['a workspace id with a path in it', '/?workspace=..%2Fadmin'],
+    ['no workspace', '/?'],
+    ['something that is not text', { workspace: 'a1' }],
+  ])('refuses %s', (_name, path) => {
+    expect(notificationDestination(path)).toBeUndefined()
   })
 })

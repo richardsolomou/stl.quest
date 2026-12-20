@@ -5,6 +5,7 @@ import type { AssetGenerationJob, Invite, OperationPayload, PrintRequest } from 
 import type { Plate } from '../../core/plates'
 import type { PrintJob, PrintSkips, PrintSpoolUsage } from '../../core/printJobs'
 import type { UsageEvent } from '../../core/usage'
+import type { StoreProductLink } from '../../core/storeOrders'
 import {
   assetGenerationJobs,
   invites,
@@ -14,13 +15,15 @@ import {
   printJobs,
   requests,
   requestStatuses,
+  storeProductLinks,
   usageEvents,
   user,
 } from '../schema'
 
+/** The owner's columns are null for a contact's request, which has no member to join. */
 export type RequestRow = typeof requests.$inferSelect & {
-  ownerEmail: string
-  ownerName: string
+  ownerEmail: string | null
+  ownerName: string | null
 }
 
 type RequestStatusRow = typeof requestStatuses.$inferSelect
@@ -174,8 +177,12 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
     filePath: row.filePath ?? undefined,
     quantity: row.quantity,
     ownerUserId: row.ownerUserId,
-    ownerEmail: row.ownerEmail,
-    ownerName: row.ownerName,
+    ownerEmail: row.ownerEmail ?? row.contactEmail ?? '',
+    ownerName: row.ownerName ?? row.contactName ?? '',
+    contact: row.contactName !== null && row.contactEmail !== null ? { name: row.contactName, email: row.contactEmail } : null,
+    contactUnsubscribedAt: row.contactUnsubscribedAt ?? undefined,
+    // Every row has one from `0006_request_tracking_tokens` on, and the repository gives each new request one.
+    trackingToken: row.trackingToken,
     notes: row.notes ?? undefined,
     sourceUrl: row.sourceUrl ?? undefined,
     sourceImageUrl: row.sourceImageUrl ?? undefined,
@@ -185,6 +192,7 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
     requestedPrintType: row.printType ?? undefined,
     printerId: row.printerId ?? undefined,
     automaticPrinterAssignment: row.automaticPrinterAssignment,
+    materialId: row.materialId ?? undefined,
     modelDimensions:
       row.modelWidthMm !== null && row.modelDepthMm !== null && row.modelHeightMm !== null
         ? { widthMm: row.modelWidthMm, depthMm: row.modelDepthMm, heightMm: row.modelHeightMm }
@@ -205,5 +213,14 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
     counts: Object.fromEntries(states.map((state) => [state.statusId, state.quantity])),
     orders: Object.fromEntries(states.map((state) => [state.statusId, state.sortOrder ?? undefined])),
     completedAt: states.find((state) => state.statusId === 'done')?.completedAt ?? undefined,
+  }
+}
+
+export function mapStoreProductLink(row: typeof storeProductLinks.$inferSelect): StoreProductLink {
+  return {
+    productId: row.productId,
+    printed: row.printed,
+    ...(row.modelRequestId !== null && { modelRequestId: row.modelRequestId }),
+    ...(row.consumableId !== null && { consumableId: row.consumableId }),
   }
 }

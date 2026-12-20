@@ -166,11 +166,43 @@ export const account: typeof en = {
     loadFailed: 'Benachrichtigungseinstellungen konnten nicht geladen werden',
     saveFailedTitle: 'Diese Einstellung wurde nicht gespeichert',
     saveFailedHint: 'Ihre Benachrichtigungen sind weiterhin wie zuvor eingestellt. Versuchen Sie es gleich noch einmal.',
+    push: {
+      name: 'Auf diesem Telefon benachrichtigen',
+      description: 'Zusätzlich auf diesem Telefon benachrichtigen, wenn Kopien meiner Anfragen Fertig erreichen.',
+      denied:
+        'Mitteilungen für STL Quest sind in den Einstellungen dieses Telefons ausgeschaltet. Schalten Sie sie dort ein und versuchen Sie es erneut.',
+      unavailable: 'Diese Version der App kann noch keine Mitteilungen anzeigen.',
+      tokenFailed: 'Das Telefon konnte Mitteilungen gerade nicht einschalten. Versuchen Sie es gleich noch einmal.',
+      failedTitle: 'Die Mitteilungen auf diesem Telefon wurden nicht geändert',
+      failedHint: 'Versuchen Sie es gleich noch einmal.',
+    },
     kinds: {
       'print-ready': {
-        name: 'Drucke fertig',
-        description: 'Mir eine E-Mail senden, wenn Kopien meiner Anfragen Fertig erreichen.',
+        name: 'Meine Anfragen',
+        description: 'Mir E-Mails senden, wenn meine Anfragen vorankommen, zu den Phasen, über die dieser Arbeitsbereich informiert.',
       },
     },
+  },
+  deletion: {
+    title: 'Konto löschen',
+    description: 'Löschen Sie Ihr Konto, seine Anmeldemethoden und Ihre Druckanfragen in allen Arbeitsbereichen dauerhaft.',
+    heading: 'Ihr Konto löschen',
+    irreversible: 'Dies kann nicht rückgängig gemacht werden.',
+    blocked: (workspaces: string) =>
+      `Sie sind alleiniger Eigentümer von Arbeitsbereichen, die andere Personen nutzen: ${workspaces}. Machen Sie jemand anderen zum Eigentümer oder entfernen Sie die anderen Mitglieder, bevor Sie Ihr Konto löschen.`,
+    checking: 'Es wird geprüft, was das Löschen Ihres Kontos ändert…',
+    checkFailed: 'Es konnte nicht geprüft werden, was das Löschen Ihres Kontos ändert',
+    lastSuperAdmin:
+      'Sie sind der einzige Super-Administrator dieser Installation, daher könnte sie sonst niemand verwalten. Löschen Sie zuerst die anderen Benutzer unter Super-Administrator → Benutzer.',
+    impersonating: 'Beenden Sie die Identitätsübernahme, um dieses Konto zu löschen.',
+    action: 'Konto löschen',
+    deleting: 'Wird gelöscht…',
+    dialogTitle: 'Ihr Konto löschen?',
+    dialogDescription:
+      'Dadurch werden Ihr Konto und Ihre Druckanfragen dauerhaft gelöscht. Geben Sie zur Bestätigung Ihre E-Mail-Adresse ein.',
+    deletesWorkspaces: (workspaces: string) => `Arbeitsbereiche, die nur Sie nutzen, werden mit gelöscht: ${workspaces}.`,
+    cancelsSubscription: 'Ihr kostenpflichtiger Tarif endet sofort, ohne das Ende des Abrechnungszeitraums abzuwarten.',
+    emailLabel: 'E-Mail-Adresse',
+    emailHint: (email: string) => `Geben Sie genau ${email} ein.`,
   },
 }

@@ -14,6 +14,18 @@ describe('shellUserAgent', () => {
     })
   })
 
+  it('offers push, which the shell answers and opens tapped notices for', () => {
+    expect(SHELL_CAPABILITIES).toContain('push')
+  })
+
+  it('tells the page its push answers name their question, which older shells leave out', () => {
+    expect(SHELL_CAPABILITIES).toContain('push-question-ids')
+  })
+
+  it('tells the page it runs Sign in with Apple, which older shells drop', () => {
+    expect(SHELL_CAPABILITIES).toContain('auth-session-apple')
+  })
+
   it('refuses a platform the app does not ship on', () => {
     expect(() => shellUserAgent('web', '1.0.0')).toThrow('does not run on web')
   })

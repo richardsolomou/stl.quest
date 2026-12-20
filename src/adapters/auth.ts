@@ -1,8 +1,10 @@
 import {
   SOCIAL_AUTH_PROVIDERS,
+  normalizeAppleIdentifier,
   normalizeOidcIssuer,
   oidcDisplayName,
   parseOidcScopes,
+  type AppleProviderConfig,
   type AuthAdapterConfig,
   type IntegrationConfig,
   type OidcProviderConfig,
@@ -13,7 +15,10 @@ import {
 import { environmentFlag, environmentFlagSet } from './environment'
 
 // A provider with only one of its credentials throws, so a typo cannot hide its button.
-function environmentProvider(provider: SocialAuthProvider, environment: NodeJS.ProcessEnv): SocialProviderConfig | undefined {
+function environmentProvider(
+  provider: Exclude<SocialAuthProvider, 'apple'>,
+  environment: NodeJS.ProcessEnv,
+): SocialProviderConfig | undefined {
   const name = `AUTH_${provider.toUpperCase()}`
   const clientId = environment[`${name}_CLIENT_ID`]?.trim()
   const clientSecret = environment[`${name}_CLIENT_SECRET`]?.trim()
@@ -21,6 +26,26 @@ function environmentProvider(provider: SocialAuthProvider, environment: NodeJS.P
     throw new Error(`${name}_CLIENT_ID and ${name}_CLIENT_SECRET must be configured together`)
   if (!clientId || !clientSecret) return undefined
   return { enabled: environmentFlag(environment[`${name}_ENABLED`], true), clientId, clientSecret }
+}
+
+const APPLE_VARIABLES = ['AUTH_APPLE_CLIENT_ID', 'AUTH_APPLE_TEAM_ID', 'AUTH_APPLE_KEY_ID', 'AUTH_APPLE_PRIVATE_KEY'] as const
+
+// Apple has no client secret to copy, only a key that signs one, so it takes its own four variables, all or none.
+function environmentAppleProvider(environment: NodeJS.ProcessEnv): AppleProviderConfig | undefined {
+  const [clientId, teamId, keyId, privateKey] = APPLE_VARIABLES.map((name) => environment[name]?.trim())
+  if (!clientId && !teamId && !keyId && !privateKey) return undefined
+  if (!clientId || !teamId || !keyId || !privateKey) throw new Error(`${APPLE_VARIABLES.join(', ')} must be configured together`)
+  const team = normalizeAppleIdentifier(teamId)
+  const key = normalizeAppleIdentifier(keyId)
+  if (!team || !key) throw new Error('AUTH_APPLE_TEAM_ID and AUTH_APPLE_KEY_ID must each be 10 letters or digits')
+  return { enabled: environmentFlag(environment.AUTH_APPLE_ENABLED, true), clientId, clientSecret: privateKey, teamId: team, keyId: key }
+}
+
+/** Whether the environment sets any of a provider's credentials, which then replace its stored ones and lock them. */
+export function socialProviderSetByEnvironment(provider: SocialAuthProvider, environment: NodeJS.ProcessEnv = process.env) {
+  const names =
+    provider === 'apple' ? APPLE_VARIABLES : [`AUTH_${provider.toUpperCase()}_CLIENT_ID`, `AUTH_${provider.toUpperCase()}_CLIENT_SECRET`]
+  return names.some((name) => Boolean(environment[name]?.trim()))
 }
 
 function environmentOidcProvider(environment: NodeJS.ProcessEnv): OidcProviderConfig | undefined {
@@ -34,6 +59,7 @@ function environmentOidcProvider(environment: NodeJS.ProcessEnv): OidcProviderCo
 export function resolveAuthAdapterConfig(stored?: IntegrationConfig, environment: NodeJS.ProcessEnv = process.env): AuthAdapterConfig {
   const environmentOidc = environmentOidcProvider(environment)
   const providers: SocialProviderConfigs = {
+    apple: environmentAppleProvider(environment) ?? stored?.apple,
     google: environmentProvider('google', environment) ?? stored?.google,
     discord: environmentProvider('discord', environment) ?? stored?.discord,
     oidc: environmentOidc ?? stored?.oidc,

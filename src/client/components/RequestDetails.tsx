@@ -5,6 +5,7 @@ import { DetailRow } from './DetailRow'
 import { PrintTypeBadge } from './PrintType'
 import { PrintEstimateDetails } from './PrintEstimate'
 import { RequestCostEstimate } from './RequestCostEstimate'
+import { RequestMaterialDetail } from './RequestMaterial'
 import { RequestActualCost } from './RequestActualCost'
 import { RequestCharge } from './RequestCharge'
 import { RequestPlates } from './plates/RequestPlates'
@@ -16,17 +17,21 @@ import { CopyCells } from './CopyCells'
 import { StatusDot } from './StatusDot'
 import { AgeStamp } from './AgeStamp'
 import { useUsageTracking } from '../workspace'
+import { RequestTrackingLink } from './RequestTrackingLink'
+import { RequestContact } from './RequestContact'
 
 export function RequestDetails({
   request,
   people,
   hideRequester,
   showCost,
+  isAdmin,
 }: {
   request: PublicPrintRequest
   people: { id: string; name: string; color?: string }[]
   hideRequester: boolean
   showCost: boolean
+  isAdmin: boolean
 }) {
   const { t } = useI18n()
   const usageTracking = useUsageTracking()
@@ -61,6 +66,7 @@ export function RequestDetails({
             </span>
           </span>
         </DetailRow>
+        {showCost && <RequestMaterialDetail request={request} />}
         {!hideRequester && (
           <DetailRow label={t.requests.fields.requester}>
             <span className="flex flex-wrap items-center gap-2">
@@ -69,6 +75,19 @@ export function RequestDetails({
               </Badge>
               <AgeStamp since={request.createdAt} label={t.requests.details.submittedAgo} className="text-xs" />
             </span>
+            {request.contact && (
+              <RequestContact
+                requestId={request.id}
+                contact={request.contact}
+                unsubscribed={request.contactUnsubscribedAt !== undefined}
+                canEdit={isAdmin}
+              />
+            )}
+          </DetailRow>
+        )}
+        {request.trackingToken && (
+          <DetailRow label={t.tracking.link.label}>
+            <RequestTrackingLink requestId={request.id} token={request.trackingToken} canRotate={isAdmin} />
           </DetailRow>
         )}
         <PrintEstimateDetails request={request} />

@@ -16,9 +16,14 @@ export const requests = sqliteTable(
     fileName: text('file_name'),
     filePath: text('file_path'),
     quantity: integer().notNull(),
-    ownerUserId: text('owner_user_id')
-      .notNull()
-      .references(() => user.id, { onDelete: 'restrict' }),
+    /** The member who asked for the print; null when a contact without an account did (see `contactEmail`). */
+    ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'restrict' }),
+    contactName: text('contact_name'),
+    contactEmail: text('contact_email'),
+    /** When the contact stopped stage emails about this request from an email's unsubscribe link; a new address clears it. */
+    contactUnsubscribedAt: integer('contact_unsubscribed_at'),
+    /** The secret in the request's public tracking link (`trackingPath`); a new one invalidates the old link. */
+    trackingToken: text('tracking_token').notNull(),
     notes: text(),
     sourceUrl: text('source_url'),
     sourceImageUrl: text('source_image_url'),
@@ -42,8 +47,14 @@ export const requests = sqliteTable(
     unarchivedAt: integer('unarchived_at'),
     chargedAmount: real('charged_amount'),
     chargedCurrency: text('charged_currency'),
+    /** The resin or filament the print is made in; null means the first active material of its print type. */
+    materialId: text('material_id'),
   },
   (table) => [
+    check(
+      'requests_requester_check',
+      sql`${table.ownerUserId} IS NOT NULL OR (${table.contactName} IS NOT NULL AND ${table.contactEmail} IS NOT NULL)`,
+    ),
     check('requests_print_type_check', sql`${table.printType} IN ('resin', 'filament') OR ${table.printType} IS NULL`),
     check(
       'requests_model_source_check',
@@ -56,10 +67,17 @@ export const requests = sqliteTable(
     index('requests_print_type').on(table.printType),
     index('requests_printer_id').on(table.printerId),
     index('requests_owner_user_id').on(table.ownerUserId),
+    uniqueIndex('requests_tracking_token_unique').on(table.trackingToken),
     foreignKey({
       columns: [table.workspaceId, table.printerId],
       foreignColumns: [printers.workspaceId, printers.id],
       name: 'requests_workspace_printer_fk',
+    }),
+    index('requests_material').on(table.workspaceId, table.materialId),
+    foreignKey({
+      columns: [table.workspaceId, table.materialId],
+      foreignColumns: [consumables.workspaceId, consumables.id],
+      name: 'requests_workspace_material_fk',
     }),
   ],
 )
@@ -82,6 +100,27 @@ export const requestStatuses = sqliteTable(
       columns: [table.workspaceId, table.requestId],
       foreignColumns: [requests.workspaceId, requests.id],
       name: 'request_statuses_workspace_request_fk',
+    }).onDelete('cascade'),
+  ],
+)
+
+/** When each request last emailed its requester about each stage, so batches of moved copies send one email a window. */
+export const requestStageEmails = sqliteTable(
+  'request_stage_emails',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    requestId: text('request_id').notNull(),
+    stage: text().notNull(),
+    sentAt: integer('sent_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.requestId, table.stage] }),
+    foreignKey({
+      columns: [table.workspaceId, table.requestId],
+      foreignColumns: [requests.workspaceId, requests.id],
+      name: 'request_stage_emails_workspace_request_fk',
     }).onDelete('cascade'),
   ],
 )
@@ -215,6 +254,37 @@ export const uploadSessions = sqliteTable(
       foreignColumns: [requests.workspaceId, requests.id],
       name: 'upload_sessions_workspace_request_fk',
     }).onDelete('cascade'),
+  ],
+)
+
+/**
+ * A model a visitor uploaded to a workspace's public request form, before any request exists. It is measured once it
+ * arrives; an upload that stops arriving expires within minutes, and a measured one a few hours after it was measured. A
+ * submitted form attaches it to the new request.
+ */
+export const guestUploads = sqliteTable(
+  'guest_uploads',
+  {
+    id: text().primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    fileName: text('file_name').notNull(),
+    /** A keyed hash of the visitor's address, so one visitor can hold only a few of the workspace's uploads at once. */
+    client: text().notNull(),
+    bytes: integer().notNull(),
+    /** Set once the asset worker measured the finished upload; until then the upload is still arriving. */
+    widthMm: real('width_mm'),
+    depthMm: real('depth_mm'),
+    heightMm: real('height_mm'),
+    volumeMm3: real('volume_mm3'),
+    surfaceAreaMm2: real('surface_area_mm2'),
+    createdAt: integer('created_at').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (table) => [
+    index('guest_uploads_workspace_expiry').on(table.workspaceId, table.expiresAt),
+    index('guest_uploads_workspace_client').on(table.workspaceId, table.client, table.expiresAt),
   ],
 )
 
@@ -436,5 +506,93 @@ export const printJobs = sqliteTable(
       foreignColumns: [plates.workspaceId, plates.id],
       name: 'print_jobs_workspace_plate_fk',
     }),
+  ],
+)
+
+/**
+ * An online store whose paid orders arrive by webhook. `id` names it in its webhook URL, so it is unique across
+ * workspaces; `credentials_json` is encrypted like the other integration secrets and holds what signs its webhooks.
+ */
+export const storeConnections = sqliteTable(
+  'store_connections',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    id: text().notNull(),
+    provider: text({ enum: ['shopify', 'woocommerce'] }).notNull(),
+    shop: text().notNull(),
+    credentialsJson: text('credentials_json').notNull(),
+    webhookId: text('webhook_id'),
+    createdAt: integer('created_at').notNull(),
+    receivedAt: integer('received_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id] }),
+    uniqueIndex('store_connections_id').on(table.id),
+    check('store_connections_provider_check', sql`${table.provider} IN ('shopify', 'woocommerce')`),
+  ],
+)
+
+/**
+ * What a store product prints as: the request whose model its orders copy, a print type and material, or nothing
+ * printed at all. Deleting the request or material unlinks it (see `Repository.deleteRequest` and `deleteInventoryItem`).
+ */
+export const storeProductLinks = sqliteTable(
+  'store_product_links',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    connectionId: text('connection_id').notNull(),
+    productId: text('product_id').notNull(),
+    printed: integer({ mode: 'boolean' }).notNull(),
+    modelRequestId: text('model_request_id'),
+    consumableId: text('consumable_id'),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.connectionId, table.productId] }),
+    foreignKey({
+      columns: [table.workspaceId, table.connectionId],
+      foreignColumns: [storeConnections.workspaceId, storeConnections.id],
+      name: 'store_product_links_workspace_connection_fk',
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [table.workspaceId, table.modelRequestId],
+      foreignColumns: [requests.workspaceId, requests.id],
+      name: 'store_product_links_workspace_request_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.consumableId],
+      foreignColumns: [consumables.workspaceId, consumables.id],
+      name: 'store_product_links_workspace_consumable_fk',
+    }),
+  ],
+)
+
+/**
+ * Each line of a paid store order, kept so a replayed webhook records nothing twice and so the products orders name can
+ * be linked to what they print as.
+ */
+export const storeOrderLines = sqliteTable(
+  'store_order_lines',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    connectionId: text('connection_id').notNull(),
+    orderId: text('order_id').notNull(),
+    lineId: text('line_id').notNull(),
+    orderNumber: text('order_number').notNull(),
+    productId: text('product_id'),
+    title: text().notNull(),
+    quantity: integer().notNull(),
+    receivedAt: integer('received_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.connectionId, table.orderId, table.lineId] }),
+    index('store_order_lines_product').on(table.workspaceId, table.connectionId, table.productId),
+    foreignKey({
+      columns: [table.workspaceId, table.connectionId],
+      foreignColumns: [storeConnections.workspaceId, storeConnections.id],
+      name: 'store_order_lines_workspace_connection_fk',
+    }).onDelete('cascade'),
   ],
 )

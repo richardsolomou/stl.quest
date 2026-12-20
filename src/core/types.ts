@@ -1,6 +1,8 @@
 import type { ModelFormat } from './assetKeys'
+import type { ApiToken, ApiTokenScope } from './apiTokens'
 import type { StoragePlan } from './plans'
 import type { NotificationKind, NotificationPreferences } from './notifications'
+import type { StageEmail, StageEmailRecipient } from './stageEmails'
 import type { OnboardingProgress } from './onboarding'
 import type { Locale } from './i18n/locales'
 import type { MaintenanceTotals } from './maintenance'
@@ -8,7 +10,10 @@ import type { StockTotal, UsageEvent, UsageFilters } from './usage'
 import type { InventoryItems, InventoryKind } from './inventory'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
+import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from './requestForm'
+import type { RequestContact } from './tracking'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from './plates'
+import type { EstimateTimeSource, RecordedPlateItem } from './estimateCalibration'
 import type { PrintJob, PrintJobChanges, PrintSkips } from './printJobs'
 import type { PriceCalculatorCurrency } from './priceCalculator'
 import type { ChargedPrint } from './spend'
@@ -19,6 +24,8 @@ import type { PendingOrder, ReceivedOrder } from './orders/pendingOrders'
 import type { SlicerId } from './slicers'
 import type { Consumable } from './consumables'
 import type { Store } from './stores'
+import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView, StoreProvider } from './storeOrders'
+import type { NewWebhookEndpoint, WebhookDeliveryLogEntry, WebhookEndpoint, WebhookEventType, WebhookTestData } from './webhooks'
 
 export type Role = 'admin' | 'requester'
 export type AccountRole = 'super_admin' | 'requester'
@@ -85,6 +92,8 @@ export type PrinterProfile = PrinterSummary & {
   purchasedOn?: string
   /** What a printer without a catalogue model draws while printing; a catalogue model's own power is used otherwise. */
   powerWatts?: number
+  /** The grams per hour an operator pinned for a filament printer's estimates, in place of what its plates measured. */
+  pinnedGramsPerHour?: number
   /** Catalogue equipment bolted onto this printer, such as a pulsing release module, whose printing power adds to its own. */
   addOnPresetIds?: string[]
   /** Which slicer this printer's files open in (see `SLICERS`). */
@@ -111,9 +120,17 @@ export type PrintRequest = {
   fileName?: string
   filePath?: string
   quantity: number
-  ownerUserId: string
+  /** The member who asked for the print, or null when a contact without an account did. */
+  ownerUserId: string | null
+  /** The requester's email and name: the member's, or the contact's when there is no member. */
   ownerEmail: string
   ownerName: string
+  /** Who asked for the print when they have no account; a request has either this or an owner, never neither. */
+  contact: RequestContact | null
+  /** When the contact stopped emails about this request; changing the contact's address starts them again. */
+  contactUnsubscribedAt?: number
+  /** The secret in the request's public tracking link (see `trackingPath`). */
+  trackingToken: string
   counts: Record<string, number>
   orders: Record<string, number | undefined>
   completedAt?: number
@@ -130,6 +147,8 @@ export type PrintRequest = {
   requestedPrintType?: PrintType
   printerId?: string
   automaticPrinterAssignment?: boolean
+  /** The resin or filament it is made in (see `requestMaterial`); without one, the first active material of its print type. */
+  materialId?: string
   modelDimensions?: ModelDimensions
   modelVolumeMm3?: number
   modelSurfaceAreaMm2?: number
@@ -197,8 +216,19 @@ export type PublicPrintRequest = Omit<
   | 'modelDimensions'
   | 'modelVolumeMm3'
   | 'modelSurfaceAreaMm2'
+  | 'materialId'
+  | 'contact'
+  | 'contactUnsubscribedAt'
+  | 'trackingToken'
 > & {
+  /** A member's user ID, or `contact:<ID of the contact's first request>`, shared by all of one contact's requests. */
   requesterId: string
+  /** Only admins see who a contact is beyond their name. */
+  contact?: RequestContact
+  /** Only admins see whether the contact stopped stage emails about this request. */
+  contactUnsubscribedAt?: number
+  /** Only for admins and the requester, who can share the tracking link. */
+  trackingToken?: string
   requesterImage?: string
   requesterName: string
   mine: boolean
@@ -212,9 +242,13 @@ export type PublicPrintRequest = Omit<
   printType?: PrintType
   requestedPrintType?: PrintType
   printer?: PrinterSummary
+  /** The material the request names; null means the first active material of its print type. */
+  material: { id: string } | null
   fitState?: 'pending' | 'selected_printer' | 'another_compatible_printer' | 'none'
   automaticEstimatedMaterial?: number
   automaticEstimatedPrintMinutes?: number
+  /** Where the automatic print time came from: the printer's recorded plates, an operator's pinned rate, or the default curve. */
+  automaticEstimateTimeSource?: EstimateTimeSource
   estimatedMaterialUnit?: 'g' | 'ml'
   estimateGeometryStatus?: AssetGenerationJob['status']
   groups: { id: string; name: string; color: PrintGroupColor; parentId?: string; status: string; count: number }[]
@@ -327,7 +361,17 @@ export type NewPrintRequest = Pick<
   | 'printerId'
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'
->
+  | 'materialId'
+> & { contact?: RequestContact | null }
+
+/** A store connection as stored: `credentialsJson` is encrypted and only the server reads it. */
+export type StoreConnectionRecord = {
+  id: string
+  provider: StoreProvider
+  shop: string
+  credentialsJson: string
+  webhookId?: string
+}
 
 export type MoveOperation = {
   kind: 'move'
@@ -413,6 +457,19 @@ interface RepositoryShape {
   listRequests(): PrintRequest[]
   queryRequests(query?: RequestQuery): RequestQueryResult
   getRequest(id: string): PrintRequest | undefined
+  rotateTrackingToken(id: string): string | undefined
+  /**
+   * Each contact email's first request ID, which stands for that contact wherever requests are grouped by requester: it
+   * stays put while that request exists and says nothing about the email.
+   */
+  contactRequesterKeys(): Map<string, string>
+  /**
+   * Takes the request's turn to send `stage`'s email at `now`: true when it had not sent one in the last `windowMs`, so of
+   * any number of concurrent callers, one sends. The request must exist.
+   */
+  claimStageEmail(requestId: string, stage: StageEmail, now: number, windowMs: number): boolean
+  /** Stops stage emails to the request's contact while it still has the address `email`; false when it no longer does. */
+  unsubscribeContact(requestId: string, email: string, now: number): boolean
   listGroups(): PrintGroup[]
   getGroup(id: string): PrintGroup | undefined
   createGroup(
@@ -443,6 +500,23 @@ interface RepositoryShape {
     limits: { count: number; bytes: number; managedBytes?: number },
   ): boolean
   expireUploads(now: number): string[]
+  /**
+   * Records a visitor's upload to the public form, unless the workspace already holds `limits` of unexpired ones, or
+   * `client` already holds `limits.perClient` of them.
+   */
+  reserveGuestUpload(
+    upload: Omit<GuestUpload, 'measurement'> & { client: string },
+    limits: { uploads: number; bytes: number; perClient: number },
+  ): GuestUploadReservation
+  /** Moves an unmeasured upload's expiry out to `expiresAt`, never sooner; false when it expired or was removed. A measured one keeps its own. */
+  keepGuestUploadAlive(id: string, now: number, expiresAt: number): boolean
+  /** Stores what the asset worker measured and its new expiry; false when the upload expired or was removed meanwhile. */
+  measureGuestUpload(id: string, measurement: GuestUploadMeasurement, now: number, expiresAt: number): boolean
+  /** The visitor's upload while it has not expired. */
+  guestUpload(id: string, now: number): GuestUpload | undefined
+  removeGuestUpload(id: string): void
+  /** Deletes the workspace's expired guest uploads and returns their ids, so their files can be removed. */
+  expireGuestUploads(now: number): string[]
   activeUploadIds(now: number): Set<string>
   hasActiveUploads(now: number): boolean
   incompleteUploadStats(now: number): { count: number; bytes: number }
@@ -482,8 +556,11 @@ interface RepositoryShape {
       requestedPrintType?: PrintType | null
       printerId?: string | null
       automaticPrinterAssignment?: boolean
+      materialId?: string | null
       estimatedMaterialOverride?: number | null
       estimatedPrintMinutesOverride?: number | null
+      /** A contact request's new name and address; a new address clears the contact's unsubscribe. */
+      contact?: RequestContact
     },
   ): void
   deleteRequest(id: string): void
@@ -529,11 +606,31 @@ interface RepositoryShape {
   claimInvite(tokenHash: string, now: number): Invite | undefined
   completeInvite(id: string, userId: string): void
   deleteInvite(id: string): void
+  /** The workspace's API tokens, oldest first, each with the member it acts as. */
+  listApiTokens(): ApiToken[]
+  /** Stores a new token by the hash of its secret, unless the workspace already holds `maxTokens` tokens. */
+  createApiToken(
+    token: { id: string; name: string; scope: ApiTokenScope; tokenHash: string; createdBy: string },
+    now: number,
+    maxTokens: number,
+  ): boolean
+  /** Deletes a token, after which its secret no longer authenticates; false when the workspace holds no such token. */
+  revokeApiToken(id: string): boolean
   spoolmanConnection(): { createdAt: number; receivedAt?: number } | undefined
   /** Stores the hash of a new token, which replaces the old one and keeps the spools already received. */
   connectSpoolman(tokenHash: string, now: number): void
   /** Forgets the token and every spool received with it; links to library filaments stay. */
   disconnectSpoolman(): void
+  listWebhookEndpoints(): WebhookEndpoint[]
+  /** False when the workspace already has the most endpoints it may. */
+  createWebhookEndpoint(endpoint: NewWebhookEndpoint, now: number): boolean
+  updateWebhookEndpoint(id: string, changes: { events?: WebhookEventType[]; enabled?: boolean }, now: number): boolean
+  deleteWebhookEndpoint(id: string): boolean
+  listWebhookDeliveries(endpointId: string, limit: number): WebhookDeliveryLogEntry[]
+  /** False when the endpoint is gone or switched off. */
+  queueWebhookTestEvent(endpointId: string, data: WebhookTestData, now: number): boolean
+  /** False unless the delivery exists and has failed. */
+  resendWebhookDelivery(id: string, now: number): boolean
   listSpoolmanSpools(): SpoolmanSpool[]
   /**
    * Applies what Spoolman sent and stamps when it arrived, unless the workspace has disconnected meanwhile or a new spool
@@ -559,6 +656,19 @@ interface RepositoryShape {
   /** Queues a spool Spoolman refused again; false when it did not fail. */
   retrySpoolmanRestock(id: string, now: number): boolean
   deleteSpoolmanRestock(id: string): boolean
+  listStoreConnections(): StoreConnectionView[]
+  createStoreConnection(connection: StoreConnectionRecord, now: number): void
+  /** The connection with its encrypted credentials, for removing its webhook. */
+  storeConnection(id: string): StoreConnectionRecord | undefined
+  deleteStoreConnection(id: string): boolean
+  setStoreProductLink(connectionId: string, link: StoreProductLink, now: number): void
+  storeProductLink(connectionId: string, productId: string): StoreProductLink | undefined
+  /** The products that arrived in each connection's orders, newest title first. */
+  listStoreProducts(): StoreProductView[]
+  /** Every request with a model file, archived ones included, that a store product can print: newest first. */
+  listStoreModels(): StoreModelView[]
+  /** Records the order's lines that were not recorded before, so a replayed delivery records nothing; returns how many were new. */
+  recordStoreOrder(connectionId: string, order: StoreOrder, now: number): number
   /** Orders received after `since` that wait to be confirmed, newest first. */
   listPendingOrders(since: number): PendingOrder[]
   /** Stores an order to confirm; false, storing nothing, when the workspace already has one from the same message. */
@@ -612,6 +722,13 @@ interface RepositoryShape {
   /** Every printing use of the prints, undone events included, so a plate can tell which of them it replaced. */
   printingUsage(requestIds: string[]): UsageEvent[]
   listPlates(): Plate[]
+  /**
+   * The prints on the `limit` latest recorded plates whose recording may hold the print's own figures (measured per
+   * object, or nothing else on the plate), with the plate's run time and the model's geometry and material, which
+   * calibrating estimates reads. Bounded, so it stays cheap on every request list however many plates the workspace
+   * has run.
+   */
+  recordedPlateItems(limit: number): RecordedPlateItem[]
   /** The live material each of these plate transactions used, summed per print and material. */
   plateMaterialUse(transactionIds: string[]): PlateMaterialUse[]
   /**
@@ -668,6 +785,13 @@ interface RepositoryShape {
   countOwnedWorkspaces(userId: string): number
   getUserOnboarding(userId: string, workspaceId?: string): OnboardingProgress
   saveUserOnboarding(userId: string, progress: OnboardingProgress, workspaceId?: string): void
+  /** Binds a phone to the account and session signed in on it, taking it over from any other account. */
+  registerPushDevice(device: { token: string; userId: string; sessionId: string }, now: number): void
+  /** Only the account a phone is bound to can remove it. */
+  unregisterPushDevice(userId: string, token: string): void
+  pushTokens(userId: string): string[]
+  /** Forgets phones Expo says no longer exist, whichever account they belong to. */
+  forgetPushTokens(tokens: string[]): void
   /** Undefined when the user is not a member of the workspace. */
   notificationPreferences(userId: string): NotificationPreferences | undefined
   setNotificationPreference(userId: string, kind: NotificationKind, enabled: boolean): void
@@ -859,15 +983,30 @@ export type AppEvent =
   | 'spoolman.received'
   | 'spoolman.restocksChanged'
   | 'orders.pendingChanged'
+  | 'stores.changed'
 
 export interface EventBus {
   publish(event: AppEvent): void
 }
 
+export type StageEmailDelivery = {
+  stage: StageEmail
+  request: { id: string; name: string; trackingToken: string; quantity: number }
+  /** How many copies the email counts: those in Ready for the ready email, else how many reached the stage. */
+  count: number
+  recipient: StageEmailRecipient
+  /** Whose language a contact's email is written in: the member who made the change, as invites use the inviter's. */
+  actorId?: string
+}
+
 export interface Notifier {
-  /** False when nothing is configured to deliver, so callers can skip gathering recipients. */
+  /** False when nothing is configured to deliver print-ready pushes, so callers can skip gathering recipients. */
   canSend(): Promise<boolean>
+  /** Pushes a print-ready notice to the requester's phones. */
   printsReady(recipient: { id: string; email: string; name: string }, prints: { name: string; count: number }[]): Promise<void>
+  /** False when no mail server can send, so callers take no stage email's turn. */
+  canEmail(): Promise<boolean>
+  stageEmail(email: StageEmailDelivery): Promise<void>
 }
 
 export interface Telemetry {

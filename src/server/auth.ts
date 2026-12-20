@@ -1,7 +1,8 @@
 import argon2 from 'argon2'
-import { betterAuth } from 'better-auth'
+import { betterAuth, type AuthContext } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
+import { decryptOAuthToken } from 'better-auth/oauth2'
 import { admin as superAdminPlugin, genericOAuth, organization, twoFactor } from 'better-auth/plugins'
 import PQueue from 'p-queue'
 import { and, eq, ne, sql } from 'drizzle-orm'
@@ -14,19 +15,23 @@ import {
   oidcAccountId,
   oidcDiscoveryUrl,
   oidcIssuerMatches,
+  type AppleProviderConfig,
   type AuthAdapterConfig,
   type OidcProviderConfig,
 } from '../core/auth'
+import { mobileAppId } from '../contracts/appLinks'
 import { boundedUserName, normalizeEmail } from '../core/identity'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../core/security'
 import type { Invite } from '../core/types'
 import type { EmailDelivery } from '../adapters/email'
+import { APPLE_AUTH_ORIGIN, appleClientSecret, revokeAppleToken, type AppleAccountEvent } from './appleAuth'
 import { authInviteToken, authProvisioningAllowed, claimAuthInvite, claimedAuthInvite } from './authInvite'
 import { copyRequest } from './copyRequest'
 import { hostedDeployment } from './hosted'
 import { stripeBillingPlugin } from './billing'
 import { OIDC_DISCOVERY_TIMEOUT_MS } from './integrations'
+import { nativeAuthToken } from './nativeAuthToken'
 import { additionalOrigins, publicOrigin, trustedOrigins } from './origins'
 import { requestLocale, serverMessages } from './locale'
 import { isLocale, messagesFor } from '../core/i18n'
@@ -71,6 +76,27 @@ function oidcPlugin(config: OidcProviderConfig | undefined, allowSignup: boolean
     return result
   }
   return plugin
+}
+
+// A key that cannot sign leaves Apple unavailable until the next restart or settings save, and never the other sign-in
+// methods. Better Auth keeps these options for the life of the auth instance and reads the secret on each request to
+// Apple, so the getter signs a fresh one every time.
+function appleProvider(config: AppleProviderConfig, onError?: (error: unknown) => void) {
+  try {
+    appleClientSecret(config)
+  } catch (error) {
+    onError?.(error)
+    // Better Auth leaves out a disabled provider.
+    return { clientId: config.clientId, clientSecret: '', enabled: false }
+  }
+  return {
+    clientId: config.clientId,
+    get clientSecret() {
+      return appleClientSecret(config)
+    },
+    enabled: true,
+    disableImplicitSignUp: true,
+  }
 }
 
 // Without a configured base URL, Better Auth reads it from the request URL, which is http behind a TLS-terminating proxy.
@@ -137,10 +163,19 @@ export function createAuth(
     const config = options?.auth?.[provider]
     return config ? { ...config, enabled: true, disableImplicitSignUp: true } : undefined
   }
+  const apple = options?.auth?.apple
   const socialProviders = {
+    ...(apple ? { apple: appleProvider(apple, options?.onError) } : {}),
     ...(providerOptions('google') ? { google: providerOptions('google')! } : {}),
     ...(providerOptions('discord') ? { discord: providerOptions('discord')! } : {}),
   }
+  const configuredOrigins = options?.baseURL ? additionalOrigins() : trustedOrigins
+  const appleCallbackPath = appPath('/api/auth/callback/apple')
+  // Apple posts its answer to the callback from its own origin, the one cross-site post Better Auth's origin check lets in.
+  const originsFor = (request?: Request) => [
+    ...(Array.isArray(configuredOrigins) ? configuredOrigins : configuredOrigins(request)),
+    ...(apple && request && new URL(request.url).pathname === appleCallbackPath ? [APPLE_AUTH_ORIGIN] : []),
+  ]
   const oidcAllowSignup = options?.auth?.oidcAllowSignup !== false
   const oidc = oidcPlugin(options?.auth?.oidc, oidcAllowSignup)
   const billing = stripeBillingPlugin()
@@ -195,7 +230,7 @@ export function createAuth(
         '/admin/set-user-password': { window: 60, max: 10 },
       },
     },
-    trustedOrigins: options?.baseURL ? additionalOrigins() : trustedOrigins,
+    trustedOrigins: apple ? originsFor : configuredOrigins,
     disabledPaths: ['/change-email', '/unlink-account', ...Object.values(organizations.endpoints).map((endpoint) => endpoint.path)],
     onAPIError: {
       onError: (error) => {
@@ -256,6 +291,7 @@ export function createAuth(
         },
         delete: {
           before: async (user) => {
+            await revokeAppleGrant(user.id, { strict: true })
             await options?.onUserDeleting?.(user.id)
           },
         },
@@ -263,7 +299,7 @@ export function createAuth(
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path === '/sign-in/social') {
+        if (ctx.path === '/sign-in/social' || ctx.path === '/native-auth-token/start') {
           const provider = (ctx.body as { provider?: string } | undefined)?.provider
           if (!provider || !auth.socialProviders.includes(provider as (typeof auth.socialProviders)[number])) {
             throw new APIError('FORBIDDEN', { message: serverMessages().server.auth.socialProviderNotEnabled })
@@ -298,6 +334,7 @@ export function createAuth(
       }),
       organizations,
       twoFactor({ issuer: 'STL Quest', allowPasswordless: true }),
+      nativeAuthToken(),
       ...(oidc ? [oidc] : []),
       ...(billing ? [billing] : []),
     ],
@@ -308,6 +345,55 @@ export function createAuth(
     return queue.add(mutation).finally(() => {
       if (queue.pending === 0 && queue.size === 0) accountMutationQueues.delete(userId)
     })
+  }
+  const forgetAppleTokens = async (linkId: string) => {
+    await database
+      .update(accountTable)
+      .set({
+        accessToken: null,
+        refreshToken: null,
+        idToken: null,
+        accessTokenExpiresAt: null,
+        refreshTokenExpiresAt: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(accountTable.id, linkId))
+      .run()
+  }
+  /**
+   * Ends the account's Apple grant at Apple, as Apple asks before an account is deleted, and forgets its tokens once
+   * Apple confirms. `strict` refuses when Apple does not confirm, so a deletion never removes the credentials of a grant
+   * Apple still holds; removing Apple as a sign-in method goes ahead regardless. A token Apple says this client can never
+   * revoke, and every token without Apple's keys, is left to the person's Apple Account settings rather than keeping
+   * their account forever.
+   */
+  const revokeAppleGrant = async (userId: string, { strict }: { strict: boolean }) => {
+    const links = await database
+      .select({ id: accountTable.id, accessToken: accountTable.accessToken, refreshToken: accountTable.refreshToken })
+      .from(accountTable)
+      .where(and(eq(accountTable.userId, userId), eq(accountTable.providerId, 'apple')))
+      .all()
+    for (const link of links) {
+      const stored = link.refreshToken ?? link.accessToken
+      if (!stored) continue
+      const context = await authInstance.$context
+      if (!apple) {
+        context.logger.warn('Apple is not configured, so an Apple grant was not revoked')
+        continue
+      }
+      try {
+        // $context is typed with these exact options, which Better Auth's helpers don't accept in place of the general
+        // options type, though they only read the secret and the token-encryption setting.
+        const token = await decryptOAuthToken(stored, context as unknown as AuthContext)
+        const revoked = await revokeAppleToken(apple, { token, type: link.refreshToken ? 'refresh_token' : 'access_token' })
+        if (revoked === 'unknown-token') context.logger.warn('Apple no longer knows an Apple grant’s token, so it was forgotten unrevoked')
+      } catch (error) {
+        options?.onError?.(error)
+        if (strict) throw new APIError('BAD_GATEWAY', { message: serverMessages().server.auth.appleRevocationFailed })
+        continue
+      }
+      await forgetAppleTokens(link.id)
+    }
   }
   const oidcIssuer = options?.auth?.oidc?.issuer
   const { handler } = authInstance
@@ -346,10 +432,50 @@ export function createAuth(
                 : auth.socialProviders.includes(account.providerId as (typeof auth.socialProviders)[number])),
           )
           if (!usable) throw new APIError('BAD_REQUEST', { message: serverMessages().server.auth.lastSignInMethod })
+          if (target.providerId === 'apple') await revokeAppleGrant(session.user.id, { strict: false })
           return authInstance.api.unlinkAccount({ body: { accountId: target.id }, headers })
         })
       },
+      /** Ends the account's Apple grant before the account is deleted; throws when Apple does not confirm. */
+      revokeAppleGrant: (userId: string) => revokeAppleGrant(userId, { strict: true }),
+      /**
+       * Acts on Apple's notice about one of its people. Either way Apple has already ended the grant, so the person is
+       * signed out and the tokens are forgotten. Ending consent keeps the link, so their next Apple sign-in finds the same
+       * account. A deleted Apple account can never sign in again, so its link goes, unless it was the account's only way
+       * in: then the link stays until the account is deleted, so Apple's next notice can try again, and this answers the
+       * account to delete, with `removeLink` for a deletion that refuses for good.
+       */
+      appleAccountChanged: async (
+        event: AppleAccountEvent,
+      ): Promise<{ userId: string; superAdmin: boolean; removeLink: () => Promise<void> } | undefined> => {
+        if (event.type !== 'consent-revoked' && event.type !== 'account-deleted') return undefined
+        const link = await database
+          .select({ id: accountTable.id, userId: accountTable.userId, role: userTable.role })
+          .from(accountTable)
+          .innerJoin(userTable, eq(userTable.id, accountTable.userId))
+          .where(and(eq(accountTable.providerId, 'apple'), eq(accountTable.accountId, event.sub)))
+          .get()
+        if (!link) return undefined
+        await (await authInstance.$context).internalAdapter.deleteUserSessions(link.userId)
+        await forgetAppleTokens(link.id)
+        if (event.type === 'consent-revoked') return undefined
+        const removeLink = async () => {
+          await database.delete(accountTable).where(eq(accountTable.id, link.id)).run()
+        }
+        // Any other sign-in row keeps the account, even one for a method this server has switched off: an admin can switch
+        // it back on, and a deletion cannot be undone. Unlinking checks for a working method because a refusal can be retried.
+        const otherWayIn = await database
+          .select({ id: accountTable.id })
+          .from(accountTable)
+          .where(and(eq(accountTable.userId, link.userId), ne(accountTable.id, link.id)))
+          .get()
+        if (!otherWayIn) return { userId: link.userId, superAdmin: link.role === 'super_admin', removeLink }
+        await removeLink()
+        return undefined
+      },
     },
+    /** Who Apple's notifications may be addressed to: the Services ID, and on the hosted service the app's bundle. */
+    appleNotificationAudiences: apple ? [apple.clientId, ...(hostedDeployment() ? [mobileAppId] : [])] : [],
   })
 }
 

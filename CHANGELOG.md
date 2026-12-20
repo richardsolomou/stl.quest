@@ -1,5 +1,125 @@
 # Changelog
 
+## 2.37.0
+
+### Minor Changes
+
+- 2783039: Connect an AI agent to your workspace through the MCP server at `/api/mcp` with an API token, so that it can list and read requests, create one from a link, move copies, and price a request.
+
+### Patch Changes
+
+- 2783039: Accept an API model of exactly the upload limit, and answer a model the server has no disk space for with `413 payload_too_large`, so that callers get the limit and error code the API guide documents.
+
+## 2.36.0
+
+### Minor Changes
+
+- 75f8a23: Email requesters when their request is received, starts printing, starts finishing, is ready, or is archived, with each workspace choosing which of these it sends, so that the person a request is for, member or not, hears how it is going without asking and can stop the emails from a link.
+
+## 2.35.1
+
+### Patch Changes
+
+- 465fbf6: Refuse an app sign-in answer posted with no sign of where it came from, so that a page in an older browser cannot sign its visitor in to someone else's account.
+- 8c7600b: Match each answer about notifications from the app to the question it answers, so that a slow answer to an earlier try can no longer switch notifications off on the phone.
+
+## 2.35.0
+
+### Minor Changes
+
+- ae92bb1: Connect a WooCommerce store under Settings → Online stores, so that its paid orders name their products alongside a Shopify store's.
+
+## 2.34.0
+
+### Minor Changes
+
+- 2e6cc9c: List, read, and create requests, move their copies between stages, and price a model or a request through `/api/v1/`, with an OpenAPI document, so that your website, scripts, or an AI agent can work with your queue.
+
+## 2.33.0
+
+### Minor Changes
+
+- c09939a: Show each filament printer's measured print rate in Settings → Pricing, with how many prints it came from, how close calibrated estimates land, and a pin to set the rate yourself, and say on each quote whether its print time came from the measured, pinned, or default rate.
+
+## 2.32.0
+
+### Minor Changes
+
+- a9b99f6: Post signed webhooks to your own services when requests arrive, copies move or reach Ready, and plates finish or fail, set up in Settings → Webhooks with a test send, a 30-day delivery log, and resend, so that a shop, chat, or home-automation flow can react without polling.
+
+## 2.31.0
+
+### Minor Changes
+
+- 71907c1: Give every request a private tracking link that shows how far its copies have got without signing in, and let admins enter a request for someone without an account, so that the person it is for can see how it is going without asking.
+- 58a90ed: Offer Sign in with Apple once a super admin adds the deployment's Apple keys, in the browser and the STL Quest app, and end the Apple grant when the account is deleted, so that people can sign in with their Apple Account and leave without a lingering link.
+
+## 2.30.0
+
+### Minor Changes
+
+- 25e556a: Time and weigh print estimates from your own recorded plates, so each printer's estimate follows how fast it really prints and filament estimates use the waste your slicer adds and the density of the chosen filament.
+
+## 2.29.0
+
+### Minor Changes
+
+- 7290af9: Embed the public request form on your own website with the snippet from **Settings → Request form**, in your accent colour and under your workspace logo, so that customers get an estimate without leaving your site. Only the websites you list can show it in a frame.
+
+## 2.28.0
+
+### Minor Changes
+
+- ed45f2c: Connect a Shopify store under Settings → Online stores so its paid orders list their products, and choose the model and material each product prints as.
+
+## 2.27.0
+
+### Minor Changes
+
+- 0309edd: Choose the resin or filament a print is made in from its request, so its cost estimate prices that material and its board card shows the colour.
+
+## 2.26.0
+
+### Minor Changes
+
+- 851fa99: Let requesters turn on notifications for their phone in the STL Quest app's notification settings, and open the right workspace when they tap a print-ready notification, so that they hear about finished prints without checking the board.
+
+## 2.25.1
+
+### Patch Changes
+
+- 1a1c4de: Hide plan prices and upgrade links inside the STL Quest phone app, so that the app meets the app stores' rules for selling outside their own billing.
+
+## 2.25.0
+
+### Minor Changes
+
+- 0502073: Open a public page at `/r/<workspace>` from **Settings → Request form** where anyone can upload a model and see an instant estimate from the workspace's pricing, with an optional minimum order and price rounding, so that customers know what a print costs before they ask. Uploaded models are measured on the server and deleted after two hours.
+
+## 2.24.0
+
+### Minor Changes
+
+- 79cf0ae: Let signed-in users delete their own account from Account settings, cancelling any paid plan at once, and add a public account deletion page to the hosted service so that app store reviewers and users without the app can find how to delete an account.
+
+## 2.23.0
+
+### Minor Changes
+
+- 82abe5c: Create and revoke workspace API tokens in Settings → API and read the workspace's printers and materials from `/api/v1/`, so that your website, scripts, or an AI agent can start integrating without a browser session.
+
+## 2.22.0
+
+### Minor Changes
+
+- 68d8d54: Lay the wide board out as a workbench, with Up next above the Queue, printers in the centre, and Finishing above Ready, and let an idle printer offer the next print assigned to it from Up next or the Queue, so that what to print next is always in front of the printers.
+- 5ca4c10: Serve the hosted service's Apple and Android app-link files once its app identity is configured, so that invite, password-reset and workspace links can open in the STL Quest app.
+
+### Patch Changes
+
+- 03061e3: Tag anonymous browser analytics with the platform the page runs on (`web`, or `ios` or `android` inside the coming mobile app), so that app and browser usage can be compared.
+- 0ea129b: Record when copies move between stages or are deleted, so that the upcoming production report can show lead times from the day you upgrade.
+
 ## 2.21.1
 
 ### Patch Changes

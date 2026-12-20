@@ -10,11 +10,13 @@ import { DrizzleRepository } from './repository'
 import { databasePath } from './paths'
 import { createDatabase, rawDatabase } from './connection'
 import type { AccountRole, PrinterProfile, WorkspaceRole } from '../core/types'
+import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import type { UsageEvent } from '../core/usage'
-import type { Consumable } from '../core/consumables'
+import type { Consumable, ResinConsumable } from '../core/consumables'
 import type { EquipmentItem } from '../core/equipment'
 import type { InventoryItems, InventoryKind } from '../core/inventory'
+import type { StoreOrder } from '../core/storeOrders'
 import {
   account,
   assetGenerationJobs,
@@ -22,6 +24,7 @@ import {
   pendingOrders,
   printGroups,
   requests,
+  requestStageEmails,
   requestStatuses,
   session,
   subscription,
@@ -47,6 +50,10 @@ async function stock<Kind extends InventoryKind>(
   items: InventoryItems[Kind][],
 ) {
   await repository.changeInventory(kind, (current) => [...current, ...items])
+}
+
+function sortBy<T>(items: T[], key: (item: T) => string) {
+  return [...items].sort((left, right) => key(left).localeCompare(key(right)))
 }
 
 const contractBackends = process.env.POSTGRES_TEST_URL ? (['sqlite', 'postgres'] as const) : (['sqlite'] as const)
@@ -119,6 +126,64 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const restock = (id: string) => ({ id, filamentId: 10, status: 'queued' as const, createdAt: 1, updatedAt: 1 })
     await repository.queueSpoolmanRestocks([restock('r1')], 2)
     expect(await repository.queueSpoolmanRestocks([restock('r2'), restock('r3')], 2)).toBe('full')
+  })
+
+  describe('stage emails', () => {
+    const contactRequest = async () =>
+      await repository.createRequest({
+        name: 'Bracket',
+        quantity: 2,
+        ownerUserId: null,
+        sourceUrl: 'https://example.com/bracket',
+        contact: { name: 'Casey', email: 'casey@example.com' },
+      })
+
+    it('claims each stage of a request once per window', async () => {
+      const id = await contactRequest()
+      expect(await repository.claimStageEmail(id, 'printing', 1_000, 600)).toBe(true)
+      expect(await repository.claimStageEmail(id, 'printing', 1_599, 600)).toBe(false)
+      expect(await repository.claimStageEmail(id, 'finishing', 1_599, 600)).toBe(true)
+      expect(await repository.claimStageEmail(id, 'printing', 1_600, 600)).toBe(true)
+      expect(await repository.claimStageEmail(id, 'printing', 1_700, 600)).toBe(false)
+    })
+
+    it('gives one of two claims at the same moment the email', async () => {
+      const id = await contactRequest()
+      const claims = await Promise.all([1, 2, 3].map(() => repository.claimStageEmail(id, 'ready', 1_000, 600)))
+      expect(claims.filter(Boolean)).toHaveLength(1)
+    })
+
+    it('keeps another workspace’s claims apart', async () => {
+      const id = await contactRequest()
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
+      await expect(other.claimStageEmail(id, 'ready', 1_000, 600)).rejects.toThrow()
+      expect(await repository.claimStageEmail(id, 'ready', 1_000, 600)).toBe(true)
+    })
+
+    it('drops a request’s claims with the request', async () => {
+      const id = await contactRequest()
+      await repository.claimStageEmail(id, 'ready', 1_000, 600)
+      await repository.deleteRequest(id)
+      expect(await repository.database.select().from(requestStageEmails).all()).toEqual([])
+    })
+
+    it('unsubscribes the contact only at the address the link was sent to', async () => {
+      const id = await contactRequest()
+      expect(await repository.unsubscribeContact(id, 'old@example.com', 5)).toBe(false)
+      expect(await repository.unsubscribeContact(id, 'casey@example.com', 5)).toBe(true)
+      expect(await repository.unsubscribeContact(id, 'casey@example.com', 9)).toBe(true)
+      expect((await repository.getRequest(id))?.contactUnsubscribedAt).toBe(5)
+    })
+
+    it('clears the unsubscribe when the contact’s address changes, and only then', async () => {
+      const id = await contactRequest()
+      await repository.unsubscribeContact(id, 'casey@example.com', 5)
+      await repository.updateRequest(id, { contact: { name: 'Casey C.', email: 'casey@example.com' } })
+      expect((await repository.getRequest(id))?.contactUnsubscribedAt).toBe(5)
+      await repository.updateRequest(id, { contact: { name: 'Casey C.', email: 'new@example.com' } })
+      expect(await repository.getRequest(id)).toMatchObject({ contact: { name: 'Casey C.', email: 'new@example.com' } })
+      expect((await repository.getRequest(id))?.contactUnsubscribedAt).toBeUndefined()
+    })
   })
 
   describe('orders that arrive by email', () => {
@@ -196,6 +261,92 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       expect(await other.resolvePendingOrder('o1', 0, 2)).toBe(true)
       expect(await other.prunePendingOrders(10)).toBe(1)
       expect((await repository.listPendingOrders(0)).map(({ id }) => id)).toEqual(['o1'])
+    })
+  })
+
+  describe('models visitors upload to a public form', () => {
+    const upload = (id: string, bytes = 100, createdAt = 0, client = `visitor-${id}`) => ({
+      id,
+      fileName: `${id}.stl`,
+      client,
+      bytes,
+      createdAt,
+      expiresAt: createdAt + 100,
+    })
+    const stored = ({ id, fileName, bytes, createdAt, expiresAt }: ReturnType<typeof upload>) => ({
+      id,
+      fileName,
+      bytes,
+      createdAt,
+      expiresAt,
+    })
+    const roomy = { uploads: 5, bytes: 1_000, perClient: 5 }
+    const measurement = { dimensions: { widthMm: 10, depthMm: 20, heightMm: 30 }, volumeMm3: 6_000 }
+
+    it('holds a workspace to its count and size of unexpired uploads', async () => {
+      const limits = { uploads: 2, bytes: 250, perClient: 5 }
+      expect(await repository.reserveGuestUpload(upload('a'), limits)).toBe('reserved')
+      expect(await repository.reserveGuestUpload(upload('b', 200), limits)).toBe('workspaceFull')
+      expect(await repository.reserveGuestUpload(upload('b'), limits)).toBe('reserved')
+      expect(await repository.reserveGuestUpload(upload('c'), limits)).toBe('workspaceFull')
+      // Expired uploads stop counting before the sweep removes them.
+      expect(await repository.reserveGuestUpload(upload('c', 100, 100), limits)).toBe('reserved')
+    })
+
+    it('holds one visitor to its share of the workspace uploads', async () => {
+      const limits = { uploads: 5, bytes: 1_000, perClient: 2 }
+      expect(await repository.reserveGuestUpload(upload('a', 100, 0, 'x'), limits)).toBe('reserved')
+      expect(await repository.reserveGuestUpload(upload('b', 100, 0, 'x'), limits)).toBe('reserved')
+      expect(await repository.reserveGuestUpload(upload('c', 100, 0, 'x'), limits)).toBe('clientFull')
+      expect(await repository.reserveGuestUpload(upload('c', 100, 0, 'y'), limits)).toBe('reserved')
+      expect(await repository.reserveGuestUpload(upload('d', 100, 100, 'x'), limits)).toBe('reserved')
+    })
+
+    it('holds the cap when uploads start at the same moment', async () => {
+      const results = await Promise.all(
+        ['a', 'b', 'c', 'd', 'e'].map((id) => repository.reserveGuestUpload(upload(id), { uploads: 3, bytes: 1_000, perClient: 5 })),
+      )
+      expect(results.filter((result) => result === 'reserved')).toHaveLength(3)
+    })
+
+    it('measures an upload until it expires, then removes it with the sweep', async () => {
+      await repository.reserveGuestUpload(upload('a'), roomy)
+      await repository.reserveGuestUpload(upload('late', 100, 50), roomy)
+
+      expect(await repository.guestUpload('a', 10)).toEqual(stored(upload('a')))
+      expect(await repository.measureGuestUpload('a', measurement, 10, 200)).toBe(true)
+      expect(await repository.guestUpload('a', 150)).toEqual({ ...stored(upload('a')), expiresAt: 200, measurement })
+      expect(await repository.guestUpload('a', 200)).toBeUndefined()
+      expect(await repository.measureGuestUpload('a', measurement, 200, 400)).toBe(false)
+
+      expect((await repository.expireGuestUploads(200)).toSorted()).toEqual(['a', 'late'])
+    })
+
+    it('gives an upload still arriving more time, never less, and leaves a measured one its own expiry', async () => {
+      await repository.reserveGuestUpload(upload('arriving'), roomy)
+      await repository.reserveGuestUpload(upload('measured'), roomy)
+      await repository.measureGuestUpload('measured', measurement, 10, 150)
+
+      expect(await repository.keepGuestUploadAlive('arriving', 50, 300)).toBe(true)
+      expect(await repository.keepGuestUploadAlive('arriving', 60, 250)).toBe(true)
+      expect(await repository.keepGuestUploadAlive('measured', 50, 300)).toBe(true)
+      expect(await repository.guestUpload('arriving', 200)).toEqual({ ...stored(upload('arriving')), expiresAt: 300 })
+      expect(await repository.guestUpload('measured', 200)).toBeUndefined()
+      expect(await repository.keepGuestUploadAlive('measured', 200, 500)).toBe(false)
+      expect(await repository.keepGuestUploadAlive('missing', 0, 500)).toBe(false)
+    })
+
+    it('keeps each workspace to its own uploads', async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
+      await repository.reserveGuestUpload(upload('a'), { uploads: 1, bytes: 1_000, perClient: 1 })
+
+      expect(await other.reserveGuestUpload(upload('b', 100, 0, 'visitor-a'), { uploads: 1, bytes: 1_000, perClient: 1 })).toBe('reserved')
+      expect(await other.guestUpload('a', 0)).toBeUndefined()
+      expect(await other.measureGuestUpload('a', measurement, 0, 500)).toBe(false)
+      expect(await other.keepGuestUploadAlive('a', 0, 500)).toBe(false)
+      await other.removeGuestUpload('a')
+      expect(await other.expireGuestUploads(1_000)).toEqual(['b'])
+      expect(await repository.guestUpload('a', 0)).toEqual(stored(upload('a')))
     })
   })
 
@@ -928,6 +1079,24 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         supplies: 0,
         parts: 0,
         bought: 0,
+        storeProducts: 0,
+        materials: 0,
+      })
+    })
+
+    it('unlinks a deleted material from the prints made in it and keeps their estimate', async () => {
+      const grey: ResinConsumable = { id: 'grey', kind: 'resin', name: 'Grey', pricePerLitre: 30, densityGramsPerMl: 1.1, archived: true }
+      await stock(repository, 'consumables', [grey])
+      const requestId = await assignedPrint()
+      await repository.updateRequest(requestId, { materialId: grey.id, estimatedMaterialOverride: 12, estimatedPrintMinutesOverride: 90 })
+
+      await repository.deleteInventoryItem('consumables', grey.id, accept)
+
+      expect(await repository.getRequest(requestId)).toMatchObject({
+        materialId: undefined,
+        printerId: saturn.id,
+        estimatedMaterialOverride: 12,
+        estimatedPrintMinutesOverride: 90,
       })
     })
 
@@ -1028,6 +1197,142 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     })
   })
 
+  describe('online stores', () => {
+    const shop = {
+      id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b01',
+      provider: 'shopify' as const,
+      shop: 'northside-prints.myshopify.com',
+      credentialsJson: '{"sealed":true}',
+      webhookId: 'gid://shopify/WebhookSubscription/1',
+    }
+    const red: Consumable = { id: 'red', kind: 'filament', name: 'PLA Red', pricePerKg: 20, archived: true }
+    const order: StoreOrder = {
+      id: 'order-1',
+      number: '#1001',
+      lines: [
+        { id: 'line-1', productId: 'dragon', title: 'Dragon', quantity: 2 },
+        { id: 'line-2', productId: 'stickers', title: 'Sticker pack', quantity: 1 },
+        { id: 'line-3', title: 'Gift note', quantity: 1 },
+      ],
+    }
+
+    async function model() {
+      return await repository.createRequest({
+        name: 'Dragon',
+        fileName: 'dragon.stl',
+        filePath: 'todo/dragon.stl',
+        quantity: 1,
+        ownerUserId: 'maker',
+      })
+    }
+
+    it('records each order line once and lists the products the orders named, newest title first', async () => {
+      await repository.createStoreConnection(shop, 1)
+
+      expect(await repository.recordStoreOrder(shop.id, order, 2)).toBe(3)
+      expect(await repository.recordStoreOrder(shop.id, order, 3)).toBe(0)
+      await repository.recordStoreOrder(
+        shop.id,
+        { id: 'order-2', number: '#1002', lines: [{ id: 'line-4', productId: 'dragon', title: 'Dragon XL', quantity: 1 }] },
+        4,
+      )
+
+      expect(await repository.listStoreConnections()).toEqual([
+        { id: shop.id, provider: 'shopify', shop: shop.shop, createdAt: 1, receivedAt: 4 },
+      ])
+      expect(await repository.listStoreProducts()).toEqual([
+        { connectionId: shop.id, productId: 'dragon', title: 'Dragon XL', orders: 2 },
+        { connectionId: shop.id, productId: 'stickers', title: 'Sticker pack', orders: 1 },
+      ])
+    })
+
+    it('counts an order once and lists its product once when the order names the product on two lines', async () => {
+      await repository.createStoreConnection(shop, 1)
+      await repository.recordStoreOrder(
+        shop.id,
+        {
+          id: 'order-3',
+          number: '#1003',
+          lines: [
+            { id: 'line-5', productId: 'dragon', title: 'Dragon (red)', quantity: 1 },
+            { id: 'line-6', productId: 'dragon', title: 'Dragon (blue)', quantity: 1 },
+          ],
+        },
+        2,
+      )
+
+      expect(await repository.listStoreProducts()).toEqual([
+        { connectionId: shop.id, productId: 'dragon', title: 'Dragon (red)', orders: 1 },
+      ])
+    })
+
+    it('keeps one link per product, and unlinks a deleted model and material', async () => {
+      await repository.createStoreConnection(shop, 1)
+      await repository.recordStoreOrder(shop.id, order, 2)
+      await stock(repository, 'consumables', [red])
+      const modelRequestId = await model()
+
+      await repository.setStoreProductLink(shop.id, { productId: 'stickers', printed: false }, 3)
+      await repository.setStoreProductLink(shop.id, { productId: 'dragon', printed: false }, 3)
+      await repository.setStoreProductLink(shop.id, { productId: 'dragon', printed: true, modelRequestId, consumableId: red.id }, 4)
+      const dragon = { productId: 'dragon', printed: true, modelRequestId, consumableId: red.id }
+      expect((await repository.listStoreProducts()).map(({ link }) => link)).toEqual([dragon, { productId: 'stickers', printed: false }])
+      expect(await repository.listStoreModels()).toEqual([{ id: modelRequestId, name: 'Dragon', fileName: 'dragon.stl', archived: false }])
+      expect((await repository.inventoryReferences('consumables', red.id)).storeProducts).toBe(1)
+
+      await repository.deleteInventoryItem('consumables', red.id, () => undefined)
+      await repository.deleteRequest(modelRequestId)
+
+      expect((await repository.listStoreProducts())[0]?.link).toEqual({ productId: 'dragon', printed: true })
+    })
+
+    it('finds a connection by its webhook URL from any workspace, with the store’s webhook ID, and keeps it to its own', async () => {
+      await repository.createStoreConnection(shop, 1)
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'maker' }, 'Second farm')).id)
+
+      expect(await other.storeConnectionForWebhook(shop.id)).toEqual({
+        workspace: { id: 'test-workspace', name: expect.any(String), slug: expect.any(String) },
+        connection: { id: shop.id, provider: 'shopify', shop: shop.shop, credentialsJson: shop.credentialsJson, webhookId: shop.webhookId },
+      })
+      expect(await other.storeConnectionForWebhook('6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b02')).toBeUndefined()
+      expect([
+        await other.listStoreConnections(),
+        await other.storeConnection(shop.id),
+        await other.deleteStoreConnection(shop.id),
+      ]).toEqual([[], undefined, false])
+      await expect(other.createStoreConnection(shop, 2)).rejects.toThrow()
+      expect(await repository.storeConnection(shop.id)).toEqual(shop)
+    })
+
+    it('keeps a WooCommerce site beside a Shopify store, and finds it by its webhook URL with its webhook ID', async () => {
+      const site = {
+        id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b03',
+        provider: 'woocommerce' as const,
+        shop: 'https://example.com/store',
+        credentialsJson: '{"sealed":true}',
+        webhookId: '41',
+      }
+      await repository.createStoreConnection(shop, 1)
+      await repository.createStoreConnection(site, 2)
+
+      expect((await repository.listStoreConnections()).map(({ provider }) => provider).sort()).toEqual(['shopify', 'woocommerce'])
+      expect((await repository.storeConnectionForWebhook(site.id))?.connection).toEqual(site)
+    })
+
+    it('forgets a connection’s order lines and product links with it', async () => {
+      await repository.createStoreConnection({ ...shop, webhookId: undefined }, 1)
+      await repository.recordStoreOrder(shop.id, order, 2)
+      await repository.setStoreProductLink(shop.id, { productId: 'dragon', printed: false }, 3)
+      expect((await repository.storeConnection(shop.id))?.webhookId).toBeUndefined()
+
+      expect(await repository.deleteStoreConnection(shop.id)).toBe(true)
+      expect(await repository.storeConnection(shop.id)).toBeUndefined()
+      await repository.createStoreConnection(shop, 4)
+
+      expect(await repository.listStoreProducts()).toEqual([])
+    })
+  })
+
   it('sums live stock per consumable, kind, and unit', async () => {
     await stock(repository, 'consumables', [ipa])
     await repository.appendUsageEvents([
@@ -1043,6 +1348,78 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         { consumableId: 'ipa', kind: 'use', unit: 'ml', amount: 40 },
       ]),
     )
+  })
+
+  describe('recorded plate items', () => {
+    async function print(target: DrizzleRepository, name: string) {
+      const requestId = await target.createRequest({
+        name,
+        fileName: `${name}.stl`,
+        filePath: `todo/${name}.stl`,
+        quantity: 2,
+        ownerUserId: 'owner',
+      })
+      await target.setModelDimensions(requestId, { widthMm: 40, depthMm: 40, heightMm: 12 }, 9000, 4200)
+      return requestId
+    }
+
+    async function recordedPlate(
+      target: DrizzleRepository,
+      id: string,
+      requestIds: string[],
+      recording?: { method: 'measured' | 'volume' | 'estimate' | 'even'; otherAmount: number },
+    ) {
+      await target.createPlate({ id, otherStuff: false, items: requestIds.map((requestId) => ({ requestId, copies: 2 })), createdAt: 1 })
+      if (!recording) return
+      await target.recordPlate(id, 2, () => ({
+        recording: { transactionId: `tx-${id}`, source: 'file', unit: 'g', minutes: 90, overheadAmount: 0, recordedAt: 2, ...recording },
+        items: requestIds.map((requestId) => ({ requestId, copies: 2, amount: 24, minutes: 45 })),
+        events: [],
+        superseded: [],
+      }))
+    }
+
+    it('reads each print on a recorded plate whose figures may be its own, with its recording and model', async () => {
+      const bracket = await print(repository, 'bracket')
+      const hook = await print(repository, 'hook')
+      const clip = await print(repository, 'clip')
+      const knob = await print(repository, 'knob')
+      const spare = await print(repository, 'spare')
+      await recordedPlate(repository, 'measured', [bracket, hook], { method: 'measured', otherAmount: 0 })
+      await recordedPlate(repository, 'alone', [clip], { method: 'volume', otherAmount: 0 })
+      await recordedPlate(repository, 'shared', [knob], { method: 'estimate', otherAmount: 8 })
+      await recordedPlate(repository, 'planned', [spare])
+
+      const model = { modelVolumeMm3: 9000, modelSurfaceAreaMm2: 4200, modelHeightMm: 12 }
+      const figures = { copies: 2, amount: 24, minutes: 45, unit: 'g', otherAmount: 0, plateMinutes: 90 }
+      expect(sortBy(await repository.recordedPlateItems(10), ({ requestId }) => requestId)).toEqual(
+        sortBy(
+          [
+            { requestId: bracket, method: 'measured', ...figures, ...model },
+            { requestId: hook, method: 'measured', ...figures, ...model },
+            { requestId: clip, method: 'volume', ...figures, ...model },
+          ],
+          ({ requestId }) => requestId,
+        ),
+      )
+    })
+
+    it("never reads another workspace's plates", async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'owner' }, 'Second farm')).id)
+      await recordedPlate(other, 'their-plate', [await print(other, 'theirs')], { method: 'measured', otherAmount: 0 })
+
+      expect(await repository.recordedPlateItems(10)).toEqual([])
+    })
+
+    it('reads the prints of only the latest recorded plates, up to the limit', async () => {
+      const older = await print(repository, 'older')
+      const newer = await print(repository, 'newer')
+      await recordedPlate(repository, 'older', [older], { method: 'measured', otherAmount: 0 })
+      await recordedPlate(repository, 'newer', [newer], { method: 'measured', otherAmount: 0 })
+      await recordedPlate(repository, 'planned', [await print(repository, 'planned')])
+
+      expect((await repository.recordedPlateItems(1)).map(({ requestId }) => requestId)).toEqual([newer])
+    })
   })
 
   describe('maintenance totals', () => {
@@ -2436,8 +2813,49 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 56 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 69 })
     await migrated.close()
+  })
+
+  describe('push devices', () => {
+    async function signedIn(userId: string, sessionId: string, expiresAt: Date) {
+      const now = new Date()
+      await repository.database
+        .insert(session)
+        .values({ id: sessionId, token: `${sessionId}-token`, userId, createdAt: now, updatedAt: now, expiresAt })
+        .run()
+    }
+    const live = new Date(Date.now() + 86_400_000)
+
+    it('moves a token to the account that registered it last', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      await signedIn('other', 'other-phone', live)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[shared]', userId: 'owner', sessionId: 'owner-phone' }, 1)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[shared]', userId: 'other', sessionId: 'other-phone' }, 2)
+
+      expect(await repository.pushTokens('owner')).toEqual([])
+      expect(await repository.pushTokens('other')).toEqual(['ExponentPushToken[shared]'])
+    })
+
+    it('keeps an account’s most recently seen devices', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      for (let index = 0; index <= PUSH_DEVICES_PER_USER; index += 1) {
+        await repository.registerPushDevice({ token: `ExponentPushToken[${index}]`, userId: 'owner', sessionId: 'owner-phone' }, index)
+      }
+
+      const tokens = await repository.pushTokens('owner')
+      expect(tokens).toHaveLength(PUSH_DEVICES_PER_USER)
+      expect(tokens).not.toContain('ExponentPushToken[0]')
+    })
+
+    it('stops sending to a device whose session lapsed unused', async () => {
+      await signedIn('owner', 'owner-phone', live)
+      await signedIn('owner', 'owner-old-phone', new Date(Date.now() - 1_000))
+      await repository.registerPushDevice({ token: 'ExponentPushToken[phone]', userId: 'owner', sessionId: 'owner-phone' }, 1)
+      await repository.registerPushDevice({ token: 'ExponentPushToken[old]', userId: 'owner', sessionId: 'owner-old-phone' }, 2)
+
+      expect(await repository.pushTokens('owner')).toEqual(['ExponentPushToken[phone]'])
+    })
   })
 
   it('lists inventory in the order it was added, archived items included', async () => {
@@ -2458,6 +2876,16 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     await stock(repository, 'printers', [{ id: 'saturn', name: 'Saturn', printType: 'resin', purchasedOn: '2025-03-14' }])
 
     expect((await repository.listInventory('printers'))[0].purchasedOn).toBe('2025-03-14')
+  })
+
+  it('keeps a printer’s pinned rate, and clears it', async () => {
+    const printer = { id: 'x1', name: 'X1', printType: 'filament' as const }
+    await stock(repository, 'printers', [{ ...printer, pinnedGramsPerHour: 95.5 }])
+    expect((await repository.listInventory('printers'))[0].pinnedGramsPerHour).toBe(95.5)
+
+    await repository.changeInventory('printers', (items) => items.map((item) => ({ ...item, pinnedGramsPerHour: undefined })))
+
+    expect((await repository.listInventory('printers'))[0].pinnedGramsPerHour).toBeUndefined()
   })
 
   it('keeps a piece of equipment’s purchase date', async () => {
@@ -3359,7 +3787,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const file = path.join(directory, 'test.sqlite')
     const expires = Date.now() + 60_000
     const first = await DrizzleRepository.open(file)
-    await insertUser(first, { id: 'owner', name: 'Owner', email: 'owner@example.com' })
+    await insertUser(first, { id: 'owner', name: 'Owner', email: 'push-owner@example.com' })
     await first.createUploadSession('restart-upload-one', 'owner', expires, 3)
     expect(await first.reserveUpload('restart-upload-one', 'owner', 70, expires, { count: 2, bytes: 100 })).toBe(true)
     await first.createUploadSession('restart-upload-two', 'owner', expires, 2)

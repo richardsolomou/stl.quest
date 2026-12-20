@@ -73,6 +73,15 @@ export const requests: typeof en = {
     discardDescription: 'Vos modifications non enregistrées seront perdues.',
     discard: 'Abandonner',
   },
+  material: {
+    defaultChoice: (name: string) => `${name} (par défaut)`,
+    defaultUnnamed: 'Matériau par défaut',
+    archived: 'Archivé · chiffré comme le matériau par défaut',
+    madeIn: (name: string) => `En ${name}`,
+    archivedChoice: (name: string) => `${name} (archivé)`,
+    loading: 'Chargement des matériaux…',
+    loadFailed: 'Impossible de charger les matériaux',
+  },
   details: {
     anyCompatiblePrinter: 'Toute imprimante compatible',
     decideLater: 'À décider plus tard',
@@ -133,6 +142,11 @@ export const requests: typeof en = {
     openCalculator: 'Ouvrir dans le calculateur',
     onPrinter: (printer: string) => `sur ${printer}`,
     compare: (count: number, range: string) => `${range} sur ${count} imprimantes`,
+    timeSource: {
+      calibrated: 'Temps d’impression d’après le débit mesuré de cette imprimante',
+      pinned: 'Temps d’impression d’après le débit fixé de cette imprimante',
+      default: 'Temps d’impression d’après le débit par défaut',
+    },
   },
   repeat: {
     title: 'Imprimer à nouveau',

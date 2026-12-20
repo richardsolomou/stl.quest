@@ -20,6 +20,7 @@ import { classifySignInFailure } from '../../core/authFailures'
 import { PASSWORD_MIN_LENGTH } from '../../core/security'
 import { authClient } from '../authClient'
 import { useI18n } from '../i18n'
+import { askShellForProvider } from '../nativeAuth'
 import { hasSocialSignInError, socialSignInErrorCode, startSocialSignIn } from '../socialSignIn'
 import { AuthMethodIcon } from './AuthMethodIcon'
 import { PasswordAuthDivider } from './PasswordAuthDivider'
@@ -59,8 +60,9 @@ export function AuthenticationMethods({
   const [twoFactorPending, setTwoFactorPending] = useState(false)
 
   const signInWithProvider = async (provider: SocialAuthProvider) => {
-    setBusy(true)
     setError('')
+    if (askShellForProvider({ action: 'sign-in', provider, next: '/', requestSignUp: signingUp })) return
+    setBusy(true)
     const started = await startSocialSignIn({
       provider,
       callbackURL: appPath('/'),

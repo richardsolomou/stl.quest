@@ -26,6 +26,7 @@ export const printers = pgTable(
     lifespanHours: doublePrecision('lifespan_hours'),
     purchasedOn: text('purchased_on'),
     powerWatts: doublePrecision('power_watts'),
+    pinnedGramsPerHour: doublePrecision('pinned_grams_per_hour'),
     addOnPresetIdsJson: text('add_on_preset_ids_json').notNull().default('[]'),
     slicer: text('slicer'),
     archivedAt: bigint('archived_at', { mode: 'number' }),

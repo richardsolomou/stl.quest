@@ -42,6 +42,7 @@ import { droppedFileRole } from '../coverImage'
 import { workflow } from '../../core/workflow'
 import { estimatePending, formatEstimateMaterial, formatEstimateTime } from '../../core/printEstimates'
 import { RequestModelField } from './RequestModelField'
+import { RequestMaterialField } from './RequestMaterial'
 import { useI18n } from '../i18n'
 import { statusText, type Messages } from '../../core/i18n'
 
@@ -263,7 +264,9 @@ export function RequestModal({
           />
         </div>
 
-        {!editing && <RequestDetails request={request} people={people} hideRequester={hideRequester} showCost={isAdmin} />}
+        {!editing && (
+          <RequestDetails request={request} people={people} hideRequester={hideRequester} showCost={isAdmin} isAdmin={isAdmin} />
+        )}
 
         {canEdit && editing && (
           <form id={editFormId} className="min-w-0 space-y-3" onSubmit={save}>
@@ -298,7 +301,7 @@ export function RequestModal({
                     items={printTypes.map((value) => ({ value, label: printTypeLabel(t, value) }))}
                     value={values.printType}
                     onValueChange={(value) => {
-                      patchValues({ printType: value ?? '', printerId: '' })
+                      patchValues({ printType: value ?? '', printerId: '', ...(value !== values.printType && { materialId: '' }) })
                     }}
                   >
                     <SelectTrigger id="request-print-type" className="w-full">
@@ -324,6 +327,7 @@ export function RequestModal({
                       patchValues({
                         printerId: nextPrinter?.id ?? '',
                         ...(nextPrinter ? { printType: nextPrinter.printType } : {}),
+                        ...(nextPrinter && nextPrinter.printType !== values.printType && { materialId: '' }),
                       })
                     }}
                   >
@@ -345,6 +349,13 @@ export function RequestModal({
                     </SelectContent>
                   </Select>
                 </Field>
+              )}
+              {isAdmin && values.printType && (
+                <RequestMaterialField
+                  printType={values.printType}
+                  value={values.materialId}
+                  onChange={(materialId) => patchValues({ materialId })}
+                />
               )}
             </div>
             <div className="grid gap-3 sm:grid-cols-2 [&>[data-slot=field]]:min-w-0">

@@ -1,0 +1,3 @@
+ALTER TABLE "requests" ADD COLUMN "material_id" text;--> statement-breakpoint
+ALTER TABLE "requests" ADD CONSTRAINT "requests_workspace_material_fk" FOREIGN KEY ("workspace_id","material_id") REFERENCES "public"."consumables"("workspace_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "requests_material" ON "requests" USING btree ("workspace_id","material_id");

@@ -1,0 +1,1 @@
+ALTER TABLE `printers` ADD `pinned_grams_per_hour` real;

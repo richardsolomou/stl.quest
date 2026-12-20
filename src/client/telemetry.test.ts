@@ -4,6 +4,7 @@ import {
   dropDuplicateServerFunctionException,
   dropExpectedStorageProblems,
   dropOpaqueScriptError,
+  dropTrackingPages,
   reportViewedProperties,
   requestViewedProperties,
 } from './telemetry'
@@ -153,5 +154,22 @@ describe('reportViewedProperties', () => {
   it('sends the period preset and nothing else', () => {
     expect(reportViewedProperties('30-days')).toEqual({ period: '30-days' })
     expect(reportViewedProperties('custom')).toEqual({ period: 'custom' })
+  })
+})
+
+describe('dropTrackingPages', () => {
+  const pageview = (url: string) => ({ uuid: 'test', event: '$pageview', properties: { $current_url: url } }) as unknown as CaptureResult
+
+  it('drops anything captured on a tracking page, whose URL is the link itself', () => {
+    expect(dropTrackingPages(pageview('https://print.example/track/abc'))).toBeNull()
+  })
+
+  it("drops anything captured on an unsubscribe page, whose URL can stop a contact's emails", () => {
+    expect(dropTrackingPages(pageview('https://print.example/unsubscribe/abc.def'))).toBeNull()
+  })
+
+  it('keeps events from the rest of the app', () => {
+    const event = pageview('https://print.example/requests/track')
+    expect(dropTrackingPages(event)).toBe(event)
   })
 })
