@@ -913,7 +913,7 @@ export const settings: typeof en = {
   api: {
     title: 'API',
     description:
-      'Lassen Sie Ihre Website, Skripte, Hausautomation oder einen KI-Agenten mit diesem Arbeitsbereich arbeiten. Jedes Token handelt als der Admin, der es erstellt, und funktioniert nicht mehr, sobald diese Person hier kein Eigentümer oder Admin mehr ist.',
+      'Lassen Sie Ihre Website, Skripte, Hausautomation oder einen KI-Agenten mit diesem Arbeitsbereich arbeiten. Ein Lese- oder Schreib-Token handelt als der Admin, der es erstellt, ein Slicer-Worker-Token nur als Slicer-Worker, und jedes funktioniert nicht mehr, sobald die Person, die es erstellt hat, hier kein Eigentümer oder Admin mehr ist.',
     loading: 'API-Tokens werden geladen…',
     loadError: 'API-Tokens konnten nicht geladen werden',
     tokens: {
