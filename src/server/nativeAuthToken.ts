@@ -13,6 +13,7 @@ import {
   NATIVE_AUTH_ERROR_CODE,
   NATIVE_AUTH_ERROR_QUERY,
   NATIVE_AUTH_RETURN_ATTEMPT,
+  NATIVE_AUTH_RETURN_CODE,
   NATIVE_AUTH_RETURN_ERROR,
   NATIVE_AUTH_RETURN_PATH,
   NATIVE_AUTH_SUCCESS_QUERY,
@@ -22,7 +23,7 @@ import {
   PKCE_VALUE,
 } from '../contracts/nativeAuth'
 import { NATIVE_PLATFORMS, type NativePlatform } from '../contracts/nativeBridge'
-import type { AppAttestEnvironment } from './appAttest'
+import type { AppAttestEnvironment, AttestedKey } from './appAttest'
 import { authInviteToken, withAuthInvite } from './authInvite'
 import { copyRequest } from './copyRequest'
 import type { AppAttestKeys, NativeAppBinding } from './nativeAttestation'
@@ -98,11 +99,16 @@ type Started = z.infer<typeof startedSchema>
  * What the browser the shell opened leaves for that shell, and never keeps itself: the browser is never signed in and links
  * nothing. Only the shell that proved its start holds the attempt's token and the verifier that collect it.
  */
+const answeredSchema = asked.extend({
+  protocol: z.literal(PROTOCOL),
+  /** The hash of the completion code only the return carried, which the shell must show beside its token and verifier. */
+  completion: z.string().min(1),
+})
 const exchangeRecordSchema = z.discriminatedUnion('action', [
   /** A session the provider's sign-in created, for the shell's WebView to take. */
-  asked.extend({ protocol: z.literal(PROTOCOL), action: z.literal('sign-in'), sessionToken: z.string().min(1), userId: z.string().min(1) }),
+  answeredSchema.extend({ action: z.literal('sign-in'), sessionToken: z.string().min(1), userId: z.string().min(1) }),
   /** Proof of who signed in to the provider, for the shell, signed in itself, to link to its own account. */
-  asked.extend({ protocol: z.literal(PROTOCOL), action: z.literal('link'), proof: z.string().min(1) }),
+  answeredSchema.extend({ action: z.literal('link'), proof: z.string().min(1) }),
 ])
 type ExchangeRecord = z.infer<typeof exchangeRecordSchema>
 const proofSchema = z.object({
@@ -114,6 +120,7 @@ const proofSchema = z.object({
 const exchangeBody = z.object({
   id: ATTEMPT,
   token: ATTEMPT,
+  code: ATTEMPT,
   verifier: z.string().regex(PKCE_VALUE),
   navigation: z.literal('1').optional(),
 })
@@ -125,11 +132,15 @@ const sha256 = (value: string) => crypto.createHash('sha256').update(value).dige
 const exchangeIdentifier = (id: string, token: string) => `native-auth:${id}:${sha256(token)}`
 const randomToken = (bytes: number) => crypto.randomBytes(bytes).toString('base64url')
 
-/** Where the browser hands control back to the app: the attempt the provider answered, and why it was refused if it was. */
-function shellReturn(baseURL: string, started: Started, error?: string) {
+/**
+ * Where the browser hands control back to the app: the attempt the provider answered, and either why it was refused or
+ * the code that completes it.
+ */
+function shellReturn(baseURL: string, started: Started, outcome: { error: string } | { code: string }) {
   const page = new URL(appPath(NATIVE_AUTH_RETURN_PATH), new URL(baseURL).origin)
   page.searchParams.set(NATIVE_AUTH_RETURN_ATTEMPT, started.attempt)
-  if (error) page.searchParams.set(NATIVE_AUTH_RETURN_ERROR, nativeAuthErrorCode(error))
+  if ('error' in outcome) page.searchParams.set(NATIVE_AUTH_RETURN_ERROR, nativeAuthErrorCode(outcome.error))
+  else page.searchParams.set(NATIVE_AUTH_RETURN_CODE, outcome.code)
   return page.toString()
 }
 
@@ -212,9 +223,10 @@ async function repeatedAnswer(context: GenericEndpointContext, key: string | nul
   }
 }
 
-/** An answer turned into the refusal: the same return, refused with `native_sign_in_off`. */
+/** An answer turned into the refusal: the same return, refused with `native_sign_in_off` and without its code. */
 function refusedAnswer(answer: string) {
   const page = new URL(answer)
+  page.searchParams.delete(NATIVE_AUTH_RETURN_CODE)
   page.searchParams.set(NATIVE_AUTH_RETURN_ERROR, NATIVE_SIGN_IN_OFF)
   return page.toString()
 }
@@ -299,7 +311,7 @@ function providerUser(value: string | undefined) {
 
 /** Runs the checks Better Auth's own callback runs on the provider's answer, then signs the person in without a cookie. */
 async function answerStarted(context: GenericEndpointContext, started: Started, allowed: NativeSocialSignInAllowed) {
-  const back = (error?: string) => shellReturn(context.context.baseURL, started, error)
+  const back = (error: string) => shellReturn(context.context.baseURL, started, { error })
   // A sign-in started before native social sign-in went off gets no session.
   if (!(await allowed())) return back(NATIVE_SIGN_IN_OFF)
   const query = callbackQuery.parse(context.query)
@@ -326,11 +338,15 @@ async function answerStarted(context: GenericEndpointContext, started: Started, 
     if (!accountId.trim() || accountId === 'undefined' || accountId === 'null') return back('provider_refused')
     const account = { providerId: provider.id, accountId, ...tokens, scope: tokens.scopes?.join(',') }
     const expiresAt = new Date(Date.now() + EXCHANGE_MINUTES * 60 * 1000)
-    const shell: Pick<ExchangeRecord, 'protocol' | 'challenge' | 'provider' | 'next'> = {
+    // Only the browser the provider sent back receives this code. When that is the real app's authentication session, the
+    // app holds it; when the provider address was sent to someone else, their browser does, and the starter never sees it.
+    const code = randomToken(32)
+    const shell: Pick<ExchangeRecord, 'protocol' | 'challenge' | 'provider' | 'next' | 'completion'> = {
       protocol: PROTOCOL,
       challenge: started.challenge,
       provider: started.provider,
       next: started.next,
+      completion: sha256(code),
     }
     let record: ExchangeRecord
     if (started.action === 'link') {
@@ -361,7 +377,7 @@ async function answerStarted(context: GenericEndpointContext, started: Started, 
       value: JSON.stringify(record),
       expiresAt,
     })
-    return back()
+    return shellReturn(context.context.baseURL, started, { code })
   } catch (error) {
     if (isAPIError(error) && typeof error.body?.code === 'string') return back(error.body.code.toLowerCase())
     context.context.logger.error('Native provider answer failed', error)
@@ -401,7 +417,9 @@ async function linkProof(context: GenericEndpointContext, record: Extract<Exchan
   return linked.linked ? null : linked.error.message || linked.error.code
 }
 
-const hasChallenge = (record: ExchangeRecord, verifier: string) => constantTimeEqual(sha256(verifier), record.challenge)
+/** Whether the shell shows both what it kept, the verifier, and what only its return carried, the completion code. */
+const collects = (record: ExchangeRecord, { verifier, code }: { verifier: string; code: string }) =>
+  constantTimeEqual(sha256(verifier), record.challenge) && constantTimeEqual(sha256(code), record.completion)
 
 async function exchangeRecord(context: GenericEndpointContext, identifier: string) {
   const exchange = await context.context.internalAdapter.findVerificationValue(identifier)
@@ -442,8 +460,6 @@ function nativeAuthProofRequest(request: Request, baseURL: string) {
   return copyRequest(request, request.url, headers)
 }
 
-type AppKeyRow = { keyId: string; publicKey: string; counter: number }
-
 /** The App Attest keys, in the table this plugin declares, read and written through Better Auth's own adapter. */
 export function appAttestKeys(adapter: Pick<AuthContext['adapter'], 'findOne' | 'create' | 'delete' | 'updateMany'>): AppAttestKeys {
   const model = 'nativeAppKey'
@@ -453,7 +469,7 @@ export function appAttestKeys(adapter: Pick<AuthContext['adapter'], 'findOne' | 
         { field: 'keyId', value: keyId },
         { field: 'environment', value: environment },
       ]
-      const row = await adapter.findOne<AppKeyRow>({ model, where })
+      const row = await adapter.findOne<AttestedKey>({ model, where })
       return row ? { keyId: row.keyId, publicKey: row.publicKey, counter: row.counter } : null
     },
     save: async (key, environment: AppAttestEnvironment) => {
@@ -599,7 +615,7 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
             context.body.navigation === '1' ? land('/sign-in', NATIVE_AUTH_ERROR_QUERY) : context.error(status, { message })
           if (!(await on())) throw refuse(NATIVE_SIGN_IN_OFF, 'FORBIDDEN')
           const record = await exchangeRecord(context, exchangeIdentifier(context.body.id, context.body.token))
-          if (!record || !hasChallenge(record, context.body.verifier)) throw refuse('Invalid token')
+          if (!record || !collects(record, context.body)) throw refuse('Invalid token')
           if (record.action === 'link') {
             const refusal = await linkProof(context, record)
             if (refusal) throw refuse(refusal)
@@ -623,7 +639,7 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
         if (!(await on())) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
         const identifier = exchangeIdentifier(context.body.id, context.body.token)
         const record = await exchangeRecord(context, identifier)
-        if (!record || !hasChallenge(record, context.body.verifier)) throw context.error('BAD_REQUEST', { message: 'Invalid token' })
+        if (!record || !collects(record, context.body)) throw context.error('BAD_REQUEST', { message: 'Invalid token' })
         await context.context.internalAdapter.consumeVerificationValue(identifier)
         return context.json({ ok: true })
       }),

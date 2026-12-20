@@ -38,6 +38,8 @@ const verdictSchema = z.object({
       certificateSha256Digest: z.array(z.string()).optional(),
     }),
     deviceIntegrity: z.object({ deviceRecognitionVerdict: z.array(z.string()).optional() }).optional(),
+    /** Present on a license tester's verdict, which Play Console answers as it was set to, whatever the device. */
+    testingDetails: z.object({ isTestingResponse: z.boolean() }).optional(),
   }),
 })
 export type PlayVerdict = z.infer<typeof verdictSchema>
@@ -45,13 +47,14 @@ export type PlayVerdict = z.infer<typeof verdictSchema>
 /**
  * Whether Google's decoded verdict shows the request came from this package, signed by one of its certificates, as Play
  * installed it, on a device that meets device integrity, asking for exactly this request hash within the last two
- * minutes. Play licensing is not required: the app is free, and side-loaded copies already fail recognition.
+ * minutes, and not a license tester's verdict, which Play Console makes up. Play licensing is not required: the app is
+ * free, and side-loaded copies already fail recognition.
  */
 export function acceptsPlayVerdict(
   verdict: PlayVerdict,
   expected: { packageName: string; requestHash: string; certificates: readonly Buffer[]; now?: number },
 ) {
-  const { requestDetails, appIntegrity, deviceIntegrity } = verdict.tokenPayloadExternal
+  const { requestDetails, appIntegrity, deviceIntegrity, testingDetails } = verdict.tokenPayloadExternal
   const age = (expected.now ?? Date.now()) - requestDetails.timestampMillis
   const digests = (appIntegrity.certificateSha256Digest ?? []).map((digest) => Buffer.from(digest, 'base64'))
   return (
@@ -62,7 +65,8 @@ export function acceptsPlayVerdict(
     appIntegrity.appRecognitionVerdict === 'PLAY_RECOGNIZED' &&
     appIntegrity.packageName === expected.packageName &&
     digests.some((digest) => expected.certificates.some((certificate) => certificate.equals(digest))) &&
-    (deviceIntegrity?.deviceRecognitionVerdict ?? []).includes('MEETS_DEVICE_INTEGRITY')
+    (deviceIntegrity?.deviceRecognitionVerdict ?? []).includes('MEETS_DEVICE_INTEGRITY') &&
+    testingDetails?.isTestingResponse !== true
   )
 }
 

@@ -90,11 +90,13 @@ function NativeSocialSignInRow({ enabled, platforms }: { enabled: boolean; platf
   })
   const copy = useI18n().t.settings.signIn
   const bound = platforms.length > 0
+  // The switch shows the stored choice, which stays off-able where nothing is bound; the badge shows whether it is live.
+  const live = enabled && bound
   return (
     <SettingRow
       icon={<Smartphone aria-hidden="true" />}
       name={copy.native.name}
-      status={{ label: enabled ? copy.status.enabled : copy.status.disabled, tone: enabled ? 'on' : 'off' }}
+      status={{ label: live ? copy.status.enabled : copy.status.disabled, tone: live ? 'on' : 'off' }}
       detail={
         <>
           {copy.native.detail}

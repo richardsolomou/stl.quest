@@ -696,8 +696,8 @@ export const getIntegrationSettings = createServerFn({ method: 'GET' }).handler(
       settings.providers[provider].linked = linked.includes(provider)
     }
     const nativeAppPlatforms = NATIVE_PLATFORMS.filter((platform) => instance.nativeAppBinding.platforms.has(platform))
-    const nativeSocialSignIn =
-      nativeAppPlatforms.length > 0 && (await resolveNativeSocialSignInConfig(deploymentSettings(instance.repository))).enabled
+    // The stored choice, even where no platform is bound, so a super admin can always see it and turn it off.
+    const nativeSocialSignIn = (await resolveNativeSocialSignInConfig(deploymentSettings(instance.repository))).enabled
     return { ...settings, nativeSocialSignIn, nativeAppPlatforms }
   }),
 )

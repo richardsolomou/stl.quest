@@ -25,7 +25,7 @@ function load(state: AppShellState, url = state.sourceUrl) {
   return confirmWebLoadSucceeded(webLoadFinished(webNavigationStarted(state), url))
 }
 
-const answer = { id: 'i'.repeat(32), token: 't'.repeat(43), verifier: 'v'.repeat(43), next: '/plan' }
+const answer = { id: 'i'.repeat(32), token: 't'.repeat(43), code: 'k'.repeat(43), verifier: 'v'.repeat(43), next: '/plan' }
 
 describe('the application shell', () => {
   it('opens the hosted service', () => {

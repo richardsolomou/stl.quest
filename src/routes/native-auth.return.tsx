@@ -8,7 +8,8 @@ import { NATIVE_AUTH_RETURN_ERROR } from '../contracts/nativeAuth'
  * Where the system browser lands once the provider has answered a sign-in the app started. The real app takes this address
  * before it loads, through the iOS authentication session's https callback or an Android Auth Tab, and collects the sign-in
  * itself. A browser that shows the page anyway, such as one that fell back from an Auth Tab, only learns to go back to the
- * app: the address names the attempt and holds nothing that collects it.
+ * app. The address holds the attempt's completion code, which collects nothing without the attempt token and verifier only
+ * the app holds; analytics never start here.
  */
 export const Route = createFileRoute('/native-auth/return')({
   validateSearch: (search: Record<string, unknown>) => ({ refused: Boolean(search[NATIVE_AUTH_RETURN_ERROR]) || undefined }),

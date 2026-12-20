@@ -120,7 +120,7 @@ function storeAnswer() {
   const pending = { ...request, challenge: 'c'.repeat(43), verifier: 'v'.repeat(43), expiresAt: Date.now() + 60_000 }
   native.store.set(
     PENDING_AUTH_KEY,
-    JSON.stringify({ ...pending, answer: { id: ID, token: TOKEN, verifier: pending.verifier, next: '/' } }),
+    JSON.stringify({ ...pending, answer: { id: ID, token: TOKEN, code: 'k'.repeat(43), verifier: pending.verifier, next: '/' } }),
   )
 }
 const injected = () => native.injectJavaScript.mock.calls.map(([script]) => script)

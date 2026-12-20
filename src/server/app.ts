@@ -125,7 +125,12 @@ export async function resolveSelfSignupConfig(repository: {
   return { enabled: (await repository.getSetting<SelfSignupConfig>(SELF_SIGNUP_SETTING))?.enabled !== false }
 }
 
-export const NATIVE_SOCIAL_SIGN_IN_SETTING = 'native-social-sign-in'
+/**
+ * A key of its own, since releases before the app binding read `native-social-sign-in` as leave to start a sign-in no app
+ * proved and return it to the custom scheme any app could claim. A replica still on one, or a rollback, then never reads a
+ * choice made for the checked sign-in as that leave.
+ */
+export const NATIVE_SOCIAL_SIGN_IN_SETTING = 'verified-native-social-sign-in'
 
 /**
  * Whether a super admin turned on provider sign-in in the app. It takes effect only on platforms this deployment binds a

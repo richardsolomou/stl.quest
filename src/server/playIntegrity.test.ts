@@ -39,6 +39,8 @@ describe('Play Integrity verdicts', () => {
     ],
     ['a device without device integrity', (payload) => (payload.deviceIntegrity = { deviceRecognitionVerdict: ['MEETS_BASIC_INTEGRITY'] })],
     ['an emulator with no device verdict', (payload) => (payload.deviceIntegrity = {})],
+    // A license tester's verdict is whatever Play Console was told to answer, not what the device showed.
+    ["a tester's verdict Play Console made up", (payload) => (payload.testingDetails = { isTestingResponse: true })],
   ])('refuses %s', (_case, change) => {
     expect(acceptsPlayVerdict(verdict(change), expected)).toBe(false)
   })
@@ -90,6 +92,13 @@ describe("Google's Play Integrity decoder", () => {
     expect(decode!.url).toBe('https://playintegrity.googleapis.com/v1/quest.stl:decodeIntegrityToken')
     expect(decode!.headers.get('authorization')).toBe('Bearer access-1')
     expect(JSON.parse(decode!.body)).toEqual({ integrity_token: 'the.integrity..token.jwe' })
+  })
+
+  it("keeps Google's mark on a tester's verdict", async () => {
+    const tested = verdict((payload) => (payload.testingDetails = { isTestingResponse: true }))
+    google({ decode: () => json(tested) })
+
+    expect(await playIntegrityDecoder(account, 'quest.stl')('token')).toEqual(tested)
   })
 
   it('reuses its access token until a minute before it expires, then signs in again', async () => {

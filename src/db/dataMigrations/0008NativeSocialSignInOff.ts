@@ -11,9 +11,10 @@ const deploymentSettings = sqliteTable('deployment_settings', {
 const NATIVE_SOCIAL_SIGN_IN = 'native-social-sign-in'
 
 /**
- * Turns provider sign-in in the mobile app off once, as the release that makes the app prove itself arrives. A super admin
- * could turn it on before, while any app on the phone could take a sign-in over; left stored, that choice would go live
- * unseen the moment the server gets the keys to check the app. Turning it on again is a choice made with the check in place.
+ * Turns off the switch releases before the app binding read, once, as the release that makes the app prove itself
+ * arrives. A super admin could turn it on while any app on the phone could take a sign-in over; this release keeps its own
+ * switch under another key, so the old one only ever matters to a replica still on an older release, or a rollback, which
+ * would then serve that unchecked sign-in. Turning it on again is a choice made in this release, with the check in place.
  */
 export const nativeSocialSignInOffMigration: DataMigration = {
   id: '0008_native_social_sign_in_off',

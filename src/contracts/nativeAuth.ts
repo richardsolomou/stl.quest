@@ -43,14 +43,16 @@ export function nativeAuthErrorCode(value: string | undefined) {
 /**
  * Where the system browser hands control back to the app once the provider has answered: an https page on the site that
  * only the real app receives, through the iOS authentication session's https callback (which the `webcredentials`
- * association allows) or an Android Auth Tab. It carries the attempt's id and any refusal, and nothing worth collecting:
- * the shell collects with the token its start was given and the PKCE verifier it never shares.
+ * association allows) or an Android Auth Tab. It carries the attempt's id, and either why it was refused or a single-use
+ * completion code. The shell collects with that code, the token its start was given and the PKCE verifier it never shares,
+ * so a real app that sent its provider address to someone else's browser never receives the code that collects their sign-in.
  */
 export const NATIVE_AUTH_RETURN_PATH = '/native-auth/return'
 
-/** The query of the return: which attempt the provider answered, and why it was refused when it was. */
+/** The query of the return: which attempt the provider answered, why it was refused, or the code that completes it. */
 export const NATIVE_AUTH_RETURN_ATTEMPT = 'attempt'
 export const NATIVE_AUTH_RETURN_ERROR = 'error'
+export const NATIVE_AUTH_RETURN_CODE = 'code'
 
 /** What a native sign-in start asks for. The app's attestation covers every field, so a proof fits exactly one start. */
 export type NativeAuthStart = {

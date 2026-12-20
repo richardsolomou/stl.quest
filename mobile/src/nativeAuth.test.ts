@@ -65,7 +65,10 @@ describe('the PKCE pair', () => {
 describe('the sign-in kept in SecureStore', () => {
   it('comes back as it was stored, before and after its answer', async () => {
     const started = await pending()
-    const answered = { ...started, answer: { id: 'i'.repeat(32), token: 't'.repeat(43), verifier: started.verifier, next: started.next } }
+    const answered = {
+      ...started,
+      answer: { id: 'i'.repeat(32), token: 't'.repeat(43), code: 'k'.repeat(43), verifier: started.verifier, next: started.next },
+    }
     expect([parsePendingNativeAuth(JSON.stringify(started), 2_000), parsePendingNativeAuth(JSON.stringify(answered), 2_000)]).toEqual([
       started,
       answered,
@@ -80,7 +83,8 @@ describe('the sign-in kept in SecureStore', () => {
   it.each<[string, (stored: Record<string, unknown>) => unknown]>([
     ['a verifier that is not PKCE', (stored) => ({ ...stored, verifier: 'short' })],
     ['an unknown provider', (stored) => ({ ...stored, provider: 'github' })],
-    ['an answer without a token', (stored) => ({ ...stored, answer: { id: 'i'.repeat(32) } })],
+    ['an answer without a token', (stored) => ({ ...stored, answer: { id: 'i'.repeat(32), code: 'k'.repeat(43) } })],
+    ['an answer without its completion code', (stored) => ({ ...stored, answer: { id: 'i'.repeat(32), token: 't'.repeat(43) } })],
     ['an answer that is not an object', (stored) => ({ ...stored, answer: 'yes' })],
   ])('is refused with %s', async (_, tamper) => {
     expect(parsePendingNativeAuth(JSON.stringify(tamper({ ...(await pending()) })), 2_000)).toBeNull()
@@ -92,7 +96,7 @@ describe('the sign-in kept in SecureStore', () => {
 })
 
 describe('collecting the answer in the web view', () => {
-  const answer = { id: 'i'.repeat(32), token: 't'.repeat(43), verifier: 'v'.repeat(43), next: '/plan' }
+  const answer = { id: 'i'.repeat(32), token: 't'.repeat(43), code: 'k'.repeat(43), verifier: 'v'.repeat(43), next: '/plan' }
 
   it('posts the answer as a top-level form under the base path', () => {
     const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => undefined)
@@ -108,7 +112,7 @@ describe('collecting the answer in the web view', () => {
     ]).toEqual([
       'post',
       '/stlquest/api/auth/native-auth-token/exchange',
-      { id: answer.id, token: answer.token, verifier: answer.verifier, navigation: '1' },
+      { id: answer.id, token: answer.token, code: answer.code, verifier: answer.verifier, navigation: '1' },
       1,
     ])
   })
@@ -144,7 +148,7 @@ describe('collecting the answer in the web view', () => {
     expect([path, init?.method, JSON.parse(init?.body as string)]).toEqual([
       '/stlquest/api/auth/native-auth-token/consume',
       'POST',
-      { id: answer.id, token: answer.token, verifier: answer.verifier },
+      { id: answer.id, token: answer.token, code: answer.code, verifier: answer.verifier },
     ])
     expect(new URL(replace.mock.calls[0]![0] as string).search).toBe('?tab=1')
     vi.unstubAllGlobals()

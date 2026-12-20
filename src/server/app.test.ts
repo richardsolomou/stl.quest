@@ -725,6 +725,9 @@ describe('app initialization', () => {
 
     expect([...instance.nativeAppBinding.platforms]).toEqual(['ios'])
     expect(await nativeNonce(instance, 'ios')).toBe(403)
+    // The key releases before the app binding read stays theirs: on, it opens nothing here, and this release never writes it.
+    await instance.repository.setDeploymentSetting('native-social-sign-in', { enabled: true })
+    expect(await nativeNonce(instance, 'ios')).toBe(403)
     await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, { enabled: true })
     expect([await nativeNonce(instance, 'ios'), await nativeNonce(instance, 'android')]).toEqual([200, 403])
     await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, { enabled: false })

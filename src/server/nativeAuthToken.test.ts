@@ -245,10 +245,13 @@ async function nativeAuth(
     const location = new URL(response.headers.get('location') ?? '')
     return { page: `${location.origin}${location.pathname}`, query: Object.fromEntries(location.searchParams), hash: location.hash }
   }
-  /** What the shell collects the attempt a return names with: the id, and the token its start gave it. */
+  /**
+   * What the shell collects the attempt a return names with: the id and the completion code the return carried, and the
+   * token its start gave it.
+   */
   const answer = (response: Response) => {
-    const id = returned(response).query.attempt ?? ''
-    return { id, token: attempts.get(id) ?? '' }
+    const { attempt: id = '', code = '' } = returned(response).query
+    return { id, token: attempts.get(id) ?? '', code }
   }
   /** Who the answer a callback left for the shell signs in, read from the stored exchange and the session it names. */
   const answered = async (response: Response) => {
@@ -377,10 +380,11 @@ describe('native sign-in through the system browser', () => {
     const response = await native.signIn(name, { sub, email: 'member@example.com' }, { next: '/requests?view=queue' })
 
     expect(response.status).toBe(302)
-    // The return names the attempt and nothing that collects it: the shell holds the token and the verifier.
+    // The return names the attempt and carries its completion code, which collects nothing without the token and the
+    // verifier the shell holds.
     expect(native.returned(response)).toEqual({
       page: `${ORIGIN}/native-auth/return`,
-      query: { attempt: native.answer(response).id },
+      query: { attempt: native.answer(response).id, code: expect.stringMatching(/^[\w-]{43}$/) },
       hash: '',
     })
     expect(response.headers.get('location')).not.toContain(native.answer(response).token)
@@ -838,6 +842,25 @@ describe('collecting a native sign-in in the shell', () => {
 
     expect(exchanged.status).toBe(400)
     expect(native.sessionCookie(exchanged)).not.toContain('session_token')
+  })
+
+  // The real app on someone else's phone can start a sign-in and send its provider address to a victim. The victim's
+  // browser, not that app's authentication session, then gets the return, so the starter never holds its code.
+  it.each([
+    ['missing', undefined],
+    ['wrong', crypto.randomBytes(32).toString('base64url')],
+  ])("refuses a starter whose return's completion code is %s", async (_, code) => {
+    const native = await member()
+    const { code: _carried, ...held } = await signedInAnswer(native)
+    const collected = code ? { ...held, code } : held
+
+    const exchanged = await native.proof('exchange', collected)
+
+    expect({
+      exchanged: exchanged.status,
+      cookie: native.sessionCookie(exchanged).includes('session_token'),
+      consumed: (await native.proof('consume', collected)).status,
+    }).toEqual({ exchanged: 400, cookie: false, consumed: 400 })
   })
 
   it('spends the answer only for the verifier, so nobody else can spend it before the shell collects it', async () => {
