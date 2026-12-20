@@ -938,6 +938,70 @@ describe('asset generation queue', () => {
     expect((await repository.getRequest(next))!.meshPath).toMatch(/^meshes\//)
   })
 
+  it('frees the STEP slot once a conversion ends, so a stalled thumbnail save holds no other workspace’s STEP model', async () => {
+    const step = stepFixture('cube-with-hole.step')
+    const other = new AssetGenerationQueue(repository, assets, events, telemetry)
+    const stalled = await requestWithFile(step, 'stalled.step')
+    const theirs = await requestWithFile(step, 'theirs.step')
+    const stalledName = path.basename((await repository.getRequest(stalled))!.filePath!, '.step')
+    const originalWrite = assets.write.bind(assets)
+    let saving!: () => void
+    const savingStarted = new Promise<void>((resolve) => (saving = resolve))
+    let finishSave!: () => void
+    const saveHeld = new Promise<void>((resolve) => (finishSave = resolve))
+    const write = vi.spyOn(assets, 'write').mockImplementation(async (key, body) => {
+      if (key.startsWith(`thumbnails/${stalledName}`)) {
+        saving()
+        await saveHeld
+      }
+      return await originalWrite(key, body)
+    })
+
+    await queue.enqueue(stalled)
+    await savingStarted
+    await other.enqueue(theirs)
+    await other.idle()
+
+    // The other workspace converted while this one's thumbnail save was still stuck.
+    expect((await repository.getRequest(theirs))!.meshPath).toMatch(/^meshes\//)
+    expect(await geometryStatus(stalled)).toBe('running')
+    finishSave()
+    await queue.idle()
+    expect((await repository.getRequest(stalled))!.meshPath).toMatch(/^meshes\//)
+    expect((await repository.getRequest(stalled))!.thumbnailPath).toBe(`thumbnails/${stalledName}.png`)
+    write.mockRestore()
+  })
+
+  it('fails a STEP model whose thumbnail save fails, as it did inside the slot, and frees the slot for the next one', async () => {
+    const exception = vi.fn(async () => undefined)
+    queue = new AssetGenerationQueue(repository, assets, events, { capture: async () => undefined, exception }, quickRetries)
+    const step = stepFixture('cube-with-hole.step')
+    const refused = await requestWithFile(step, 'refused.step')
+    const next = await requestWithFile(step, 'next.step')
+    const refusedName = path.basename((await repository.getRequest(refused))!.filePath!, '.step')
+    const originalWrite = assets.write.bind(assets)
+    const write = vi.spyOn(assets, 'write').mockImplementation(async (key, body) => {
+      if (key.startsWith(`thumbnails/${refusedName}`)) throw Object.assign(new Error('forbidden'), { status: 403 })
+      return await originalWrite(key, body)
+    })
+
+    await queue.enqueue(refused)
+    await queue.idle()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await queue.idle()
+    await queue.enqueue(next)
+    await queue.idle()
+
+    expect(exception).toHaveBeenCalledTimes(1)
+    for (const stage of ['geometry', 'preview', 'thumbnail'] as const) {
+      expect(await repository.assetGenerationJobs(refused)).toContainEqual(
+        expect.objectContaining({ stage, status: 'failed', failureKind: 'storage' }),
+      )
+    }
+    expect((await repository.getRequest(next))!.meshPath).toMatch(/^meshes\//)
+    write.mockRestore()
+  })
+
   it('converts a model replaced by a STEP file while its job waited one at a time with other STEP models', async () => {
     const staging = new UploadStaging(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-assets-staging-')))
     await staging.initialize()

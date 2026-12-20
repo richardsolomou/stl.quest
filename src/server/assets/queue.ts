@@ -644,19 +644,34 @@ export class AssetGenerationQueue {
   /**
    * Runs the visual pipeline, holding the process's one STEP slot while it tessellates. `wants.tessellate` comes from the
    * file the caller read, so a model replaced by a STEP file while its job waited for budget still takes the slot. A job
-   * waiting here keeps its budget reservation and its place in the queue.
+   * waiting here keeps its budget reservation and its place in the queue. The slot covers the conversion, not saving its
+   * thumbnail: a save that stalls on storage would otherwise hold every workspace's STEP models with no deadline, so the
+   * save starts without the pipeline waiting on it, and the run waits for it once the slot is free.
    */
   private async runPipeline(
     file: Uint8Array,
     wants: VisualAssetWants,
     thumbnailReady: (thumbnail: Uint8Array) => void | Promise<void>,
   ): Promise<GeneratedAssets> {
-    const release = wants.tessellate ? await tessellations.acquire(this) : undefined
-    try {
-      return await this.generate(file, wants, thumbnailReady)
-    } finally {
-      release?.()
+    if (!wants.tessellate) return await this.generate(file, wants, thumbnailReady)
+    const release = await tessellations.acquire(this)
+    const saves: Promise<void>[] = []
+    const startSave = (thumbnail: Uint8Array) => {
+      const save = (async () => await thumbnailReady(thumbnail))()
+      save.catch(() => undefined)
+      saves.push(save)
     }
+    let generated: GeneratedAssets
+    try {
+      generated = await this.generate(file, wants, startSave)
+    } catch (error) {
+      release()
+      await Promise.allSettled(saves)
+      throw error
+    }
+    release()
+    await Promise.all(saves)
+    return generated
   }
 
   private async generate(
