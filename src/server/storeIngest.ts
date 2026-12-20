@@ -12,11 +12,18 @@ import { storeCredentials } from './stores'
 /** A store order with hundreds of lines stays well under this. */
 const MAX_ORDER_BYTES = 2 * 1024 * 1024
 /**
- * Only refused deliveries count against a connection's limit. A signed delivery comes from the store and records each
- * line once, so it is never turned away: WooCommerce does not retry a refused delivery, and turns the webhook off after
- * a few refusals in a row.
+ * Only refused deliveries count against a connection's limit, and only refusals are turned away once it is reached. A
+ * signed delivery comes from the store and records each line once, so it is never turned away, however many unsigned
+ * ones someone with the URL sends: WooCommerce does not retry a refused delivery, and turns the webhook off after a few
+ * refusals in a row.
  */
 const refusedDeliveries = failureWindowLimiter(120, 60_000)
+
+/** The ID an order the adapter could not read still names, so the operator can find it in the store. */
+function orderIdOf(json: unknown): { order_id?: string } {
+  const id = json && typeof json === 'object' && 'id' in json ? json.id : undefined
+  return typeof id === 'string' || typeof id === 'number' ? { order_id: String(id) } : {}
+}
 
 /**
  * Receives a store's webhook for the connection its URL names. Only a delivery the store signed with the connection's
@@ -26,9 +33,9 @@ const refusedDeliveries = failureWindowLimiter(120, 60_000)
  */
 export async function receiveStoreWebhook(request: Request, provider: string, connectionId: string) {
   const text = serverMessages().server.stores
-  const blocked = refusedDeliveries.blocked(connectionId)
-  if (blocked) return ingestProblem(429, text.rateLimited, { 'Retry-After': String(blocked.retryAfterSeconds) })
   const refuse = (status: number, message: string) => {
+    const blocked = refusedDeliveries.blocked(connectionId)
+    if (blocked) return ingestProblem(429, text.rateLimited, { 'Retry-After': String(blocked.retryAfterSeconds) })
     refusedDeliveries.fail(connectionId)
     return ingestProblem(status, message)
   }
@@ -51,7 +58,13 @@ export async function receiveStoreWebhook(request: Request, provider: string, co
   // Refusing it would only bring the same body back until the store gave up on the webhook, so it is reported instead.
   if (!order)
     logger.warn(
-      { event: 'store_order_unreadable', provider: target.connection.provider },
+      {
+        event: 'store_order_unreadable',
+        provider: target.connection.provider,
+        connection_id: connectionId,
+        ...(webhookId && { webhook_id: webhookId }),
+        ...orderIdOf(json),
+      },
       'a signed paid order did not have the expected shape',
     )
   else

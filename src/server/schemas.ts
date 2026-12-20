@@ -726,6 +726,8 @@ export const deleteRequestsSchema = z.object({
 
 export const archiveRequestsSchema = z.object({ ids: z.array(id).min(1).max(MAX_BULK_CARDS) })
 
+export const requestReferencesSchema = z.object({ ids: z.array(id).min(1).max(MAX_BULK_CARDS) })
+
 export const assignRequestsSchema = z.object({ ids: z.array(id).min(1).max(MAX_BULK_CARDS), printerId: id })
 
 export const reorderRequestSchema = z.object({

@@ -1003,11 +1003,11 @@ export const settings: typeof en = {
   onlineStores: {
     title: 'Onlineshops',
     description:
-      'Verbinde einen Shopify- oder WooCommerce-Shop, um die Produkte seiner bezahlten Bestellungen zu sammeln, und lege fest, was jedes davon druckt.',
+      'Verbinden Sie einen Shopify- oder WooCommerce-Shop, um die Produkte seiner bezahlten Bestellungen zu sammeln, und legen Sie fest, was jedes davon druckt.',
     loading: 'Onlineshops werden geladen…',
     loadError: 'Onlineshops konnten nicht geladen werden',
     connect: 'Shop verbinden',
-    docs: 'So verbindest du einen Shop',
+    docs: 'So verbinden Sie einen Shop',
     connections: {
       title: 'Shops',
       description: 'Jeder Shop sendet seine Bestellungen hierher, sobald sie bezahlt sind.',
@@ -1029,7 +1029,8 @@ export const settings: typeof en = {
       title: 'Shop verbinden',
       provider: 'Shop-Plattform',
       providers: { shopify: 'Shopify', woocommerce: 'WooCommerce' },
-      intro: 'Erstelle eine App für deinen Shop mit dem Scope read_orders, installiere sie und kopiere ihre Zugangsdaten hierher.',
+      intro:
+        'Erstellen Sie eine App für Ihren Shop mit dem Scope read_orders, installieren Sie sie und kopieren Sie ihre Zugangsdaten hierher.',
       shop: 'Shop-Adresse',
       shopHint: 'Seine myshopify.com-Adresse, etwa my-shop.myshopify.com.',
       shopInvalid: 'Geben Sie die myshopify.com-Adresse des Shops ein; eine eigene Domain funktioniert hier nicht.',
@@ -1037,29 +1038,29 @@ export const settings: typeof en = {
       clientSecret: 'Client-Secret',
       clientSecretHint: 'Damit signiert Shopify jede Bestellung, die es sendet.',
       accessToken: 'Admin-API-Zugriffstoken',
-      accessTokenHint: 'Nur Apps, die vor 2026 im Shop-Admin erstellt wurden, haben eines. Lass es für eine Dev-Dashboard-App leer.',
+      accessTokenHint: 'Nur Apps, die vor 2026 im Shop-Admin erstellt wurden, haben eines. Lassen Sie es für eine Dev-Dashboard-App leer.',
       submit: 'Verbinden',
       notConnected: 'Shop nicht verbunden',
-      notConnectedHint: 'Prüfe Adresse und Zugangsdaten und ob die App mit dem Scope read_orders installiert ist.',
+      notConnectedHint: 'Prüfen Sie Adresse und Zugangsdaten und ob die App mit dem Scope read_orders installiert ist.',
       woocommerce: {
         intro:
-          'Lege in WooCommerce einen REST-API-Schlüssel mit Lese-/Schreibrechten an und kopiere ihn hierher. STL Quest richtet damit einen Webhook für bezahlte Bestellungen ein.',
+          'Legen Sie in WooCommerce einen REST-API-Schlüssel mit Lese-/Schreibrechten an und kopieren Sie ihn hierher. STL Quest richtet damit einen Webhook für bezahlte Bestellungen ein.',
         site: 'Website-Adresse',
         siteHint:
           'Ihre https://-Adresse mit dem Ordner, in dem WordPress läuft, falls es einen gibt, etwa https://shop.example.com oder https://example.com/store.',
         siteInvalid:
-          'Gib die https://-Adresse der Website ohne Query, #Fragment oder Anmeldedaten ein; WooCommerce nimmt Schlüssel nur über https an.',
+          'Geben Sie die https://-Adresse der Website ohne Query, #Fragment oder Anmeldedaten ein; WooCommerce nimmt Schlüssel nur über https an.',
         consumerKey: 'Consumer Key',
         consumerSecret: 'Consumer Secret',
         consumerSecretHint:
-          'WooCommerce zeigt es nur einmal, wenn du den Schlüssel erzeugst. Bestellungen werden mit einem eigenen Secret signiert, das STL Quest wählt.',
-        notConnectedHint: 'Prüfe Adresse und Schlüssel und ob der Schlüssel Lese-/Schreibrechte hat.',
+          'WooCommerce zeigt es nur einmal, wenn Sie den Schlüssel erzeugen. Bestellungen werden mit einem eigenen Secret signiert, das STL Quest wählt.',
+        notConnectedHint: 'Prüfen Sie Adresse und Schlüssel und ob der Schlüssel Lese-/Schreibrechte hat.',
       },
     },
     products: {
       title: 'Produkte',
       description:
-        'Jede Position einer bezahlten Bestellung wird eine Anfrage in der Warteschlange, und ihr Produkt erscheint hier. Wähle Modell und Material für jedes.',
+        'Jede Position einer bezahlten Bestellung wird eine Anfrage in der Warteschlange, und ihr Produkt erscheint hier. Wählen Sie Modell und Material für jedes.',
       empty: 'Noch keine bezahlten Bestellungen. Ihre Produkte erscheinen hier.',
       orders: (count: number) => `${count} ${count === 1 ? 'Bestellung' : 'Bestellungen'}`,
       notLinked: 'Noch nicht gewählt',
@@ -1072,7 +1073,7 @@ export const settings: typeof en = {
     productDialog: {
       title: (title: string) => `Was ${title} druckt`,
       printed: 'Dieses Produkt drucken',
-      printedHint: 'Schalte es für Produkte aus, die du ohne Druck verkaufst.',
+      printedHint: 'Schalten Sie es für Produkte aus, die Sie ohne Druck verkaufen.',
       model: 'Modell',
       modelHint: 'Eine Anfrage, deren Modelldatei dieses Produkt druckt. Anfragen seiner Bestellungen ohne Modell bekommen eine Kopie.',
       modelSearch: 'Anfragen mit Modell durchsuchen',
@@ -1082,6 +1083,7 @@ export const settings: typeof en = {
       defaultMaterial: 'Standardmaterial seiner Druckart',
       materialUnavailable: 'Material nicht mehr in Gebrauch',
       materialsLoading: 'Materialien werden geladen…',
+      materialNotLoaded: 'Material nicht geladen',
       materialsFailed: 'Die Materialien konnten nicht geladen werden.',
     },
   },

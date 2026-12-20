@@ -1241,6 +1241,12 @@ export class STLQuestService {
     return ids.length
   }
 
+  /** What deleting these whole requests unlinks, counted so the delete dialog can say so: online store products lose their model. */
+  async requestReferences(ids: string[], identity: Identity) {
+    this.requireAdmin(identity)
+    return { storeProducts: await this.repository.countStoreProductsWithModel(ids) }
+  }
+
   async remove(id: string, identity: Identity) {
     const request = await this.repository.getRequest(id)
     if (!request) return
@@ -1468,10 +1474,17 @@ export class STLQuestService {
     return await this.beginModelCopies(link.modelRequestId, waiting)
   }
 
-  /** A newly chosen material must be in use; one archived after the product chose it stays while the rest changes. */
+  /**
+   * A printed product's model must have a file; one that is not printed only keeps its model for later, so the model may
+   * have lost its file meanwhile. A newly chosen material must be in use; one archived after the product chose it stays
+   * while the rest changes.
+   */
   private async assertStoreLink(connectionId: string, link: StoreProductLink) {
     const invalid = new Response(this.text.stores.invalidLink, { status: 400 })
-    if (link.modelRequestId && !(await this.repository.getRequest(link.modelRequestId))?.filePath) throw invalid
+    if (link.modelRequestId) {
+      const model = await this.repository.getRequest(link.modelRequestId)
+      if (!model || (link.printed && !model.filePath)) throw invalid
+    }
     if (!link.consumableId) return
     const material = (await this.repository.listInventory('consumables')).find((consumable) => consumable.id === link.consumableId)
     if (!material || (material.kind !== 'filament' && material.kind !== 'resin')) throw invalid

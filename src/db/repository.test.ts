@@ -1260,6 +1260,20 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ])
     })
 
+    it('records a large order, a line it names twice, and the same delivery arriving twice at once, each line once', async () => {
+      await repository.createStoreConnection(shop, 1)
+      const lines = Array.from({ length: 1_201 }, (_, index) => ({ id: `bulk-${index}`, title: `Custom ${index}`, quantity: 1 }))
+      const large = { id: 'order-large', number: '#2000', lines: [...lines, { ...lines[0]!, title: 'Again' }] }
+
+      const [first, second] = await Promise.all([
+        repository.recordStoreOrder(shop.id, large, none, 2),
+        repository.recordStoreOrder(shop.id, large, none, 2),
+      ])
+
+      expect([...first!, ...second!].map(({ lineId }) => lineId).sort()).toEqual(lines.map(({ id }) => id).sort())
+      expect(await repository.recordStoreOrder(shop.id, large, none, 3)).toEqual([])
+    })
+
     it('counts an order once and lists its product once when the order names the product on two lines', async () => {
       await repository.createStoreConnection(shop, 1)
       await repository.recordStoreOrder(

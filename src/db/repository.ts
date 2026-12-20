@@ -186,6 +186,8 @@ type InventoryTable = typeof printers
 const MANAGED_STORAGE_DELETION_QUEUE = 'managed-storage-deletion-queue'
 const MANAGED_STORAGE_HOLDER_ATTEMPTS = 5
 const USAGE_INSERT_BATCH = 500
+/** Store order lines read or written per statement, well under either dialect's limit on bound parameters. */
+const STORE_LINES_PER_STATEMENT = 500
 /** The usage-event column that names an item of each kind. */
 const usageInventoryFields = { printers: 'printerId', equipment: 'equipmentId', consumables: 'consumableId' } as const
 const UNRECORDED_PLATE = {
@@ -4904,6 +4906,16 @@ export class DrizzleRepository implements Repository {
     return row && mapStoreProductLink(row)
   }
 
+  async countStoreProductsWithModel(requestIds: string[]) {
+    if (!requestIds.length) return 0
+    const row = await this.database
+      .select({ count: count() })
+      .from(storeProductLinks)
+      .where(and(eq(storeProductLinks.workspaceId, await this.workspace()), inArray(storeProductLinks.modelRequestId, requestIds)))
+      .get()
+    return row?.count ?? 0
+  }
+
   async listStoreProducts(): Promise<StoreProductView[]> {
     const workspaceId = await this.workspace()
     // One row per product, so the list costs the products orders named, not every line ever received.
@@ -4963,29 +4975,25 @@ export class DrizzleRepository implements Repository {
 
   async recordStoreOrder(connectionId: string, order: StoreOrder, lineRequests: ReadonlyMap<string, NewPrintRequest>, now: number) {
     const workspaceId = await this.workspace()
-    try {
-      return await this.database.transaction(async (tx) => {
-        const recorded: { lineId: string; requestId?: string }[] = []
-        for (const line of order.lines) {
-          const seen = await tx
-            .select({ lineId: storeOrderLines.lineId })
-            .from(storeOrderLines)
-            .where(
-              and(
-                eq(storeOrderLines.workspaceId, workspaceId),
-                eq(storeOrderLines.connectionId, connectionId),
-                eq(storeOrderLines.orderId, order.id),
-                eq(storeOrderLines.lineId, line.id),
-              ),
-            )
-            .get()
-          if (seen) continue
-          const request = lineRequests.get(line.id)
-          const requestId = request && crypto.randomUUID()
-          if (request) await this.insertRequest(tx, requestId!, request)
-          await tx
-            .insert(storeOrderLines)
-            .values({
+    // An order that names a line twice records its first, as a replayed delivery would.
+    const named = new Set<string>()
+    const lines = order.lines.filter(({ id }) => !named.has(id) && Boolean(named.add(id)))
+    const lineKey = (lineId: string) =>
+      and(
+        eq(storeOrderLines.workspaceId, workspaceId),
+        eq(storeOrderLines.connectionId, connectionId),
+        eq(storeOrderLines.orderId, order.id),
+        eq(storeOrderLines.lineId, lineId),
+      )
+    return await this.database.transaction(async (tx) => {
+      // A line recorded before, by an earlier delivery or by the same one arriving at once, is skipped by its key, so it
+      // makes nothing twice; any other failure fails the whole order. A few statements cover even a large order.
+      const fresh = new Set<string>()
+      for (const chunk of chunks(lines, STORE_LINES_PER_STATEMENT)) {
+        const inserted = await tx
+          .insert(storeOrderLines)
+          .values(
+            chunk.map((line) => ({
               workspaceId,
               connectionId,
               orderId: order.id,
@@ -4994,24 +5002,34 @@ export class DrizzleRepository implements Repository {
               productId: line.productId,
               title: line.title,
               quantity: line.quantity,
-              requestId,
               receivedAt: now,
-            })
-            .run()
-          recorded.push({ lineId: line.id, ...(requestId && { requestId }) })
+            })),
+          )
+          .onConflictDoNothing()
+          .returning({ lineId: storeOrderLines.lineId })
+          .all()
+        for (const { lineId } of inserted) fresh.add(lineId)
+      }
+      const recorded: { lineId: string; requestId?: string }[] = []
+      for (const line of lines) {
+        if (!fresh.has(line.id)) continue
+        const request = lineRequests.get(line.id)
+        if (!request) {
+          recorded.push({ lineId: line.id })
+          continue
         }
-        await tx
-          .update(storeConnections)
-          .set({ receivedAt: now })
-          .where(and(eq(storeConnections.workspaceId, workspaceId), eq(storeConnections.id, connectionId)))
-          .run()
-        return recorded
-      })
-    } catch (error) {
-      // The same delivery arriving twice at once: whichever recorded its lines first made their requests.
-      if (this.backend.isUniqueConstraintError(error)) return []
-      throw error
-    }
+        const requestId = crypto.randomUUID()
+        await this.insertRequest(tx, requestId, request)
+        await tx.update(storeOrderLines).set({ requestId }).where(lineKey(line.id)).run()
+        recorded.push({ lineId: line.id, requestId })
+      }
+      await tx
+        .update(storeConnections)
+        .set({ receivedAt: now })
+        .where(and(eq(storeConnections.workspaceId, workspaceId), eq(storeConnections.id, connectionId)))
+        .run()
+      return recorded
+    })
   }
 
   async storeRequestsWaitingForModel(connectionId: string, productId: string) {
@@ -6176,6 +6194,13 @@ export class DrizzleRepository implements Repository {
 
 function copyCount(inputs: { count: number }[]) {
   return inputs.reduce((sum, input) => sum + input.count, 0)
+}
+
+/** `items` in consecutive runs of at most `size`. */
+function chunks<T>(items: T[], size: number) {
+  const runs: T[][] = []
+  for (let start = 0; start < items.length; start += size) runs.push(items.slice(start, start + size))
+  return runs
 }
 
 function uniqueBy<T>(items: T[], key: (item: T) => string) {

@@ -107,6 +107,16 @@ export function boardBatchDeletions(entries: BoardSelectionEntry[]) {
   }))
 }
 
+/** The prints that deleting these cards removes whole, because every copy is selected, as `removeCopiesBatch` decides. */
+export function boardWhollyDeletedIds(entries: BoardSelectionEntry[]) {
+  const selected = new Map<string, { quantity: number; count: number }>()
+  for (const { request, count } of boardSelectedCards(entries)) {
+    const print = selected.get(request.id) ?? { quantity: request.quantity, count: 0 }
+    selected.set(request.id, { ...print, count: print.count + count })
+  }
+  return [...selected].filter(([, { quantity, count }]) => count === quantity).map(([id]) => id)
+}
+
 /** Selected cards can overlap, such as a tag's cards and one card carrying that tag, so each print and stage counts each card once. */
 function boardSelectedCohorts(entries: BoardSelectionEntry[]) {
   const stages = new Map<string, { request: PublicPrintRequest; status: StatusId; cohorts: Map<string, BoardCohort> }>()

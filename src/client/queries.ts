@@ -11,6 +11,7 @@ import {
   getConsumables,
   getEquipment,
   getInventoryReferences,
+  getRequestReferences,
   getAuthCapabilities,
   getAccountDeletionPreview,
   getAccountMethods,
@@ -177,6 +178,12 @@ export const inventoryReferencesQuery = (workspaceSlug: string, inventory: Inven
   queryOptions({
     queryKey: ['inventoryReferences', workspaceSlug, inventory, id],
     queryFn: () => getInventoryReferences({ data: { workspaceSlug, inventory, id } }),
+  })
+/** Sorted, so the same requests share one entry whatever order the selection lists them in. */
+export const requestReferencesQuery = (workspaceSlug: string, ids: string[]) =>
+  queryOptions({
+    queryKey: ['requestReferences', workspaceSlug, [...ids].sort()],
+    queryFn: () => getRequestReferences({ data: { workspaceSlug, ids } }),
   })
 export const usageQuery = (workspaceSlug: string, filters: UsageFilters = {}) =>
   queryOptions({ queryKey: ['usage', workspaceSlug, filters], queryFn: () => listUsage({ data: { ...filters, workspaceSlug } }) })

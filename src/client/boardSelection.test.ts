@@ -4,6 +4,7 @@ import {
   boardCohortId,
   boardCardSelection,
   boardBatchDeletions,
+  boardWhollyDeletedIds,
   boardBatchMoves,
   boardRequestSelected,
   boardSelectedRequests,
@@ -221,6 +222,20 @@ describe('board selection', () => {
       [{ id: 'one', from: 'todo', to: 'done', count: 3, tagIds: [] }],
       [{ id: 'one', status: 'todo', count: 3 }],
     ])
+  })
+
+  it('names only the prints whose every copy a deletion selects, across stages and overlapping cards', () => {
+    const whole = { id: 'whole', quantity: 3 } as PublicPrintRequest
+    const partly = { id: 'partly', quantity: 3 } as PublicPrintRequest
+    const card = (request: PublicPrintRequest, status: string, count: number) => ({
+      request,
+      status,
+      cohorts: [{ key: `${request.id}:${status}:untagged`, count, tagIds: [] }],
+      max: count,
+    })
+    const entries = [card(whole, 'todo', 2), card(whole, 'done', 1), card(whole, 'done', 1), card(partly, 'todo', 2)]
+
+    expect(boardWhollyDeletedIds(entries)).toEqual(['whole'])
   })
 
   it('moves each card of a selected tag with exactly the tags that card carries', () => {

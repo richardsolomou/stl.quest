@@ -1088,6 +1088,7 @@ export const settings: typeof en = {
       defaultMaterial: 'Matière par défaut de son type d’impression',
       materialUnavailable: 'Matière plus utilisée',
       materialsLoading: 'Chargement des matières…',
+      materialNotLoaded: 'Matière non chargée',
       materialsFailed: 'Impossible de charger les matières.',
     },
   },

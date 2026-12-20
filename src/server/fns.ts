@@ -87,6 +87,7 @@ import {
   addAdminWorkspaceMemberSchema,
   removeAdminWorkspaceMemberSchema,
   archiveRequestsSchema,
+  requestReferencesSchema,
   assignRequestsSchema,
   boardSettingsSchema,
   printTypeChoiceSchema,
@@ -498,6 +499,16 @@ export const setInventoryItemArchived = createServerFn({ method: 'POST' })
       const items = await context.service.setInventoryItemArchived(inventory, id, archived, context.identity)
       if (inventory === 'printers' && !archived) await recordPrinterSetup(context)
       return { items }
+    }),
+  )
+
+/** What deleting whole requests unlinks, which the confirmation before deleting them states. */
+export const getRequestReferences = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(requestReferencesSchema))
+  .handler(async ({ data: { workspaceSlug, ids } }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), workspaceSlug)
+      return await context.service.requestReferences(ids, context.identity)
     }),
   )
 
