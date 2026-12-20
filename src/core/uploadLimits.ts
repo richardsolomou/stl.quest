@@ -2,6 +2,11 @@ import { isTessellatedFormat, modelFormat } from './assetKeys'
 import { MAX_STEP_TRIANGLES } from './mesh/step'
 
 export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
+/**
+ * A mesh's reservation per byte. A binary STL takes 50 bytes a triangle, and its pass holds the file, a 36-byte
+ * triangle, and its preview's simplification (see `PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE`). A 3MF or OBJ can hold
+ * more triangles a byte, so its pass may hold more than this covers.
+ */
 export const ASSET_GENERATION_MEMORY_MULTIPLIER = 4
 export const ASSET_GENERATION_MEMORY_BUDGET = MAX_UPLOAD_BYTES * ASSET_GENERATION_MEMORY_MULTIPLIER
 /**
@@ -23,12 +28,40 @@ export const TESSELLATION_HEAP_BYTES = 2 * 1024 * 1024 * 1024
 export const TESSELLATION_MESH_HEAP_MB = 832
 
 /**
+ * What a model's preview holds per triangle of its mesh while it is simplified: its welded indices, a vertex's position
+ * for up to one vertex a triangle, and the simplifier's WebAssembly heap, which welding first grows to about 75 bytes a
+ * triangle and simplifying reuses. Measured at 99 on a 5 million triangle mesh of one vertex a triangle, the most a
+ * mesh welds to before it is simplified in parts instead (see `simplifierMesh` in the asset pipeline).
+ */
+export const PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE = 100
+
+/**
+ * What encoding a preview at its triangle cap holds besides the mesh, measured at about 120 MiB of resident memory for
+ * one whose triangles share no corners, the most vertices a simplified mesh keeps.
+ */
+export const PREVIEW_ENCODING_BYTES = 160 * 1024 * 1024
+
+/** A mesh gets a preview when its file is over this size, or when it has more than `PREVIEW_MIN_TRIANGLES`. */
+export const PREVIEW_MIN_BYTES = 12 * 1024 * 1024
+export const PREVIEW_MIN_TRIANGLES = 400_000
+
+/**
+ * Whether a mesh file may get a preview, before it is read: one over the size, or one of a format dense enough to hold
+ * more triangles than that in less. An STL takes at least 50 bytes a triangle, too many to.
+ */
+function meshMayPreview(filePath: string, bytes: number) {
+  return bytes > PREVIEW_MIN_BYTES || modelFormat(filePath) !== 'stl'
+}
+
+/**
  * What a STEP conversion can hold besides its file: the tessellator's heap, its worker's heap with the mesh arrays, and
- * the triangle list and STL built from them, whose sizes the triangle limit bounds before they are allocated. The
- * preview's simplification is not counted: it costs every format's mesh alike, and none of their reservations hold it.
+ * the triangle list and STL built from them, whose sizes the triangle limit bounds before they are allocated.
  */
 const TESSELLATION_BOUND_BYTES =
   TESSELLATION_HEAP_BYTES + TESSELLATION_MESH_HEAP_MB * 1024 * 1024 + MAX_STEP_TRIANGLES * 9 * 4 + 84 + MAX_STEP_TRIANGLES * 50
+
+/** What a STEP model's preview holds beside its conversion: its mesh simplified at the triangle limit, and encoded. */
+const TESSELLATION_PREVIEW_BYTES = MAX_STEP_TRIANGLES * PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE + PREVIEW_ENCODING_BYTES
 
 /** How many bytes of the generation memory budget may hold a model of this format, which sets its size limit. */
 export function assetGenerationMemoryMultiplier(filePath: string) {
@@ -37,16 +70,25 @@ export function assetGenerationMemoryMultiplier(filePath: string) {
 
 /**
  * How much of the generation memory budget a model's asset pass reserves. A mesh reserves its size times its format's
- * multiplier, since its parse grows with the file. A CAD model's mesh grows with the part rather than the file, so it
- * reserves the bound on what a conversion can hold, plus the file.
+ * multiplier, since its parse and its preview's simplification grow with the file, and the preview's encoding at its
+ * cap. A CAD model's mesh grows with the part rather than the file, so it reserves the bound on what a conversion and
+ * its preview can hold, plus the file. A pass that makes no preview, such as a measurement, reserves none of it.
  */
-export function assetGenerationReservation(filePath: string, bytes: number) {
-  if (!isTessellatedFormat(modelFormat(filePath))) return bytes * ASSET_GENERATION_MEMORY_MULTIPLIER
-  return TESSELLATION_BOUND_BYTES + bytes
+export function assetGenerationReservation(filePath: string, bytes: number, preview = true) {
+  if (isTessellatedFormat(modelFormat(filePath))) return TESSELLATION_BOUND_BYTES + (preview ? TESSELLATION_PREVIEW_BYTES : 0) + bytes
+  const encoding = preview && meshMayPreview(filePath, bytes) ? PREVIEW_ENCODING_BYTES : 0
+  return bytes * ASSET_GENERATION_MEMORY_MULTIPLIER + encoding
 }
 
-/** The largest model of this file's format that a reservation of `held` bytes covers, the inverse of the one above. */
+/**
+ * The largest model of this file's format that a reservation of `held` bytes covers with its preview, the inverse of
+ * the one above.
+ */
 export function assetGenerationCoverage(filePath: string, held: number) {
-  if (!isTessellatedFormat(modelFormat(filePath))) return Math.floor(held / ASSET_GENERATION_MEMORY_MULTIPLIER)
-  return Math.max(0, held - TESSELLATION_BOUND_BYTES)
+  if (isTessellatedFormat(modelFormat(filePath))) return Math.max(0, held - TESSELLATION_BOUND_BYTES - TESSELLATION_PREVIEW_BYTES)
+  const withoutPreview = Math.floor(held / ASSET_GENERATION_MEMORY_MULTIPLIER)
+  if (!meshMayPreview(filePath, withoutPreview)) return withoutPreview
+  const withPreview = Math.max(0, Math.floor((held - PREVIEW_ENCODING_BYTES) / ASSET_GENERATION_MEMORY_MULTIPLIER))
+  // An STL just over the size takes a preview its reservation may not hold, so the most this covers is the size.
+  return meshMayPreview(filePath, withPreview) ? withPreview : PREVIEW_MIN_BYTES
 }

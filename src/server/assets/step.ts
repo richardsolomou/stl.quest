@@ -18,13 +18,13 @@ export type TessellationMemory = {
 }
 
 /** The JavaScript heap and the buffers outside it, the WebAssembly heaps included, that this thread holds now. */
-function heldBytes() {
+export function heldBytes() {
   const { heapUsed, external } = process.memoryUsage()
   return heapUsed + external
 }
 
-/** Raises a conversion's peak to what its thread holds now, after an allocation that may have made a new one. */
-export function sampleTessellationPeak(memory: TessellationMemory) {
+/** Raises a pass's peak to what its thread holds now, after an allocation that may have made a new one. */
+export function sampleTessellationPeak(memory: Pick<TessellationMemory, 'peakBytes'>) {
   memory.peakBytes = Math.max(memory.peakBytes, heldBytes())
 }
 

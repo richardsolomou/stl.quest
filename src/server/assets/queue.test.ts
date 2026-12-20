@@ -17,7 +17,14 @@ import {
   MAX_UPLOAD_BYTES,
   TESSELLATION_MESH_HEAP_MB,
 } from '../../core/uploadLimits'
-import { AssetGenerationQueue, AssetMemoryBusyError, SLICED_WORKER_HEAP_MB, SourceTooLargeError, TessellationBusyError } from './queue'
+import {
+  AssetGenerationQueue,
+  AssetMemoryBusyError,
+  MESH_MEMORY_WARNING_SLACK_BYTES,
+  SLICED_WORKER_HEAP_MB,
+  SourceTooLargeError,
+  TessellationBusyError,
+} from './queue'
 import { QuotaAssetStore } from '../managedStorage'
 import { STLQuestService } from '../../core/services'
 import { UploadStaging } from '../../adapters/staging'
@@ -869,7 +876,7 @@ describe('asset generation queue', () => {
     onTestFinished(() => warn.mockRestore())
     const worker = path.join(root, 'heavy-worker.mjs')
     const step = stepFixture('cube-with-hole.step')
-    const peakBytes = assetGenerationReservation('Bracket.step', step.byteLength) + 1
+    const peakBytes = assetGenerationReservation('Bracket.step', step.byteLength, false) + 1
     await fs.promises.writeFile(
       worker,
       `import { parentPort } from 'node:worker_threads'
@@ -883,9 +890,70 @@ describe('asset generation queue', () => {
       expect.objectContaining({
         event: 'asset_step_memory_over_reservation',
         peak_bytes: peakBytes,
-        reserved_bytes: assetGenerationReservation('Bracket.step', step.byteLength),
+        reserved_bytes: assetGenerationReservation('Bracket.step', step.byteLength, false),
       }),
       'STEP conversion held more memory than it reserved',
+    )
+  })
+
+  it('logs the memory a mesh pass held beside what it reserved, without a warning for a small model', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined)
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+    onTestFinished(() => {
+      info.mockRestore()
+      warn.mockRestore()
+    })
+    const file = triangleStl()
+    const id = await requestWithFile(file, 'part.stl')
+
+    await queue.enqueue(id)
+    await queue.idle()
+
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'asset_mesh_memory',
+        triangles: 1,
+        peak_bytes: expect.any(Number),
+        reserved_bytes: assetGenerationReservation('part.stl', file.byteLength),
+      }),
+      'mesh asset pass memory',
+    )
+    expect(warn).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'asset_mesh_memory_over_reservation' }), expect.anything())
+  })
+
+  it('warns when a mesh pass held more than its reservation and the slack, so a reservation that falls short shows up', async () => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined)
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+    onTestFinished(() => {
+      info.mockRestore()
+      warn.mockRestore()
+    })
+    const file = triangleStl()
+    const reserved = assetGenerationReservation('part.stl', file.byteLength, false)
+    const measure = async (peakBytes: number) => {
+      const worker = path.join(root, `mesh-worker-${peakBytes}.mjs`)
+      await fs.promises.writeFile(
+        worker,
+        `import { parentPort } from 'node:worker_threads'
+        parentPort.postMessage({ ok: true, stage: 'complete', modelDimensions: { widthMm: 1, depthMm: 1, heightMm: 1 }, meshMemory: { triangles: 1, peakBytes: ${peakBytes} } })`,
+      )
+      queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: { path: worker } })
+      await queue.measureModel('part.stl', file.byteLength, async () => file.slice())
+    }
+
+    await measure(reserved + MESH_MEMORY_WARNING_SLACK_BYTES)
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({ event: 'asset_mesh_memory' }), 'mesh asset pass memory')
+    expect(warn).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'asset_mesh_memory_over_reservation' }), expect.anything())
+
+    await measure(reserved + MESH_MEMORY_WARNING_SLACK_BYTES + 1)
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'asset_mesh_memory_over_reservation',
+        triangles: 1,
+        peak_bytes: reserved + MESH_MEMORY_WARNING_SLACK_BYTES + 1,
+        reserved_bytes: reserved,
+      }),
+      'mesh asset pass held more memory than it reserved',
     )
   })
 
