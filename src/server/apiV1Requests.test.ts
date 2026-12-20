@@ -106,6 +106,30 @@ async function context() {
   return (await (await app()).apiWorkspace(hashToken(writeToken)))!
 }
 
+const MB = 1024 * 1024
+
+/**
+ * Points the temp folder at an empty one on a disk of `freeBytes`, as `statfs` reports it: what is written into the
+ * folder takes from that room. Other folders report as they are.
+ */
+async function freeTempSpace(freeBytes: number) {
+  const { vi } = await import('vitest')
+  const folder = path.join(temporary, 'tmp')
+  await fs.promises.mkdir(folder, { recursive: true })
+  process.env.TMPDIR = folder
+  const written = async () => {
+    const files = (await fs.promises.readdir(folder, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+    const sizes = await Promise.all(files.map(async (file) => (await fs.promises.stat(path.join(file.parentPath, file.name))).size))
+    return sizes.reduce((total, size) => total + size, 0)
+  }
+  const statfs = fs.promises.statfs.bind(fs.promises)
+  vi.spyOn(fs.promises, 'statfs').mockImplementation((async (target: string, options?: { bigint?: boolean }) =>
+    path.resolve(target) === folder
+      ? { ...(await statfs(folder, { bigint: true })), bavail: BigInt(freeBytes - (await written())), bsize: 1n }
+      : await statfs(target, options as { bigint: true })) as typeof fs.promises.statfs)
+  return { entries: async () => await fs.promises.readdir(folder) }
+}
+
 // Each test starts the whole application, and the model tests also warm up the mesh pipeline.
 describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
   beforeEach(async () => {
@@ -157,8 +181,10 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
 
   afterEach(async () => {
     delete process.env.DATA_DIR
+    delete process.env.TMPDIR
     await (await import('./app')).resetApp()
     const { vi } = await import('vitest')
+    vi.restoreAllMocks()
     vi.resetModules()
     await fs.promises.rm(temporary, { recursive: true, force: true })
   })
@@ -261,6 +287,37 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     const listed = await call(otherToken, 'GET', '/api/v1/requests')
 
     expect([read.status, move.status, quote.status, listed.body.total]).toEqual([404, 404, 404, 0])
+  })
+
+  it('reads, moves, and prices one request without loading the rest of the board', async () => {
+    await seeded(async (seed) =>
+      (await seed.scoped(workspaces.home)).setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS),
+    )
+    const id = (await call(writeToken, 'POST', '/api/v1/requests', link())).body.id as string
+    const archived = (await call(writeToken, 'POST', '/api/v1/requests', link({ name: 'Archived' }))).body.id as string
+    await seeded(async (seed) => (await seed.scoped(workspaces.home)).setRequestsArchived([archived], Date.now()))
+    const { vi } = await import('vitest')
+    const { DrizzleRepository } = await import('../db/repository')
+    const boardReads = [vi.spyOn(DrizzleRepository.prototype, 'queryRequests'), vi.spyOn(DrizzleRepository.prototype, 'listRequests')]
+
+    const read = await call(readToken, 'GET', `/api/v1/requests/${id}`)
+    const readArchived = await call(readToken, 'GET', `/api/v1/requests/${archived}`)
+    const moved = await call(writeToken, 'POST', `/api/v1/requests/${id}/copies:move`, { from: 'todo', to: 'up_next', count: 1 })
+    const quoted = await call(readToken, 'POST', '/api/v1/quotes', { requestId: id })
+    const loaded = boardReads.reduce((calls, spy) => calls + spy.mock.calls.length, 0)
+    for (const spy of boardReads) spy.mockRestore()
+
+    expect({ statuses: [read.status, readArchived.status, moved.status, quoted.status], loaded }).toEqual({
+      statuses: [200, 200, 200, 422],
+      loaded: 0,
+    })
+    // Each reads as the board lists it.
+    const board = async (archive: boolean) =>
+      (await call(readToken, 'GET', `/api/v1/requests${archive ? '?archived=true' : ''}`)).body.data as { id: string }[]
+    expect([readArchived.body, moved.body]).toEqual([
+      (await board(true)).find((request) => request.id === archived),
+      (await board(false)).find((request) => request.id === id),
+    ])
   })
 
   it('pages requests newest first, filtered by stage and by archive', async () => {
@@ -401,6 +458,109 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
       )
 
     expect([await receive(declared), await receive(streamed), handled]).toEqual([413, 413, 0])
+  })
+
+  it('refuses a model the temp folder has no room for before it reads or writes any of it', async () => {
+    const temp = await freeTempSpace(200 * MB)
+    const encoded = new Response(modelForm('request', link()))
+    const length = (await encoded.clone().arrayBuffer()).byteLength
+    let read = false
+    const { handlers } = await route('/api/v1/requests')
+
+    const response = await handlers.POST!({
+      request: new Request('http://localhost/api/v1/requests', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${writeToken}`,
+          'content-type': encoded.headers.get('content-type')!,
+          'content-length': String(length),
+        },
+        body: new ReadableStream({ pull: () => void (read = true) }, { highWaterMark: 0 }),
+        duplex: 'half',
+      } as RequestInit),
+      params: {},
+    })
+
+    expect({ status: response.status, body: await response.json(), read, written: await temp.entries() }).toEqual({
+      status: 413,
+      body: { error: { code: 'payload_too_large', message: 'not enough free disk space for this upload' } },
+      read: false,
+      written: [],
+    })
+  })
+
+  it('counts the models still arriving against the temp folder’s room, so two that each fit alone cannot fill it together', async () => {
+    // Room for one 2 MB model next to the 256 MB the check keeps free, but not for two.
+    const temp = await freeTempSpace(259 * MB)
+    const { withApiModelUpload } = await import('./api')
+    const { apiModelRequestInputSchema } = await import('./apiSchemas')
+    const encoded = new Response(modelForm('request', link(), new File([new Uint8Array(2 * MB)], 'part.stl')))
+    const type = encoded.headers.get('content-type')!
+    const body = new Uint8Array(await encoded.arrayBuffer())
+    const receive = (stream: ReadableStream<Uint8Array>) =>
+      withApiModelUpload(
+        new Request('http://localhost/api/v1/requests', {
+          method: 'POST',
+          headers: { 'content-type': type, 'content-length': String(body.length) },
+          body: stream,
+          duplex: 'half',
+        } as RequestInit),
+        'request',
+        apiModelRequestInputSchema,
+        10 * MB,
+        async ({ file }) => file.size,
+      ).catch((error: unknown) => (error as Response).status)
+    const whole = () => new ReadableStream<Uint8Array>({ start: (controller) => (controller.enqueue(body), controller.close()) })
+    let sender!: ReadableStreamDefaultController<Uint8Array>
+    const first = receive(new ReadableStream({ start: (controller) => void (sender = controller) }))
+    const { vi } = await import('vitest')
+    await vi.waitFor(async () => expect(await temp.entries()).toHaveLength(1))
+
+    const second = await receive(whole())
+    sender.enqueue(body)
+    sender.close()
+
+    expect({ second, first: await first, afterwards: await receive(whole()) }).toEqual({
+      second: 507,
+      first: 2 * MB,
+      afterwards: 2 * MB,
+    })
+  })
+
+  it('stops holding room for a model’s bytes once they are on disk, so a model still being handled is not counted twice', async () => {
+    // Room for two 2 MB models next to the 256 MB the check keeps free, only if the first one's bytes count once.
+    await freeTempSpace(256 * MB + 4.5 * MB)
+    const { withApiModelUpload } = await import('./api')
+    const { apiModelRequestInputSchema } = await import('./apiSchemas')
+    const encoded = new Response(modelForm('request', link(), new File([new Uint8Array(2 * MB)], 'part.stl')))
+    const type = encoded.headers.get('content-type')!
+    const body = await encoded.arrayBuffer()
+    const receive = (work: () => Promise<unknown>) =>
+      withApiModelUpload(
+        new Request('http://localhost/api/v1/requests', {
+          method: 'POST',
+          headers: { 'content-type': type, 'content-length': String(body.byteLength) },
+          body,
+        }),
+        'request',
+        apiModelRequestInputSchema,
+        10 * MB,
+        work,
+      ).catch((error: unknown) => (error as Response).status)
+    let handled!: () => void
+    let handling!: () => void
+    const started = new Promise<void>((resolve) => (handling = resolve))
+    const first = receive(async () => {
+      handling()
+      await new Promise<void>((resolve) => (handled = resolve))
+      return 'first'
+    })
+    await started
+
+    const second = await receive(async () => 'second')
+    handled()
+
+    expect([await first, second]).toEqual(['first', 'second'])
   })
 
   it('takes a model of exactly the limit, and refuses one a byte over it', async () => {
