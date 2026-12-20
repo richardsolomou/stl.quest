@@ -49,16 +49,20 @@ it('reserves a preview’s encoding only for a mesh that may get one', () => {
   ])
 })
 
-it('holds for a mesh pass what its parse said, or its triangle list and its preview, whichever is more', () => {
+it('holds for a mesh pass what its parse said, or its triangle list and its thumbnail or preview, whichever is more', () => {
   const triangles = PREVIEW_MIN_TRIANGLES + 1
   const listed = MB + triangles * 36
   const previewed = listed + triangles * PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE + PREVIEW_ENCODING_BYTES
-  expect(meshPassBytes(MB, { triangles, bytes: 0 }, true)).toBe(previewed)
-  expect(meshPassBytes(MB, { triangles, bytes: 0 }, false)).toBe(listed)
-  expect(meshPassBytes(MB, { triangles, bytes: previewed + 1 }, true)).toBe(previewed + 1)
+  const both = { thumbnail: true, preview: true }
+  expect(meshPassBytes(MB, { triangles, bytes: 0 }, both)).toBe(previewed)
+  expect(meshPassBytes(MB, { triangles, bytes: 0 }, { thumbnail: false, preview: false })).toBe(listed)
+  // A thumbnail's copy of the triangles is free again before the preview, so it counts only without one.
+  expect(meshPassBytes(MB, { triangles, bytes: 0 }, { thumbnail: true, preview: false })).toBe(listed + triangles * 36)
+  expect(meshPassBytes(MB, { triangles, bytes: previewed + 1 }, both)).toBe(previewed + 1 + triangles * 36)
+  expect(meshPassBytes(MB, { triangles, bytes: previewed + 1 }, { thumbnail: false, preview: true })).toBe(previewed + 1)
   // A small mesh of few triangles gets no preview, so it holds none of one, as `generateVisualAssets` decides.
-  expect(meshPassBytes(MB, { triangles: PREVIEW_MIN_TRIANGLES, bytes: 0 }, true)).toBe(MB + PREVIEW_MIN_TRIANGLES * 36)
-  expect(meshPassBytes(PREVIEW_MIN_BYTES + 1, { triangles: 1, bytes: 0 }, true)).toBe(
+  expect(meshPassBytes(MB, { triangles: PREVIEW_MIN_TRIANGLES, bytes: 0 }, both)).toBe(MB + PREVIEW_MIN_TRIANGLES * 72)
+  expect(meshPassBytes(PREVIEW_MIN_BYTES + 1, { triangles: 1, bytes: 0 }, both)).toBe(
     PREVIEW_MIN_BYTES + 1 + 36 + PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE + PREVIEW_ENCODING_BYTES,
   )
 })

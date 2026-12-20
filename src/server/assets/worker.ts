@@ -22,7 +22,9 @@ const fail = (error: unknown) => {
     invalidMesh: error instanceof InvalidMeshError,
     meshTooLarge: error instanceof MeshTooLargeError,
     slicedFile: error instanceof SlicedFileError,
-    ...(error instanceof MeshDemandRefused && { demand: { bytes: error.bytes, triangles: error.triangles } }),
+    ...(error instanceof MeshDemandRefused && {
+      demand: { bytes: error.bytes, triangles: error.triangles, withoutPreview: error.withoutPreview },
+    }),
   })
 }
 

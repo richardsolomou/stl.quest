@@ -219,6 +219,9 @@ endsolid probe`)
           // A refusal comes before the pass draws its thumbnail, and asks for more than it held.
           expect(thumbnails).toHaveLength(0)
           expect(error.bytes).toBeGreaterThan(reserved)
+          // It says what the pass needs without its preview too, which is all of it for a pass that makes none.
+          if (preview) expect(error.withoutPreview).toBeLessThanOrEqual(error.bytes)
+          else expect(error.withoutPreview).toBe(error.bytes)
           refusals.push(error)
           reserved = error.bytes
         }
@@ -238,7 +241,7 @@ endsolid probe`)
           expect(refusals.length, `${name} preview ${preview}`).toBeGreaterThan(0)
           expect(refusals.at(-1)!.triangles).toBe(triangles)
           expect(generated.meshMemory?.triangles).toBe(triangles)
-          expect(reserved).toBeGreaterThanOrEqual(meshPassBytes(file.byteLength, { triangles, bytes: 0 }, preview))
+          expect(reserved).toBeGreaterThanOrEqual(meshPassBytes(file.byteLength, { triangles, bytes: 0 }, { thumbnail: true, preview }))
           expect(Boolean(generated.previewStl)).toBe(preview)
           expect(thumbnails).toHaveLength(1)
         }

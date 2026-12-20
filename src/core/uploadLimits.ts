@@ -48,14 +48,18 @@ export const PREVIEW_MIN_TRIANGLES = 400_000
 
 /**
  * What a mesh file's pass holds at its peak, once its parse has told what it holds (see `MeshDemand`): the parse's own
- * peak, or the file, its 36-byte triangles and, when it gets one, its preview's simplification and encoding, whichever
- * is more. A pass learns its triangles only from its content, which may hold many more a byte than its format's
- * reservation covers, or be another format than its name says.
+ * peak, or the file and its 36-byte triangles with the most one later step adds, whichever is more. A thumbnail
+ * projects a copy of the triangles straight after the parse, before the parse's garbage is collected, so the copy adds
+ * to the parse's peak too. It is free again before a preview's simplification and encoding. A pass learns its
+ * triangles only from its content, which may hold many more a byte than its format's reservation covers, or be another
+ * format than its name says.
  */
-export function meshPassBytes(fileBytes: number, demand: MeshDemand, preview: boolean) {
+export function meshPassBytes(fileBytes: number, demand: MeshDemand, { thumbnail, preview }: { thumbnail: boolean; preview: boolean }) {
+  const triangles = demand.triangles * 36
   const previewing = preview && (fileBytes > PREVIEW_MIN_BYTES || demand.triangles > PREVIEW_MIN_TRIANGLES)
   const simplification = previewing ? demand.triangles * PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE + PREVIEW_ENCODING_BYTES : 0
-  return Math.max(demand.bytes, fileBytes + demand.triangles * 36 + simplification)
+  const thumbnailCopy = thumbnail ? triangles : 0
+  return Math.max(demand.bytes + thumbnailCopy, fileBytes + triangles + Math.max(thumbnailCopy, simplification))
 }
 
 /**

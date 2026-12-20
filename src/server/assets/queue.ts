@@ -645,13 +645,26 @@ export class AssetGenerationQueue {
           this.telemetry.exception(error.cause, { action: 'assets_write', print_type: printType })
           await this.fail(requestId, running, error.cause, 'storage')
         }
-      } else if (error instanceof MeshDemandRefused && error.bytes <= this.sourceBytes.limit) {
+      } else if (error instanceof MeshDemandRefused && error.withoutPreview <= this.sourceBytes.limit) {
+        // A preview that alone takes the pass over the whole budget fails, and the rest runs again without it.
+        const previewFits = error.bytes <= this.sourceBytes.limit
+        if (!previewFits) await this.fail(requestId, ['preview'], meshOverBudget(error, this.sourceBytes.limit, 'preview'), 'too_large')
+        const needed = previewFits ? error.bytes : error.withoutPreview
         log.info(
-          { event: 'asset_mesh_memory_reserving_again', triangles: error.triangles, reserved_bytes: held, needed_bytes: error.bytes },
+          {
+            event: 'asset_mesh_memory_reserving_again',
+            triangles: error.triangles,
+            reserved_bytes: held,
+            needed_bytes: needed,
+            preview_over_budget: !previewFits,
+          },
           'mesh asset pass reserving again for what its triangles hold',
         )
-        await this.repository.requeueAssetGeneration(requestId, running)
-        return error.bytes
+        await this.repository.requeueAssetGeneration(
+          requestId,
+          running.filter((stage) => previewFits || stage !== 'preview'),
+        )
+        return needed
       } else if (error instanceof MeshTooLargeError || error instanceof MeshDemandRefused) {
         const tooLarge = error instanceof MeshDemandRefused ? meshOverBudget(error, this.sourceBytes.limit) : error
         log.warn(
@@ -920,12 +933,12 @@ export class AssetGenerationQueue {
                 invalidMesh?: boolean
                 meshTooLarge?: boolean
                 slicedFile?: boolean
-                demand?: { bytes: number; triangles: number }
+                demand?: { bytes: number; triangles: number; withoutPreview: number }
               },
         ) => {
           if (!reply.ok) {
             failure ??= reply.demand
-              ? new MeshDemandRefused(reply.demand.bytes, reply.demand.triangles)
+              ? new MeshDemandRefused(reply.demand.bytes, reply.demand.triangles, reply.demand.withoutPreview)
               : reply.meshTooLarge
                 ? new MeshTooLargeError(reply.message)
                 : reply.invalidMesh
@@ -1059,10 +1072,17 @@ class AssetWriteError extends Error {
   }
 }
 
-/** A mesh whose triangles hold more than the whole memory budget, which no reservation can cover. */
-function meshOverBudget(error: MeshDemandRefused, limit: number) {
+/** A mesh, or its preview, whose triangles hold more than the whole memory budget, which no reservation can cover. */
+function meshOverBudget(error: MeshDemandRefused, limit: number, part: 'model' | 'preview' = 'model') {
+  const bytes = part === 'model' ? error.withoutPreview : error.bytes
+  const needs =
+    part === 'preview'
+      ? `a preview of the model’s ${error.triangles} triangles needs`
+      : error.triangles
+        ? `model’s ${error.triangles} triangles need`
+        : 'model needs'
   return new MeshTooLargeError(
-    `${error.triangles ? `model’s ${error.triangles} triangles need` : 'model needs'} ${Math.ceil(error.bytes / 1024 / 1024)} MiB, more than the ${Math.floor(limit / 1024 / 1024)} MiB asset memory budget`,
+    `${needs} ${Math.ceil(bytes / 1024 / 1024)} MiB, more than the ${Math.floor(limit / 1024 / 1024)} MiB asset memory budget`,
     { cause: error },
   )
 }

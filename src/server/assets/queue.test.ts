@@ -1013,28 +1013,62 @@ describe('asset generation queue', () => {
     it.each(dense)('fails %s whose triangles need more than the whole budget as too large', async (_, name, make, triangles) => {
       const { warn } = spyLogs()
       const file = await make()
-      // A budget its size fits, short of what its triangles hold.
-      const budget = meshPassBytes(file.byteLength, { triangles, bytes: 0 }, true) - 1
-      queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
-      expect(assetGenerationReservation(name, file.byteLength)).toBeLessThan(budget)
+      // A budget its size fits, short of what its triangles hold even without a preview.
+      queue = new AssetGenerationQueue(repository, assets, events, telemetry, {
+        sourceByteBudget: meshPassBytes(file.byteLength, { triangles, bytes: 0 }, { thumbnail: true, preview: false }) - 1,
+      })
       const id = await requestWithFile(file, name)
 
       await queue.enqueue(id)
       await queue.idle()
 
-      expect(await repository.assetGenerationJobs(id)).toContainEqual(
-        expect.objectContaining({
-          stage: 'geometry',
+      const jobs = await repository.assetGenerationJobs(id)
+      expect(jobs).toHaveLength(3)
+      for (const job of jobs)
+        expect(job).toMatchObject({
           status: 'failed',
           failureKind: 'too_large',
-          error: expect.stringMatching(/ needs? \d+ MiB, more than the \d+ MiB asset memory budget$/),
-        }),
-      )
+          error: expect.stringMatching(/^model(’s \d+ triangles need| needs) \d+ MiB, more than the \d+ MiB asset memory budget$/),
+        })
       expect(warn).toHaveBeenCalledWith(
         expect.objectContaining({ event: 'asset_generation_mesh_too_large' }),
         'model too complex to process',
       )
     })
+
+    it.each(dense)(
+      'fails only the preview of %s when the preview alone takes it over the whole budget',
+      async (_, name, make, triangles) => {
+        const { logged } = spyLogs()
+        const file = await make()
+        // A budget that holds the model's own pass, but not its preview's too.
+        const budget = meshPassBytes(file.byteLength, { triangles, bytes: 0 }, { thumbnail: true, preview: true }) - 1
+        queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
+        const id = await requestWithFile(file, name)
+
+        await queue.enqueue(id)
+        await queue.idle()
+
+        const jobs = await repository.assetGenerationJobs(id)
+        expect(jobs).toContainEqual(
+          expect.objectContaining({
+            stage: 'preview',
+            status: 'failed',
+            failureKind: 'too_large',
+            error: expect.stringMatching(
+              new RegExp(`^a preview of the model’s ${triangles} triangles needs \\d+ MiB, more than the \\d+ MiB`),
+            ),
+          }),
+        )
+        expect(jobs.filter((job) => job.stage !== 'preview')).toStrictEqual([
+          expect.objectContaining({ status: 'ready' }),
+          expect.objectContaining({ status: 'ready' }),
+        ])
+        expect(logged('asset_mesh_memory_reserving_again').at(-1)).toMatchObject({ preview_over_budget: true })
+        expect(logged('asset_mesh_memory')).toStrictEqual([expect.objectContaining({ triangles })])
+        expect(logged('asset_mesh_memory')[0].reserved_bytes).toBeLessThanOrEqual(budget)
+      },
+    )
 
     it.each(dense)('measures %s by reading it again for what its triangles need', async (_, name, make, triangles) => {
       const { logged } = spyLogs()
@@ -1049,7 +1083,7 @@ describe('asset generation queue', () => {
 
     it.each(dense)('refuses to measure %s whose triangles need more than the whole budget', async (_, name, make, triangles) => {
       const file = await make()
-      const budget = meshPassBytes(file.byteLength, { triangles, bytes: 0 }, false) - 1
+      const budget = meshPassBytes(file.byteLength, { triangles, bytes: 0 }, { thumbnail: false, preview: false }) - 1
       queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
       expect(assetGenerationReservation(name, file.byteLength, false)).toBeLessThan(budget)
 

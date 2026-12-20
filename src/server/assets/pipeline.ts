@@ -59,7 +59,7 @@ export async function generateVisualAssets(
   // main thread a pass shares the heap with requests and other passes, so no reading is its own, and a collection
   // there would stall every request: its peak is unknown.
   const live = step || isMainThread ? undefined : liveBytes()
-  const { positions, memory } = step ? await tessellateStep(file) : await meshPositions(file, wants.preview, reservedBytes)
+  const { positions, memory } = step ? await tessellateStep(file) : await meshPositions(file, wants, reservedBytes)
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)
     await thumbnailReady?.(thumbnail)
@@ -89,15 +89,16 @@ export async function generateVisualAssets(
 
 async function meshPositions(
   file: Uint8Array,
-  preview: boolean,
+  { thumbnail, preview }: VisualAssetWants,
   reservedBytes: number | undefined,
 ): Promise<{ positions: Float32Array; memory: PassPeak }> {
   let peakBytes = 0
   const check: MeshDemandCheck = (demand) => {
     // A demand comes after each step of a parse that may hold the most, such as a 3MF's XML, so it samples the peak too.
     peakBytes = Math.max(peakBytes, heldBytes())
-    const bytes = meshPassBytes(file.byteLength, demand, preview)
-    if (reservedBytes !== undefined && bytes > reservedBytes) throw new MeshDemandRefused(bytes, demand.triangles)
+    const bytes = meshPassBytes(file.byteLength, demand, { thumbnail, preview })
+    if (reservedBytes !== undefined && bytes > reservedBytes)
+      throw new MeshDemandRefused(bytes, demand.triangles, meshPassBytes(file.byteLength, demand, { thumbnail, preview: false }))
   }
   const positions = await parseMesh(file, check)
   const triangles = positions.length / 9
