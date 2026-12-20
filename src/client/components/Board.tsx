@@ -44,6 +44,7 @@ import {
 } from '../boardOverrides'
 import {
   boardBatchDeletions,
+  boardWhollyDeletedIds,
   boardBatchMoves,
   boardRequestSelected,
   boardSelectedCards,
@@ -1010,6 +1011,7 @@ export function Board({
             isAdmin ? boardSelectedCards(selectedEntries) : selectedRequests.map((request) => ({ request, count: request.quantity }))
           }
           confirmLabel={isAdmin ? undefined : b.deleteRequests}
+          wholeRequestIds={isAdmin ? boardWhollyDeletedIds(selectedEntries) : undefined}
           pending={deleteMutation.isPending || deleteOwnedRequestMutation.isPending}
           error={batchError}
           onConfirm={async () => {
@@ -1055,6 +1057,7 @@ export function Board({
               : b.deleteCopiesTitle(pendingDelete.count, pendingDeleteRequest.name)
           }
           confirmLabel={pendingDelete.wholeRequest ? b.deleteRequest : undefined}
+          wholeRequestIds={isAdmin && pendingDelete.count === pendingDeleteRequest.quantity ? [pendingDeleteRequest.id] : undefined}
           pending={deleteMutation.isPending || deleteOwnedRequestMutation.isPending}
           error={batchError}
           onConfirm={async () => {

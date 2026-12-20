@@ -899,9 +899,8 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ownerUserId: 'maker',
     })
     await repository.moveCopies({ id, from: 'todo', to: 'done', count: 1, filePath: 'todo/gear.stl' })
-    // Shrinking below the started-copies count is a client-visible 409, not a 500 — the wrapper only
-    // treats thrown Responses as handled failures, so a plain Error would escape as a fault.
-    await expect(repository.updateRequest(id, { quantity: 0 })).rejects.toThrow(expect.objectContaining({ status: 409 }))
+    // Shrinking below the started-copies count is a typed refusal the service answers with a localized 409.
+    await expect(repository.updateRequest(id, { quantity: 0 })).rejects.toMatchObject({ reason: 'quantityBelowStarted' })
     await repository.updateRequest(id, { quantity: 4, notes: 'four please', sourceUrl: 'https://example.com/gear' })
     expect(await repository.getRequest(id)).toMatchObject({
       quantity: 4,
@@ -913,7 +912,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect(await repository.getRequest(id)).toBeUndefined()
   })
 
-  it('rejects shrinking a request below its started copies with a 409', async () => {
+  it('refuses shrinking a request below its started copies', async () => {
     const id = await repository.createRequest({
       name: 'Bracket',
       fileName: 'bracket.stl',
@@ -922,7 +921,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ownerUserId: 'maker',
     })
     await repository.moveCopies({ id, from: 'todo', to: 'done', count: 3, filePath: 'todo/bracket.stl' })
-    await expect(repository.updateRequest(id, { quantity: 2 })).rejects.toThrow(expect.objectContaining({ status: 409 }))
+    await expect(repository.updateRequest(id, { quantity: 2 })).rejects.toMatchObject({ reason: 'quantityBelowStarted' })
     // The guard leaves the request untouched and still allows shrinking down to the started count.
     expect(await repository.getRequest(id)).toMatchObject({ quantity: 5, counts: { todo: 2, done: 3 } })
     await repository.updateRequest(id, { quantity: 3 })
@@ -1290,6 +1289,20 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ])
     })
 
+    it('records a large order, a line it names twice, and the same delivery arriving twice at once, each line once', async () => {
+      await repository.createStoreConnection(shop, 1)
+      const lines = Array.from({ length: 1_201 }, (_, index) => ({ id: `bulk-${index}`, title: `Custom ${index}`, quantity: 1 }))
+      const large = { id: 'order-large', number: '#2000', lines: [...lines, { ...lines[0]!, title: 'Again' }] }
+
+      const [first, second] = await Promise.all([
+        repository.recordStoreOrder(shop.id, large, none, 2),
+        repository.recordStoreOrder(shop.id, large, none, 2),
+      ])
+
+      expect([...first!, ...second!].map(({ lineId }) => lineId).sort()).toEqual(lines.map(({ id }) => id).sort())
+      expect(await repository.recordStoreOrder(shop.id, large, none, 3)).toEqual([])
+    })
+
     it('counts an order once and lists its product once when the order names the product on two lines', async () => {
       await repository.createStoreConnection(shop, 1)
       await repository.recordStoreOrder(
@@ -1329,6 +1342,20 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       await repository.deleteRequest(modelRequestId)
 
       expect((await repository.listStoreProducts())[0]?.link).toEqual({ productId: 'dragon', printed: true })
+    })
+
+    it('keeps one connection per store in a workspace, and lets another workspace or platform connect the same address', async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'maker' }, 'Second farm')).id)
+      const again = { ...shop, id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b03', webhookId: 'gid://shopify/WebhookSubscription/2' }
+
+      expect([
+        await repository.createStoreConnection(shop, 1),
+        await repository.createStoreConnection(again, 2),
+        await repository.createStoreConnection({ ...again, provider: 'woocommerce' }, 3),
+        await other.createStoreConnection({ ...again, id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b04' }, 4),
+      ]).toEqual([true, false, true, true])
+      expect(await repository.storeConnection(again.id)).toMatchObject({ provider: 'woocommerce' })
+      expect((await repository.listStoreConnections()).map(({ provider }) => provider)).toEqual(['shopify', 'woocommerce'])
     })
 
     it('finds a connection by its webhook URL from any workspace, with the store’s webhook ID, and keeps it to its own', async () => {
@@ -2370,7 +2397,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       .spyOn(repository as unknown as { getRequestFrom: () => Promise<typeof stale> }, 'getRequestFrom')
       .mockResolvedValueOnce(stale)
 
-    await expect(repository.updateRequest(id, { quantity: 2 })).rejects.toMatchObject({ status: 409 })
+    await expect(repository.updateRequest(id, { quantity: 2 })).rejects.toMatchObject({ reason: 'copiesMovedDuringQuantityChange' })
     read.mockRestore()
 
     expect(await repository.copyStageHistory(0)).toEqual([{ requestId: id, from: 'todo', to: 'done', copies: 2, at: 500 }])
@@ -2955,7 +2982,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 71 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 72 })
     await migrated.close()
   })
 

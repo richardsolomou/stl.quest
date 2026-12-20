@@ -531,6 +531,8 @@ export const storeConnections = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.id] }),
     uniqueIndex('store_connections_id').on(table.id),
+    // One connection per store in a workspace, so two connects racing for it cannot both keep it.
+    uniqueIndex('store_connections_shop').on(table.workspaceId, table.provider, table.shop),
     check('store_connections_provider_check', sql`${table.provider} IN ('shopify', 'woocommerce')`),
   ],
 )

@@ -24,6 +24,17 @@ export type RequestUpdateFields = {
   estimatedPrintMinutesOverride?: number | null
 }
 
+/**
+ * The repository refusing a quantity edit inside its transaction: below the copies already past the first stage, or
+ * after copies moved since the edit read them. The reason names the workspace message the service answers with.
+ */
+export class QuantityEditRefused extends Error {
+  constructor(readonly reason: 'quantityBelowStarted' | 'copiesMovedDuringQuantityChange') {
+    super(reason)
+    this.name = 'QuantityEditRefused'
+  }
+}
+
 export function normalizeRequestQuantity(value: unknown, fallback = MIN_REQUEST_QUANTITY) {
   const quantity = Math.round(Number(value) || fallback)
   return Math.min(MAX_REQUEST_QUANTITY, Math.max(MIN_REQUEST_QUANTITY, quantity))

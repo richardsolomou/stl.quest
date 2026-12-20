@@ -114,6 +114,7 @@ import {
   MAX_REQUEST_NAME_LENGTH,
   MAX_BULK_CARDS,
   MAX_REQUEST_NOTES_LENGTH,
+  QuantityEditRefused,
   requestAssetPaths,
   requestMeshPath,
   requestTag,
@@ -1148,15 +1149,20 @@ export class STLQuestService {
         : printTypeChanged && request.materialId
           ? null
           : undefined
-    await this.repository.updateRequest(id, {
-      ...fields,
-      materialId,
-      name: fields.name?.trim(),
-      notes: fields.notes?.trim(),
-      sourceUrl: fields.sourceUrl?.trim(),
-      sourceImageUrl: fields.sourceImageUrl,
-      automaticPrinterAssignment,
-    })
+    try {
+      await this.repository.updateRequest(id, {
+        ...fields,
+        materialId,
+        name: fields.name?.trim(),
+        notes: fields.notes?.trim(),
+        sourceUrl: fields.sourceUrl?.trim(),
+        sourceImageUrl: fields.sourceImageUrl,
+        automaticPrinterAssignment,
+      })
+    } catch (error) {
+      if (error instanceof QuantityEditRefused) throw new Response(this.text.request[error.reason], { status: 409 })
+      throw error
+    }
     if (fields.sourceImageUrl !== undefined && fields.sourceImageUrl !== request.sourceImageUrl) {
       await this.discardCachedSourceImage(request)
     }
@@ -1266,6 +1272,12 @@ export class STLQuestService {
     await this.notifyStages({ stage: 'archived', requestIds: ids }, undefined)
     this.capture('server', 'requests_auto_archived', { request_count: ids.length, auto_archive_days: days })
     return ids.length
+  }
+
+  /** What deleting these whole requests unlinks, counted so the delete dialog can say so: online store products lose their model. */
+  async requestReferences(ids: string[], identity: Identity) {
+    this.requireAdmin(identity)
+    return { storeProducts: await this.repository.countStoreProductsWithModel(ids) }
   }
 
   async remove(id: string, identity: Identity) {
@@ -1444,12 +1456,14 @@ export class STLQuestService {
 
   /**
    * Connects an online store: `register` sets up its webhook to the URL of the connection's new ID and hands back the
-   * encrypted credentials to keep, so nothing is stored for a store that refused.
+   * encrypted credentials to keep, so nothing is stored for a store that refused. A connect that loses a race for the
+   * same store keeps nothing either, and `unregister` removes the webhook it set up.
    */
   async connectStore(
     provider: StoreProvider,
     shop: string,
     register: (id: string) => Promise<Pick<StoreConnectionRecord, 'credentialsJson' | 'webhookId'>>,
+    unregister: (connection: StoreConnectionRecord) => Promise<void>,
     identity: Identity,
   ) {
     this.requireAdmin(identity)
@@ -1457,13 +1471,16 @@ export class STLQuestService {
     if (connections.length >= MAX_STORE_CONNECTIONS) {
       throw new Response(this.text.stores.tooMany(MAX_STORE_CONNECTIONS), { status: 409 })
     }
-    // A second connection to one store would record each of its orders twice.
-    if (connections.some((connection) => connection.provider === provider && connection.shop === shop)) {
-      throw new Response(this.text.stores.alreadyConnected, { status: 409 })
-    }
+    // A second connection to one store would record each of its orders twice. Checking first spares the store a webhook
+    // it would only lose again; the unique index settles two connects that both pass.
+    const alreadyConnected = () => new Response(this.text.stores.alreadyConnected, { status: 409 })
+    if (connections.some((connection) => connection.provider === provider && connection.shop === shop)) throw alreadyConnected()
     const id = crypto.randomUUID()
-    const registered = await register(id)
-    await this.repository.createStoreConnection({ id, provider, shop, ...registered }, Date.now())
+    const connection = { id, provider, shop, ...(await register(id)) }
+    if (!(await this.repository.createStoreConnection(connection, Date.now()))) {
+      await unregister(connection).catch((error: unknown) => this.telemetry.exception(error, { source: 'store_connect_race' }))
+      throw alreadyConnected()
+    }
     this.changed('stores.changed')
     this.capture(identity.id, 'store_connected', { provider })
     return id
@@ -1495,10 +1512,17 @@ export class STLQuestService {
     return await this.beginModelCopies(link.modelRequestId, waiting)
   }
 
-  /** A newly chosen material must be in use; one archived after the product chose it stays while the rest changes. */
+  /**
+   * A printed product's model must have a file; one that is not printed only keeps its model for later, so the model may
+   * have lost its file meanwhile. A newly chosen material must be in use; one archived after the product chose it stays
+   * while the rest changes.
+   */
   private async assertStoreLink(connectionId: string, link: StoreProductLink) {
     const invalid = new Response(this.text.stores.invalidLink, { status: 400 })
-    if (link.modelRequestId && !(await this.repository.getRequest(link.modelRequestId))?.filePath) throw invalid
+    if (link.modelRequestId) {
+      const model = await this.repository.getRequest(link.modelRequestId)
+      if (!model || (link.printed && !model.filePath)) throw invalid
+    }
     if (!link.consumableId) return
     const material = (await this.repository.listInventory('consumables')).find((consumable) => consumable.id === link.consumableId)
     if (!material || (material.kind !== 'filament' && material.kind !== 'resin')) throw invalid

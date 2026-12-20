@@ -652,6 +652,54 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     expect((await call(readToken, 'POST', '/api/v1/quotes', modelForm('quote', { printType: 'filament' }))).status).toBe(200)
   })
 
+  it('refuses a body still arriving after 4 minutes, however steadily it trickles, and frees its room for the next model', async () => {
+    // Room for one 2 MB model next to the folder's margin; a body of no declared length holds all of it while it arrives.
+    const temp = await tempDisk(3 * MB)
+    const model = await modelBody(2 * MB)
+    const { vi } = await import('vitest')
+    const { API_BODY_IDLE_MS, API_BODY_TOTAL_MS } = await import('./api')
+    const { handlers } = await route('/api/v1/requests')
+    const processed = async () => {
+      for (let tick = 0; tick < 5; tick++) await new Promise((resolve) => setImmediate(resolve))
+    }
+    let sender!: ReadableStreamDefaultController<Uint8Array>
+    let answer: Response | undefined
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      void handlers.POST!({
+        request: new Request('http://localhost/api/v1/requests', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${writeToken}`, 'content-type': model.type },
+          body: new ReadableStream<Uint8Array>({ start: (controller) => void (sender = controller) }),
+          duplex: 'half',
+        } as RequestInit),
+        params: {},
+      }).then((response) => (answer = response))
+      await vi.waitFor(async () => expect(await temp.entries()).toHaveLength(1))
+      const starved = await receiveModel(model, { length: model.body.length })
+
+      // A kilobyte just inside the idle limit each time, so only a limit on the whole body can end it.
+      const step = API_BODY_IDLE_MS - 1_000
+      for (let elapsed = 0, at = 0; elapsed <= API_BODY_TOTAL_MS; elapsed += step, at += 1024) {
+        sender.enqueue(model.body.subarray(at, at + 1024))
+        await processed()
+        vi.advanceTimersByTime(step)
+        await processed()
+      }
+      await vi.waitFor(() => expect(answer).toBeDefined())
+
+      expect({
+        starved,
+        status: answer!.status,
+        message: (await answer!.json()).error.message,
+        written: await temp.entries(),
+      }).toEqual({ starved: 507, status: 400, message: expect.stringContaining('took longer than 4 minutes'), written: [] })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(await receiveModel(model, { length: model.body.length })).toBe(2 * MB)
+  })
+
   it('takes 2 models at once in a workspace, and answers a third with 429', async () => {
     await seeded(async (seed) =>
       (await seed.scoped(workspaces.home)).setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS),

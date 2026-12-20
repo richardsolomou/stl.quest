@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e6668df5-13c7-42c2-9621-1ab80005bb34",
+  "id": "1652f292-0680-4805-900c-c23d21bce372",
   "prevId": "9cac6594-fd00-4354-8bdb-51c1c7e29cfd",
   "tables": {
     "asset_generation_jobs": {
@@ -4195,13 +4195,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "mesh_path": {
-          "name": "mesh_path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -4539,6 +4532,15 @@
           "name": "store_connections_id",
           "columns": [
             "id"
+          ],
+          "isUnique": true
+        },
+        "store_connections_shop": {
+          "name": "store_connections_shop",
+          "columns": [
+            "workspace_id",
+            "provider",
+            "shop"
           ],
           "isUnique": true
         }

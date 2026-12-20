@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.39.3
+
+### Patch Changes
+
+- 0ba3a54: Turn off native social sign-in from the app by default so that another app on the same phone cannot take over a provider sign-in; a super admin can turn it back on under Admin → Integrations, and password sign-in in the app works as before.
+
+## 2.39.2
+
+### Patch Changes
+
+- bfb5a4d: Show the refusal of a quantity change in the workspace's language, so that German and French workspaces no longer see it in English when copies have already started or moved during the edit.
+
+## 2.39.1
+
+### Patch Changes
+
+- d3fe332: Refuse an API model upload the server's temp folder has no room for before the server reads any of it, and read, move, or price one request through the API without loading the whole board, so that large uploads cannot fill the temp disk and API calls stay fast as a workspace grows.
+
 ## 2.39.0
 
 ### Minor Changes

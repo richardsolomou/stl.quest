@@ -104,11 +104,21 @@ function providers() {
 
 const APPLE_PRIVATE_KEY = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' })
 
-async function nativeAuth(options: { selfSignup?: boolean; oidcAllowSignup?: boolean; socialProviders?: SocialAuthProvider[] } = {}) {
+/** `nativeSocialSignIn` is the deployment setting, on unless a test says otherwise; `null` leaves it to the server's default. */
+async function nativeAuth(
+  options: {
+    selfSignup?: boolean
+    oidcAllowSignup?: boolean
+    socialProviders?: SocialAuthProvider[]
+    nativeSocialSignIn?: boolean | null
+  } = {},
+) {
   const provider = providers()
   const repository = await DrizzleRepository.create(createDatabase(':memory:'))
+  const setting = { nativeSocialSignIn: options.nativeSocialSignIn ?? true }
   const auth = createAuth(repository.database, SECRET, {
     baseURL: ORIGIN,
+    ...(options.nativeSocialSignIn === null ? {} : { nativeSocialSignInAllowed: async () => setting.nativeSocialSignIn }),
     claimInvite: async (token, email) => await repository.claimInviteGlobally(hashToken(token), Date.now(), email),
     completeInvite: async (id, userId) => await repository.completeInviteGlobally(id, userId),
     selfSignupAllowed: async () => options.selfSignup !== false,
@@ -269,6 +279,7 @@ async function nativeAuth(options: { selfSignup?: boolean; oidcAllowSignup?: boo
     signUpWithPassword,
     linkAccount,
     sessionCount,
+    setNativeSocialSignIn: (enabled: boolean) => (setting.nativeSocialSignIn = enabled),
   }
 }
 
@@ -785,5 +796,89 @@ describe('collecting a native sign-in in the shell', () => {
       expect.objectContaining({ id: 'test-workspace', role: 'member' }),
     ])
     expect((await native.repository.findInvite(hashToken('native-token')))?.usedAt).toBeDefined()
+  })
+})
+
+describe('native social sign-in switched off', () => {
+  let cleanup: (() => void) | undefined
+  afterEach(() => {
+    cleanup?.()
+    vi.unstubAllGlobals()
+  })
+  const member = async (options?: Parameters<typeof nativeAuth>[0]) => {
+    const native = await nativeAuth(options)
+    cleanup = () => void native.repository.close()
+    await native.signUpWithPassword('member@example.com')
+    await native.linkAccount('member@example.com', 'google', '1001')
+    return native
+  }
+
+  it('is off on a deployment that never turned it on', async () => {
+    const native = await member({ nativeSocialSignIn: null })
+
+    expect((await native.start('google')).status).toBe(403)
+  })
+
+  it('refuses to start a native sign-in', async () => {
+    const native = await member({ nativeSocialSignIn: false })
+
+    expect((await native.start('google')).status).toBe(403)
+  })
+
+  it('gives the shell no session when the provider answers after it went off', async () => {
+    const native = await member()
+    const authorization = await native.authorize('google')
+    const sessions = await native.sessionCount()
+    native.setNativeSocialSignIn(false)
+
+    native.signsIn({ sub: '1001', email: 'member@example.com' })
+    const response = await native.callback('google', authorization)
+
+    expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe('native_sign_in_off')
+    expect(native.fragment(response)).toEqual({})
+    expect(await native.sessionCount()).toBe(sessions)
+  })
+
+  it('gives a callback the browser repeats after it went off the refusal, not the answer it gave the first', async () => {
+    const native = await member()
+    const authorization = await native.authorize('google')
+    native.signsIn({ sub: '1001', email: 'member@example.com' })
+    const first = await native.callback('google', authorization)
+    expect(native.fragment(first)).toHaveProperty('token')
+    native.setNativeSocialSignIn(false)
+
+    const repeated = await native.callback('google', authorization)
+
+    expect(new URL(repeated.headers.get('location')!).searchParams.get('error')).toBe('native_sign_in_off')
+    expect(native.fragment(repeated)).toEqual({})
+  })
+
+  it('refuses to collect or spend an answer left before it went off, until it is back on', async () => {
+    const native = await member()
+    const answer = native.fragment(await native.signIn('google', { sub: '1001', email: 'member@example.com' }))
+    native.setNativeSocialSignIn(false)
+
+    const collected = await native.proof('exchange', answer)
+    const navigated = await native.proof('exchange', answer, { navigation: true, headers: { origin: ORIGIN } })
+    const spent = await native.proof('consume', answer)
+
+    expect(collected.status).toBe(403)
+    expect(native.sessionCookie(collected)).not.toContain('session_token')
+    expect(navigated.status).toBe(302)
+    expect(new URL(navigated.headers.get('location')!).pathname).toBe('/sign-in')
+    expect(native.sessionCookie(navigated)).not.toContain('session_token')
+    expect(spent.status).toBe(403)
+    native.setNativeSocialSignIn(true)
+    const exchanged = await native.proof('exchange', answer)
+    expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('member@example.com')
+  })
+
+  it('leaves password sign-in alone', async () => {
+    const native = await member({ nativeSocialSignIn: false })
+
+    const signedIn = await native.post('/sign-in/email', { email: 'member@example.com', password: 'password1234' })
+
+    expect(signedIn.status).toBe(200)
+    expect(await native.signedInAs(native.sessionCookie(signedIn))).toBe('member@example.com')
   })
 })

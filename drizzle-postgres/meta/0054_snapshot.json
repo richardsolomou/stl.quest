@@ -1,5 +1,5 @@
 {
-  "id": "0d7fa3b5-ad81-42ff-aaa2-905291cbb19b",
+  "id": "6afb7da4-b483-482e-a637-89bf35b0c871",
   "prevId": "36f10eb3-1dcd-4ca7-857a-864b0960d878",
   "version": "7",
   "dialect": "postgresql",
@@ -4373,12 +4373,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "mesh_path": {
-          "name": "mesh_path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "bigint",
@@ -4761,6 +4755,33 @@
           "columns": [
             {
               "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "store_connections_shop": {
+          "name": "store_connections_shop",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "provider",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "shop",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

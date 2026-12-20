@@ -66,6 +66,8 @@ export const requests = {
     deleteTitle: (name: string) => `Delete “${name}”?`,
     deleteWithModel: 'This also deletes the model from storage.',
     deleteLinked: 'This removes the linked print from the queue.',
+    deleteStoreProducts: (count: number) =>
+      `${count} online store ${count === 1 ? 'product loses its' : 'products lose their'} model. Choose another in Settings → Online stores.`,
     deleteConfirm: 'Delete request',
     discardTitle: 'Discard changes?',
     discardDescription: 'Your unsaved edits will be lost.',

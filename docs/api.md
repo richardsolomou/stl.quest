@@ -24,7 +24,7 @@ A token belongs to one workspace and acts as the admin who created it. Revoking 
 
 Each token can make 120 requests a minute. A request past the limit gets `429` with a `Retry-After` header that gives the seconds until the next minute starts. Each replica of a distributed install counts its own requests.
 
-A model sent through the API can be up to 1024 MB, and a JSON body up to 64 KB. A workspace takes up to 2 models at once through the API, and an install up to 4. A model past that gets `429` without a `Retry-After` header; send it again shortly. A body that stops arriving for 30 seconds gets `400`. Before it reads a model, the server checks it has room for the whole body, so a body it has no room for gets `413` before the server reads any of it. A body sent without `Content-Length` takes what room there is and gets `413` if it outgrows it.
+A model sent through the API can be up to 1024 MB, and a JSON body up to 64 KB. A workspace takes up to 2 models at once through the API, and an install up to 4. A model past that gets `429` without a `Retry-After` header; send it again shortly. A body that stops arriving for 30 seconds, or is still arriving after 4 minutes, gets `400`; a model that takes longer to send needs a faster connection or the web upload. Before it reads a model, the server checks it has room for the whole body, so a body it has no room for gets `413` before the server reads any of it. A body sent without `Content-Length` takes what room there is and gets `413` if it outgrows it.
 
 ## Errors
 
