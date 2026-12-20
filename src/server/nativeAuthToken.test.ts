@@ -109,15 +109,16 @@ const APPLE_PRIVATE_KEY = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256'
 const KEY_ID = Buffer.alloc(32, 7).toString('base64')
 
 /**
- * Plays the app binding: it binds `platforms`, and takes every proof while `proves` holds, recording what each start asked
- * it to prove. The real checks have their own tests in `nativeAttestation.test.ts`.
+ * Plays the app binding: it binds `platforms`, which a test may withdraw or restore, and takes every proof while `proves`
+ * holds, recording what each start asked it to prove. The real checks have their own tests in `nativeAttestation.test.ts`.
  */
 function fakeBinding(platforms: NativePlatform[]) {
   const proved: { platform: NativePlatform; proof: NativeStartProof; clientData: string }[] = []
   const registered: { keyId: string; challenge: string }[] = []
   const state = { proves: true }
+  const bound = new Set(platforms)
   const binding: NativeAppBinding = {
-    platforms: new Set(platforms),
+    platforms: bound,
     shellSettings: (platform): Record<string, string> => (platform === 'android' ? { cloudProjectNumber: '123456789' } : {}),
     registerKey: async (_keys, { keyId, challenge }) => {
       registered.push({ keyId, challenge })
@@ -128,7 +129,7 @@ function fakeBinding(platforms: NativePlatform[]) {
       return state.proves
     },
   }
-  return { binding, proved, registered, state }
+  return { binding, bound, proved, registered, state }
 }
 
 /**
@@ -1118,6 +1119,36 @@ describe('native social sign-in switched off', () => {
     native.setNativeSocialSignIn(true)
     const exchanged = await native.proof('exchange', answer)
     expect(await native.signedInAs(native.sessionCookie(exchanged))).toBe('member@example.com')
+  })
+
+  it("gives the shell no session when the provider answers after its platform's binding was withdrawn", async () => {
+    const native = await member()
+    const authorization = await native.authorize('google')
+    const sessions = await native.sessionCount()
+    native.app.bound.delete('ios')
+
+    native.signsIn({ sub: '1001', email: 'member@example.com' })
+    const response = await native.callback('google', authorization)
+
+    expect(native.app.bound.has('android')).toBe(true)
+    expect(new URL(response.headers.get('location')!).searchParams.get('error')).toBe('native_sign_in_off')
+    expect(await native.answered(response)).toBeUndefined()
+    expect(await native.sessionCount()).toBe(sessions)
+  })
+
+  it("refuses to collect or spend an answer once its platform's binding was withdrawn, while another stays bound", async () => {
+    const native = await member()
+    const answer = native.answer(await native.signIn('google', { sub: '1001', email: 'member@example.com' }))
+    native.app.bound.delete('ios')
+
+    const collected = await native.proof('exchange', answer)
+    const spent = await native.proof('consume', answer)
+
+    expect(collected.status).toBe(403)
+    expect(native.sessionCookie(collected)).not.toContain('session_token')
+    expect(spent.status).toBe(403)
+    native.app.bound.add('ios')
+    expect(await native.signedInAs(native.sessionCookie(await native.proof('exchange', answer)))).toBe('member@example.com')
   })
 
   it('leaves password sign-in alone', async () => {

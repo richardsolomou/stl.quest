@@ -180,26 +180,24 @@ describe('App Attest start proofs', () => {
   /** One key, kept against the production service, whose counter only moves from the value it holds. */
   const keys = () => {
     const key = { ...stored }
-    const advanced: number[] = []
     const store: AppAttestKeys = {
       find: async (keyId, environment) => (keyId === key.keyId && environment === 'production' ? { ...key } : null),
       save: async () => {},
       advance: async (_keyId, from, to) => {
         if (from !== key.counter) return false
         key.counter = to
-        advanced.push(to)
         return true
       },
     }
-    return { store, advanced }
+    return { store }
   }
 
   it('accepts an assertion of exactly this start from a kept key, and moves its counter', async () => {
     configure({ ...hosted, ...ios })
-    const { store, advanced } = keys()
+    const { store } = keys()
     const binding = nativeAppBinding()
     expect(await binding.verifyStart(store, 'ios', { keyId: stored.keyId, assertion: assertion('the start', 5) }, 'the start')).toBe(true)
-    expect(advanced).toEqual([5])
+    expect((await store.find(stored.keyId, 'production'))?.counter).toBe(5)
   })
 
   it.each<[string, () => { keyId?: string; assertion?: string; integrityToken?: string }]>([

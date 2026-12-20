@@ -60,6 +60,8 @@ const APP_NOT_PROVEN = 'app_not_proven'
 
 /** Read on every step, so turning the setting off also strands each sign-in already under way. */
 type NativeSocialSignInAllowed = () => Promise<boolean>
+/** Whether the deployment still allows a sign-in the app proved on this platform: the setting and that platform's binding. */
+type PlatformAllowed = (platform: NativePlatform) => Promise<boolean>
 
 const ATTEMPT = z.string().min(32).max(128)
 const NONCE = z.string().regex(/^[\w-]{43}$/)
@@ -86,6 +88,8 @@ const startBody = asked.extend({
 })
 const startedSchema = asked.extend({
   protocol: z.literal(PROTOCOL),
+  /** The platform the app proved this start on, whose binding every later step checks again. */
+  platform: z.enum(NATIVE_PLATFORMS),
   requestSignUp: z.boolean(),
   codeVerifier: z.string(),
   idTokenNonce: z.string().optional(),
@@ -101,6 +105,7 @@ type Started = z.infer<typeof startedSchema>
  */
 const answeredSchema = asked.extend({
   protocol: z.literal(PROTOCOL),
+  platform: startedSchema.shape.platform,
   /** The hash of the completion code only the return carried, which the shell must show beside its token and verifier. */
   completion: z.string().min(1),
 })
@@ -240,7 +245,7 @@ function refusedAnswer(answer: string) {
  * can, is sent to the same return instead of failing on the state the first one consumed. It names the attempt, so it is
  * stored encrypted; collecting the attempt still needs its token and the verifier only the shell holds.
  */
-async function answerShell(context: GenericEndpointContext, state: string, allowed: NativeSocialSignInAllowed) {
+async function answerShell(context: GenericEndpointContext, state: string, allowed: PlatformAllowed) {
   const internal = context.context.internalAdapter
   const key = answerKey(state, context.query?.code)
   // A read first, so only a callback the shell started marks itself, and it does so before the state is gone: a repeat
@@ -310,10 +315,10 @@ function providerUser(value: string | undefined) {
 }
 
 /** Runs the checks Better Auth's own callback runs on the provider's answer, then signs the person in without a cookie. */
-async function answerStarted(context: GenericEndpointContext, started: Started, allowed: NativeSocialSignInAllowed) {
+async function answerStarted(context: GenericEndpointContext, started: Started, allowed: PlatformAllowed) {
   const back = (error: string) => shellReturn(context.context.baseURL, started, { error })
-  // A sign-in started before native social sign-in went off gets no session.
-  if (!(await allowed())) return back(NATIVE_SIGN_IN_OFF)
+  // A sign-in started before native social sign-in went off, or before its platform lost its binding, gets no session.
+  if (!(await allowed(started.platform))) return back(NATIVE_SIGN_IN_OFF)
   const query = callbackQuery.parse(context.query)
   const provider = context.context.socialProviders.find((candidate) => candidate.id === started.provider)
   // The path names the provider the site's own rules read, such as whether OpenID Connect may sign people up, so it must
@@ -341,8 +346,9 @@ async function answerStarted(context: GenericEndpointContext, started: Started, 
     // Only the browser the provider sent back receives this code. When that is the real app's authentication session, the
     // app holds it; when the provider address was sent to someone else, their browser does, and the starter never sees it.
     const code = randomToken(32)
-    const shell: Pick<ExchangeRecord, 'protocol' | 'challenge' | 'provider' | 'next' | 'completion'> = {
+    const shell: Pick<ExchangeRecord, 'protocol' | 'platform' | 'challenge' | 'provider' | 'next' | 'completion'> = {
       protocol: PROTOCOL,
+      platform: started.platform,
       challenge: started.challenge,
       provider: started.provider,
       next: started.next,
@@ -531,7 +537,7 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
             Boolean(context.path?.startsWith('/callback/')) && context.method === 'GET',
           handler: createAuthMiddleware(async (context) => {
             const state: unknown = context.query?.state
-            const answer = typeof state === 'string' ? await answerShell(context, state, on) : null
+            const answer = typeof state === 'string' ? await answerShell(context, state, bound) : null
             // A repeat after native social sign-in went off gets the refusal, not the return the first was given.
             if (answer) throw context.redirect((await on()) ? answer : refusedAnswer(answer))
           }),
@@ -580,6 +586,7 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
         const started: Started = {
           ...request,
           protocol: PROTOCOL,
+          platform,
           codeVerifier,
           idTokenNonce,
           attempt,
@@ -616,6 +623,8 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
           if (!(await on())) throw refuse(NATIVE_SIGN_IN_OFF, 'FORBIDDEN')
           const record = await exchangeRecord(context, exchangeIdentifier(context.body.id, context.body.token))
           if (!record || !collects(record, context.body)) throw refuse('Invalid token')
+          // A platform whose binding was withdrawn since the app proved this start strands it, whatever else stays bound.
+          if (!(await bound(record.platform))) throw refuse(NATIVE_SIGN_IN_OFF, 'FORBIDDEN')
           if (record.action === 'link') {
             const refusal = await linkProof(context, record)
             if (refusal) throw refuse(refusal)
@@ -640,6 +649,7 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
         const identifier = exchangeIdentifier(context.body.id, context.body.token)
         const record = await exchangeRecord(context, identifier)
         if (!record || !collects(record, context.body)) throw context.error('BAD_REQUEST', { message: 'Invalid token' })
+        if (!(await bound(record.platform))) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
         await context.context.internalAdapter.consumeVerificationValue(identifier)
         return context.json({ ok: true })
       }),
