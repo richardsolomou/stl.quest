@@ -218,6 +218,8 @@ const MANAGED_STORAGE_HOLDER_ATTEMPTS = 5
 const USAGE_INSERT_BATCH = 500
 /** Store order lines inserted per statement, well under either dialect's limit on bound parameters. */
 const STORE_LINES_PER_STATEMENT = 500
+/** Estimate claims given up per statement, for the same limit: a scan gathers them from every page it reads. */
+const ABANDONED_CLAIMS_PER_STATEMENT = 500
 /** The usage-event column that names an item of each kind. */
 const usageInventoryFields = { printers: 'printerId', equipment: 'equipmentId', consumables: 'consumableId' } as const
 const UNRECORDED_PLATE = {
@@ -3956,13 +3958,11 @@ export class DrizzleRepository implements Repository {
     return await this.database.transaction(async (tx) => {
       await this.lockWorkspace(tx, workspaceId)
       const chosen = await this.scanEstimateCandidates(tx, workspaceId, choose)
-      if (chosen.abandoned.length)
+      for (const batch of chunks(chosen.abandoned, ABANDONED_CLAIMS_PER_STATEMENT))
         await tx
           .update(estimateJobs)
           .set({ status: 'failed', failureCode: 'abandoned', completedAt: claim.claimedAt })
-          .where(
-            and(eq(estimateJobs.workspaceId, workspaceId), inArray(estimateJobs.id, chosen.abandoned), eq(estimateJobs.status, 'claimed')),
-          )
+          .where(and(eq(estimateJobs.workspaceId, workspaceId), inArray(estimateJobs.id, batch), eq(estimateJobs.status, 'claimed')))
           .run()
       if (!chosen.claim) return { abandoned: chosen.abandoned.length }
       const { requestId, presetId, presetDigest, modelPath, attempts } = chosen.claim

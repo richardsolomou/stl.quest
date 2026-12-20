@@ -147,6 +147,26 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     }
   })
 
+  it('gives up more exhausted claims at once than either database binds in one statement', async () => {
+    const profiles = { machine: '{}', process: '{}', filament: '{}' }
+    await repository.changeInventory('quotingPresets', () => [{ id: 'pla', name: 'PLA', engine: 'orcaslicer', profiles, digest: 'd' }])
+    const requestId = await repository.createRequest({
+      name: 'A',
+      fileName: 'a.stl',
+      filePath: 'models/a.stl',
+      quantity: 1,
+      ownerUserId: 'maker',
+    })
+    const lease = { claimedAt: Date.now(), leaseExpiresAt: Date.now() + 60_000 }
+    const claim = { requestId, presetId: 'pla', presetDigest: 'd', modelPath: 'models/a.stl', attempts: 3 }
+    await repository.claimEstimateJob(() => ({ claim, abandoned: [] }), { id: 'exhausted', ...lease })
+    // A scan that pages deep gathers the claims it gives up from every page, past SQLite's and PostgreSQL's limits.
+    const abandoned = ['exhausted', ...Array.from({ length: 70_000 }, (_, index) => `gone-${index}`)]
+
+    expect(await repository.claimEstimateJob(() => ({ abandoned }), { id: 'unused', ...lease })).toEqual({ abandoned: 70_001 })
+    expect((await repository.estimateJob('exhausted'))?.job).toMatchObject({ status: 'failed', failureCode: 'abandoned' })
+  })
+
   it('keeps Spoolman spools until the workspace disconnects', async () => {
     const spool = { id: 1, filamentId: 10, material: 'PLA', remainingGrams: 600, archived: true }
     await repository.connectSpoolman('hash', 1)
