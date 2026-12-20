@@ -9,9 +9,17 @@ import type { PrinterProfile } from '../../../core/types'
 import { estimateCalibrationQuery, printersQuery } from '../../queries'
 import { CalibrationSection } from './CalibrationSection'
 
-const { save } = vi.hoisted(() => ({ save: vi.fn(async () => undefined) }))
+const { updateInventoryItem } = vi.hoisted(() => ({
+  updateInventoryItem: vi.fn(async ({ data }: { data: { item: unknown } }) => ({ items: [data.item] })),
+}))
+vi.mock('@tanstack/react-start', () => ({ useServerFn: <T,>(fn: T) => fn }))
+vi.mock('../../../server/fns', () => ({
+  updateInventoryItem,
+  createInventoryItem: vi.fn(),
+  setInventoryItemArchived: vi.fn(),
+  deleteInventoryItem: vi.fn(),
+}))
 vi.mock('../../workspace', () => ({ useWorkspaceSlug: () => 'home' }))
-vi.mock('../../inventory', () => ({ useInventory: () => ({ save }) }))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -103,6 +111,8 @@ describe('CalibrationSection', () => {
     expect(field.getAttribute('aria-invalid')).toBeNull()
 
     await act(async () => root.unmount())
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: 'b', pinnedGramsPerHour: undefined }))
+    expect(updateInventoryItem).toHaveBeenCalledWith({
+      data: expect.objectContaining({ inventory: 'printers', item: expect.objectContaining({ id: 'b', pinnedGramsPerHour: undefined }) }),
+    })
   })
 })
