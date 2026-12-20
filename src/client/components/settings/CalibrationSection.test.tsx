@@ -1,4 +1,7 @@
+// @vitest-environment happy-dom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { CalibrationReport } from '../../../core/estimateCalibration'
@@ -6,9 +9,19 @@ import type { PrinterProfile } from '../../../core/types'
 import { estimateCalibrationQuery, printersQuery } from '../../queries'
 import { CalibrationSection } from './CalibrationSection'
 
+const { updateInventoryItem } = vi.hoisted(() => ({
+  updateInventoryItem: vi.fn(async ({ data }: { data: { item: unknown } }) => ({ items: [data.item] })),
+}))
+vi.mock('@tanstack/react-start', () => ({ useServerFn: <T,>(fn: T) => fn }))
+vi.mock('../../../server/fns', () => ({
+  updateInventoryItem,
+  createInventoryItem: vi.fn(),
+  setInventoryItemArchived: vi.fn(),
+  deleteInventoryItem: vi.fn(),
+}))
 vi.mock('../../workspace', () => ({ useWorkspaceSlug: () => 'home' }))
-vi.mock('../../inventory', () => ({ useInventory: () => ({ save: vi.fn() }) }))
-vi.mock('../../useAutosave', () => ({ useAutosave: () => undefined }))
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const profiles = [
   { id: 'a', name: 'X1C A', printType: 'filament' },
@@ -43,15 +56,26 @@ const report: CalibrationReport = {
   },
 }
 
-function render(calibration: CalibrationReport) {
+function section(calibration: CalibrationReport) {
   const queryClient = new QueryClient()
   queryClient.setQueryData(estimateCalibrationQuery('home').queryKey, calibration)
   queryClient.setQueryData(printersQuery('home').queryKey, { profiles, runs: [] } as never)
-  return renderToStaticMarkup(
+  return (
     <QueryClientProvider client={queryClient}>
       <CalibrationSection workspaceSlug="home" />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+}
+
+function render(calibration: CalibrationReport) {
+  return renderToStaticMarkup(section(calibration))
+}
+
+/** Types into a number field as a browser does: an entry it cannot read reports '' with `validity.badInput` set. */
+function type(field: HTMLInputElement, entry: { value: string; badInput: boolean }) {
+  Object.defineProperty(field, 'validity', { configurable: true, value: { badInput: entry.badInput } })
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, entry.value)
+  act(() => void field.dispatchEvent(new Event('input', { bubbles: true })))
 }
 
 describe('CalibrationSection', () => {
@@ -72,5 +96,23 @@ describe('CalibrationSection', () => {
 
   it('stays hidden without a filament printer', () => {
     expect(render({ ...report, printers: [] })).toBe('')
+  })
+
+  it('clears a pin whose unreadable entry is deleted, without the range warning', async () => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(section(report)))
+    const field = container.querySelector<HTMLInputElement>('[aria-label="Pinned rate for X1C B (g/h)"]')!
+
+    type(field, { value: '', badInput: true })
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Pin a rate from 1 to 2000 g/h.')
+    type(field, { value: '', badInput: false })
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+
+    await act(async () => root.unmount())
+    expect(updateInventoryItem).toHaveBeenCalledWith({
+      data: expect.objectContaining({ inventory: 'printers', item: expect.objectContaining({ id: 'b', pinnedGramsPerHour: undefined }) }),
+    })
   })
 })

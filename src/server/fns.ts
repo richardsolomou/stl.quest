@@ -130,6 +130,7 @@ import {
   recordPlateSchema,
   requestChargeSchema,
   undoUsageSchema,
+  reportPeriodSchema,
   usageFiltersSchema,
   movePrintGroupSchema,
   workspaceNameConfirmationSchema,
@@ -2358,6 +2359,16 @@ export const getChargedPrints = createServerFn({ method: 'GET' })
     rpc(async () => {
       const context = await workspaceContext(await app(), data.workspaceSlug)
       return { prints: await context.service.chargedPrints(context.identity) }
+    }),
+  )
+
+export const getProductionReport = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(reportPeriodSchema))
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const { workspaceSlug, ...period } = data
+      const context = await workspaceContext(await app(), workspaceSlug)
+      return await context.service.productionReport(context.identity, period)
     }),
   )
 

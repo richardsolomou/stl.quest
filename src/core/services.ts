@@ -5,6 +5,7 @@ import type {
   CopyMove,
   AttachOperation,
   AppEvent,
+  AssetGenerationJob,
   AssetStore,
   BoardConfig,
   CopyTagEdit,
@@ -14,6 +15,7 @@ import type {
   NewPrintRequest,
   Notifier,
   PendingOperation,
+  PrintGroup,
   PrintRequest,
   PrinterProfile,
   PrintType,
@@ -174,6 +176,8 @@ import {
   type UsageFilters,
 } from './usage'
 import { printGroupCohortKey, printGroupNameTaken, validPrintGroupName } from './printGroups'
+import { copyValue, previousPeriod, productionReport, type ReportInput, type ValuePricing } from './report'
+import type { SpendPeriod } from './spend'
 import { autoArchiveDue } from './autoArchive'
 import { normalizeBoardConfig, withMemberRequestVisibility } from './visibility'
 import { messagesFor, type Messages } from './i18n'
@@ -322,18 +326,35 @@ export class STLQuestService {
       visibleToUserId: !admin && ownRequestsOnly ? identity.id : undefined,
       searchPrivateMetadata: admin,
     })
+    const allGroups = await this.repository.listGroups()
+    const geometryJobs = await this.repository.listAssetGenerationJobs('geometry')
+    const requests = filterAndSortEstimates(await this.publicRequests(identity, result.requests, allGroups, geometryJobs), filters)
+    const visibleRequestIds = new Set(requests.map((request) => request.id))
+    const groups = allGroups
+      .map((group) => ({ ...group, items: group.items.filter((item) => visibleRequestIds.has(item.requestId)) }))
+      .filter((group) => admin || group.items.length > 0)
+    return {
+      facets: { ...result.facets, available: requests.length },
+      groups,
+      requests,
+    }
+  }
+
+  /** Requests as the board shows them to this identity, with the tags and geometry jobs given for them. */
+  private async publicRequests(
+    identity: Identity,
+    stored: PrintRequest[],
+    allGroups: PrintGroup[],
+    jobs: AssetGenerationJob[],
+  ): Promise<PublicPrintRequest[]> {
+    const admin = identity.role === 'admin'
     const profiles = await this.repository.listInventory('printers')
     const printers = new Map(profiles.map(({ id, name, printType }) => [id, { id, name, printType }] as const))
-    const allGroups = await this.repository.listGroups()
-    const geometryJobs = new Map(
-      (await this.repository.listAssetGenerationJobs('geometry')).map((job) => [job.requestId, job.status] as const),
-    )
+    const geometryJobs = new Map(jobs.filter((job) => job.stage === 'geometry').map((job) => [job.requestId, job.status] as const))
     const estimates = await this.estimateBasis()
     // One contact's requests share a requester, so queue fairness and shelves count the person once.
-    const contactKeys = result.requests.some(({ contact }) => contact)
-      ? await this.repository.contactRequesterKeys()
-      : new Map<string, string>()
-    const mappedRequests = result.requests.map(
+    const contactKeys = stored.some(({ contact }) => contact) ? await this.repository.contactRequesterKeys() : new Map<string, string>()
+    return stored.map(
       ({
         fileName: _fileName,
         filePath: _filePath,
@@ -423,16 +444,6 @@ export class STLQuestService {
         }
       },
     )
-    const requests = filterAndSortEstimates(mappedRequests, filters)
-    const visibleRequestIds = new Set(requests.map((request) => request.id))
-    const groups = allGroups
-      .map((group) => ({ ...group, items: group.items.filter((item) => visibleRequestIds.has(item.requestId)) }))
-      .filter((group) => admin || group.items.length > 0)
-    return {
-      facets: { ...result.facets, available: requests.length },
-      groups,
-      requests,
-    }
   }
 
   async listPeople() {
@@ -446,9 +457,12 @@ export class STLQuestService {
   /** One request as the board lists it for this identity, archived or not. */
   async listedRequest(id: string, identity: Identity) {
     const request = await this.requiredRequest(id)
-    const { requests } = await this.listRequests(identity, false, { archived: Boolean(request.archivedAt) })
-    const listed = requests.find((candidate) => candidate.id === id)
-    if (!listed) throw new Response(this.text.access.notFound, { status: 404 })
+    const [listed] = await this.publicRequests(
+      identity,
+      [request],
+      await this.repository.listGroups(),
+      await this.repository.assetGenerationJobs(id),
+    )
     return listed
   }
 
@@ -2349,6 +2363,61 @@ export class STLQuestService {
   async chargedPrints(identity: Identity) {
     await this.requireUsageTracking(identity)
     return await this.repository.chargedPrints((await this.rates()).currency)
+  }
+
+  /**
+   * The production report for a period and for the one of the same length before it, read from every print created or
+   * moved since the earlier one began (see core/report). Usage tracking off leaves its printers idle and its spend nil.
+   */
+  async productionReport(identity: Identity, period: SpendPeriod) {
+    this.requireAdmin(identity)
+    const previous = previousPeriod(period)
+    const rates = await this.rates()
+    const changes = await this.repository.copyStageHistory(previous.from)
+    const moved = new Set(changes.map((change) => change.requestId))
+    const requests = (await this.repository.listRequests()).filter((request) => moved.has(request.id) || request.createdAt >= previous.from)
+    const printers = await this.repository.listInventory('printers')
+    const pricing: ValuePricing | undefined =
+      (await this.repository.getSetting(PRICE_CALCULATOR_SETTING)) === undefined
+        ? undefined
+        : {
+            rates,
+            printers,
+            consumables: await this.pricedConsumables(),
+            equipment: await this.repository.listInventory('equipment'),
+            printerRuns: printerRunCounts(await this.repository.listPrintJobs()),
+            calibration: await this.calibration(rates, await this.consumables()),
+          }
+    const input: ReportInput = {
+      requests: requests.map((request) => ({
+        id: request.id,
+        createdAt: request.createdAt,
+        source: 'board',
+        counts: request.counts,
+        value: copyValue(request, rates.currency, pricing),
+      })),
+      changes,
+      usage: await this.usageBetween(previous.from, period.to),
+      printers: printers.map(({ id, name, archived }) => ({ id, name, archived: Boolean(archived) })),
+      consumables: await this.consumables(),
+      currency: rates.currency,
+      logStartedAt: await this.repository.copyStageLogStart(),
+      usageTracked: await storedUsageTracking(this.repository),
+    }
+    return { currency: rates.currency, current: productionReport(input, period), previous: productionReport(input, previous) }
+  }
+
+  /** Every live usage event from `from` until `to`, read a capped page at a time, newest first. */
+  private async usageBetween(from: number, to: number) {
+    const events = new Map<string, UsageEvent>()
+    for (let before = to; ;) {
+      const page = await this.repository.listUsage({ from, to: before })
+      const known = events.size
+      for (const event of page) events.set(event.id, event)
+      const oldest = page.at(-1)
+      if (page.length < MAX_USAGE_LIST || !oldest || events.size === known) return [...events.values()]
+      before = oldest.createdAt + 1
+    }
   }
 
   /** What filling in past prints would record, so the spend overview can offer it. */

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.39.0
+
+### Minor Changes
+
+- db6c262: Add a Report page for owners and admins that shows requests received, copies finished, lead times, printer hours and failure rates, and the value of finished work against printing cost over a period, compared with the period before, so that you can see how the shop is doing and export each table as CSV.
+
+### Patch Changes
+
+- 13c5910: Clear a printer's pinned rate when an entry the field can't read is deleted, without leaving the range warning on the empty field, so that clearing a pin takes one step.
+- db6c262: Refuse a quantity change when copies moved while it was saved, and delete a print together with its stage history entries, so that the production report never counts copies that weren't there.
+
+## 2.38.0
+
+### Minor Changes
+
+- c53f851: Turn each line of a paid online-store order into a request for its buyer, with a copy of its product's model, its material and a link back to the order, so that store sales reach the queue without retyping them.
+
 ## 2.37.0
 
 ### Minor Changes
