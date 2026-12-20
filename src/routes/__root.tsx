@@ -30,7 +30,7 @@ import { faviconHref } from '../favicon'
 import { appPath, assetPath, basePath, basePathMetaName } from '../basePath'
 import { DEFAULT_LOCALE, messagesFor } from '../core/i18n'
 import { isSecretLinkPage } from '../core/tracking'
-import { NATIVE_AUTH_RETURN_PATH } from '../contracts/nativeAuth'
+import { isNativeAuthPage } from '../contracts/nativeAuth'
 import { showsEnglishLandingPage } from '../client/landing/site'
 import { I18nProvider } from '../client/i18n'
 import appCss from '../styles.css?url'
@@ -106,8 +106,8 @@ function RootComponent() {
   const observedContent = (
     <PostHogIntegration
       // A tracking page's URL is its link's secret, so PostHog never starts there, nor on the page a native sign-in returns
-      // to in the system browser, which belongs to the app's flow rather than to a visit of the site.
-      enabled={telemetryEnabled && !isSecretLinkPage(pathname) && pathname !== NATIVE_AUTH_RETURN_PATH}
+      // to in the system browser (or the retired page an older shell opened), which belong to the app's flow.
+      enabled={telemetryEnabled && !isSecretLinkPage(pathname) && !isNativeAuthPage(pathname)}
       fallback={
         <main className="mx-auto mt-[15vh] p-6 text-center">
           <h1>{t.common.somethingWentWrong}</h1>

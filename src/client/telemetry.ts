@@ -4,7 +4,7 @@ import { stripBasePath } from '../core/basePath'
 import { isSecretLinkPage } from '../core/tracking'
 import type { PublicPrintRequest } from '../core/types'
 import type { ReportPeriodPreset } from '../core/report'
-import { NATIVE_AUTH_RETURN_PATH } from '../contracts/nativeAuth'
+import { isNativeAuthPage } from '../contracts/nativeAuth'
 import { basePath } from '../basePath'
 import { appPlatform } from './nativeBridge'
 
@@ -97,5 +97,5 @@ export function dropTrackingPages(event: CaptureResult | null) {
     return event
   }
   const appPathname = stripBasePath(basePath(), pathname)
-  return appPathname !== undefined && (isSecretLinkPage(appPathname) || appPathname === NATIVE_AUTH_RETURN_PATH) ? null : event
+  return appPathname !== undefined && (isSecretLinkPage(appPathname) || isNativeAuthPage(appPathname)) ? null : event
 }

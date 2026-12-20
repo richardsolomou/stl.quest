@@ -54,6 +54,14 @@ export const NATIVE_AUTH_RETURN_ATTEMPT = 'attempt'
 export const NATIVE_AUTH_RETURN_ERROR = 'error'
 export const NATIVE_AUTH_RETURN_CODE = 'code'
 
+/**
+ * Pages whose address belongs to the app's sign-in, so analytics never see it: the return holds a completion code, and the
+ * retired `/native-auth` page an older shell opened held an exchange token or an invitation in its `next`.
+ */
+export function isNativeAuthPage(pathname: string) {
+  return pathname === NATIVE_AUTH_RETURN_PATH || pathname === '/native-auth'
+}
+
 /** What a native sign-in start asks for. The app's attestation covers every field, so a proof fits exactly one start. */
 export type NativeAuthStart = {
   platform: NativePlatform
