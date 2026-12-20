@@ -1634,6 +1634,15 @@ export class STLQuestService {
     return await this.copyStoreModels(stale.filter((operation) => operation.payload.kind === 'copyModel'))
   }
 
+  /**
+   * Removes a model copy its request did not take. A copy the request points at stays: the sweep can resume a copy
+   * still running elsewhere, and whichever finishes first attaches the same file the other would remove.
+   */
+  private async dropModelCopy({ requestId, destinationPath }: CopyModelOperation) {
+    if ((await this.repository.getRequest(requestId))?.filePath === destinationPath) return
+    await this.assets.remove(destinationPath).catch(() => undefined)
+  }
+
   async recoverOperations() {
     for (const operation of await this.repository.listOperations()) await this.resumeOperation(operation)
   }
@@ -1776,7 +1785,7 @@ export class STLQuestService {
         } catch (error) {
           // Dropping the copy frees the request, which waits for the next model its product links. A model whose request
           // was deleted meanwhile is expected; anything else is reported.
-          await this.assets.remove(operation.payload.destinationPath).catch(() => undefined)
+          await this.dropModelCopy(operation.payload)
           await this.repository.abandonOperation(operation.id)
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.telemetry.exception(error, { source: 'store_model_copy' })
           return
@@ -1784,7 +1793,7 @@ export class STLQuestService {
         await this.repository.markOperationAssetsMoved(operation.id)
       }
       const copied = await this.repository.completeCopyModelOperation(operation.id, operation.payload)
-      if (!copied) await this.assets.remove(operation.payload.destinationPath).catch(() => undefined)
+      if (!copied) await this.dropModelCopy(operation.payload)
       await this.repository.finishOperation(operation.id)
       return copied ? operation.payload.requestId : undefined
     }

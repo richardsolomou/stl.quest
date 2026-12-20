@@ -7311,6 +7311,26 @@ describe('STLQuestService crash recovery', () => {
       expect(await repository.listOperations()).toEqual([])
     })
 
+    it('keeps the model attached when a second run of the same copy, as the sweep takes over, finishes after the first', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const { requestId, destinationPath } = copy!.payload as CopyModelOperation
+      const finish = repository.finishOperation.bind(repository)
+      // The second run has written the same file and reaches its commit after the first committed, before it finished.
+      vi.spyOn(repository, 'finishOperation').mockImplementationOnce(async (operation) => {
+        expect(await service.copyStoreModels([{ ...copy!, state: 'assets_moved' }])).toEqual([])
+        return await finish(operation)
+      })
+
+      expect(await service.copyStoreModels([copy!])).toEqual([requestId])
+
+      expect(await repository.getRequest(requestId)).toMatchObject({ filePath: destinationPath })
+      expect(await assets.exists(destinationPath)).toBe(true)
+      expect(await repository.listOperations()).toEqual([])
+    })
+
     it('names the store order a request came from to anyone who sees the request, and nothing for any other request', async () => {
       const id = await connected()
       await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
