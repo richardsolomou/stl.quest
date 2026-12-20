@@ -1362,6 +1362,7 @@ describe('the STL Quest app shell signing in against this server', () => {
       storedKey: options.storedKey ?? null,
       enclave: new Set(options.enclave ?? (options.storedKey ? [options.storedKey] : [])),
       generated: 0,
+      keyPosts: 0,
     }
     const play = { prepared: null as string | null, expires: false }
     const browser = { cancels: false, returnUrl: '' }
@@ -1370,6 +1371,7 @@ describe('the STL Quest app shell signing in against this server', () => {
       sha256: async (value) => crypto.createHash('sha256').update(value, 'utf8').digest(),
       // Android's networking adds the web view's cookie to the app's own requests.
       fetch: (url, init) => {
+        if (url.endsWith('/native-auth-token/key')) state.keyPosts += 1
         const headers = new Headers(init.headers)
         if (state.cookie) headers.set('cookie', state.cookie)
         return native.auth.handler(new Request(url, { ...init, headers }))
@@ -1429,7 +1431,7 @@ describe('the STL Quest app shell signing in against this server', () => {
 
     expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
     expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
-    expect([shell.state.storedKey, shell.state.generated, shell.browser.returnUrl]).toEqual([keyId(101), 1, `${ORIGIN}/native-auth/return`])
+    expect([shell.state.storedKey, shell.state.keyPosts, shell.browser.returnUrl]).toEqual([keyId(101), 1, `${ORIGIN}/native-auth/return`])
   })
 
   it('signs in on Android with a Play Integrity token over the start, preparing the provider again once it expires', async () => {
@@ -1486,7 +1488,7 @@ describe('the STL Quest app shell signing in against this server', () => {
     shell.appAttest.attestKey = async (attested) => `attested:${attested}:another challenge`
 
     await expect(shell.signIn()).rejects.toEqual(new VerifiedAuthRefused('app_not_proven'))
-    expect([shell.state.storedKey, shell.state.generated]).toEqual([null, 1])
+    expect([shell.state.storedKey, shell.state.keyPosts]).toEqual([null, 1])
   })
 
   it('reports the refusal the return carries, such as the person cancelling at the provider', async () => {

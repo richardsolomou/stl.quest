@@ -128,6 +128,7 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
   native.posted.push({ path, body: JSON.parse(init.body as string) as Record<string, unknown> })
   if (path === 'nonce') return Response.json({ nonce: 'n'.repeat(43) })
   if (path === 'key') return Response.json({ ok: true })
+  if (path !== 'start') return Response.json({ message: 'not_found' }, { status: 404 })
   if (native.startRefusal) return Response.json({ message: native.startRefusal.message }, { status: native.startRefusal.status })
   return Response.json({ url: PROVIDER_URL, id: ID, token: TOKEN })
 })
