@@ -92,19 +92,19 @@ class ByteBudget {
 
 /**
  * The process's one STEP conversion. Every workspace runtime has its own queue and budget, but they share one process, and
- * a STEP conversion can grow the tessellator's heap toward its ceiling whatever the file's size. Someone waiting on an
- * answer, such as a visitor's public form upload or an API quote, goes before queued request runs; among each, the
- * workspace served longest ago goes next, so one workspace's backlog never holds another's conversion behind all of it.
+ * a STEP conversion can grow the tessellator's heap toward its ceiling whatever the file's size. The workspace runtime
+ * served longest ago goes next, so one workspace's backlog never holds another's conversion behind all of it, and
+ * waiters from the same runtime go in the order they came.
  */
 class TessellationSlot {
   private busy = false
   private turns = 0
   private lastTurn = new WeakMap<object, number>()
-  private waiters: { workspace: object; interactive: boolean; resolve: (release: () => void) => void }[] = []
+  private waiters: { workspace: object; resolve: (release: () => void) => void }[] = []
 
-  acquire(workspace: object, interactive: boolean): Promise<() => void> {
+  acquire(workspace: object): Promise<() => void> {
     return new Promise((resolve) => {
-      this.waiters.push({ workspace, interactive, resolve })
+      this.waiters.push({ workspace, resolve })
       this.drain()
     })
   }
@@ -124,8 +124,7 @@ class TessellationSlot {
     })
   }
 
-  private goesBefore(a: { workspace: object; interactive: boolean }, b: { workspace: object; interactive: boolean }) {
-    if (a.interactive !== b.interactive) return a.interactive
+  private goesBefore(a: { workspace: object }, b: { workspace: object }) {
     return (this.lastTurn.get(a.workspace) ?? 0) < (this.lastTurn.get(b.workspace) ?? 0)
   }
 }
@@ -576,7 +575,6 @@ export class AssetGenerationQueue {
         file,
         { thumbnail: false, preview: false, tessellate: isTessellatedFormat(modelFormat(fileName)) },
         () => undefined,
-        true,
       )
       return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
     } finally {
@@ -645,15 +643,14 @@ export class AssetGenerationQueue {
   /**
    * Runs the visual pipeline, holding the process's one STEP slot while it tessellates. `wants.tessellate` comes from the
    * file the caller read, so a model replaced by a STEP file while its job waited for budget still takes the slot. A job
-   * waiting here keeps its budget reservation and its place in the queue. `interactive` marks a caller someone waits on.
+   * waiting here keeps its budget reservation and its place in the queue.
    */
   private async runPipeline(
     file: Uint8Array,
     wants: VisualAssetWants,
     thumbnailReady: (thumbnail: Uint8Array) => void | Promise<void>,
-    interactive = false,
   ): Promise<GeneratedAssets> {
-    const release = wants.tessellate ? await tessellations.acquire(this, interactive) : undefined
+    const release = wants.tessellate ? await tessellations.acquire(this) : undefined
     try {
       return await this.generate(file, wants, thumbnailReady)
     } finally {

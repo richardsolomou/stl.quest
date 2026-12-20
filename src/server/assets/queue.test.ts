@@ -792,26 +792,22 @@ describe('asset generation queue', () => {
     expect((await repository.getRequest(second))!.meshPath).toMatch(/^meshes\//)
   })
 
-  it('measures a STEP model for a public form or quote before the STEP models its queue waits to convert', async () => {
+  it('measures a STEP model for another workspace’s public form or quote after one conversion, not after this queue’s backlog', async () => {
     const step = stepFixture('cube-with-hole.step')
     const worker = await timedWorker()
     queue = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: worker.workerConfig })
-    const converting = await requestWithFile(step, 'converting.step')
-    const waiting = await requestWithFile(step, 'waiting.step')
-    await queue.enqueue(converting)
-    await queue.enqueue(waiting)
-    await waitingForSlot(converting, waiting)
+    const other = new AssetGenerationQueue(repository, assets, events, telemetry, { ...roomForAll, workerConfig: worker.workerConfig })
+    const backlog = [await requestWithFile(step, 'one.step'), await requestWithFile(step, 'two.step')]
+    for (const id of backlog) await queue.enqueue(id)
+    await waitingForSlot(...backlog)
 
-    // The same workspace's public form, so only the visitor waiting on an answer puts them first.
-    const measured = await queue.measureModel('Bracket.step', step.byteLength, async () => step.slice())
+    const measured = await other.measureModel('Bracket.step', step.byteLength, async () => step.slice())
 
-    // The visitor waited for the conversion already running, not for the print queued before them.
+    // The visitor waited for the conversion already running, not for the print queued behind it.
     expect(measured).toMatchObject({ modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 } })
-    expect(await geometryStatus(converting)).toBe('ready')
-    expect(await geometryStatus(waiting)).toBe('running')
+    expect(await Promise.all(backlog.map(geometryStatus))).toEqual(['ready', 'running'])
     await queue.idle()
     expect(await worker.atOnce()).toEqual({ conversions: 3, most: 1 })
-    expect((await repository.getRequest(waiting))!.meshPath).toMatch(/^meshes\//)
   })
 
   it('takes turns between workspaces, so one workspace’s backlog does not hold another’s STEP model behind all of it', async () => {
