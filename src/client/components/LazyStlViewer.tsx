@@ -2,10 +2,11 @@ import { Suspense, lazy } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { RequestAssets } from '../boardDownload'
 import { useI18n } from '../i18n'
+import type { RequestMeshState } from '../../core/request'
 
 const StlViewer = lazy(() => import('./StlViewer'))
 
-type Props = { request?: RequestAssets; file?: File; hasPreview?: boolean }
+type Props = { request?: RequestAssets; file?: File; hasPreview?: boolean; meshState?: RequestMeshState }
 
 export function LazyStlViewer(viewerProps: Props) {
   const { t } = useI18n()

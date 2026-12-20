@@ -2,7 +2,7 @@
 set -eu
 
 # Boots the image with an empty data directory, waits for /api/health, then exercises the native SQLite
-# backup path and argon2 inside the container: the parts most likely to break on a single architecture.
+# backup path, argon2, and the STEP tessellator inside the container: the parts most likely to break on a single architecture.
 image=${1:-stlquest-e2e}
 name=stlquest-e2e-smoke
 port=${SMOKE_PORT:-4380}
@@ -44,4 +44,8 @@ const hash = await argon2.hash('smoke')
 if (!(await argon2.verify(hash, 'smoke'))) throw new Error('argon2 verification failed')
 console.log(process.arch + ': health, SQLite backup and argon2 passed')
 "
+# The asset worker is bundled on its own and loads the STEP tessellator from beside itself, so run it the way the
+# server does on a fixture piped in: the image holds only `.output`.
+docker exec -i -w /app/.output/server "$name" node --input-type=module -e "$(cat scripts/checkAssetWorker.mjs)" - assets-worker.mjs \
+  < e2e/fixtures/step/cube-with-hole.step
 test "$(docker inspect --format '{{.State.Running}}' "$name")" = true

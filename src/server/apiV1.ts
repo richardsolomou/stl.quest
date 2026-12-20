@@ -92,10 +92,12 @@ export const createQuote = apiRoute('POST /api/v1/quotes', 'read', async (contex
 async function measureModel({ assetQueue }: ApiContext, file: ApiModelFile) {
   const messages = serverMessages().server
   try {
-    return await assetQueue.measureModel(file.size, async () => new Uint8Array(await file.blob.arrayBuffer()))
+    return await assetQueue.measureModel(file.name, file.size, async () => new Uint8Array(await file.blob.arrayBuffer()))
   } catch (error) {
     if (error instanceof SourceTooLargeError)
-      throw new Response(messages.api.modelTooLarge(MAX_UPLOAD_BYTES / 1024 / 1024), { status: 413 })
+      throw new Response(messages.api.modelTooLarge(Math.floor(Math.min(error.maxSourceBytes, MAX_UPLOAD_BYTES) / 1024 / 1024)), {
+        status: 413,
+      })
     if (!(error instanceof InvalidMeshError))
       logger.error({ err: error, event: 'api_model_measure_failed', outcome: 'error' }, 'API model could not be measured')
     throw new Response(messages.publicUpload.unreadable, { status: 422 })

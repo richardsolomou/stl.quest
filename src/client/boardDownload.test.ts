@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { requestCoverHref, requestDownloadHref, requestModelHref, requestThumbnailHref } from './boardDownload'
+import { requestCoverHref, requestDownloadHref, requestMeshDownloadHref, requestModelHref, requestThumbnailHref } from './boardDownload'
 
 const print = (id: string, updatedAt = 1700) => ({ id, updatedAt })
 
@@ -20,8 +20,9 @@ describe('requestDownloadHref', () => {
 // Both routes answer with a year of immutable caching, so a replaced model has to arrive under a new URL.
 describe('stored asset urls', () => {
   it.each([
-    ['the model', () => requestModelHref(print('abc'), false), '/api/files/abc?inline=1&v=1700'],
+    ['the full mesh', () => requestModelHref(print('abc'), false), '/api/files/abc?inline=1&mesh=1&v=1700'],
     ['its preview mesh', () => requestModelHref(print('abc'), true), '/api/files/abc?inline=1&preview=1&v=1700'],
+    ['the STL tessellated from a CAD model', () => requestMeshDownloadHref(print('abc')), '/api/files/abc?mesh=1&v=1700'],
     ['its thumbnail', () => requestThumbnailHref(print('abc')), '/api/thumbs/abc?v=1700'],
     ['its source cover', () => requestCoverHref(print('abc')), '/api/source-images/abc?v=1700'],
   ])('versions %s by the print last change', (_name, build, expected) => {

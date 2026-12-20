@@ -16,8 +16,14 @@ export function requestDownloadHref(requests: RequestAssets[]): string {
   return appPath(`/api/files/batch?${new URLSearchParams(requests.map(({ id }) => ['id', id])).toString()}`)
 }
 
+/** The mesh a viewer shows: the simplified preview, or the full mesh, which for a CAD model is the STL tessellated from it. */
 export function requestModelHref(request: RequestAssets, preview: boolean) {
-  return versioned(`/api/files/${request.id}`, request, preview ? { inline: '1', preview: '1' } : { inline: '1' })
+  return versioned(`/api/files/${request.id}`, request, preview ? { inline: '1', preview: '1' } : { inline: '1', mesh: '1' })
+}
+
+/** Downloads the STL tessellated from a CAD model. */
+export function requestMeshDownloadHref(request: RequestAssets) {
+  return versioned(`/api/files/${request.id}`, request, { mesh: '1' })
 }
 
 /** A retry asks under a fresh URL, so the browser does not answer it from the failed attempt. */

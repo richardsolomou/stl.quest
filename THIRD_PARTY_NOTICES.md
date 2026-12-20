@@ -6,6 +6,10 @@ STL Quest is licensed under the GNU Affero General Public License v3.0 as descri
 
 The container image bundles [Centrifugo](https://github.com/centrifugal/centrifugo) 6.9.6 and [Caddy](https://github.com/caddyserver/caddy) 2.11.4. Both are licensed under Apache-2.0; the license text is included in `LICENSES/Apache-2.0.txt`.
 
+## STEP import
+
+The asset worker tessellates STEP models with [occt-import-js](https://github.com/kovacsv/occt-import-js) 0.0.23, a WebAssembly build of [Open CASCADE Technology](https://dev.opencascade.org). Both are licensed under LGPL-2.1; their license texts are included in `LICENSES/occt-import-js-LGPL-2.1.txt` and `LICENSES/Open-CASCADE-Technology-LGPL-2.1.txt`. The server bundles the library's JavaScript loader, and the container image ships its compiled `occt-import-js.wasm` unmodified as a separate file beside the asset worker in `.output/server/`, where a compatible build can replace it. The source of both is available from the linked repositories.
+
 ## Printer catalog
 
 Filament printer definitions and cover images under `catalogs/printers/catalog.generated.json` and `public/printer-presets/orcaslicer/` are derived from [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer). Resin printer definitions are primarily derived from [UVtools](https://github.com/sn4k3/UVtools). Their pinned revisions are recorded in `catalogs/printers/sources.json`.

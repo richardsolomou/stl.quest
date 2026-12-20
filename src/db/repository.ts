@@ -190,6 +190,12 @@ import {
 
 type DatabaseTransaction = Parameters<Parameters<STLQuestDatabase['transaction']>[0]>[0]
 type DatabaseExecutor = STLQuestDatabase | DatabaseTransaction
+// The request column each generation stage records its asset in; geometry's is the mesh a CAD model is tessellated into.
+const assetPathColumn = { geometry: 'meshPath', thumbnail: 'thumbnailPath', preview: 'previewPath' } as const satisfies Record<
+  AssetGenerationStage,
+  keyof typeof requests.$inferInsert
+>
+
 const silentLog: MigrationLog = { info: () => undefined, warn: () => undefined }
 /** Any inventory table, for queries that touch only the columns they share. */
 type InventoryTable = typeof printers
@@ -2284,11 +2290,15 @@ export class DrizzleRepository implements Repository {
       .run()
   }
 
+  /**
+   * Records a running stage's outcome. A stage that is no longer running, such as one a model replaced mid-pass sent back
+   * to pending, keeps its state, so a pass over the old model cannot record its assets for the new one.
+   */
   async finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome) {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       const now = Date.now()
-      await tx
+      const finished = await tx
         .update(assetGenerationJobs)
         .set({
           status: outcome.status,
@@ -2301,13 +2311,15 @@ export class DrizzleRepository implements Repository {
             eq(assetGenerationJobs.workspaceId, workspaceId),
             eq(assetGenerationJobs.requestId, id),
             eq(assetGenerationJobs.stage, stage),
+            eq(assetGenerationJobs.status, 'running'),
           ),
         )
         .run()
+      if (finished.changes !== 1) return
       if (outcome.status !== 'failed' && outcome.path) {
         await tx
           .update(requests)
-          .set(stage === 'thumbnail' ? { thumbnailPath: outcome.path, updatedAt: now } : { previewPath: outcome.path, updatedAt: now })
+          .set({ [assetPathColumn[stage]]: outcome.path, updatedAt: now })
           .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
           .run()
       }
@@ -5810,6 +5822,7 @@ export class DrizzleRepository implements Repository {
       const derived = {
         thumbnailPath: null,
         previewPath: null,
+        meshPath: null,
         assetsGeneratedAt: null,
         modelWidthMm: null,
         modelDepthMm: null,
@@ -6063,6 +6076,7 @@ export class DrizzleRepository implements Repository {
         sourceImageUrl: request.sourceImageUrl,
         thumbnailPath: request.thumbnailPath,
         previewPath: request.previewPath,
+        meshPath: request.meshPath,
         printType: request.printerId ? null : request.requestedPrintType,
         printerId: request.printerId,
         automaticPrinterAssignment: request.automaticPrinterAssignment ?? false,

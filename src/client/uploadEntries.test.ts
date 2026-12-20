@@ -34,7 +34,7 @@ describe('prepareUploadFiles', () => {
     const empty = new File([], 'empty.stl')
 
     expect(prepareUploadFiles([unsupported, empty], ['filament'], t).rejected).toEqual([
-      'model.ply (not an STL, 3MF, or OBJ file)',
+      'model.ply (not an STL, 3MF, OBJ, or STEP file)',
       'empty.stl (over the 1 GB limit)',
     ])
   })
@@ -42,7 +42,7 @@ describe('prepareUploadFiles', () => {
 
 describe('uploadValidationError', () => {
   it('requires at least one entry', () => {
-    expect(uploadValidationError([], t)).toBe('Pick at least one STL, 3MF, or OBJ file first.')
+    expect(uploadValidationError([], t)).toBe('Pick at least one STL, 3MF, OBJ, or STEP file first.')
   })
 
   it('requires a print type for every entry', () => {

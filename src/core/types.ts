@@ -143,6 +143,8 @@ export type PrintRequest = {
   sourceImagePath?: string
   thumbnailPath?: string
   previewPath?: string
+  /** The STL tessellated from a CAD model, which stands in for it wherever a mesh is needed. */
+  meshPath?: string
   hasThumbnail: boolean
   requestedPrintType?: PrintType
   printerId?: string
@@ -220,6 +222,7 @@ export type PublicPrintRequest = Omit<
   | 'sourceImagePath'
   | 'thumbnailPath'
   | 'previewPath'
+  | 'meshPath'
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'
   | 'modelDimensions'
@@ -248,6 +251,7 @@ export type PublicPrintRequest = Omit<
   modelFormat?: ModelFormat
   hasSourceImage: boolean
   hasPreview: boolean
+  hasMesh: boolean
   printType?: PrintType
   requestedPrintType?: PrintType
   printer?: PrinterSummary
@@ -260,12 +264,16 @@ export type PublicPrintRequest = Omit<
   automaticEstimateTimeSource?: EstimateTimeSource
   estimatedMaterialUnit?: 'g' | 'ml'
   estimateGeometryStatus?: AssetGenerationJob['status']
+  estimateGeometryFailure?: AssetGenerationFailureKind
   groups: { id: string; name: string; color: PrintGroupColor; parentId?: string; status: string; count: number }[]
 }
 
 export type AssetGenerationStage = 'geometry' | 'thumbnail' | 'preview'
-/** `storage` failures are requeued when the workspace runtime next starts; `permanent` ones stay terminal. */
-export type AssetGenerationFailureKind = 'permanent' | 'storage'
+/**
+ * `storage` failures are requeued when the workspace runtime next starts; `permanent` ones stay terminal, and so do
+ * `too_large` ones, whose source is bigger than the generation memory budget lets its format convert.
+ */
+export type AssetGenerationFailureKind = 'permanent' | 'storage' | 'too_large'
 export type AssetGenerationOutcome =
   | { status: 'ready' | 'skipped'; path?: string; error?: string }
   | { status: 'failed'; error: string; failureKind: AssetGenerationFailureKind }
@@ -367,6 +375,7 @@ export type NewPrintRequest = Pick<
   | 'sourceImagePath'
   | 'thumbnailPath'
   | 'previewPath'
+  | 'meshPath'
   | 'printerId'
   | 'requestedPrintType'
   | 'automaticPrinterAssignment'
