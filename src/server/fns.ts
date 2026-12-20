@@ -50,7 +50,7 @@ import {
 import { managedStorageAvailable } from './managedStorage'
 import { storagePlans } from '../core/plans'
 import { billingAvailable } from './billing'
-import { nativePlatformFromUserAgent } from '../contracts/nativeBridge'
+import { NATIVE_PLATFORMS, nativePlatformFromUserAgent, parseNativeUserAgent, type NativeCapability } from '../contracts/nativeBridge'
 import { workflow } from '../core/workflow'
 import { activeItems } from '../core/inventory'
 import { DEFAULT_PRICE_CALCULATOR_SETTINGS, PRICE_CALCULATOR_SETTING } from '../core/priceCalculator'
@@ -237,10 +237,18 @@ const superAdmin = async (instance: Awaited<ReturnType<typeof app>>) => {
 /**
  * The providers this request's page may offer. The app's web view names its platform in every request's user agent, server
  * rendering included, and every shell version does, so a shell built before this check still gets no provider it can't use.
+ * The app gets providers only when the deployment allows it, the server can check that platform's app, and the shell says
+ * it runs the verified sign-in.
  */
 async function socialProvidersHere(instance: Awaited<ReturnType<typeof app>>, providers: SocialAuthProvider[]) {
-  const nativeApp = nativePlatformFromUserAgent(getRequest().headers.get('user-agent')) !== null
-  const nativeSocialSignIn = nativeApp && (await resolveNativeSocialSignInConfig(deploymentSettings(instance.repository))).enabled
+  const userAgent = getRequest().headers.get('user-agent')
+  const nativeApp = nativePlatformFromUserAgent(userAgent) !== null
+  const shell = nativeApp ? parseNativeUserAgent(userAgent) : null
+  const nativeSocialSignIn =
+    shell !== null &&
+    shell.capabilities.includes('verified-auth-session' satisfies NativeCapability) &&
+    instance.nativeAppBinding.platforms.has(shell.platform) &&
+    (await resolveNativeSocialSignInConfig(deploymentSettings(instance.repository))).enabled
   return offeredSocialProviders(providers, { nativeApp, nativeSocialSignIn })
 }
 
@@ -687,8 +695,10 @@ export const getIntegrationSettings = createServerFn({ method: 'GET' }).handler(
     for (const provider of SOCIAL_AUTH_PROVIDERS) {
       settings.providers[provider].linked = linked.includes(provider)
     }
-    const nativeSocialSignIn = (await resolveNativeSocialSignInConfig(deploymentSettings(instance.repository))).enabled
-    return { ...settings, nativeSocialSignIn }
+    const nativeAppPlatforms = NATIVE_PLATFORMS.filter((platform) => instance.nativeAppBinding.platforms.has(platform))
+    const nativeSocialSignIn =
+      nativeAppPlatforms.length > 0 && (await resolveNativeSocialSignInConfig(deploymentSettings(instance.repository))).enabled
+    return { ...settings, nativeSocialSignIn, nativeAppPlatforms }
   }),
 )
 
@@ -698,6 +708,9 @@ export const updateNativeSocialSignIn = createServerFn({ method: 'POST' })
     mutationRpc(async () => {
       const instance = await app()
       const identity = await superAdmin(instance)
+      if (data.enabled && instance.nativeAppBinding.platforms.size === 0) {
+        throw new Response(errors().auth.nativeAppBindingMissing, { status: 409 })
+      }
       const config = { enabled: data.enabled }
       await instance.repository.setDeploymentSetting(NATIVE_SOCIAL_SIGN_IN_SETTING, config)
       instance.telemetry.capture(identity.id, 'native_sign_in_configured', { enabled: data.enabled })

@@ -1337,8 +1337,11 @@ export const settings: typeof en = {
       name: 'Anbieter-Anmeldung in der mobilen App',
       detail:
         'Lässt die STL Quest-App Personen über den Browser des Telefons mit den oben genannten Anbietern anmelden. Solange es aus ist, bietet die App nur die Anmeldung mit Passwort an. Lassen Sie die Passwort-Anmeldung also für alle eingeschaltet, die die App nutzen.',
-      warning:
-        'Derzeit unsicher: Eine andere App auf demselben Telefon könnte diese Anmeldung übernehmen. Lassen Sie es aus, bis die App nachweisen kann, dass sie STL Quest ist.',
+      unbound:
+        'Hier nicht verfügbar: Diesem Server fehlen die Schlüssel, um zu prüfen, dass eine Anmeldung von der echten STL Quest-App kommt. Eine andere App auf dem Telefon könnte sie also übernehmen.',
+      bound: (platforms: string) => `Der Server prüft, dass jede Anmeldung von der echten STL Quest-App auf ${platforms} kommt.`,
+      platforms: { ios: 'iPhone', android: 'Android' },
+      platformList: (platforms: string[]) => platforms.join(' und '),
       toggle: 'Anbieter-Anmeldung in der mobilen App erlauben',
     },
     provider: {

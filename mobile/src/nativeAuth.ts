@@ -2,10 +2,8 @@ import { SOCIAL_AUTH_PROVIDERS, type SocialAuthProvider } from '../../src/core/s
 import {
   isNativeAuthNext,
   NATIVE_AUTH_ACTIONS,
-  NATIVE_AUTH_CALLBACK,
   NATIVE_AUTH_ERROR_QUERY,
   NATIVE_AUTH_SUCCESS_QUERY,
-  nativeAuthErrorCode,
   PKCE_VALUE,
   type NativeAuthAction,
 } from '../../src/contracts/nativeAuth.ts'
@@ -17,8 +15,6 @@ export const PENDING_AUTH_KEY = 'stlquest.native-auth.pending'
 
 /** Longer than the server gives the provider, so the shell never drops a sign-in the server would still answer. */
 const PROVIDER_MILLISECONDS = 15 * 60 * 1000
-/** As long as the server keeps an answer, so a stored answer is dropped once nobody could collect it. */
-const EXCHANGE_MILLISECONDS = 3 * 60 * 1000
 
 export type AuthSessionRequest = Omit<NativeAuthSessionMessage, 'type'>
 
@@ -83,50 +79,6 @@ export async function pendingNativeAuth(
   const verifier = base64url(randomBytes(32))
   const challenge = base64url(await sha256(verifier))
   return { ...request, challenge, verifier, expiresAt: now + PROVIDER_MILLISECONDS }
-}
-
-/** The page the system browser opens, which starts the provider's sign-in for the shell. */
-export function nativeAuthStartUrl(pending: PendingNativeAuth, appUrl = APP_URL) {
-  const url = new URL('native-auth', appUrl)
-  url.search = new URLSearchParams({
-    action: pending.action,
-    challenge: pending.challenge,
-    next: pending.next,
-    provider: pending.provider,
-    ...(pending.requestSignUp ? { requestSignUp: 'true' } : {}),
-  }).toString()
-  return url.toString()
-}
-
-/** Whether `url` is the system browser's answer to this shell's sign-ins, before anything checks it. */
-export function isNativeAuthCallback(url: string) {
-  const parsed = URL.parse(url)
-  const callback = new URL(NATIVE_AUTH_CALLBACK)
-  return parsed?.protocol === callback.protocol && parsed.host === callback.host && parsed.pathname === callback.pathname
-}
-
-/**
- * Reads the system browser's answer against the sign-in in flight. An answer that names another challenge, or arrives with
- * no sign-in in flight, is ignored, so an old answer Android hands over again on a later launch, or one another app sends
- * to the scheme, leaves the sign-in in flight alone. An answer that names the challenge but not the rest of the request is
- * refused.
- */
-export function readNativeAuthCallback(
-  url: string,
-  pending: PendingNativeAuth | null,
-  now = Date.now(),
-): { kind: 'answer'; pending: PendingNativeAuth } | { kind: 'refused'; error: string } | { kind: 'ignored' } {
-  const query = URL.parse(url)?.searchParams
-  if (!query || !isNativeAuthCallback(url) || !pending || query.get('challenge') !== pending.challenge) return { kind: 'ignored' }
-  const repeats = query.get('action') === pending.action && query.get('next') === pending.next && query.get('provider') === pending.provider
-  if (!repeats) return { kind: 'refused', error: 'authentication_failed' }
-  const id = query.get('id')
-  const token = query.get('token')
-  if (!id || !token || !ANSWER_VALUE.test(id) || !ANSWER_VALUE.test(token)) {
-    return { kind: 'refused', error: nativeAuthErrorCode(query.get('error') ?? undefined) }
-  }
-  const answer = { id, token, verifier: pending.verifier, next: pending.next }
-  return { kind: 'answer', pending: { ...pending, answer, expiresAt: now + EXCHANGE_MILLISECONDS } }
 }
 
 /** The pending sign-in SecureStore held, or null when there is none, it lapsed, or it is not one this shell wrote. */

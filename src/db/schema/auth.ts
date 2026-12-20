@@ -203,6 +203,19 @@ export const verification = sqliteTable(
   (table) => [index('verification_identifier_idx').on(table.identifier)],
 )
 
+/**
+ * An App Attest key the iOS app proved to this server, by Apple's identifier for it, with the counter its last accepted
+ * assertion reached. Deployment-wide like the other Better Auth tables: a key belongs to an install, not a workspace.
+ */
+export const nativeAppKey = sqliteTable('nativeAppKey', {
+  id: text().primaryKey().notNull(),
+  keyId: text().notNull().unique(),
+  publicKey: text().notNull(),
+  counter: integer().notNull(),
+  environment: text({ enum: ['development', 'production'] }).notNull(),
+  createdAt: isoDate().notNull(),
+})
+
 export const rateLimit = sqliteTable(
   'rateLimit',
   {

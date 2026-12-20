@@ -9,15 +9,27 @@ import { appPath } from '../basePath'
 import { SOCIAL_AUTH_PROVIDERS } from '../core/auth'
 import {
   isNativeAuthNext,
+  NATIVE_AUTH_ACTIONS,
   NATIVE_AUTH_ERROR_CODE,
   NATIVE_AUTH_ERROR_QUERY,
+  NATIVE_AUTH_RETURN_ATTEMPT,
+  NATIVE_AUTH_RETURN_ERROR,
+  NATIVE_AUTH_RETURN_PATH,
   NATIVE_AUTH_SUCCESS_QUERY,
+  nativeAuthErrorCode,
+  nativeAuthKeyClientData,
+  nativeAuthStartClientData,
   PKCE_VALUE,
 } from '../contracts/nativeAuth'
+import { NATIVE_PLATFORMS, type NativePlatform } from '../contracts/nativeBridge'
+import type { AppAttestEnvironment } from './appAttest'
 import { authInviteToken, withAuthInvite } from './authInvite'
 import { copyRequest } from './copyRequest'
+import type { AppAttestKeys, NativeAppBinding } from './nativeAttestation'
 import { isSameOriginRequest } from './origins'
 
+/** How long a shell has to spend the nonce it asked for on a key or a start. */
+const NONCE_MINUTES = 5
 /** How long the shell has to collect a sign-in the provider's callback left for it. */
 const EXCHANGE_MINUTES = 3
 /** How long the person has at the provider, consent screens included; longer than the exchange lives. */
@@ -30,36 +42,67 @@ const ANSWER_WAIT_MS = 5000
 const MARKER_SECONDS = 30
 const ANSWER_POLL_MS = 250
 /**
+ * Marks every start, answer and exchange this protocol stores, so one a server before the app binding stored, whose
+ * answer went to whichever app claimed the old custom scheme, is never honoured.
+ */
+const PROTOCOL = 2
+/**
  * The two endpoints a shell's WebView posts its answer to. Its form navigation may carry a `null` origin, so these alone
  * accept one without a named origin when the browser otherwise vouches for this application; any origin a request does
  * name must still be this application's.
  */
 const PROOF_ENDPOINTS = new Set(['/native-auth-token/exchange', '/native-auth-token/consume'])
-/** The refusal the shell is given, and the code the page hands back, while the deployment keeps native social sign-in off. */
+/** The refusal the shell is given, and the code the return carries, while the deployment keeps native social sign-in off. */
 const NATIVE_SIGN_IN_OFF = 'native_sign_in_off'
+/** The refusal of a start or key whose proof does not show it came from the STL Quest app. */
+const APP_NOT_PROVEN = 'app_not_proven'
 
 /** Read on every step, so turning the setting off also strands each sign-in already under way. */
 type NativeSocialSignInAllowed = () => Promise<boolean>
 
+const ATTEMPT = z.string().min(32).max(128)
+const NONCE = z.string().regex(/^[\w-]{43}$/)
 const asked = z.object({
-  action: z.enum(['link', 'sign-in']),
+  action: z.enum(NATIVE_AUTH_ACTIONS),
   challenge: z.string().regex(PKCE_VALUE),
   provider: z.enum(SOCIAL_AUTH_PROVIDERS),
   next: z.string().refine(isNativeAuthNext),
 })
-const startBody = asked.extend({ requestSignUp: z.boolean().optional() })
-const startedSchema = startBody.extend({ codeVerifier: z.string(), idTokenNonce: z.string().optional() })
+const nonceBody = z.object({ platform: z.enum(NATIVE_PLATFORMS) })
+const keyBody = z.object({
+  nonce: NONCE,
+  // Apple's key identifier: the SHA-256 of the key, in base64.
+  keyId: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
+  attestation: z.string().min(1).max(16_384),
+})
+const startBody = asked.extend({
+  platform: z.enum(NATIVE_PLATFORMS),
+  nonce: NONCE,
+  requestSignUp: z.boolean(),
+  keyId: keyBody.shape.keyId.optional(),
+  assertion: z.string().min(1).max(4096).optional(),
+  integrityToken: z.string().min(1).max(16_384).optional(),
+})
+const startedSchema = asked.extend({
+  protocol: z.literal(PROTOCOL),
+  requestSignUp: z.boolean(),
+  codeVerifier: z.string(),
+  idTokenNonce: z.string().optional(),
+  /** The attempt's id, which the return names, and where its answer is stored, fixed when the shell was given its token. */
+  attempt: ATTEMPT,
+  exchange: z.string(),
+})
 type Started = z.infer<typeof startedSchema>
 
 /**
- * What the browser the shell opened leaves for that shell, and never keeps itself: anyone can send an address that opens
- * that browser, so it is never signed in and links nothing. Only the shell that asked holds the verifier that collects it.
+ * What the browser the shell opened leaves for that shell, and never keeps itself: the browser is never signed in and links
+ * nothing. Only the shell that proved its start holds the attempt's token and the verifier that collect it.
  */
 const exchangeRecordSchema = z.discriminatedUnion('action', [
   /** A session the provider's sign-in created, for the shell's WebView to take. */
-  asked.extend({ action: z.literal('sign-in'), sessionToken: z.string().min(1), userId: z.string().min(1) }),
+  asked.extend({ protocol: z.literal(PROTOCOL), action: z.literal('sign-in'), sessionToken: z.string().min(1), userId: z.string().min(1) }),
   /** Proof of who signed in to the provider, for the shell, signed in itself, to link to its own account. */
-  asked.extend({ action: z.literal('link'), proof: z.string().min(1) }),
+  asked.extend({ protocol: z.literal(PROTOCOL), action: z.literal('link'), proof: z.string().min(1) }),
 ])
 type ExchangeRecord = z.infer<typeof exchangeRecordSchema>
 const proofSchema = z.object({
@@ -69,42 +112,36 @@ const proofSchema = z.object({
   scopes: z.array(z.string()).optional(),
 })
 const exchangeBody = z.object({
-  id: z.string().min(32).max(128),
-  token: z.string().min(32).max(128),
+  id: ATTEMPT,
+  token: ATTEMPT,
   verifier: z.string().regex(PKCE_VALUE),
   navigation: z.literal('1').optional(),
 })
 
+const nonceIdentifier = (nonce: string) => `native-auth-nonce:${nonce}`
 const startedIdentifier = (state: string) => `native-auth-state:${state}`
 const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('base64url')
 /** The exchange is found by its id and the hash of its token, so a leaked row cannot be collected. */
 const exchangeIdentifier = (id: string, token: string) => `native-auth:${id}:${sha256(token)}`
 const randomToken = (bytes: number) => crypto.randomBytes(bytes).toString('base64url')
 
-/** Where the browser returns to the page that hands the shell its answer; the answer rides in the fragment, which no server logs. */
-function pageReturn(baseURL: string, started: Started, answer: { id: string; token: string } | { error: string }) {
-  const page = new URL(appPath('/native-auth'), new URL(baseURL).origin)
-  page.search = new URLSearchParams({
-    action: started.action,
-    challenge: started.challenge,
-    complete: 'true',
-    next: started.next,
-    provider: started.provider,
-    ...('error' in answer ? { error: answer.error } : {}),
-  }).toString()
-  if ('id' in answer) page.hash = new URLSearchParams(answer).toString()
+/** Where the browser hands control back to the app: the attempt the provider answered, and why it was refused if it was. */
+function shellReturn(baseURL: string, started: Started, error?: string) {
+  const page = new URL(appPath(NATIVE_AUTH_RETURN_PATH), new URL(baseURL).origin)
+  page.searchParams.set(NATIVE_AUTH_RETURN_ATTEMPT, started.attempt)
+  if (error) page.searchParams.set(NATIVE_AUTH_RETURN_ERROR, nativeAuthErrorCode(error))
   return page.toString()
 }
 
 /**
  * Where a callback's answer is kept, under the state and the provider's code together: the state alone shows in the
  * provider's address, but only the browser the provider sent back holds the code. A callback without a code keeps
- * nothing, since its state alone would then fetch the answer and the destination it names.
+ * nothing, since its state alone would then fetch the answer.
  */
 const answerKey = (state: string, code: unknown) => (typeof code === 'string' && code ? sha256(`${state}\0${code}`) : null)
-const answeredIdentifier = (key: string) => `native-auth-answer:${key}`
+const answeredIdentifier = (key: string) => `native-auth-answer:${PROTOCOL}:${key}`
 /** Marks a callback still asking the provider, so only a repeat of one waits for its answer. */
-const answeringIdentifier = (key: string) => `native-auth-answering:${key}`
+const answeringIdentifier = (key: string) => `native-auth-answering:${PROTOCOL}:${key}`
 /** The one poll per callback on this server, however many times the browser repeats it, and when it may stop. */
 const waits = new Map<string, { answer: Promise<string | null>; deadline: number }>()
 
@@ -175,22 +212,21 @@ async function repeatedAnswer(context: GenericEndpointContext, key: string | nul
   }
 }
 
-/** An answer turned into the refusal: the same page with `native_sign_in_off` and no exchange token. */
+/** An answer turned into the refusal: the same return, refused with `native_sign_in_off`. */
 function refusedAnswer(answer: string) {
   const page = new URL(answer)
-  page.hash = ''
-  page.searchParams.set('error', NATIVE_SIGN_IN_OFF)
+  page.searchParams.set(NATIVE_AUTH_RETURN_ERROR, NATIVE_SIGN_IN_OFF)
   return page.toString()
 }
 
 /**
- * The provider's answer to what the shell started, or the answer it was already given when the browser repeats the
- * callback, or null for a callback the site started or nobody did. A sign-in gets its session stored for the shell to
- * collect; this browser is given none.
+ * The return for what the shell started, or the return it was already given when the browser repeats the callback, or
+ * null for a callback the site started or nobody did. A sign-in gets its session stored for the shell to collect; this
+ * browser is given none.
  *
- * The answer is kept for a short while, so a browser that sends the same callback again, as an Android system browser
- * can, is sent to the same page instead of failing on the state the first one consumed. It carries the exchange token,
- * so it is stored encrypted; collecting a sign-in from it still needs the verifier only the shell holds.
+ * The return is kept for a short while, so a browser that sends the same callback again, as an Android system browser
+ * can, is sent to the same return instead of failing on the state the first one consumed. It names the attempt, so it is
+ * stored encrypted; collecting the attempt still needs its token and the verifier only the shell holds.
  */
 async function answerShell(context: GenericEndpointContext, state: string, allowed: NativeSocialSignInAllowed) {
   const internal = context.context.internalAdapter
@@ -263,19 +299,19 @@ function providerUser(value: string | undefined) {
 
 /** Runs the checks Better Auth's own callback runs on the provider's answer, then signs the person in without a cookie. */
 async function answerStarted(context: GenericEndpointContext, started: Started, allowed: NativeSocialSignInAllowed) {
-  const back = (answer: Parameters<typeof pageReturn>[2]) => pageReturn(context.context.baseURL, started, answer)
+  const back = (error?: string) => shellReturn(context.context.baseURL, started, error)
   // A sign-in started before native social sign-in went off gets no session.
-  if (!(await allowed())) return back({ error: NATIVE_SIGN_IN_OFF })
+  if (!(await allowed())) return back(NATIVE_SIGN_IN_OFF)
   const query = callbackQuery.parse(context.query)
   const provider = context.context.socialProviders.find((candidate) => candidate.id === started.provider)
   // The path names the provider the site's own rules read, such as whether OpenID Connect may sign people up, so it must
   // be the one this sign-in started with.
-  if (context.params?.id !== started.provider) return back({ error: 'provider_refused' })
+  if (context.params?.id !== started.provider) return back('provider_refused')
   // A provider that sends back no code says why, such as `access_denied` when the person cancelled.
-  if (!query.code) return back({ error: query.error && NATIVE_AUTH_ERROR_CODE.test(query.error) ? query.error : 'provider_refused' })
-  if (!provider) return back({ error: 'provider_refused' })
-  if (query.iss && provider.issuer && query.iss !== provider.issuer) return back({ error: 'issuer_mismatch' })
-  if (provider.requiresIdTokenNonce && !started.idTokenNonce) return back({ error: 'provider_refused' })
+  if (!query.code) return back(query.error && NATIVE_AUTH_ERROR_CODE.test(query.error) ? query.error : 'provider_refused')
+  if (!provider) return back('provider_refused')
+  if (query.iss && provider.issuer && query.iss !== provider.issuer) return back('issuer_mismatch')
+  if (provider.requiresIdTokenNonce && !started.idTokenNonce) return back('provider_refused')
   try {
     const tokens = await provider.validateAuthorizationCode({
       code: query.code,
@@ -284,20 +320,25 @@ async function answerStarted(context: GenericEndpointContext, started: Started, 
     })
     const result =
       tokens && (await provider.getUserInfo({ ...tokens, user: providerUser(query.user), expectedIdTokenNonce: started.idTokenNonce }))
-    if (!tokens || !result?.user) return back({ error: 'provider_refused' })
+    if (!tokens || !result?.user) return back('provider_refused')
     // Kept exactly as the provider names it, as Better Auth's own callback does, so it matches the account a web sign-in linked.
     const accountId = String(await provider.accountSubject({ tokens, profile: result.data }))
-    if (!accountId.trim() || accountId === 'undefined' || accountId === 'null') return back({ error: 'provider_refused' })
+    if (!accountId.trim() || accountId === 'undefined' || accountId === 'null') return back('provider_refused')
     const account = { providerId: provider.id, accountId, ...tokens, scope: tokens.scopes?.join(',') }
     const expiresAt = new Date(Date.now() + EXCHANGE_MINUTES * 60 * 1000)
-    const shell = { challenge: started.challenge, provider: started.provider, next: started.next }
+    const shell: Pick<ExchangeRecord, 'protocol' | 'challenge' | 'provider' | 'next'> = {
+      protocol: PROTOCOL,
+      challenge: started.challenge,
+      provider: started.provider,
+      next: started.next,
+    }
     let record: ExchangeRecord
     if (started.action === 'link') {
       const proof: z.input<typeof proofSchema> = { account, userInfo: result.user, profile: { ...result.data }, scopes: tokens.scopes }
       // The provider's tokens rest here until the shell collects them.
       record = { ...shell, action: 'link', proof: await symmetricEncrypt({ key: context.context.secret, data: JSON.stringify(proof) }) }
     } else {
-      if (!result.user.email) return back({ error: 'email_not_found' })
+      if (!result.user.email) return back('email_not_found')
       const email = result.user.email
       // This browser holds no invite cookie of the shell's, so an invite the sign-up continues to is named by where it goes.
       const signedIn = await withAuthInvite(nextInvite(started.next) ?? authInviteToken(), () =>
@@ -310,23 +351,21 @@ async function answerStarted(context: GenericEndpointContext, started: Started, 
           source: { method: 'oauth', oauth: { providerId: provider.id, profile: { ...result.data } } },
         }),
       )
-      if (signedIn.error || !signedIn.data) return back({ error: (signedIn.error ?? 'provider_refused').split(' ').join('_') })
+      if (signedIn.error || !signedIn.data) return back((signedIn.error ?? 'provider_refused').split(' ').join('_'))
       // A session nobody collects lapses with its answer; collecting it gives it the deployment's usual lifetime.
       await context.context.internalAdapter.updateSession(signedIn.data.session.token, { expiresAt })
       record = { ...shell, action: 'sign-in', sessionToken: signedIn.data.session.token, userId: signedIn.data.user.id }
     }
-    const id = randomToken(24)
-    const token = randomToken(32)
     await context.context.internalAdapter.createVerificationValue({
-      identifier: exchangeIdentifier(id, token),
+      identifier: started.exchange,
       value: JSON.stringify(record),
       expiresAt,
     })
-    return back({ id, token })
+    return back()
   } catch (error) {
-    if (isAPIError(error) && typeof error.body?.code === 'string') return back({ error: error.body.code.toLowerCase() })
+    if (isAPIError(error) && typeof error.body?.code === 'string') return back(error.body.code.toLowerCase())
     context.context.logger.error('Native provider answer failed', error)
-    return back({ error: 'provider_refused' })
+    return back('provider_refused')
   }
 }
 
@@ -403,17 +442,68 @@ function nativeAuthProofRequest(request: Request, baseURL: string) {
   return copyRequest(request, request.url, headers)
 }
 
+type AppKeyRow = { keyId: string; publicKey: string; counter: number }
+
+/** The App Attest keys, in the table this plugin declares, read and written through Better Auth's own adapter. */
+function appAttestKeys(context: GenericEndpointContext): AppAttestKeys {
+  const adapter = context.context.adapter
+  const model = 'nativeAppKey'
+  return {
+    find: async (keyId, environment) => {
+      const where = [
+        { field: 'keyId', value: keyId },
+        { field: 'environment', value: environment },
+      ]
+      const row = await adapter.findOne<AppKeyRow>({ model, where })
+      return row ? { keyId: row.keyId, publicKey: row.publicKey, counter: row.counter } : null
+    },
+    save: async (key, environment: AppAttestEnvironment) => {
+      // An install that attests the same key again starts its counter over, as Apple does.
+      await adapter.delete({ model, where: [{ field: 'keyId', value: key.keyId }] })
+      await adapter.create({ model, data: { ...key, environment, createdAt: new Date() } })
+    },
+    advance: async (keyId, from, to) => {
+      const where = [
+        { field: 'keyId', value: keyId },
+        { field: 'counter', value: from },
+      ]
+      return (await adapter.updateMany({ model, where, update: { counter: to } })) === 1
+    },
+  }
+}
+
 /**
  * Signs a person in through their provider in the system browser the native app opens, since providers refuse an
  * embedded WebView. The browser never receives the session: the callback stores it for the app to collect with the
- * PKCE verifier only the app holds.
+ * attempt's token and the PKCE verifier only the app holds.
  *
- * Any installed app can claim the scheme the answer comes back on and start a sign-in with a verifier of its own, so every
- * step refuses while `allowed` says the deployment keeps native social sign-in off. Password sign-in is untouched.
+ * Only the real STL Quest app may start one. It asks for a nonce, then proves the start, nonce and PKCE challenge
+ * included, with App Attest on iOS or Play Integrity on Android, as `binding` checks. The provider's callback hands
+ * control back through an https return only the real app receives, which carries nothing worth collecting. Every step
+ * refuses while `allowed` says the deployment keeps native social sign-in off, or while `binding` binds no platform.
+ * Password sign-in is untouched.
  */
-export function nativeAuthToken({ allowed }: { allowed: NativeSocialSignInAllowed }) {
+export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSignInAllowed; binding: NativeAppBinding }) {
+  const on = async () => binding.platforms.size > 0 && (await allowed())
+  const bound = async (platform: NativePlatform) => binding.platforms.has(platform) && (await allowed())
+  /** Spends a nonce whatever the proof that comes with it, so a failed proof still burns it. */
+  const spendNonce = async (context: GenericEndpointContext, nonce: string, platform: NativePlatform) => {
+    const stored = await context.context.internalAdapter.consumeVerificationValue(nonceIdentifier(nonce))
+    return Boolean(stored && stored.expiresAt > new Date() && stored.value === platform)
+  }
   return {
     id: 'stlquest-native-auth-token',
+    schema: {
+      nativeAppKey: {
+        fields: {
+          keyId: { type: 'string', required: true, unique: true },
+          publicKey: { type: 'string', required: true },
+          counter: { type: 'number', required: true },
+          environment: { type: 'string', required: true },
+          createdAt: { type: 'date', required: true },
+        },
+      },
+    } as const,
     onRequest: async (request: Request, context: AuthContext) => {
       const normalized = nativeAuthProofRequest(request, context.baseURL)
       if (normalized instanceof Response) return { response: normalized }
@@ -426,24 +516,61 @@ export function nativeAuthToken({ allowed }: { allowed: NativeSocialSignInAllowe
             Boolean(context.path?.startsWith('/callback/')) && context.method === 'GET',
           handler: createAuthMiddleware(async (context) => {
             const state: unknown = context.query?.state
-            const answer = typeof state === 'string' ? await answerShell(context, state, allowed) : null
-            // A repeat after native social sign-in went off gets the refusal, not the exchange token the first was given.
-            if (answer) throw context.redirect((await allowed()) ? answer : refusedAnswer(answer))
+            const answer = typeof state === 'string' ? await answerShell(context, state, on) : null
+            // A repeat after native social sign-in went off gets the refusal, not the return the first was given.
+            if (answer) throw context.redirect((await on()) ? answer : refusedAnswer(answer))
           }),
         },
       ],
     },
     endpoints: {
+      /** A single-use nonce for the shell's next key or start, with what the shell needs to prove it. */
+      nativeAuthNonce: createAuthEndpoint('/native-auth-token/nonce', { method: 'POST', body: nonceBody }, async (context) => {
+        if (!(await bound(context.body.platform))) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
+        const nonce = randomToken(32)
+        await context.context.internalAdapter.createVerificationValue({
+          identifier: nonceIdentifier(nonce),
+          value: context.body.platform,
+          expiresAt: new Date(Date.now() + NONCE_MINUTES * 60 * 1000),
+        })
+        context.setHeader('cache-control', 'no-store')
+        return context.json({ nonce, ...binding.shellSettings(context.body.platform) })
+      }),
+      /** Keeps an iOS install's App Attest key once Apple's attestation of it holds. */
+      registerNativeAppKey: createAuthEndpoint('/native-auth-token/key', { method: 'POST', body: keyBody }, async (context) => {
+        if (!(await bound('ios'))) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
+        const { nonce, keyId, attestation } = context.body
+        if (!(await spendNonce(context, nonce, 'ios'))) throw context.error('FORBIDDEN', { message: APP_NOT_PROVEN })
+        const challenge = nativeAuthKeyClientData({ origin: new URL(context.context.baseURL).origin, nonce, keyId })
+        if (!(await binding.registerKey(appAttestKeys(context), { keyId, attestation, challenge })))
+          throw context.error('FORBIDDEN', { message: APP_NOT_PROVEN })
+        return context.json({ ok: true })
+      }),
       startNativeAuth: createAuthEndpoint('/native-auth-token/start', { method: 'POST', body: startBody }, async (context) => {
-        if (!(await allowed())) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
-        const provider = context.context.socialProviders.find((candidate) => candidate.id === context.body.provider)
+        const { platform, nonce, keyId, assertion, integrityToken, ...request } = context.body
+        if (!(await bound(platform))) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
+        if (!(await spendNonce(context, nonce, platform))) throw context.error('FORBIDDEN', { message: APP_NOT_PROVEN })
+        const clientData = nativeAuthStartClientData({ platform, origin: new URL(context.context.baseURL).origin, nonce, ...request })
+        if (!(await binding.verifyStart(appAttestKeys(context), platform, { keyId, assertion, integrityToken }, clientData)))
+          throw context.error('FORBIDDEN', { message: APP_NOT_PROVEN })
+        const provider = context.context.socialProviders.find((candidate) => candidate.id === request.provider)
         if (!provider) throw context.error('BAD_REQUEST', { message: 'Provider is not available' })
         const state = randomToken(32)
         const codeVerifier = randomToken(64)
         const idTokenNonce = generateIdTokenNonce(provider)
+        const attempt = randomToken(24)
+        const token = randomToken(32)
+        const started: Started = {
+          ...request,
+          protocol: PROTOCOL,
+          codeVerifier,
+          idTokenNonce,
+          attempt,
+          exchange: exchangeIdentifier(attempt, token),
+        }
         await context.context.internalAdapter.createVerificationValue({
           identifier: startedIdentifier(state),
-          value: JSON.stringify({ ...context.body, codeVerifier, idTokenNonce } satisfies Started),
+          value: JSON.stringify(started),
           expiresAt: new Date(Date.now() + PROVIDER_MINUTES * 60 * 1000),
         })
         const url = await provider.createAuthorizationURL({
@@ -452,7 +579,8 @@ export function nativeAuthToken({ allowed }: { allowed: NativeSocialSignInAllowe
           idTokenNonce,
           redirectURI: `${context.context.baseURL}${getOAuthCallbackPath(provider)}`,
         })
-        return context.json({ url: url.toString() })
+        context.setHeader('cache-control', 'no-store')
+        return context.json({ url: url.toString(), id: attempt, token })
       }),
       exchangeNativeAuthToken: createAuthEndpoint(
         '/native-auth-token/exchange',
@@ -468,7 +596,7 @@ export function nativeAuthToken({ allowed }: { allowed: NativeSocialSignInAllowe
           }
           const refuse = (message: string, status: 'BAD_REQUEST' | 'FORBIDDEN' = 'BAD_REQUEST') =>
             context.body.navigation === '1' ? land('/sign-in', NATIVE_AUTH_ERROR_QUERY) : context.error(status, { message })
-          if (!(await allowed())) throw refuse(NATIVE_SIGN_IN_OFF, 'FORBIDDEN')
+          if (!(await on())) throw refuse(NATIVE_SIGN_IN_OFF, 'FORBIDDEN')
           const record = await exchangeRecord(context, exchangeIdentifier(context.body.id, context.body.token))
           if (!record || !hasChallenge(record, context.body.verifier)) throw refuse('Invalid token')
           if (record.action === 'link') {
@@ -491,7 +619,7 @@ export function nativeAuthToken({ allowed }: { allowed: NativeSocialSignInAllowe
       ),
       /** Spends the answer once the shell has taken it, so nobody, the shell included, collects it again. */
       consumeNativeAuthToken: createAuthEndpoint('/native-auth-token/consume', { method: 'POST', body: exchangeBody }, async (context) => {
-        if (!(await allowed())) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
+        if (!(await on())) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
         const identifier = exchangeIdentifier(context.body.id, context.body.token)
         const record = await exchangeRecord(context, identifier)
         if (!record || !hasChallenge(record, context.body.verifier)) throw context.error('BAD_REQUEST', { message: 'Invalid token' })

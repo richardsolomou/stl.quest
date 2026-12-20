@@ -29,8 +29,8 @@ export const auth: typeof en = {
     setUp: 'Configurer STL Quest',
   },
   native: {
-    completing: 'Connexion en cours',
-    completingDescription: 'Vous allez revenir dans l’application STL Quest dans un instant.',
+    returning: 'Continuez dans l’application STL Quest',
+    returningDescription: 'Si l’application ne s’est pas ouverte, fermez cette fenêtre et ouvrez STL Quest pour terminer la connexion.',
     failed: 'La connexion n’a pas abouti',
     failedDescription: 'Fermez cette fenêtre, revenez dans l’application STL Quest et réessayez.',
   },

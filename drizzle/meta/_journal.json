@@ -498,6 +498,13 @@
       "when": 1797730280293,
       "tag": "0070_store_connection_shop",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1797738552610,
+      "tag": "0071_native_app_keys",
+      "breakpoints": true
     }
   ]
 }

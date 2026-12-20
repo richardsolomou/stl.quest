@@ -30,8 +30,9 @@ export const auth: typeof en = {
     setUp: 'STL Quest einrichten',
   },
   native: {
-    completing: 'Anmeldung wird abgeschlossen',
-    completingDescription: 'Sie kehren gleich zur STL-Quest-App zurück.',
+    returning: 'Weiter in der STL-Quest-App',
+    returningDescription:
+      'Falls sich die App nicht geöffnet hat, schließen Sie dieses Fenster und öffnen Sie STL Quest, um die Anmeldung abzuschließen.',
     failed: 'Anmeldung nicht abgeschlossen',
     failedDescription: 'Schließen Sie dieses Fenster, kehren Sie zur STL-Quest-App zurück und versuchen Sie es erneut.',
   },

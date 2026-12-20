@@ -42,6 +42,8 @@ export const server: typeof en = {
     lastSignInMethod: 'die letzte aktivierte Anmeldemethode kann nicht entfernt werden',
     passwordControlledByEnvironment: 'die Anmeldung mit Passwort wird durch die Umgebung der Installation gesteuert',
     socialProviderBeforeDisablingPasswords: 'aktivieren und testen Sie einen Anmeldeanbieter, bevor Sie Passwörter deaktivieren',
+    nativeAppBindingMissing:
+      'die Anbieter-Anmeldung in der mobilen App braucht die Schlüssel zur App-Bestätigung, die diesem Server fehlen',
     linkProviderBeforeDisablingPasswords:
       'verknüpfen Sie das aktuelle Administratorkonto mit einem aktivierten Anmeldeanbieter, bevor Sie Passwörter deaktivieren',
     passwordBeforeChangingOnlyProvider: 'aktivieren Sie die Anmeldung mit Passwort, bevor Sie den einzigen aktiven Anmeldeanbieter ändern',

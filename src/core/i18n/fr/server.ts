@@ -41,6 +41,8 @@ export const server: typeof en = {
     lastSignInMethod: 'impossible de retirer la dernière méthode de connexion activée',
     passwordControlledByEnvironment: 'l’authentification par mot de passe est gérée par l’environnement de déploiement',
     socialProviderBeforeDisablingPasswords: 'activez et testez un fournisseur de connexion avant de désactiver les mots de passe',
+    nativeAppBindingMissing:
+      'la connexion par fournisseur dans l’application mobile exige les clés d’attestation de l’application, absentes de ce serveur',
     linkProviderBeforeDisablingPasswords:
       'associez le compte administrateur actuel à un fournisseur de connexion activé avant de désactiver les mots de passe',
     passwordBeforeChangingOnlyProvider:

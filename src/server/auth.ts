@@ -31,6 +31,7 @@ import { copyRequest } from './copyRequest'
 import { hostedDeployment } from './hosted'
 import { stripeBillingPlugin } from './billing'
 import { OIDC_DISCOVERY_TIMEOUT_MS } from './integrations'
+import { nativeAppBinding, type NativeAppBinding } from './nativeAttestation'
 import { nativeAuthToken } from './nativeAuthToken'
 import { additionalOrigins, publicOrigin, trustedOrigins } from './origins'
 import { requestLocale, serverMessages } from './locale'
@@ -150,6 +151,8 @@ export function createAuth(
     selfSignupAllowed?: () => Promise<boolean>
     /** Whether the app may sign people in with a provider through the system browser; off when not given. */
     nativeSocialSignInAllowed?: () => Promise<boolean>
+    /** What proves a native sign-in start came from the real app; read from the environment when not given. */
+    nativeAppBinding?: NativeAppBinding
     inviteClaimable?: (token: string, email: string) => Promise<boolean>
     auth?: AuthAdapterConfig
     email?: EmailDelivery
@@ -230,6 +233,10 @@ export function createAuth(
         '/request-password-reset': { window: 60, max: 5 },
         '/send-verification-email': { window: 60, max: 5 },
         '/admin/set-user-password': { window: 60, max: 10 },
+        // Each Android start costs a Play Integrity decode from a daily quota, and each iOS key one Apple check.
+        '/native-auth-token/nonce': { window: 60, max: 10 },
+        '/native-auth-token/key': { window: 60, max: 10 },
+        '/native-auth-token/start': { window: 60, max: 10 },
       },
     },
     trustedOrigins: apple ? originsFor : configuredOrigins,
@@ -336,7 +343,10 @@ export function createAuth(
       }),
       organizations,
       twoFactor({ issuer: 'STL Quest', allowPasswordless: true }),
-      nativeAuthToken({ allowed: options?.nativeSocialSignInAllowed ?? (async () => false) }),
+      nativeAuthToken({
+        allowed: options?.nativeSocialSignInAllowed ?? (async () => false),
+        binding: options?.nativeAppBinding ?? nativeAppBinding(),
+      }),
       ...(oidc ? [oidc] : []),
       ...(billing ? [billing] : []),
     ],

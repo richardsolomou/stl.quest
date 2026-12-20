@@ -1333,8 +1333,11 @@ export const settings: typeof en = {
       name: 'Connexion par fournisseur dans l’application mobile',
       detail:
         'Permet à l’application STL Quest de connecter les personnes avec les fournisseurs ci-dessus via le navigateur du téléphone. Tant qu’elle est désactivée, l’application ne propose que la connexion par mot de passe : gardez donc la connexion par mot de passe activée pour les personnes qui utilisent l’application.',
-      warning:
-        'Risqué pour l’instant : une autre application du même téléphone pourrait s’emparer de cette connexion. Laissez-la désactivée jusqu’à ce que l’application puisse prouver qu’elle est STL Quest.',
+      unbound:
+        'Indisponible ici : ce serveur n’a pas les clés pour vérifier qu’une connexion vient de la vraie application STL Quest, donc une autre application du téléphone pourrait s’en emparer.',
+      bound: (platforms: string) => `Le serveur vérifie que chaque connexion vient de la vraie application STL Quest sur ${platforms}.`,
+      platforms: { ios: 'iPhone', android: 'Android' },
+      platformList: (platforms: string[]) => platforms.join(' et '),
       toggle: 'Autoriser la connexion par fournisseur dans l’application mobile',
     },
     provider: {

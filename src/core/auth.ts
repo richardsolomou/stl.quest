@@ -91,7 +91,8 @@ export type SignInCapabilities = AuthCapabilities & { selfSignup: boolean }
 
 /**
  * The providers a page may offer to sign in with or link. The app's web view cannot finish a provider's sign-in itself, so
- * it offers them only while the deployment allows native social sign-in, which hands that sign-in to the system browser.
+ * it offers them only when native social sign-in is available to that app, which hands the sign-in to the system browser:
+ * the deployment allows it, can check that the app is the real STL Quest app, and the app runs the verified sign-in.
  */
 export function offeredSocialProviders(
   providers: SocialAuthProvider[],
