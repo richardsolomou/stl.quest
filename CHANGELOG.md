@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.41.4
+
+### Patch Changes
+
+- d5b2acf: Convert one STEP model at a time per server process, so that several workspaces converting STEP files at once can't run the server out of memory.
+
 ## 2.41.3
 
 ### Patch Changes
