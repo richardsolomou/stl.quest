@@ -93,6 +93,7 @@ export const server = {
     tooMany: 'too many uploads from this address; try again later',
     expired: 'this model is no longer available; choose it again',
     unreadable: 'this model could not be read or measured',
+    conversionsBusy: 'other STEP models are converting right now; try again in a minute',
   },
   requestForm: {
     invalidSettings: 'invalid request form settings',

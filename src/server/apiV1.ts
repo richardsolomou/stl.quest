@@ -11,7 +11,7 @@ import {
   apiRequestListQuerySchema,
   apiRequestQuoteInputSchema,
 } from './apiSchemas'
-import { SourceTooLargeError } from './assets/queue'
+import { SourceTooLargeError, TessellationBusyError } from './assets/queue'
 import { serverMessages } from './locale'
 import { logger } from './logger'
 import * as operations from './apiOperations'
@@ -94,6 +94,7 @@ async function measureModel({ assetQueue }: ApiContext, file: ApiModelFile) {
   try {
     return await assetQueue.measureModel(file.name, file.size, async () => new Uint8Array(await file.blob.arrayBuffer()))
   } catch (error) {
+    if (error instanceof TessellationBusyError) throw new Response(messages.publicUpload.conversionsBusy, { status: 429 })
     if (error instanceof SourceTooLargeError)
       throw new Response(messages.api.modelTooLarge(Math.floor(Math.min(error.maxSourceBytes, MAX_UPLOAD_BYTES) / 1024 / 1024)), {
         status: 413,

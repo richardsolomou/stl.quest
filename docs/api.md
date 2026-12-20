@@ -24,7 +24,7 @@ A token belongs to one workspace and acts as the admin who created it. Revoking 
 
 Each token can make 120 requests a minute. A request past the limit gets `429` with a `Retry-After` header that gives the seconds until the next minute starts. Each replica of a distributed install counts its own requests.
 
-A model sent through the API can be up to 1024 MB, and a JSON body up to 64 KB. A workspace takes up to 2 models at once through the API, and an install up to 4. A model past that gets `429` without a `Retry-After` header; send it again shortly. A body that stops arriving for 30 seconds, or is still arriving after 4 minutes, gets `400`; a model that takes longer to send needs a faster connection or the web upload. Before it reads a model, the server checks it has room for the whole body, so a body it has no room for gets `413` before the server reads any of it. A body sent without `Content-Length` takes what room there is and gets `413` if it outgrows it.
+A model sent through the API can be up to 1024 MB, and a JSON body up to 64 KB. A workspace takes up to 2 models at once through the API, and an install up to 4. A model past that gets `429` without a `Retry-After` header; send it again shortly. The server converts one STEP model at a time, so a STEP model in a quote that waits more than 30 seconds for its turn to convert also gets `429` without a `Retry-After` header; send it again in a minute. A body that stops arriving for 30 seconds, or is still arriving after 4 minutes, gets `400`; a model that takes longer to send needs a faster connection or the web upload. Before it reads a model, the server checks it has room for the whole body, so a body it has no room for gets `413` before the server reads any of it. A body sent without `Content-Length` takes what room there is and gets `413` if it outgrows it.
 
 ## Errors
 
@@ -34,20 +34,20 @@ Every error has the same shape. Branch on `code`, which is stable; `message` is 
 { "error": { "code": "unauthorized", "message": "send a valid STL Quest API token as a Bearer token" } }
 ```
 
-| Status | `code`                   | Meaning                                                                                                                   |
-| ------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `invalid_request`        | The request is malformed or a field is invalid.                                                                           |
-| 401    | `unauthorized`           | The token is missing, unknown, or revoked, or its creator is no longer an admin.                                          |
-| 403    | `forbidden`              | A read-only token called an endpoint that changes things.                                                                 |
-| 404    | `not_found`              | The endpoint, or what it names, does not exist in the token's workspace.                                                  |
-| 405    | `method_not_allowed`     | The endpoint does not take that method; the `Allow` header lists the ones it does.                                        |
-| 409    | `conflict`               | The request cannot be done as things stand: a quote before pricing is saved, or a move of more copies than a stage holds. |
-| 413    | `payload_too_large`      | The model is larger than the API takes or than the server has disk space for, or a JSON body is over 64 KB.               |
-| 415    | `unsupported_media_type` | The body is not JSON or multipart/form-data, or the model is not STL, 3MF, OBJ, or STEP.                                  |
-| 422    | `unprocessable`          | STL Quest could not read the model, or the print has no estimate to price.                                                |
-| 429    | `rate_limited`           | The token made too many requests this minute, or too many models arrived at once.                                         |
-| 500    | `internal`               | Something went wrong in STL Quest. The response's `x-request-id` header names it.                                         |
-| 503    | `unavailable`            | Model storage is not ready, or a storage move has paused new models.                                                      |
+| Status | `code`                   | Meaning                                                                                                                    |
+| ------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `invalid_request`        | The request is malformed or a field is invalid.                                                                            |
+| 401    | `unauthorized`           | The token is missing, unknown, or revoked, or its creator is no longer an admin.                                           |
+| 403    | `forbidden`              | A read-only token called an endpoint that changes things.                                                                  |
+| 404    | `not_found`              | The endpoint, or what it names, does not exist in the token's workspace.                                                   |
+| 405    | `method_not_allowed`     | The endpoint does not take that method; the `Allow` header lists the ones it does.                                         |
+| 409    | `conflict`               | The request cannot be done as things stand: a quote before pricing is saved, or a move of more copies than a stage holds.  |
+| 413    | `payload_too_large`      | The model is larger than the API takes or than the server has disk space for, or a JSON body is over 64 KB.                |
+| 415    | `unsupported_media_type` | The body is not JSON or multipart/form-data, or the model is not STL, 3MF, OBJ, or STEP.                                   |
+| 422    | `unprocessable`          | STL Quest could not read the model, or the print has no estimate to price.                                                 |
+| 429    | `rate_limited`           | The token made too many requests this minute, too many models arrived at once, or a STEP model waited too long to convert. |
+| 500    | `internal`               | Something went wrong in STL Quest. The response's `x-request-id` header names it.                                          |
+| 503    | `unavailable`            | Model storage is not ready, or a storage move has paused new models.                                                       |
 
 ## OpenAPI
 
