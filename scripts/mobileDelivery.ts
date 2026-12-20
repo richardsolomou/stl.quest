@@ -198,7 +198,11 @@ async function run(command: string | undefined) {
   if (command === 'matrix') {
     const { include, missing } = deliveryReadiness(process.env.GITHUB_REF === 'refs/heads/main')
     reportSkippedPlatforms(missing)
-    stepOutput({ matrix: JSON.stringify({ include }), any: String(include.length > 0) })
+    // GitHub masks every line of a multi-line secret, so it drops a job output holding a brace once the Play service account's JSON exists.
+    stepOutput({
+      platforms: JSON.stringify([...new Set(include.map(({ platform }) => platform))]),
+      channels: JSON.stringify([...new Set(include.map(({ channel }) => channel))]),
+    })
   } else if (command === 'check-ios-version') {
     // Expo takes the store version from the package, which a @stl.quest/mobile changeset bumps.
     const { version } = z.object({ version: z.string().min(1) }).parse(readJson('mobile/package.json'))

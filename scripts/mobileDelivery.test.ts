@@ -106,7 +106,7 @@ describe('the matrix command', () => {
       ...Object.fromEntries(Object.keys(allSecrets).map((name) => [`HAS_${name}`, 'true'])),
     })
     expect(status).toBe(0)
-    expect(output).toEqual({ matrix: JSON.stringify({ include: [] }), any: 'false' })
+    expect(output).toEqual({ platforms: '[]', channels: '[]' })
     expect(summary).toBe(
       '- ios skips until the owner adds: mobile/app.json extra.eas.projectId (run eas init in mobile/)\n' +
         '- android skips until the owner adds: mobile/app.json extra.eas.projectId (run eas init in mobile/)\n',
@@ -126,16 +126,16 @@ describe('the matrix command', () => {
       { GITHUB_REF: 'refs/heads/main', HAS_EXPO_TOKEN: 'true', HAS_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: 'true' },
       { extra: { eas: { projectId } } },
     )
-    expect(output).toEqual({
-      matrix: JSON.stringify({
-        include: [
-          { platform: 'android', channel: 'canary' },
-          { platform: 'android', channel: 'stable' },
-        ],
-      }),
-      any: 'true',
-    })
+    expect(output).toEqual({ platforms: '["android"]', channels: '["canary","stable"]' })
     expect(summary).toContain('- ios skips until the owner adds: secret APP_STORE_CONNECT_KEY_ID')
+  })
+
+  it("keeps its outputs free of the lines GitHub masks from the Play service account's JSON", () => {
+    const { output } = matrix(
+      { GITHUB_REF: 'refs/heads/main', ...Object.fromEntries(Object.keys(allSecrets).map((name) => [`HAS_${name}`, 'true'])) },
+      { extra: { eas: { projectId } } },
+    )
+    expect(Object.values(output).join('\n')).not.toMatch(/[{}]/)
   })
 })
 
