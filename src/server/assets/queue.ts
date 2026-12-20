@@ -46,6 +46,7 @@ type AssetQueueOptions = {
   /**
    * How long a quote or a request form's upload waits for room in the memory budget, and then for the process's STEP
    * slot, before it fails as busy. Each wait has its own limit, so reading the file between them counts against neither.
+   * A plate build's model and a sliced file wait as long for room in the budget.
    */
   measureWaitMs?: number
 }
@@ -658,6 +659,7 @@ export class AssetGenerationQueue {
     const release = await this.withinWait((signal) => this.sourceBytes.acquire(reservation, signal), {
       error: () => new AssetMemoryBusyError(),
       event: 'asset_measure_memory_busy',
+      work: 'model measurement',
       reason: 'room in the memory budget',
     })
     try {
@@ -675,7 +677,7 @@ export class AssetGenerationQueue {
           logTessellationMemory(logger, tessellation, Math.min(reservation, this.sourceBytes.limit))
           return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
         },
-        { error: () => new TessellationBusyError(), event: 'asset_measure_slot_busy', reason: 'the STEP slot' },
+        { error: () => new TessellationBusyError(), event: 'asset_measure_slot_busy', work: 'model measurement', reason: 'the STEP slot' },
       )
     } finally {
       release()
@@ -683,14 +685,17 @@ export class AssetGenerationQueue {
   }
 
   /** Runs `work` with a signal that aborts with `busy`'s error once it has waited `measureWaitMs`, and logs that. */
-  private async withinWait<T>(work: (signal: AbortSignal) => Promise<T>, busy: { error: () => Error; event: string; reason: string }) {
+  private async withinWait<T>(
+    work: (signal: AbortSignal) => Promise<T>,
+    busy: { error: () => Error; event: string; work: string; reason: string },
+  ) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(busy.error()), this.measureWaitMs)
     try {
       return await work(controller.signal)
     } catch (error) {
       if (controller.signal.aborted && error === controller.signal.reason)
-        logger.warn({ event: busy.event, wait_ms: this.measureWaitMs }, `model measurement waited too long for ${busy.reason}`)
+        logger.warn({ event: busy.event, wait_ms: this.measureWaitMs }, `${busy.work} waited too long for ${busy.reason}`)
       throw error
     } finally {
       clearTimeout(timer)
@@ -699,13 +704,19 @@ export class AssetGenerationQueue {
 
   /**
    * Converts the model at `path` and appends it to a plate's model XML, off the request thread and within the same
-   * deadline and memory budget as visual assets, so a plate build can't stall or exhaust the server.
+   * deadline and memory budget as visual assets, so a plate build can't stall or exhaust the server. A slicer waits on
+   * the build, so its wait for room in the budget is bounded and fails as `AssetMemoryBusyError`, before the read.
    */
   async writePlateObject(path: string, object: PlateObject, xmlPath: string): Promise<PlateFootprint> {
     const limit = this.sourceLimit(path)
     const size = (await this.assets.stat(path))?.size ?? limit
     if (size > limit) throw new SourceTooLargeError(limit, size)
-    const release = await this.sourceBytes.acquire(size * ASSET_GENERATION_MEMORY_MULTIPLIER)
+    const release = await this.withinWait((signal) => this.sourceBytes.acquire(size * ASSET_GENERATION_MEMORY_MULTIPLIER, signal), {
+      error: () => new AssetMemoryBusyError(),
+      event: 'asset_plate_memory_busy',
+      work: 'plate build',
+      reason: 'room in the memory budget',
+    })
     try {
       const file = await readAll(await this.assets.read(path), limit)
       await setImmediate()
@@ -725,12 +736,19 @@ export class AssetGenerationQueue {
    * Reads a sliced file off the request thread, within the same deadline as visual assets and a capped heap reserved
    * from their memory budget, so a file that inflates or amplifies without end can't stall or exhaust the server. Any
    * way its worker fails, it is logged and thrown as a `SlicedFileError`, so the file is refused rather than retried.
+   * Its wait for room in the budget is bounded instead, and fails as `AssetMemoryBusyError` for the sender to retry.
    */
   async readSlicedFile(file: Uint8Array, stoppedAt?: number): Promise<SlicedPlate[]> {
     // The worker takes the file's buffer, so its size is read first.
     const bytes = file.byteLength
     const heapMb = Math.max(SLICED_WORKER_HEAP_MB, Math.ceil((bytes * ASSET_GENERATION_MEMORY_MULTIPLIER) / (1 << 20)))
-    const release = await this.sourceBytes.acquire(heapMb << 20)
+    // Outside the `try`, so a wait that runs out stays busy rather than becoming an unreadable file.
+    const release = await this.withinWait((signal) => this.sourceBytes.acquire(heapMb << 20, signal), {
+      error: () => new AssetMemoryBusyError(),
+      event: 'asset_sliced_memory_busy',
+      work: 'sliced file read',
+      reason: 'room in the memory budget',
+    })
     try {
       await setImmediate()
       if (!this.workerConfig) return readSlicedFile(file, 'print.gcode.3mf', stoppedAt)
@@ -970,12 +988,15 @@ class AssetWriteError extends Error {
   }
 }
 
-/** A quote or a request form's upload waited longer than it may for room in the asset memory budget. */
+/** A quote, a request form's upload, a plate build, or a sliced file waited longer than it may for room in the asset memory budget. */
 export class AssetMemoryBusyError extends Error {
   constructor() {
     super('waited too long for room in the asset memory budget')
   }
 }
+
+/** The `Retry-After` a caller that can try again on its own (a slicer, the Bambuddy bridge) gets with a busy answer: the minute the busy message names. */
+export const ASSET_MEMORY_BUSY_RETRY_SECONDS = '60'
 
 /** A quote or a request form's upload waited longer than it may for the process's STEP slot. */
 export class TessellationBusyError extends Error {

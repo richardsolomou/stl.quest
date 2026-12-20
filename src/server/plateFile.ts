@@ -17,7 +17,7 @@ import {
 import { MAX_PLATE_FILE_BYTES } from '../core/plates'
 import type { AssetStore, Identity } from '../core/types'
 import type { STLQuestService } from '../core/services'
-import type { AssetGenerationQueue } from './assets/queue'
+import { AssetMemoryBusyError, type AssetGenerationQueue } from './assets/queue'
 import { requestLocale, serverMessages } from './locale'
 import { logger } from './logger'
 import { SLICER_LINK_TTL_MS } from './slicerLinks'
@@ -158,6 +158,8 @@ export class PlateFiles {
       const copies: { objectId: number; width: number; depth: number }[] = []
       for (const [index, model] of models.entries()) {
         const footprint = await this.converter.writePlateObject(model.path, { id: index + 1, name: model.name }, xmlPath).catch((error) => {
+          // Waiting too long for memory says nothing about the model, so the plate is busy rather than unconvertible.
+          if (error instanceof AssetMemoryBusyError) throw error
           logger.warn({ err: error, event: 'plate_file_model_failed', request_id: model.requestId }, 'plate file model conversion failed')
           throw new PlateModelError(model, error)
         })

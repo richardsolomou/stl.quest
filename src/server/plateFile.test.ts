@@ -6,6 +6,7 @@ import { strFromU8, unzipSync } from 'fflate'
 import { MAX_PLATE_FILE_BYTES } from '../core/plates'
 import { parseThreeMf } from '../core/mesh/threeMf'
 import { type PlateObject, writePlateObject } from './assets/plateObject'
+import { AssetMemoryBusyError } from './assets/queue'
 import { checkedPlateModels, MAX_CACHED_PLATES, PlateFiles, PlateModelError, sweepPlateDirectories } from './plateFile'
 
 // One triangle in ASCII STL, so any two files differ only by name.
@@ -142,6 +143,21 @@ describe('PlateFiles', () => {
     const before = await plateDirectories()
     await bytes([{ requestId: 'broken', name: 'SQ-9 broken.stl', path: 'todo/broken.stl', copies: 1, updatedAt: 0 }]).catch(() => undefined)
     expect(await plateDirectories()).toEqual(before)
+  })
+
+  it('passes on a build that waited too long for memory as busy, not as a model it cannot convert, and builds it on the next open', async () => {
+    let busy = true
+    const { files: plates } = plateFiles(undefined, async () => {
+      if (busy) throw new AssetMemoryBusyError()
+    })
+    opened.push(plates)
+    const refused = await plates.open('plate', models).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(AssetMemoryBusyError)
+    expect(refused).not.toBeInstanceOf(PlateModelError)
+
+    busy = false
+    const plate = new Uint8Array(await new Response((await plates.open('plate', models)).stream).arrayBuffer())
+    expect(parseThreeMf(plate).length / 9).toBe(3)
   })
 
   it('reuses a plate file it already built', async () => {

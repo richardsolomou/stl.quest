@@ -389,6 +389,8 @@ describe('asset generation queue', () => {
       for (const handle of held.keys()) realClearTimeout(handle)
     })
     return {
+      /** How many held timers are still set, so a test can wait for work to start its wait. */
+      waiting: () => held.size,
       /** Runs out every held timer that is still set. */
       fire() {
         expect(held.size).toBeGreaterThan(0)
@@ -1191,6 +1193,60 @@ describe('asset generation queue', () => {
     expect(await queue.measureModel('next.stl', file.byteLength, async () => file.slice())).toMatchObject({
       modelDimensions: { widthMm: 10, depthMm: 20, heightMm: 5 },
     })
+  })
+
+  it('fails a plate build that waits too long for room in the memory budget as busy, writing nothing', async () => {
+    const file = triangleStl(10, 4)
+    const budget = file.byteLength * ASSET_GENERATION_MEMORY_MULTIPLIER
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget, measureWaitMs: 20 })
+    await assets.write('todo/plate.stl', file)
+    const xmlPath = path.join(root, 'plate.model')
+    const release = holdSourceBudget(budget)
+    const deadlines = holdBackTimers(20)
+    const warn = vi.spyOn(logger, 'warn')
+    onTestFinished(() => warn.mockRestore())
+
+    let settled = false
+    const build = queue.writePlateObject('todo/plate.stl', { id: 1, name: 'SQ-1 plate.stl' }, xmlPath).finally(() => (settled = true))
+    const refused = build.catch((error: unknown) => error)
+    // The build looks up the model's size before it waits.
+    await vi.waitFor(() => expect(deadlines.waiting()).toBe(1))
+    expect(settled).toBe(false)
+    deadlines.fire()
+    expect(await refused).toBeInstanceOf(AssetMemoryBusyError)
+    expect(fs.existsSync(xmlPath)).toBe(false)
+    expect(warn).toHaveBeenCalledWith({ event: 'asset_plate_memory_busy', wait_ms: 20 }, expect.any(String))
+
+    // The build took none of the budget with it, so the next one builds as before once the hold ends.
+    await release()
+    expect(await queue.writePlateObject('todo/plate.stl', { id: 1, name: 'SQ-1 plate.stl' }, xmlPath)).toEqual({ width: 10, depth: 4 })
+  })
+
+  it('fails a sliced file that waits too long for room in the memory budget as busy, not as unreadable', async () => {
+    const budget = SLICED_WORKER_HEAP_MB << 20
+    queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget, measureWaitMs: 20 })
+    const file = () => slicedPlateFile({ objects: [{ id: '1', name: 'Hull.stl', extrusionMm: 100 }] })
+    const release = holdSourceBudget(budget)
+    const deadlines = holdBackTimers(20)
+    const warn = vi.spyOn(logger, 'warn')
+    onTestFinished(() => warn.mockRestore())
+
+    let settled = false
+    const reading = queue.readSlicedFile(file()).finally(() => (settled = true))
+    const refused = reading.catch((error: unknown) => error)
+    await setImmediate()
+    expect(settled).toBe(false)
+    deadlines.fire()
+    const error = await refused
+    expect(error).toBeInstanceOf(AssetMemoryBusyError)
+    expect(error).not.toBeInstanceOf(SlicedFileError)
+    expect(warn).toHaveBeenCalledWith({ event: 'asset_sliced_memory_busy', wait_ms: 20 }, expect.any(String))
+    expect(warn).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'sliced_file_unreadable' }), expect.any(String))
+
+    // The read took none of the budget with it, so the next one reads as before once the hold ends.
+    await release()
+    const plates = await queue.readSlicedFile(file())
+    expect(plates.map(({ objects }) => objects.map(({ name }) => name))).toEqual([['Hull.stl']])
   })
 
   it('lets the models queued behind a quote that gave up on the memory budget take the room it waited for', async () => {

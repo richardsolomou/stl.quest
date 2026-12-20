@@ -299,6 +299,24 @@ describe('Bambuddy ingest', () => {
       expect({ status: response.status, sliced: (await storedPrints())[0].slicedPlate }).toEqual({ status: 204, sliced: undefined })
     })
 
+    it('asks the bridge to send a file again later when its read waited too long for memory', async () => {
+      const { AssetGenerationQueue, AssetMemoryBusyError } = await import('./assets/queue')
+      const { STLQuestService } = await import('../core/services')
+      // The print wants the file, so the service reads it, and the read gives up waiting for room in the memory budget.
+      vi.spyOn(STLQuestService.prototype, 'receivePrintSlicedFile').mockImplementation(async (_report, read) => {
+        await read()
+      })
+      vi.spyOn(AssetGenerationQueue.prototype, 'readSlicedFile').mockRejectedValue(new AssetMemoryBusyError())
+      const receive = await ingest()
+      await receive(post(JSON.stringify(finished)))
+
+      const response = await receive(sliced('?run_id=3'))
+
+      expect(response.status).toBe(429)
+      expect(response.headers.get('retry-after')).toBe('60')
+      expect(await response.json()).toEqual({ error: expect.stringMatching(/try again in a minute/) })
+    })
+
     it('takes in that the bridge cannot get a print’s file', async () => {
       const receive = await ingest()
       await receive(post(JSON.stringify(finished)))
