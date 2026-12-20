@@ -485,11 +485,6 @@ export class AssetGenerationQueue {
       if (error instanceof WorkLeaseLost) {
         // Losing the lease says nothing about the print, so never record it as failed.
         if (!(await this.retry(requestId, running, error))) await this.repository.requeueAssetGeneration(requestId, running)
-      } else if (error instanceof AssetWriteError && isQuotaRejection(error.cause)) {
-        // Hosted storage refused the generated files for want of quota, which no retry heals: a STEP model's mesh can be
-        // far larger than the model, and an STL of it is refused at upload, where the quota says so.
-        log.warn({ err: error.cause, event: 'asset_write_over_quota' }, 'generated asset write refused by the storage quota')
-        await this.fail(requestId, running, error.cause, 'too_large')
       } else if (error instanceof AssetWriteError) {
         log.warn({ err: error.cause, event: 'asset_write_failed' }, 'generated asset write failed')
         if (!(await this.retry(requestId, running, error.cause))) {
@@ -760,11 +755,6 @@ export class SourceTooLargeError extends Error {
   ) {
     super(`asset source is ${sourceBytes} bytes; generation limit is ${maxSourceBytes} bytes`)
   }
-}
-
-/** Hosted storage's refusal of a write that would exceed the workspace's quota (see `QuotaAssetStore`). */
-function isQuotaRejection(error: unknown) {
-  return (error as { status?: unknown } | undefined)?.status === 413
 }
 
 async function readAll(asset: { stream: ReadableStream; size: number }, maxBytes: number): Promise<Uint8Array> {

@@ -524,24 +524,6 @@ describe('asset generation queue', () => {
     expect(reads).toEqual(['mesh', 'step'])
   })
 
-  it('fails a STEP model whose mesh the storage quota refuses, rather than retrying it', async () => {
-    const usage = {
-      reconcileManagedStorageUsage: vi.fn(),
-      reserveManagedAssetBytes: vi.fn().mockResolvedValue(false),
-      finishManagedAssetReservation: vi.fn().mockResolvedValue(undefined),
-      beginManagedUploadFinalize: vi.fn(),
-      finishManagedUploadFinalize: vi.fn(),
-    }
-    queue = new AssetGenerationQueue(repository, new QuotaAssetStore(assets, 'workspace-id', usage), events, telemetry)
-    const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'bracket.step')
-    await queue.enqueue(id)
-    await queue.idle()
-
-    expect(await repository.assetGenerationJobs(id)).toContainEqual(
-      expect.objectContaining({ stage: 'geometry', status: 'failed', failureKind: 'too_large' }),
-    )
-  })
-
   it('fails a STEP model the worker cannot tessellate in time as too large, not unreadable', async () => {
     const worker = path.join(root, 'waiting-worker.mjs')
     await fs.promises.writeFile(worker, 'setInterval(() => {}, 1000)')

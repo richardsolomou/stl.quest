@@ -1,6 +1,6 @@
 import { errorMessage } from '../../core/error'
 import { STEP_TESSELLATION, stepPositions } from '../../core/mesh/step'
-import { InvalidMeshError } from '../../core/mesh/stl'
+import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
 
 /** Tessellates a STEP file with Open CASCADE into one triangle list in millimetres, every assembly body included. */
 export async function tessellateStep(file: Uint8Array): Promise<Float32Array> {
@@ -15,6 +15,8 @@ export async function tessellateStep(file: Uint8Array): Promise<Float32Array> {
   try {
     return stepPositions(occt.ReadStepFile(file, STEP_TESSELLATION))
   } catch (error) {
+    // A model over the triangle cap read fine; it is too large, not broken, and the queue says so.
+    if (error instanceof MeshTooLargeError) throw error
     const reason = printed.find((line) => line.includes('ERR'))?.replace(/^\W+|\W+$/g, '')
     const message = errorMessage(error, 'could not convert STEP file')
     throw new InvalidMeshError(reason ? `${message}: ${reason}` : message, { cause: error })
