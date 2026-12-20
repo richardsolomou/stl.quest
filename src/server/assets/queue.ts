@@ -90,6 +90,10 @@ class ByteBudget {
   }
 }
 
+// Every workspace runtime has its own queue and budget, but they share one process. A STEP conversion can grow the
+// tessellator's heap toward its ceiling whatever the file's size, so the process converts one STEP model at a time.
+const tessellations = new ByteBudget(1)
+
 function resolveWorkerConfig(): WorkerConfig | undefined {
   if (process.env.VITEST) return undefined
   if (import.meta.env?.DEV) {
@@ -599,7 +603,25 @@ export class AssetGenerationQueue {
     }
   }
 
+  /**
+   * Runs the visual pipeline, holding the process's one STEP slot while it tessellates. `wants.tessellate` comes from the
+   * file the caller read, so a model replaced by a STEP file while its job waited for budget still takes the slot. A job
+   * waiting here keeps its budget reservation.
+   */
   private async runPipeline(
+    file: Uint8Array,
+    wants: VisualAssetWants,
+    thumbnailReady: (thumbnail: Uint8Array) => void | Promise<void>,
+  ): Promise<GeneratedAssets> {
+    const release = wants.tessellate ? await tessellations.acquire(1) : undefined
+    try {
+      return await this.generate(file, wants, thumbnailReady)
+    } finally {
+      release?.()
+    }
+  }
+
+  private async generate(
     file: Uint8Array,
     wants: VisualAssetWants,
     thumbnailReady: (thumbnail: Uint8Array) => void | Promise<void>,
