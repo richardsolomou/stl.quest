@@ -1,5 +1,4 @@
 import { nativeApplicationVersion } from 'expo-application'
-import * as SecureStore from 'expo-secure-store'
 import { StatusBar } from 'expo-status-bar'
 import * as WebBrowser from 'expo-web-browser'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -61,13 +60,12 @@ import {
   nativeAuthExchangeScript,
   nativeAuthLanding,
   parseAuthSessionMessage,
-  parsePendingNativeAuth,
-  PENDING_AUTH_KEY,
   type AuthSessionRequest,
   type NativeAuthAnswer,
 } from './src/nativeAuth'
 import { shellUserAgent } from './src/shell'
-import { signInWithProvider } from './src/verifiedAuth'
+import { forgetSignIn, storedSignIn, storeSignIn } from './src/pendingSignIn'
+import { signInWithProvider, VerifiedAuthRefused } from './src/verifiedAuth'
 import { VERIFIED_AUTH, verifiedAuthDevice } from './src/verifiedAuthDevice'
 
 /** The web application's `--background` in each theme, so the safe areas continue its header and the splash hands over to it. */
@@ -100,12 +98,22 @@ async function openExternal(url: string) {
   Alert.alert('Could not open link', 'No application on this device can open that link.')
 }
 
-const storedSignIn = async () => parsePendingNativeAuth(await SecureStore.getItemAsync(PENDING_AUTH_KEY))
-const forgetSignIn = () => SecureStore.deleteItemAsync(PENDING_AUTH_KEY).catch(() => undefined)
-
 function signInDidNotFinish(error: string) {
   // Cancelling at the provider is the person's own choice, so it needs no message.
   if (error !== 'access_denied') Alert.alert('Sign-in did not finish', 'Return to STL Quest and try again.')
+}
+
+/** Says why a provider's sign-in did not open: the server could not prove this app, keeps it off, or was not reached. */
+function signInCouldNotStart(error: unknown) {
+  const reason = error instanceof VerifiedAuthRefused ? error.reason : null
+  Alert.alert(
+    'Could not open sign-in',
+    reason === 'app_not_proven'
+      ? 'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.'
+      : reason
+        ? 'Provider sign-in is not available in the app right now. Sign in with your password.'
+        : 'STL Quest could not start sign-in. Check your connection and try again.',
+  )
 }
 
 /** One download at a time: a second tap while one runs would open a second share sheet, which iOS refuses. */
@@ -218,13 +226,10 @@ function AppShell() {
           const outcome = await signInWithProvider(request, verifiedAuthDevice)
           if (outcome.kind === 'refused') return signInDidNotFinish(outcome.error)
           if (outcome.kind === 'closed') return
-          await SecureStore.setItemAsync(PENDING_AUTH_KEY, JSON.stringify(outcome.pending)).catch(() => undefined)
+          await storeSignIn(outcome.pending).catch(() => undefined)
           commitAndDrain(authReceived(shellRef.current, outcome.pending.answer))
-        } catch {
-          Alert.alert(
-            'Could not open sign-in',
-            'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.',
-          )
+        } catch (error) {
+          signInCouldNotStart(error)
         }
       }),
     [commitAndDrain],

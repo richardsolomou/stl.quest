@@ -22,7 +22,8 @@ const native = vi.hoisted(() => {
     appAttest: true,
     /** What the server is asked, by endpoint, and how it answers a start. */
     posted: [] as { path: string; body: Record<string, unknown> }[],
-    startStatus: 200,
+    startRefusal: null as { status: number; message: string } | null,
+    files: new Set<string>(),
   }
 })
 
@@ -48,8 +49,22 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async (key: string, value: string) => void native.store.set(key, value),
   deleteItemAsync: async (key: string) => void native.store.delete(key),
 }))
-// Only a download reads expo-file-system, and no test here downloads.
-vi.mock('expo-file-system', () => ({}))
+// No test here downloads; the shell reads only whether its install marker exists.
+vi.mock('expo-file-system', () => ({
+  Paths: { document: 'documents' },
+  File: class {
+    readonly uri: string
+    constructor(...parts: string[]) {
+      this.uri = parts.join('/')
+    }
+    get exists() {
+      return native.files.has(this.uri)
+    }
+    create() {
+      native.files.add(this.uri)
+    }
+  },
+}))
 vi.mock('expo-notifications', () => ({
   PermissionStatus: { GRANTED: 'granted', DENIED: 'denied', UNDETERMINED: 'undetermined' },
   AndroidImportance: { DEFAULT: 3 },
@@ -113,7 +128,7 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
   native.posted.push({ path, body: JSON.parse(init.body as string) as Record<string, unknown> })
   if (path === 'nonce') return Response.json({ nonce: 'n'.repeat(43) })
   if (path === 'key') return Response.json({ ok: true })
-  if (native.startStatus !== 200) return Response.json({ message: 'app_not_proven' }, { status: native.startStatus })
+  if (native.startRefusal) return Response.json({ message: native.startRefusal.message }, { status: native.startRefusal.status })
   return Response.json({ url: PROVIDER_URL, id: ID, token: TOKEN })
 })
 
@@ -144,7 +159,8 @@ const stored = () => {
   return value ? (JSON.parse(value) as PendingNativeAuth) : undefined
 }
 /** An answer the shell stored before the system stopped it, which it collects once it opens again. */
-function storeAnswer() {
+function storeAnswer({ installed = true } = {}) {
+  if (installed) native.files.add('documents/stlquest-install')
   const pending = { ...request, challenge: 'c'.repeat(43), verifier: 'v'.repeat(43), expiresAt: Date.now() + 60_000 }
   native.store.set(
     PENDING_AUTH_KEY,
@@ -155,7 +171,8 @@ const injected = () => native.injectJavaScript.mock.calls.map(([script]) => scri
 
 beforeEach(async () => {
   native.posted = []
-  native.startStatus = 200
+  native.startRefusal = null
+  native.files.clear()
   native.store.clear()
   native.injectJavaScript.mockReset()
   native.openAuthSessionAsync.mockReset()
@@ -187,6 +204,7 @@ describe('the shell signing in with a provider', () => {
     expect(native.posted.find(({ path }) => path === 'start')?.body).toMatchObject({ ...request, platform: 'ios', keyId: KEY_ID })
     expect(native.openAuthSessionAsync.mock.calls).toEqual([[PROVIDER_URL, RETURN_URL, { preferUniversalLinks: true }]])
     expect(stored()?.answer).toEqual({ id: ID, token: TOKEN, code: CODE, verifier: stored()?.verifier, next: '/' })
+    expect(native.files).toEqual(new Set(['documents/stlquest-install']))
     expect(injected()).toEqual([expect.stringContaining('native-auth-token/exchange')])
     expect(injected()[0]).toContain(CODE)
 
@@ -235,15 +253,17 @@ describe('the shell signing in with a provider', () => {
     ])
   })
 
-  it('offers password sign-in when the server will not let this app start one', async () => {
-    native.startStatus = 403
+  it.each([
+    [403, 'app_not_proven', 'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.'],
+    [403, 'native_sign_in_off', 'Provider sign-in is not available in the app right now. Sign in with your password.'],
+    [503, 'unavailable', 'STL Quest could not start sign-in. Check your connection and try again.'],
+  ])('says why the sign-in did not open when the server answers %i %s', async (status, message, said) => {
+    native.startRefusal = { status, message }
     await openShell()
 
     await askForProvider()
     expect(native.openAuthSessionAsync).not.toHaveBeenCalled()
-    expect(native.alert.mock.calls).toEqual([
-      ['Could not open sign-in', 'STL Quest could not verify this app for sign-in. Try again, or sign in with your password.'],
-    ])
+    expect(native.alert.mock.calls).toEqual([['Could not open sign-in', said]])
   })
 
   it('opens no sign-in for a page outside the app', async () => {
@@ -281,6 +301,13 @@ describe('the shell signing in with a provider', () => {
 
     await loadPage(APP_URL)
     expect(injected()).toHaveLength(2)
+  })
+
+  it('drops an answer an earlier install left in the Keychain, which outlives uninstalling on iOS', async () => {
+    storeAnswer({ installed: false })
+    await openShell()
+
+    expect([injected(), stored(), native.alert.mock.calls]).toEqual([[], undefined, []])
   })
 
   it('drops a refused answer with an alert, and spends nothing', async () => {
