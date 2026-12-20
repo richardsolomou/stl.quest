@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.41.1
+
+### Patch Changes
+
+- 5b2eec1: Hold the printing, finishing, ready, and archived emails of a public-form request until its contact confirms their address or an admin corrects it, so an operator's moves never email an address nobody confirmed.
+
 ## 2.41.0
 
 ### Minor Changes
