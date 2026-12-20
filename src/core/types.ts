@@ -667,7 +667,8 @@ interface RepositoryShape {
   retrySpoolmanRestock(id: string, now: number): boolean
   deleteSpoolmanRestock(id: string): boolean
   listStoreConnections(): StoreConnectionView[]
-  createStoreConnection(connection: StoreConnectionRecord, now: number): void
+  /** False, keeping nothing, when the workspace already has a connection to the same store. */
+  createStoreConnection(connection: StoreConnectionRecord, now: number): boolean
   /** The connection with its encrypted credentials, for removing its webhook. */
   storeConnection(id: string): StoreConnectionRecord | undefined
   deleteStoreConnection(id: string): boolean

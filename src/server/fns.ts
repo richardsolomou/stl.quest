@@ -2255,7 +2255,7 @@ export const connectStore = createServerFn({ method: 'POST' })
       const domain = storeShop(provider, shop)
       if (!domain) throw new Response(errors().stores.invalidShop[provider], { status: 400 })
       const register = registerStore(getRequest(), provider, domain, credentials, errors().stores.unreachable)
-      return { id: await context.service.connectStore(provider, domain, register, context.identity) }
+      return { id: await context.service.connectStore(provider, domain, register, unregisterStore, context.identity) }
     })
   })
 
