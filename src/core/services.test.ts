@@ -5214,6 +5214,32 @@ describe('STLQuestService crash recovery', () => {
           expect(minutes.reduce((total, { amount }) => total + amount, 0)).toBeCloseTo(120, 6)
         })
 
+        describe('in a workspace with no filament', () => {
+          beforeEach(async () => {
+            await service.setInventoryItemArchived('consumables', filament.id, true, admin)
+          })
+
+          it('takes in a sliced file', async () => {
+            const { hull, turret } = await twoPrints()
+            await service.receivePrint({ ...finished, runId: '7' })
+
+            await receiveSliced(service, { runId: '7' }, await hullAndTurretFile(hull, turret))
+
+            expect((await repository.listPrintJobs())[0].slicedPlate).toMatchObject({ objects: expect.any(Array) })
+          })
+
+          it('records the measured hours and no grams', async () => {
+            const { hull, turret } = await twoPrints()
+            const { id } = (await repository.listPlates())[0]
+            await service.receivePrint({ ...finished, runId: '7' })
+
+            await receiveSliced(service, { runId: '7' }, await hullAndTurretFile(hull, turret))
+
+            expect((await plateOf(id)).recording).toMatchObject({ source: 'printer', minutes: 120 })
+            expect([await grams(hull), await grams(turret)]).toEqual([0, 0])
+          })
+        })
+
         it('keeps a plate recorded from a slicer file by hand', async () => {
           const { hull, turret } = await twoPrints()
           const { id } = (await repository.listPlates())[0]

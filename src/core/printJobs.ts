@@ -413,15 +413,16 @@ export function printSlicedPlate(plate: SlicedPlate, assignments: (string | unde
  * A sliced plate's figures as a plate recording, with what was measured winning: slots of one material become one,
  * and each material's objects and overhead are scaled to what was measured of it. When the measured materials and
  * the file's do not line up, every figure is scaled by the measured total instead. With nothing measured, a finished
- * print's figures stand, and a stopped print's are zero, as the printer measured none of its waste.
+ * print's figures stand, and a stopped print's are zero, as the printer measured none of its waste. A slot with no
+ * material, as when the library has no filament, counts toward none, so its objects keep only their times.
  */
 export function slicedPrintInput<Material>(
   sliced: PrintSlicedPlate,
-  slotMaterials: Material[],
+  slotMaterials: (Material | undefined)[],
   measured: { material: Material; amount: number }[],
 ): { input: PlateMeasured; materials: Material[] } {
-  const materials = [...new Set(slotMaterials)]
-  const column = slotMaterials.map((material) => materials.indexOf(material))
+  const materials = [...new Set(slotMaterials.filter((material): material is Material => material !== undefined))]
+  const column = slotMaterials.map((material) => (material === undefined ? -1 : materials.indexOf(material)))
   const merged = (amounts: number[]) =>
     materials.map((_, index) => amounts.reduce((total, amount, slot) => (column[slot] === index ? total + Math.max(0, amount) : total), 0))
   const objects = sliced.objects.map(({ requestId, amounts, seconds }) => ({

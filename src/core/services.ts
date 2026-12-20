@@ -3287,13 +3287,13 @@ export class STLQuestService {
 
   /**
    * The library filament a sliced file's filament is: of what the print measured, the one of its colour and type, else
-   * of the library, else the first measured, else the first filament.
+   * of the library, else the first measured, else the first filament, else none when the library has no filament.
    */
   private slicedFilamentMaterial(
     filament: { type?: string; color?: string },
     consumables: Consumable[],
     measured: { material: Consumable }[],
-  ) {
+  ): Consumable | undefined {
     const of = (library: Consumable[]) => library.find(({ id }) => id === suggestedFilament(library, filament, FILAMENT_PRESET_TYPES))
     const filaments = consumablesOfKind(consumables, 'filament')
     return of(measured.map(({ material }) => material)) ?? of(filaments) ?? measured[0]?.material ?? filaments[0]
