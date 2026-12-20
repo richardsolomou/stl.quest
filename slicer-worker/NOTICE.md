@@ -1,6 +1,6 @@
 # What the slicer worker image carries
 
-The image is an aggregate of separate programs. Each keeps its own licence, and the image carries each licence and the source it was built from.
+The image is an aggregate of separate programs. Each keeps its own licence. The table says, for each, where the image carries its licence and source, or where it names them.
 
 | Program                                                                      | Licence                                                                        | Source in the image                                                                                                        |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |

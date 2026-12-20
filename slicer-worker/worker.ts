@@ -145,16 +145,19 @@ async function stlQuest(
  * against STL Quest's own clock, from its Date header, so a clock that differs here does not shorten or stretch it.
  */
 export async function claim(config: Config, fetcher: typeof fetch = fetch): Promise<Job | undefined> {
+  const sentAt = Date.now()
   const response = await stlQuest(config, 'POST', config.claimUrl, fetcher)
   if (response.status === 204) return undefined
   if (response.status !== 201) throw new Error(`STL Quest answered a claim with ${response.status}`)
-  const receivedAt = Date.now()
   const claimed = (await response.json()) as Claim
+  const leaseExpiresAt = Date.parse(claimed.leaseExpiresAt)
   const serverNow = Date.parse(response.headers.get('date') ?? '')
-  const leaseLeft = Date.parse(claimed.leaseExpiresAt) - (Number.isFinite(serverNow) ? serverNow : receivedAt)
+  // STL Quest stamped its Date header after this request left, so what was left of the lease then, counted from the
+  // send rather than the receipt, never ends the lease later here than it ends there. The header counts whole seconds.
+  const leaseEnd = Number.isFinite(serverNow) ? sentAt + (leaseExpiresAt - serverNow) - 1_000 : leaseExpiresAt
   return {
     ...claimed,
-    deadlineMs: receivedAt + (Number.isFinite(leaseLeft) ? Math.min(leaseLeft, LEASE_MS) : LEASE_MS) - REQUEST_TIMEOUT_MS,
+    deadlineMs: (Number.isFinite(leaseEnd) ? Math.min(leaseEnd, sentAt + LEASE_MS) : sentAt + LEASE_MS) - REQUEST_TIMEOUT_MS,
   }
 }
 
@@ -263,12 +266,15 @@ async function sliceClaim(
   const timeLeft = () => job.deadlineMs - Date.now()
   const outOfTime = new EstimateFailure('timeout', 'the model did not download in time to slice it while STL Quest held the claim')
   if (timeLeft() <= 0) throw outOfTime
-  const deadline = AbortSignal.timeout(timeLeft())
+  const deadline = new AbortController()
+  const timer = setTimeout(() => deadline.abort(outOfTime), timeLeft())
   try {
-    await downloadModel(config, job, modelFile, fetcher, stop ? AbortSignal.any([stop, deadline]) : deadline)
+    await downloadModel(config, job, modelFile, fetcher, stop ? AbortSignal.any([stop, deadline.signal]) : deadline.signal)
   } catch (error) {
-    if (deadline.aborted && !stop?.aborted) throw outOfTime
+    if (deadline.signal.aborted && !stop?.aborted) throw outOfTime
     throw error
+  } finally {
+    clearTimeout(timer)
   }
   // The slice ends by the claim's deadline, even when its own limit is longer than what is left of the claim.
   const timeoutMs = Math.min(config.engine.limits.timeoutMs, timeLeft())

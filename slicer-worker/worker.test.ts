@@ -142,10 +142,32 @@ describe('claim', () => {
       // STL Quest's clock runs an hour behind this machine's, and it leases the claim for 5 minutes.
       const lease = { ...claimed, leaseExpiresAt: '2026-12-20T11:05:00.000Z' }
       const answered = stlQuest(() => Response.json(lease, { status: 201, headers: { date: 'Sun, 20 Dec 2026 11:00:00 GMT' } }))
-      expect((await claim(config, answered.fetcher))?.deadlineMs).toBe(Date.parse('2026-12-20T12:04:00Z'))
+      // A minute for the outcome, and a second for the Date header's whole seconds.
+      expect((await claim(config, answered.fetcher))?.deadlineMs).toBe(Date.parse('2026-12-20T12:03:59Z'))
       // Without a Date header, the lease is read on this machine's clock.
       const local = stlQuest(() => Response.json({ ...claimed, leaseExpiresAt: '2026-12-20T12:03:00.000Z' }, { status: 201 }))
       expect((await claim(config, local.fetcher))?.deadlineMs).toBe(Date.parse('2026-12-20T12:02:00Z'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never ends the job after the lease when the claim is slow to arrive', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.parse('2026-12-20T12:00:00Z'))
+      // The request takes 40 s to reach STL Quest, an hour behind, which leases the claim for 10 minutes from then; its
+      // answer takes 40 s more to come back. Here, the lease so ends at 12:10:40.
+      const answered = stlQuest(() => {
+        vi.setSystemTime(Date.now() + 40_000)
+        const lease = { ...claimed, leaseExpiresAt: '2026-12-20T11:10:40.000Z' }
+        const response = Response.json(lease, { status: 201, headers: { date: 'Sun, 20 Dec 2026 11:00:40 GMT' } })
+        vi.setSystemTime(Date.now() + 40_000)
+        return response
+      })
+      const deadlineMs = (await claim(config, answered.fetcher))!.deadlineMs
+      expect(deadlineMs + 60_000).toBeLessThanOrEqual(Date.parse('2026-12-20T12:10:40Z'))
+      expect(deadlineMs).toBe(Date.parse('2026-12-20T12:08:59Z'))
     } finally {
       vi.useRealTimers()
     }
@@ -272,21 +294,27 @@ describe('estimate', () => {
   })
 
   it('reports a timeout when the model is still downloading at the claim’s deadline', async () => {
-    const { fetcher, calls } = stlQuest((call, signal) => {
-      if (!call.url.endsWith('/model')) return serve(call)
-      // A model that never finishes arriving: like fetch's, its stream errors when the download is aborted.
-      return new Response(
-        new ReadableStream({
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      const { fetcher, calls } = stlQuest((call, signal) => {
+        if (!call.url.endsWith('/model')) return serve(call)
+        // A model that never finishes arriving: like fetch's, its stream errors when the download is aborted.
+        const body = new ReadableStream({
           start: (controller) => {
             controller.enqueue(new Uint8Array(4))
             signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true })
           },
-        }),
-      )
-    })
-    await estimate(config, { ...job, deadlineMs: Date.now() + 20 }, presets, engine, { fetcher })
-    expect(calls.at(-1)).toMatchObject({ url: `${config.claimUrl}/job%201/failure`, body: { code: 'timeout' } })
-    expect(await fs.readdir(config.workDir)).toEqual([])
+        })
+        // The claim's deadline passes while the model arrives.
+        vi.advanceTimersByTime(2 * 60_000)
+        return new Response(body)
+      })
+      await estimate(config, { ...job, deadlineMs: Date.now() + 60_000 }, presets, engine, { fetcher })
+      expect(calls.at(-1)).toMatchObject({ url: `${config.claimUrl}/job%201/failure`, body: { code: 'timeout' } })
+      expect(await fs.readdir(config.workDir)).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reports another engine’s preset, an unsupported format, or an unusable profile without slicing or downloading', async () => {
