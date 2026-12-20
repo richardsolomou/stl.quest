@@ -5,6 +5,7 @@ import type {
   CopyMove,
   AttachOperation,
   AppEvent,
+  AssetGenerationJob,
   AssetStore,
   BoardConfig,
   CopyTagEdit,
@@ -14,6 +15,7 @@ import type {
   NewPrintRequest,
   Notifier,
   PendingOperation,
+  PrintGroup,
   PrintRequest,
   PrinterProfile,
   PrintType,
@@ -316,18 +318,35 @@ export class STLQuestService {
       visibleToUserId: !admin && ownRequestsOnly ? identity.id : undefined,
       searchPrivateMetadata: admin,
     })
+    const allGroups = await this.repository.listGroups()
+    const geometryJobs = await this.repository.listAssetGenerationJobs('geometry')
+    const requests = filterAndSortEstimates(await this.publicRequests(identity, result.requests, allGroups, geometryJobs), filters)
+    const visibleRequestIds = new Set(requests.map((request) => request.id))
+    const groups = allGroups
+      .map((group) => ({ ...group, items: group.items.filter((item) => visibleRequestIds.has(item.requestId)) }))
+      .filter((group) => admin || group.items.length > 0)
+    return {
+      facets: { ...result.facets, available: requests.length },
+      groups,
+      requests,
+    }
+  }
+
+  /** Requests as the board shows them to this identity, with the tags and geometry jobs given for them. */
+  private async publicRequests(
+    identity: Identity,
+    stored: PrintRequest[],
+    allGroups: PrintGroup[],
+    jobs: AssetGenerationJob[],
+  ): Promise<PublicPrintRequest[]> {
+    const admin = identity.role === 'admin'
     const profiles = await this.repository.listInventory('printers')
     const printers = new Map(profiles.map(({ id, name, printType }) => [id, { id, name, printType }] as const))
-    const allGroups = await this.repository.listGroups()
-    const geometryJobs = new Map(
-      (await this.repository.listAssetGenerationJobs('geometry')).map((job) => [job.requestId, job.status] as const),
-    )
+    const geometryJobs = new Map(jobs.filter((job) => job.stage === 'geometry').map((job) => [job.requestId, job.status] as const))
     const estimates = await this.estimateBasis()
     // One contact's requests share a requester, so queue fairness and shelves count the person once.
-    const contactKeys = result.requests.some(({ contact }) => contact)
-      ? await this.repository.contactRequesterKeys()
-      : new Map<string, string>()
-    const mappedRequests = result.requests.map(
+    const contactKeys = stored.some(({ contact }) => contact) ? await this.repository.contactRequesterKeys() : new Map<string, string>()
+    return stored.map(
       ({
         fileName: _fileName,
         filePath: _filePath,
@@ -412,16 +431,6 @@ export class STLQuestService {
         }
       },
     )
-    const requests = filterAndSortEstimates(mappedRequests, filters)
-    const visibleRequestIds = new Set(requests.map((request) => request.id))
-    const groups = allGroups
-      .map((group) => ({ ...group, items: group.items.filter((item) => visibleRequestIds.has(item.requestId)) }))
-      .filter((group) => admin || group.items.length > 0)
-    return {
-      facets: { ...result.facets, available: requests.length },
-      groups,
-      requests,
-    }
   }
 
   async listPeople() {
@@ -435,9 +444,12 @@ export class STLQuestService {
   /** One request as the board lists it for this identity, archived or not. */
   async listedRequest(id: string, identity: Identity) {
     const request = await this.requiredRequest(id)
-    const { requests } = await this.listRequests(identity, false, { archived: Boolean(request.archivedAt) })
-    const listed = requests.find((candidate) => candidate.id === id)
-    if (!listed) throw new Response(this.text.access.notFound, { status: 404 })
+    const [listed] = await this.publicRequests(
+      identity,
+      [request],
+      await this.repository.listGroups(),
+      await this.repository.assetGenerationJobs(id),
+    )
     return listed
   }
 
