@@ -7445,6 +7445,30 @@ describe('STLQuestService crash recovery', () => {
       expect(await repository.listOperations()).toHaveLength(1)
     })
 
+    it('leaves an idle copy journaled while a storage migration pauses assets, and finishes it after', async () => {
+      const exception = vi.spyOn(telemetry, 'exception').mockImplementation(() => {})
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      // A run that stopped before writing the file, such as a restart mid-batch, leaves the copy prepared.
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const requestId = (copy!.payload as CopyModelOperation).requestId
+      const migrating = new STLQuestService(repository, assets, staging, eventBus(), telemetry, { remove: removeTusUpload }, async () => {
+        throw new Response('assets paused', { status: 423 })
+      })
+      const later = Date.now() + STALE_MODEL_COPY_MS + 1
+
+      expect(await migrating.recoverStoreModelCopies(later)).toEqual([])
+      expect(await repository.listOperations()).toHaveLength(1)
+      expect((await repository.getRequest(requestId))?.filePath).toBeUndefined()
+      const reported = exception.mock.calls.length
+      exception.mockRestore()
+      expect(reported).toBe(0)
+
+      expect(await service.recoverStoreModelCopies(later)).toEqual([requestId])
+      expect(await repository.getRequest(requestId)).toMatchObject({ fileName: 'model.stl' })
+    })
+
     it('runs each copy of a long batch once when the sweep comes while the batch still runs', async () => {
       const exception = vi.spyOn(telemetry, 'exception')
       const id = await connected()
