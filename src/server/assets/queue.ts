@@ -981,8 +981,10 @@ function logAssetMemory(
   reserved: number,
 ) {
   if (meshMemory) {
-    const fields = { triangles: meshMemory.triangles, peak_bytes: meshMemory.peakBytes, reserved_bytes: reserved }
-    if (meshMemory.peakBytes > reserved + MESH_MEMORY_WARNING_SLACK_BYTES)
+    // An unknown peak logs as null and never warns: a reading that cannot be right says nothing of the reservation.
+    const { peakBytes = null } = meshMemory
+    const fields = { triangles: meshMemory.triangles, peak_bytes: peakBytes, reserved_bytes: reserved }
+    if (peakBytes !== null && peakBytes > reserved + MESH_MEMORY_WARNING_SLACK_BYTES)
       log.warn({ event: 'asset_mesh_memory_over_reservation', ...fields }, 'mesh asset pass held more memory than it reserved')
     else log.info({ event: 'asset_mesh_memory', ...fields }, 'mesh asset pass memory')
   }

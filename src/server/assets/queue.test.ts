@@ -896,7 +896,7 @@ describe('asset generation queue', () => {
     )
   })
 
-  it('logs the memory a mesh pass held beside what it reserved, without a warning for a small model', async () => {
+  it('logs what a mesh pass reserved, with its peak unknown when it ran on the main thread, and no warning', async () => {
     const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined)
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
     onTestFinished(() => {
@@ -913,7 +913,7 @@ describe('asset generation queue', () => {
       expect.objectContaining({
         event: 'asset_mesh_memory',
         triangles: 1,
-        peak_bytes: expect.any(Number),
+        peak_bytes: null,
         reserved_bytes: assetGenerationReservation('part.stl', file.byteLength),
       }),
       'mesh asset pass memory',

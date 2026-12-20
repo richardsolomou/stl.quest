@@ -1,4 +1,5 @@
-import { getHeapStatistics } from 'node:v8'
+import { getHeapStatistics, setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { errorMessage } from '../../core/error'
 import { STEP_TESSELLATION, stepPositions } from '../../core/mesh/step'
 import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
@@ -21,6 +22,28 @@ export type TessellationMemory = {
 export function heldBytes() {
   const { heapUsed, external } = process.memoryUsage()
   return heapUsed + external
+}
+
+let collectGarbage: (() => void) | null | undefined
+
+/**
+ * What this worker holds once its garbage is collected, so a pass measured from it counts only what it holds: garbage
+ * left from before a pass and collected during it would otherwise come off the pass's peak, down to nothing. Undefined
+ * when this runtime cannot collect on demand. Only a pass in its own worker calls it: a collection blocks its thread.
+ */
+export function liveBytes() {
+  if (collectGarbage === undefined) {
+    try {
+      // `gc` is only defined in a context made after this flag is set; it collects the whole thread's heap.
+      setFlagsFromString('--expose-gc')
+      collectGarbage = runInNewContext('gc') as () => void
+    } catch {
+      collectGarbage = null
+    }
+  }
+  if (!collectGarbage) return undefined
+  collectGarbage()
+  return heldBytes()
 }
 
 /** Raises a pass's peak to what its thread holds now, after an allocation that may have made a new one. */

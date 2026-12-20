@@ -61,6 +61,16 @@ it('generates geometry for a large ASCII STL within a heap smaller than the file
   })
 }, 60_000)
 
+it('measures a mesh pass’s peak in its own worker, counting at least the file it holds throughout', async () => {
+  const file = gridObj(400)
+  const fileBytes = file.byteLength
+  const reply = (await runWorker(file, { mode: 'visual', wants: { thumbnail: false, preview: true, tessellate: false } })) as {
+    meshMemory: { triangles: number; peakBytes: number }
+  }
+  expect(reply).toMatchObject({ ok: true, meshMemory: { triangles: 400 * 400 * 2, peakBytes: expect.any(Number) } })
+  expect(reply.meshMemory.peakBytes).toBeGreaterThan(fileBytes)
+}, 60_000)
+
 it('tessellates a STEP model and leaves a corrupt one as an invalid mesh', async () => {
   const step = new Uint8Array(fs.readFileSync(new URL('../../../e2e/fixtures/step/assembly.step', import.meta.url)))
   const corrupt = step.slice(0, 9_000)

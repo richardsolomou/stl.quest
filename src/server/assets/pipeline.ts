@@ -1,10 +1,11 @@
+import { isMainThread } from 'node:worker_threads'
 import { MeshoptSimplifier } from 'meshoptimizer'
 import { decodePreviewMesh, encodePreviewMesh, MAX_PREVIEW_TRIANGLES } from '../../core/mesh/previewMesh'
 import { parseModelPositions } from '../../core/mesh/model'
 import { rasterize } from '../../core/mesh/rasterize'
 import { exportBinaryStl } from '../../core/mesh/stl'
 import { encodePng } from './png'
-import { heldBytes, sampleTessellationPeak, type TessellationMemory, tessellateStep } from './step'
+import { heldBytes, liveBytes, sampleTessellationPeak, type TessellationMemory, tessellateStep } from './step'
 import type { ModelDimensions } from '../../core/types'
 import { PREVIEW_MIN_BYTES, PREVIEW_MIN_TRIANGLES } from '../../core/uploadLimits'
 
@@ -28,10 +29,13 @@ export type GeneratedAssets = {
 }
 
 /**
- * The most a mesh file's pass was seen holding over what its thread held before it, its file included, sampled after
- * each large allocation as a STEP conversion's peak is.
+ * The most a mesh file's pass was seen holding over what its worker held live before it, its file included, sampled
+ * after each large allocation as a STEP conversion's peak is. Unknown when the pass ran on the main thread.
  */
-export type MeshMemory = { triangles: number; peakBytes: number }
+export type MeshMemory = { triangles: number; peakBytes?: number }
+
+/** What a pass's thread was seen holding at most, before its base comes off. */
+type PassPeak = { triangles: number; peakBytes: number }
 
 /**
  * What one visual-asset pass makes. `tessellate` comes from the file's extension, the same rule every reader of the
@@ -45,8 +49,10 @@ export async function generateVisualAssets(
   thumbnailReady?: (thumbnail: Uint8Array) => void | Promise<void>,
 ): Promise<GeneratedAssets> {
   const step = wants.tessellate
-  // What the thread held before this pass, its file aside, so a mesh pass's peak counts only what the pass holds.
-  const base = heldBytes() - file.byteLength
+  // What a mesh pass's worker held live before it, so its peak counts only what the pass holds, its file included. On the
+  // main thread a pass shares the heap with requests and other passes, so no reading is its own, and a collection
+  // there would stall every request: its peak is unknown.
+  const live = step || isMainThread ? undefined : liveBytes()
   const { positions, memory } = step ? await tessellateStep(file) : await meshPositions(file)
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)
@@ -66,11 +72,16 @@ export async function generateVisualAssets(
     modelSurfaceAreaMm2: geometry.surfaceAreaMm2,
     ...(step
       ? { tessellation: memory as TessellationMemory }
-      : { meshMemory: { ...memory, peakBytes: Math.max(0, memory.peakBytes - base) } }),
+      : {
+          meshMemory: {
+            triangles: memory.triangles,
+            peakBytes: live === undefined ? undefined : memory.peakBytes - live + file.byteLength,
+          },
+        }),
   }
 }
 
-async function meshPositions(file: Uint8Array): Promise<{ positions: Float32Array; memory: MeshMemory }> {
+async function meshPositions(file: Uint8Array): Promise<{ positions: Float32Array; memory: PassPeak }> {
   const positions = await parseMesh(file)
   return { positions, memory: { triangles: positions.length / 9, peakBytes: heldBytes() } }
 }
