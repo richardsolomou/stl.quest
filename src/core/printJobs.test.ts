@@ -599,6 +599,27 @@ describe('slicedPrintInput', () => {
     expect(input.objects.map(({ seconds }) => seconds)).toEqual([600, 60])
   })
 
+  it('counts a slot with no material toward none', () => {
+    const result = slicedPrintInput(sliced, ['pla', undefined], [{ material: 'pla', amount: 24 }])
+    expect([result.materials, result.input.objects.map(({ amounts }) => amounts), result.input.overhead]).toEqual([
+      ['pla'],
+      [[20], [0]],
+      [4],
+    ])
+  })
+
+  it('keeps only the objects’ times when no slot has a material', () => {
+    const timed = { ...sliced, objects: sliced.objects.map((object, index) => ({ ...object, seconds: [600, 60][index] })) }
+    const result = slicedPrintInput(timed, [undefined, undefined], [])
+    expect([result.materials, result.input.objects]).toEqual([
+      [],
+      [
+        { requestId: 'hull', amounts: [], seconds: 600 },
+        { requestId: 'turret', amounts: [], seconds: 60 },
+      ],
+    ])
+  })
+
   it('leaves out the time a file kept before it was read for has none of', () => {
     expect(slicedPrintInput(sliced, ['pla', 'petg'], []).input.objects.every((object) => !('seconds' in object))).toBe(true)
   })
