@@ -806,7 +806,9 @@ describe('asset generation queue', () => {
     // The visitor waited for the conversion already running, not for the print queued behind it.
     expect(measured).toMatchObject({ modelDimensions: { widthMm: 20, depthMm: 20, heightMm: 20 } })
     // The two backlog prints race to the slot, so either may be the one that converted.
-    expect((await Promise.all(backlog.map(geometryStatus))).sort()).toEqual(['ready', 'running'])
+    const statuses = await Promise.all(backlog.map(geometryStatus))
+    expect(statuses.filter((status) => status === 'ready')).toHaveLength(1)
+    expect(statuses.filter((status) => status === 'running')).toHaveLength(1)
     await queue.idle()
     expect(await worker.atOnce()).toEqual({ conversions: 3, most: 1 })
   })
