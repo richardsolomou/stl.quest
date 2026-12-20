@@ -900,7 +900,7 @@ export const settings = {
       title: 'Tokens',
       description: 'Send a token as a Bearer token. A read-only token can only look; a read and write token can also make changes.',
       empty: 'No tokens yet.',
-      scopes: { read: 'Read only', write: 'Read and write' },
+      scopes: { read: 'Read only', write: 'Read and write', estimate: 'Slicer worker' },
       created: (name: string, date: string) => `Created by ${name} on ${date}`,
       lastUsed: (date: string) => `Last used ${date}`,
       neverUsed: 'Never used',
@@ -919,7 +919,7 @@ export const settings = {
       nameLabel: 'Name',
       namePlaceholder: 'Website order form',
       scopeLabel: 'Access',
-      scopeHint: 'Choose read only unless the tool needs to make changes.',
+      scopeHint: 'Choose read only unless the tool needs to make changes. A slicer worker token only claims slicer estimates.',
       submit: 'Create token',
       error: 'The token could not be created.',
       createdTitle: 'Copy your token',
@@ -1562,6 +1562,9 @@ export const settings = {
     bought: (count: number) => `${count} ${count === 1 ? 'consumable no longer names' : 'consumables no longer name'} a store`,
     storeProducts: (count: number) =>
       `${count} online store ${count === 1 ? 'product prints in its' : 'products print in their'} print type’s default material instead`,
+    quotingPresets: (count: number) =>
+      `${count} quoting ${count === 1 ? 'preset is' : 'presets are'} archived and no longer ${count === 1 ? 'names' : 'name'} a printer`,
+    estimates: (count: number) => `${count} slicer ${count === 1 ? 'estimate is' : 'estimates are'} deleted`,
     pending: 'Deleting…',
     failed: 'Not deleted',
     failedHint: 'Nothing was deleted. Try again.',

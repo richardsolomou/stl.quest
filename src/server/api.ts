@@ -6,7 +6,7 @@ import { Readable } from 'node:stream'
 import { finished, pipeline } from 'node:stream/promises'
 import type { z } from 'zod'
 import { holdFolderRoom, NOT_ENOUGH_SPACE } from '../adapters/filesystemCapacity'
-import { API_TOKEN_PREFIX, apiScopeAllows, type ApiTokenScope } from '../core/apiTokens'
+import { apiScopeAllows, apiTokenPrefix, hasApiTokenPrefix, type ApiTokenScope } from '../core/apiTokens'
 import { API_ERROR_CODES, apiErrorCode, type ApiErrorCode } from '../core/api'
 import { app, hashToken } from './app'
 import { serverMessages } from './locale'
@@ -34,7 +34,7 @@ export async function apiWorkspace(request: Request) {
   const text = serverMessages().server.api
   const unauthorized = apiError('unauthorized', text.unauthorized, { 'WWW-Authenticate': 'Bearer' })
   const token = /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1]
-  if (!token?.startsWith(API_TOKEN_PREFIX) || token.length > 128) return unauthorized
+  if (!token || !hasApiTokenPrefix(token) || token.length > 128) return unauthorized
   const tokenHash = hashToken(token)
   const limit = takeRequest(tokenHash)
   if (!limit.allowed) {
@@ -42,7 +42,9 @@ export async function apiWorkspace(request: Request) {
     logger.warn({ event: 'api_rate_limited' }, 'API token rate limited')
     return apiError('rate_limited', text.rateLimited, { 'Retry-After': String(limit.retryAfterSeconds) })
   }
-  return (await (await app()).apiWorkspace(tokenHash)) ?? unauthorized
+  const context = await (await app()).apiWorkspace(tokenHash)
+  // A token's prefix names its kind, so a slicer worker's token is never taken for another and the reverse.
+  return context && token.startsWith(apiTokenPrefix(context.token.scope)) ? context : unauthorized
 }
 
 /** Answers an error the service threw as a plain-text Response in the API's error shape. */
@@ -57,8 +59,9 @@ export async function apiProblem(error: unknown) {
 /**
  * A v1 route handler: authenticates the token, checks its scope, runs `handle`, and records the call by its route and
  * status. Every failure answers in the API's error shape. `endpoint` is the route as documented, never the requested path, so no ID reaches telemetry.
+ * `recorded` leaves out calls not worth an event, such as a worker's poll that found nothing to do.
  */
-export function apiRoute(endpoint: string, scope: ApiTokenScope, handle: ApiHandler) {
+export function apiRoute(endpoint: string, scope: ApiTokenScope, handle: ApiHandler, recorded: (status: number) => boolean = () => true) {
   return ({ request, params = {} }: { request: Request; params?: Record<string, string> }) =>
     withRequestContext(request, async () => {
       try {
@@ -66,13 +69,20 @@ export function apiRoute(endpoint: string, scope: ApiTokenScope, handle: ApiHand
         if (context instanceof Response) return context
         const response = apiScopeAllows(context.token.scope, scope)
           ? await handle(context, { request, params }).catch(apiProblem)
-          : apiError('forbidden', serverMessages().server.api.readOnly)
-        context.service.apiRequestCompleted(context.identity, endpoint, response.status)
+          : apiError('forbidden', scopeRefusal(context.token.scope, scope))
+        if (recorded(response.status)) context.service.apiRequestCompleted(context.identity, endpoint, response.status)
         return response
       } catch (error) {
         return await apiProblem(error)
       }
     })
+}
+
+/** Why a token of `scope` may not call an endpoint that needs `needed`. */
+function scopeRefusal(scope: ApiTokenScope, needed: ApiTokenScope) {
+  const text = serverMessages().server.api
+  if (scope === 'estimate') return text.estimateOnly
+  return needed === 'estimate' ? text.notEstimateToken : text.readOnly
 }
 
 /** `value` checked against `schema`, or a thrown 400 that names the first field it got wrong. */

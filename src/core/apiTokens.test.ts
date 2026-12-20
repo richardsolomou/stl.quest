@@ -7,7 +7,7 @@ import { UploadStaging } from '../adapters/staging'
 import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
 import { user } from '../db/schema'
-import { MAX_API_TOKENS } from './apiTokens'
+import { apiScopeAllows, MAX_API_TOKENS } from './apiTokens'
 import { STLQuestService } from './services'
 import type { Identity } from './types'
 
@@ -144,5 +144,16 @@ describe('API tokens', () => {
     await repository.setWorkspaceMemberRole(admin.id, 'admin')
 
     expect(await repository.listApiTokens()).toEqual([])
+  })
+})
+
+describe('apiScopeAllows', () => {
+  it('lets a write token read, keeps a read token to reading, and keeps estimates to estimate tokens alone', () => {
+    const scopes = ['read', 'write', 'estimate'] as const
+    const allowed = scopes.flatMap((scope) =>
+      scopes.filter((needed) => apiScopeAllows(scope, needed)).map((needed) => `${scope}→${needed}`),
+    )
+
+    expect(allowed).toEqual(['read→read', 'write→read', 'write→write', 'estimate→estimate'])
   })
 })

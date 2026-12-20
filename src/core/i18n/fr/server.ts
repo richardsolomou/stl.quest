@@ -148,6 +148,8 @@ export const server: typeof en = {
     full: (limit: number) => `un espace de travail peut en utiliser jusqu’à ${limit} à la fois ; archivez-en un d’abord`,
     notArchived: 'archivez cet élément avant de le supprimer',
     storeMissing: 'cette boutique n’existe plus ; actualisez la page et choisissez-en une autre',
+    presetPrinter:
+      'un préréglage de devis ne peut être lié qu’à une imprimante à filament qui existe encore ; actualisez la page et choisissez-en une autre',
   },
   usage: {
     unknownConsumable: 'consommable inconnu',
@@ -183,6 +185,13 @@ export const server: typeof en = {
     impersonating: 'arrêtez l’emprunt d’identité pour créer un jeton d’API ; un jeton créé maintenant survivrait à cette session',
     unauthorized: 'envoyez un jeton d’API STL Quest valide comme jeton Bearer',
     readOnly: 'ce jeton peut seulement lire ; créez un jeton de lecture et d’écriture pour modifier',
+    estimateOnly: 'ce jeton appartient à un worker de découpe et ne peut que prendre des estimations de découpe',
+    notEstimateToken: 'seul un jeton de worker de découpe peut prendre des estimations de découpe ; créez-en un dans Paramètres → API',
+    estimateJobNotFound: 'cette tâche d’estimation n’existe pas ; une prise plus récente a peut-être repris sa demande',
+    estimateJobFinished: 'cette tâche d’estimation est déjà terminée',
+    estimateLeaseExpired: 'le bail de cette prise a expiré ; reprenez une tâche',
+    estimateStale: 'le modèle ou le préréglage de devis de la demande a changé depuis la prise ; reprenez une tâche',
+    estimateDigestMismatch: 'l’empreinte du préréglage ne correspond pas à la prise ; découpez avec les profils renvoyés par la prise',
     rateLimited: 'trop de requêtes avec ce jeton ; attendez une minute et réessayez',
     notFound: 'ce point de terminaison n’existe pas',
     methodNotAllowed: 'ce point de terminaison n’accepte pas cette méthode',

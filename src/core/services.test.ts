@@ -3344,6 +3344,8 @@ describe('STLQuestService crash recovery', () => {
           parts: 1,
           bought: 0,
           storeProducts: 0,
+          quotingPresets: 0,
+          estimates: 0,
         })
       })
 
@@ -3361,6 +3363,8 @@ describe('STLQuestService crash recovery', () => {
           parts: 0,
           bought: 0,
           storeProducts: 0,
+          quotingPresets: 0,
+          estimates: 0,
         })
       })
 
@@ -3588,6 +3592,8 @@ describe('STLQuestService crash recovery', () => {
               part_count: 0,
               consumable_count: 0,
               material_count: 0,
+              preset_count: 0,
+              estimate_count: 0,
             },
           ],
         ])

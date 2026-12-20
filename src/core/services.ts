@@ -10,6 +10,8 @@ import type {
   BoardConfig,
   CopyTagEdit,
   DeleteOperation,
+  EstimateJobState,
+  EstimateOutcome,
   EventBus,
   Identity,
   NewPrintRequest,
@@ -149,6 +151,16 @@ import { activeItems, INVENTORY_LIMITS, type InventoryItems, type InventoryKind 
 import { dailyUse, USAGE_RATE_DAYS } from './shopping'
 import { landedConsumables, movedToStore, pricedStoreItems, type ShippingTakenOut, type Store } from './stores'
 import { canDeleteInventoryItem, deletedItemKind } from './inventoryDeletion'
+import { quotingPresetDigest, type QuotingPreset, type SlicerEngine } from './quotingPresets'
+import {
+  ESTIMATE_LEASE_MS,
+  estimateIsCurrent,
+  estimateTarget,
+  nextEstimateClaim,
+  type EstimateFailure,
+  type EstimateJob,
+  type EstimateResult,
+} from './slicerEstimates'
 import {
   MAX_WEBHOOK_ENDPOINTS,
   WEBHOOK_DELIVERY_LOG_LIMIT,
@@ -2290,6 +2302,85 @@ export class STLQuestService {
     this.capture(identity.id, 'api_request_completed', { endpoint, status })
   }
 
+  /**
+   * Claims the next request for a slicer worker (see `nextEstimateClaim`): a fresh claim with a lease, and the preset
+   * whose profiles it is sliced with. Undefined when nothing needs estimating. Claims that ran out of attempts on the
+   * way are given up as `abandoned`.
+   */
+  async claimEstimate(identity: Identity) {
+    this.requireAdmin(identity)
+    const now = Date.now()
+    const { job, preset, abandoned } = await this.repository.claimEstimateJob(
+      (candidates, presets, printers) =>
+        nextEstimateClaim(candidates, presets, new Map(printers.map((printer) => [printer.id, printer.printType])), now),
+      { id: crypto.randomUUID(), claimedAt: now, leaseExpiresAt: now + ESTIMATE_LEASE_MS },
+    )
+    if (abandoned) this.changed('estimate.changed')
+    return job && preset ? { job, preset } : undefined
+  }
+
+  /** The model asset a claim slices, while the claim still holds its request. */
+  async estimateModel(jobId: string, identity: Identity) {
+    this.requireAdmin(identity)
+    const claimed = await this.repository.estimateJob(jobId)
+    if (!claimed) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
+    this.heldEstimateClaim(claimed.job, claimed.current)
+    return claimed.job.modelPath
+  }
+
+  /**
+   * Stores a worker's estimate for its claim. A claim that was superseded is gone; one whose lease ran out, or whose
+   * request was archived or would now be estimated with another model or preset, is refused, and the next claim takes
+   * the request again with what it has now.
+   */
+  async completeEstimate(jobId: string, result: EstimateResult, identity: Identity) {
+    this.requireAdmin(identity)
+    const job = await this.finishEstimate(jobId, (claimed) => {
+      if (result.presetDigest !== claimed.presetDigest) throw new Response(this.text.api.estimateDigestMismatch, { status: 409 })
+      return { status: 'done', seconds: result.seconds, grams: result.grams, engineVersion: result.engineVersion, completedAt: Date.now() }
+    })
+    this.capture(identity.id, 'slicer_estimate_completed', { engine: job.engine, attempt_count: job.attempts })
+    return job
+  }
+
+  /** Stores why a worker could not estimate its claim; final for that model and preset, as a result is. */
+  async failEstimate(jobId: string, failure: EstimateFailure, identity: Identity) {
+    this.requireAdmin(identity)
+    return await this.finishEstimate(jobId, () => ({
+      status: 'failed',
+      failureCode: failure.code,
+      failureDetail: failure.detail,
+      engineVersion: failure.engineVersion,
+      completedAt: Date.now(),
+    }))
+  }
+
+  private async finishEstimate(jobId: string, outcome: (job: EstimateJob) => EstimateOutcome) {
+    let engine: SlicerEngine | undefined
+    const stored = await this.repository.finishEstimateJob(jobId, (job, current) => {
+      if (!job) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
+      engine = this.heldEstimateClaim(job, current).engine
+      return outcome(job)
+    })
+    if (!stored || !engine) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
+    this.changed('estimate.changed')
+    return { ...stored, engine }
+  }
+
+  /**
+   * The preset a claim slices with, while the claim still holds its request: it is the request's latest, its lease
+   * holds, and a new claim would pick the same model and preset. Throws the `Response` that says why not otherwise.
+   */
+  private heldEstimateClaim(job: EstimateJob, current: EstimateJobState) {
+    if (job.status !== 'claimed') throw new Response(this.text.api.estimateJobFinished, { status: 409 })
+    if (job.leaseExpiresAt <= Date.now()) throw new Response(this.text.api.estimateLeaseExpired, { status: 409 })
+    const printTypes = new Map(current.printers.map((printer) => [printer.id, printer.printType]))
+    const target = current.request && estimateTarget(current.request, current.presets, printTypes)
+    if (!target || !estimateIsCurrent(job, target.preset, target.modelPath))
+      throw new Response(this.text.api.estimateStale, { status: 409 })
+    return target.preset
+  }
+
   /** Records an MCP tool call that succeeded, by the tool's name alone. */
   mcpToolCalled(identity: Identity, tool: string) {
     this.capture(identity.id, 'mcp_tool_called', { tool })
@@ -3453,10 +3544,18 @@ export class STLQuestService {
   }
 
   async createInventoryItem<Kind extends InventoryKind>(kind: Kind, item: InventoryItems[Kind], identity: Identity) {
+    const created = await this.withServerFields(kind, item)
     return await this.changeInventory(kind, identity, (items) => {
       if (items.some(({ id }) => id === item.id)) throw new Response(this.text.inventory.exists, { status: 409 })
-      return [...items, { ...item, archived: undefined }]
+      return [...items, { ...created, archived: undefined }]
     })
+  }
+
+  /** An item with what only the server sets: a quoting preset's digest of its engine and profiles, never the caller's. */
+  private async withServerFields<Kind extends InventoryKind>(kind: Kind, item: InventoryItems[Kind]): Promise<InventoryItems[Kind]> {
+    if (kind !== 'quotingPresets') return item
+    const preset = item as QuotingPreset
+    return { ...preset, digest: await quotingPresetDigest(preset) } as InventoryItems[Kind]
   }
 
   /**
@@ -3514,8 +3613,9 @@ export class STLQuestService {
     shippingTakenOut?: ShippingTakenOut,
   ) {
     if (kind === 'stores') return (await this.updateStore(item, identity, shippingTakenOut)) as InventoryItems[Kind][]
+    const updated = await this.withServerFields(kind, item)
     return await this.changeInventory(kind, identity, (items) =>
-      this.replacingItem(items, item.id, (stored) => ({ ...item, archived: stored.archived })),
+      this.replacingItem(items, item.id, (stored) => ({ ...updated, archived: stored.archived })),
     )
   }
 
@@ -3561,7 +3661,7 @@ export class STLQuestService {
     this.changed('inventory.deleted')
     this.capture(identity.id, 'inventory_item_deleted', {
       inventory_kind: kind,
-      item_kind: kind === 'stores' ? 'store' : deletedItemKind(kind, item),
+      item_kind: kind === 'stores' ? 'store' : kind === 'quotingPresets' ? 'quoting_preset' : deletedItemKind(kind, item),
       request_count: references.requests,
       plate_count: references.plates,
       usage_count: references.usage,
@@ -3570,6 +3670,8 @@ export class STLQuestService {
       part_count: references.parts,
       consumable_count: references.bought,
       material_count: references.materials,
+      preset_count: references.quotingPresets,
+      estimate_count: references.estimates,
     })
     return items
   }
@@ -3591,16 +3693,22 @@ export class STLQuestService {
     change: (items: InventoryItems[Kind][]) => InventoryItems[Kind][],
   ) {
     this.requireAdmin(identity)
-    // Read outside the lock, so a store deleted in that moment is still refused, by the foreign key instead.
+    // Read outside the lock, so a store or printer deleted in that moment is still refused, by the foreign key instead.
     const stores = await this.inventoryStores(kind)
+    const printers = await this.inventoryPrinters(kind)
     const { previous, items } = await this.repository.changeInventory(kind, (current) => {
       const next = change(current)
-      this.validateInventory(kind, current, next, stores)
+      this.validateInventory(kind, current, next, stores, printers)
       return next
     })
     this.changed('inventory.changed')
     this.captureInventory(kind, identity.id, previous, items)
     return items
+  }
+
+  /** The printers a quoting preset may bind to, read outside the lock as the stores a consumable names are. */
+  private async inventoryPrinters(kind: InventoryKind) {
+    return kind === 'quotingPresets' ? await this.repository.listInventory('printers') : undefined
   }
 
   private async inventoryStores(kind: InventoryKind) {
@@ -3613,6 +3721,7 @@ export class STLQuestService {
     previous: InventoryItems[Kind][],
     next: InventoryItems[Kind][],
     stores: Set<string> | undefined,
+    printers?: PrinterProfile[],
   ) {
     const active = activeItems(next).length
     if (active > INVENTORY_LIMITS[kind] && active > activeItems(previous).length)
@@ -3627,6 +3736,14 @@ export class STLQuestService {
     }
     if (stores && (changed as Consumable[]).some(({ storeId }) => storeId !== undefined && !stores.has(storeId)))
       throw new Response(this.text.inventory.storeMissing, { status: 409 })
+    // An active preset slices for a filament printer; binding one to a resin printer, or to one that is gone, is
+    // refused. An archived one slices nothing, so a printer that became a resin printer never keeps it from archiving.
+    if (printers) {
+      const filament = new Set(printers.filter((printer) => printer.printType === 'filament').map(({ id }) => id))
+      const slicing = (changed as QuotingPreset[]).filter((preset) => !preset.archived)
+      if (slicing.some(({ printerId }) => printerId !== undefined && !filament.has(printerId)))
+        throw new Response(this.text.inventory.presetPrinter, { status: 409 })
+    }
   }
 
   private captureInventory<Kind extends InventoryKind>(
@@ -3656,6 +3773,12 @@ export class STLQuestService {
         with_currency_count: active.filter((store) => store.currency !== undefined).length,
         with_usual_order_count: active.filter((store) => store.usualOrder !== undefined).length,
         with_url_count: active.filter((store) => store.url !== undefined).length,
+      })
+    } else if (kind === 'quotingPresets') {
+      const active = activeItems(items as QuotingPreset[])
+      this.capture(identity, 'quoting_presets_saved', {
+        preset_count: active.length,
+        with_printer_count: active.filter((preset) => preset.printerId !== undefined).length,
       })
     } else {
       const library = items as Consumable[]

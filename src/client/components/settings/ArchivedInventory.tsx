@@ -140,7 +140,11 @@ const REFERENCE_ORDER = [
   'parts',
   'bought',
   'storeProducts',
+  'quotingPresets',
+  'estimates',
 ] as const satisfies (keyof InventoryReferences)[]
+// Every reference a deletion counts has a line in the summary.
+const _everyReference: Exclude<keyof InventoryReferences, (typeof REFERENCE_ORDER)[number]> extends never ? true : never = true
 
 export function ReferenceSummary({ references, loading, failed }: { references?: InventoryReferences; loading: boolean; failed: boolean }) {
   const copy = useI18n().t.settings.inventoryDelete

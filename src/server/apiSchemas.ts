@@ -9,6 +9,14 @@ import {
   MIN_REQUEST_QUANTITY,
   validSourceUrl,
 } from '../core/request'
+import { SLICER_ENGINES } from '../core/quotingPresets'
+import {
+  ESTIMATE_FAILURE_CODES,
+  MAX_ENGINE_VERSION_LENGTH,
+  MAX_ESTIMATE_FAILURE_DETAIL_LENGTH,
+  MAX_ESTIMATE_GRAMS,
+  MAX_ESTIMATE_SECONDS,
+} from '../core/slicerEstimates'
 import { PRINT_TYPES } from '../core/types'
 import { requestContactSchema } from './schemas'
 
@@ -144,4 +152,55 @@ export const apiErrorSchema = z.object({
     code: z.enum(Object.keys(API_ERROR_CODES) as [keyof typeof API_ERROR_CODES, ...(keyof typeof API_ERROR_CODES)[]]),
     message: z.string(),
   }),
+})
+
+/** A slicer worker's claim on a request: the model to fetch and the profiles to slice it with, while the lease holds. */
+export const apiEstimateJobSchema = z.object({
+  id: z.string().describe('The claim’s ID; a result or failure names it, and a newer claim on the same request replaces it.'),
+  attempt: z.number().int().min(1).describe('How many claims in a row this request’s model and preset have had.'),
+  leaseExpiresAt: dateTime.describe('Post a result or failure before this, or another claim may take the request over.'),
+  model: z.object({
+    format: z.enum(['stl', 'obj']),
+    url: z.string().describe('Where to GET the model while the lease holds.'),
+  }),
+  preset: z.object({
+    id,
+    name: z.string(),
+    engine: z.enum(SLICER_ENGINES),
+    digest: z.string().describe('The SHA-256 of the engine and profiles; post it back with the result.'),
+    profiles: z
+      .object({
+        machine: z.record(z.string(), z.unknown()),
+        process: z.record(z.string(), z.unknown()),
+        filament: z.record(z.string(), z.unknown()),
+      })
+      .describe('The profiles as the operator exported them; resolve any `inherits` against the engine’s own profiles.'),
+  }),
+})
+
+export const apiEstimateResultInputSchema = z.object({
+  seconds: z.number().positive().max(MAX_ESTIMATE_SECONDS).describe('The engine’s estimated print time for one copy.'),
+  grams: z.number().nonnegative().max(MAX_ESTIMATE_GRAMS).describe('The engine’s estimated filament for one copy, all filaments together.'),
+  engineVersion: z.string().trim().min(1).max(MAX_ENGINE_VERSION_LENGTH),
+  presetDigest: z.string().min(1).max(100).describe('The digest of the preset the claim returned.'),
+})
+
+export const apiEstimateFailureInputSchema = z.object({
+  code: z.enum(ESTIMATE_FAILURE_CODES),
+  detail: z
+    .string()
+    .trim()
+    .max(MAX_ESTIMATE_FAILURE_DETAIL_LENGTH)
+    .optional()
+    .describe('A short reason for the operator, such as the engine’s last error line. Never the model’s file name.'),
+  engineVersion: z.string().trim().min(1).max(MAX_ENGINE_VERSION_LENGTH).optional(),
+})
+
+/** What a stored estimate answers a worker's result or failure with. */
+export const apiEstimateSchema = z.object({
+  id: z.string(),
+  status: z.enum(['done', 'failed']),
+  seconds: z.number().optional(),
+  grams: z.number().optional(),
+  failureCode: z.enum([...ESTIMATE_FAILURE_CODES, 'abandoned']).optional(),
 })

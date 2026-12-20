@@ -8,7 +8,8 @@ STL Quest has a token-authenticated HTTP API for one workspace, so your website,
 2. Name it after what will use it, and choose its access:
    - **Read only** can call every `GET` endpoint and ask for quotes, which change nothing.
    - **Read and write** can also create requests and move their copies.
-3. Copy the token. It starts with `stlq_api_` and is shown once; STL Quest keeps only a hash of it.
+   - **Slicer worker** can only call the [slicer estimate endpoints](#slicer-estimates), and nothing else can. Give it to a slicer worker alone.
+3. Copy the token. It starts with `stlq_api_`, or `stlq_slicer_` for a slicer worker, and is shown once; STL Quest keeps only a hash of it.
 
 Send the token as a Bearer token on every request:
 
@@ -34,20 +35,20 @@ Every error has the same shape. Branch on `code`, which is stable; `message` is 
 { "error": { "code": "unauthorized", "message": "send a valid STL Quest API token as a Bearer token" } }
 ```
 
-| Status | `code`                   | Meaning                                                                                                                    |
-| ------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `invalid_request`        | The request is malformed or a field is invalid.                                                                            |
-| 401    | `unauthorized`           | The token is missing, unknown, or revoked, or its creator is no longer an admin.                                           |
-| 403    | `forbidden`              | A read-only token called an endpoint that changes things.                                                                  |
-| 404    | `not_found`              | The endpoint, or what it names, does not exist in the token's workspace.                                                   |
-| 405    | `method_not_allowed`     | The endpoint does not take that method; the `Allow` header lists the ones it does.                                         |
-| 409    | `conflict`               | The request cannot be done as things stand: a quote before pricing is saved, or a move of more copies than a stage holds.  |
-| 413    | `payload_too_large`      | The model is larger than the API takes or than the server has disk space for, or a JSON body is over 64 KB.                |
-| 415    | `unsupported_media_type` | The body is not JSON or multipart/form-data, or the model is not STL, 3MF, OBJ, or STEP.                                   |
-| 422    | `unprocessable`          | STL Quest could not read the model, or the print has no estimate to price.                                                 |
-| 429    | `rate_limited`           | The token made too many requests this minute, too many models arrived at once, or a STEP model waited too long to convert. |
-| 500    | `internal`               | Something went wrong in STL Quest. The response's `x-request-id` header names it.                                          |
-| 503    | `unavailable`            | Model storage is not ready, or a storage move has paused new models.                                                       |
+| Status | `code`                   | Meaning                                                                                                                                                                                           |
+| ------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `invalid_request`        | The request is malformed or a field is invalid.                                                                                                                                                   |
+| 401    | `unauthorized`           | The token is missing, unknown, or revoked, or its creator is no longer an admin.                                                                                                                  |
+| 403    | `forbidden`              | A read-only token called an endpoint that changes things, or a slicer worker token and any other endpoint met.                                                                                    |
+| 404    | `not_found`              | The endpoint, or what it names, does not exist in the token's workspace.                                                                                                                          |
+| 405    | `method_not_allowed`     | The endpoint does not take that method; the `Allow` header lists the ones it does.                                                                                                                |
+| 409    | `conflict`               | The request cannot be done as things stand: a quote before pricing is saved, a move of more copies than a stage holds, or a slicer estimate for a claim that is finished, ran out, or went stale. |
+| 413    | `payload_too_large`      | The model is larger than the API takes or than the server has disk space for, or a JSON body is over 64 KB.                                                                                       |
+| 415    | `unsupported_media_type` | The body is not JSON or multipart/form-data, or the model is not STL, 3MF, OBJ, or STEP.                                                                                                          |
+| 422    | `unprocessable`          | STL Quest could not read the model, or the print has no estimate to price.                                                                                                                        |
+| 429    | `rate_limited`           | The token made too many requests this minute, too many models arrived at once, or a STEP model waited too long to convert.                                                                        |
+| 500    | `internal`               | Something went wrong in STL Quest. The response's `x-request-id` header names it.                                                                                                                 |
+| 503    | `unavailable`            | Model storage is not ready, or a storage move has paused new models.                                                                                                                              |
 
 ## OpenAPI
 
@@ -198,6 +199,46 @@ The workspace's filaments and then its resins in use, each in the order **Settin
   ]
 }
 ```
+
+## Slicer estimates
+
+An optional slicer worker estimates print time and material with a real slicer engine and the quoting presets an operator approved. It only estimates: it never makes the files you print, which stay in your own slicer, and it never talks to printers. It connects out with a **Slicer worker** token and asks for work; STL Quest never calls it.
+
+A request is estimated when it is not archived, does not print in resin, has an STL or OBJ model (a STEP model is estimated from the STL STL Quest made from it; 3MF is not estimated), and has a quoting preset: the first active one bound to its printer, else the first active one bound to no printer. Its estimate goes stale, and the request is claimed again, when its model changes, it moves to a printer with another preset, or its preset's profiles change.
+
+### `POST /api/v1/estimate-jobs`
+
+Claims the newest request without a current estimate and answers `201` with the claim, or `204` when nothing needs estimating. A claim holds its request for 10 minutes (`leaseExpiresAt`); a request whose claims run out 3 times in a row is given up until its model or preset changes.
+
+```json
+{
+  "id": "6f1c…",
+  "attempt": 1,
+  "leaseExpiresAt": "2026-12-20T10:10:00.000Z",
+  "model": { "format": "stl", "url": "/api/v1/estimate-jobs/6f1c…/model" },
+  "preset": {
+    "id": "a1-pla",
+    "name": "A1 0.4 PLA",
+    "engine": "orcaslicer",
+    "digest": "9b2e…",
+    "profiles": { "machine": { "inherits": "…" }, "process": { "…": "…" }, "filament": { "…": "…" } }
+  }
+}
+```
+
+The profiles are as the operator exported them: resolve an `inherits` against the engine's own profiles.
+
+### `GET /api/v1/estimate-jobs/{id}/model`
+
+The claimed model, while the claim's lease holds.
+
+### `POST /api/v1/estimate-jobs/{id}/result`
+
+Stores the engine's estimate for one copy: `{ "seconds": 2430, "grams": 24.9, "engineVersion": "2.5.4", "presetDigest": "9b2e…" }`, with the digest the claim returned. Answers `404` when a newer claim replaced this one, and `409` when the claim is finished or its lease ran out, or when the request was archived or would now be estimated with another model or preset. The next claim then takes the request again with what it has now.
+
+### `POST /api/v1/estimate-jobs/{id}/failure`
+
+Stores why the worker could not estimate: `{ "code": "timeout", "detail": "…" }`, where `code` is `unsupported_model`, `invalid_preset`, `timeout`, `out_of_memory`, or `engine_error`. It answers `404` and `409` as a result does. A failure is final until the request's model or preset changes.
 
 ## MCP
 

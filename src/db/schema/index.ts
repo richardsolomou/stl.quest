@@ -15,12 +15,13 @@ import {
   verification,
   workspaceOnboarding,
 } from './auth'
-import { assetGenerationJobs } from './analysis'
+import { assetGenerationJobs, estimateJobs } from './analysis'
 import {
   consumables,
   equipment,
   pendingOrders,
   printers,
+  quotingPresets,
   stores,
   spoolmanConnections,
   spoolmanLinks,
@@ -62,6 +63,7 @@ export const schema = {
   account,
   apiTokens,
   assetGenerationJobs,
+  estimateJobs,
   assetMigrations,
   consumables,
   copyStageChanges,
@@ -85,6 +87,7 @@ export const schema = {
   printGroups,
   printJobs,
   printers,
+  quotingPresets,
   organization,
   pushDevice,
   rateLimit,

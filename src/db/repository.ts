@@ -51,6 +51,8 @@ import type {
   PrinterProfile,
   WorkspaceRole,
   WorkspaceSummary,
+  EstimateJobState,
+  EstimateOutcome,
 } from '../core/types'
 import { initialStatus, workflow } from '../core/workflow'
 import { normalizeEmail } from '../core/identity'
@@ -68,7 +70,9 @@ import { highestStoragePlan, storagePlans, type StoragePlan } from '../core/plan
 import { ACTIVE_SUBSCRIPTION_STATUSES, BILLABLE_SUBSCRIPTION_STATUSES } from '../core/subscription'
 import { automaticallyAssignedPrinter, outstandingCopies } from '../core/printers'
 import { normalizeBoardConfig } from '../core/visibility'
-import type { InventoryItems, InventoryKind } from '../core/inventory'
+import { activeItems, type InventoryItems, type InventoryKind, type UsageInventoryKind } from '../core/inventory'
+import type { QuotingPreset } from '../core/quotingPresets'
+import { ESTIMATE_CANDIDATE_LIMIT, type EstimateCandidate, type EstimateClaim, type EstimateJob } from '../core/slicerEstimates'
 import type { Consumable } from '../core/consumables'
 import type { Store } from '../core/stores'
 import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type InventoryReferences } from '../core/inventoryDeletion'
@@ -103,6 +107,7 @@ import {
   assetGenerationJobs,
   assetMigrations,
   deploymentSettings,
+  estimateJobs,
   guestUploads,
   invites,
   member,
@@ -134,6 +139,7 @@ import {
   printJobs,
   printers,
   pushDevice,
+  quotingPresets,
   consumables,
   copyStageChanges,
   equipment,
@@ -169,6 +175,7 @@ import type { CopyStageChange } from '../core/report'
 import type { PriceCalculatorCurrency } from '../core/priceCalculator'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from '../core/plates'
 import { MAX_PRINT_JOBS, type PrintJob, type PrintJobChanges, type PrintSkips } from '../core/printJobs'
+import { estimateJob, estimateRequest, estimateRequestColumns } from './repository/estimates'
 import { inventoryColumns, inventoryItem, inventoryTables } from './repository/inventory'
 import { requestConditions, requestOrderBy, requestSelection, type RequestFilterOptions } from './repository/requestQuery'
 import { newTrackingToken, type RequestContact } from '../core/tracking'
@@ -211,6 +218,8 @@ const MANAGED_STORAGE_HOLDER_ATTEMPTS = 5
 const USAGE_INSERT_BATCH = 500
 /** Store order lines inserted per statement, well under either dialect's limit on bound parameters. */
 const STORE_LINES_PER_STATEMENT = 500
+/** Estimate claims given up per statement, for the same limit: a scan gathers them from every page it reads. */
+const ABANDONED_CLAIMS_PER_STATEMENT = 500
 /** The usage-event column that names an item of each kind. */
 const usageInventoryFields = { printers: 'printerId', equipment: 'equipmentId', consumables: 'consumableId' } as const
 const UNRECORDED_PLATE = {
@@ -3865,7 +3874,7 @@ export class DrizzleRepository implements Repository {
       check(item, references)
       if (!item) throw new Error('a deleted inventory item must exist')
 
-      if (kind !== 'stores') await this.unlinkUsage(tx, workspaceId, kind, item)
+      if (kind !== 'stores' && kind !== 'quotingPresets') await this.unlinkUsage(tx, workspaceId, kind, item)
       if (kind === 'printers') {
         const { printType } = item as PrinterProfile
         const assigned = and(eq(requests.workspaceId, workspaceId), eq(requests.printerId, id))
@@ -3886,7 +3895,18 @@ export class DrizzleRepository implements Repository {
           .set({ printerId: null })
           .where(and(eq(printJobs.workspaceId, workspaceId), eq(printJobs.printerId, id)))
           .run()
+        const now = Date.now()
+        await tx
+          .update(quotingPresets)
+          .set({ printerId: null, archivedAt: sql`coalesce(${quotingPresets.archivedAt}, ${now})`, updatedAt: now })
+          .where(and(eq(quotingPresets.workspaceId, workspaceId), eq(quotingPresets.printerId, id)))
+          .run()
       }
+      if (kind === 'quotingPresets')
+        await tx
+          .delete(estimateJobs)
+          .where(and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.presetId, id)))
+          .run()
       if (kind === 'consumables') {
         await tx
           .update(requests)
@@ -3923,13 +3943,156 @@ export class DrizzleRepository implements Repository {
     })
   }
 
-  /** Usage that named a deleted item keeps its name and kind where the item was what it used, and loses the link. */
-  private async unlinkUsage(
-    tx: DatabaseTransaction,
-    workspaceId: string,
-    kind: Exclude<InventoryKind, 'stores'>,
-    item: InventoryItems[InventoryKind],
+  async claimEstimateJob(
+    choose: (
+      candidates: EstimateCandidate[],
+      presets: QuotingPreset[],
+      printers: PrinterProfile[],
+    ) => { claim?: EstimateClaim; abandoned: string[] },
+    claim: { id: string; claimedAt: number; leaseExpiresAt: number },
   ) {
+    const workspaceId = await this.workspace()
+    // An idle worker asks every few seconds, so a scan that finds nothing to write takes no lock: the lock is a write.
+    const unlocked = await this.scanEstimateCandidates(this.database, workspaceId, choose)
+    if (!unlocked.claim && !unlocked.abandoned.length) return { abandoned: 0 }
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const chosen = await this.scanEstimateCandidates(tx, workspaceId, choose)
+      for (const batch of chunks(chosen.abandoned, ABANDONED_CLAIMS_PER_STATEMENT))
+        await tx
+          .update(estimateJobs)
+          .set({ status: 'failed', failureCode: 'abandoned', completedAt: claim.claimedAt })
+          .where(and(eq(estimateJobs.workspaceId, workspaceId), inArray(estimateJobs.id, batch), eq(estimateJobs.status, 'claimed')))
+          .run()
+      if (!chosen.claim) return { abandoned: chosen.abandoned.length }
+      const { requestId, presetId, presetDigest, modelPath, attempts } = chosen.claim
+      await tx
+        .delete(estimateJobs)
+        .where(and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.requestId, requestId)))
+        .run()
+      const [row] = await tx
+        .insert(estimateJobs)
+        .values({ workspaceId, requestId, presetId, presetDigest, modelPath, status: 'claimed', attempts, ...claim })
+        .returning()
+      return {
+        job: estimateJob(row),
+        preset: chosen.presets.find(({ id }) => id === presetId),
+        abandoned: chosen.abandoned.length,
+      }
+    })
+  }
+
+  /**
+   * Pages through the open requests, newest first, until `choose` picks one, so requests with nothing to do never keep
+   * older ones from their turn. The claims it gives up on the way are gathered from every page it read.
+   */
+  private async scanEstimateCandidates(
+    database: DatabaseExecutor,
+    workspaceId: string,
+    choose: (
+      candidates: EstimateCandidate[],
+      presets: QuotingPreset[],
+      printers: PrinterProfile[],
+    ) => { claim?: EstimateClaim; abandoned: string[] },
+  ) {
+    const presets = await this.inventoryWith(database, 'quotingPresets')
+    const chosen: { claim?: EstimateClaim; abandoned: string[]; presets: QuotingPreset[] } = { abandoned: [], presets }
+    if (!activeItems(presets).length) return chosen
+    const printerProfiles = await this.inventoryWith(database, 'printers')
+    let after: { createdAt: number; id: string } | undefined
+    for (;;) {
+      const rows = await database
+        .select({ ...estimateRequestColumns, createdAt: requests.createdAt, job: estimateJobs })
+        .from(requests)
+        .leftJoin(estimateJobs, and(eq(estimateJobs.workspaceId, requests.workspaceId), eq(estimateJobs.requestId, requests.id)))
+        .where(
+          and(
+            eq(requests.workspaceId, workspaceId),
+            isNull(requests.archivedAt),
+            isNotNull(requests.filePath),
+            after && or(lt(requests.createdAt, after.createdAt), and(eq(requests.createdAt, after.createdAt), lt(requests.id, after.id))),
+          ),
+        )
+        .orderBy(desc(requests.createdAt), desc(requests.id))
+        .limit(ESTIMATE_CANDIDATE_LIMIT)
+        .all()
+      const candidates: EstimateCandidate[] = rows.map((row) => ({
+        requestId: row.requestId,
+        ...estimateRequest(row),
+        ...(row.job && { job: estimateJob(row.job) }),
+      }))
+      const page = choose(candidates, presets, printerProfiles)
+      chosen.abandoned.push(...page.abandoned)
+      chosen.claim = page.claim
+      const last = rows.at(-1)
+      if (page.claim || !last || rows.length < ESTIMATE_CANDIDATE_LIMIT) return chosen
+      after = { createdAt: last.createdAt, id: last.requestId }
+    }
+  }
+
+  async estimateJob(id: string) {
+    const workspaceId = await this.workspace()
+    const row = await this.database
+      .select()
+      .from(estimateJobs)
+      .where(and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.id, id)))
+      .get()
+    if (!row) return undefined
+    const job = estimateJob(row)
+    return { job, current: await this.estimateJobState(this.database, workspaceId, job) }
+  }
+
+  async finishEstimateJob(id: string, finish: (job: EstimateJob | undefined, current: EstimateJobState) => EstimateOutcome) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const named = and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.id, id))
+      const row = await tx.select().from(estimateJobs).where(named).get()
+      const job = row && estimateJob(row)
+      const outcome = finish(job, job ? await this.estimateJobState(tx, workspaceId, job) : { presets: [], printers: [] })
+      if (!job) return undefined
+      // A replacement that commits between the check and here deletes the claim, on PostgreSQL where writers interleave.
+      const [stored]: (typeof estimateJobs.$inferSelect | undefined)[] = await tx
+        .update(estimateJobs)
+        .set(
+          outcome.status === 'done'
+            ? {
+                status: 'done',
+                seconds: outcome.seconds,
+                grams: outcome.grams,
+                engineVersion: outcome.engineVersion,
+                completedAt: outcome.completedAt,
+              }
+            : {
+                status: 'failed',
+                failureCode: outcome.failureCode,
+                failureDetail: outcome.failureDetail ?? null,
+                engineVersion: outcome.engineVersion ?? null,
+                completedAt: outcome.completedAt,
+              },
+        )
+        .where(named)
+        .returning()
+      return stored && estimateJob(stored)
+    })
+  }
+
+  /** A claimed request as it stands, with what a new claim would weigh it against. */
+  private async estimateJobState(database: DatabaseExecutor, workspaceId: string, job: EstimateJob): Promise<EstimateJobState> {
+    const request = await database
+      .select(estimateRequestColumns)
+      .from(requests)
+      .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, job.requestId), isNull(requests.archivedAt)))
+      .get()
+    return {
+      ...(request && { request: estimateRequest(request) }),
+      presets: await this.inventoryWith(database, 'quotingPresets'),
+      printers: await this.inventoryWith(database, 'printers'),
+    }
+  }
+
+  /** Usage that named a deleted item keeps its name and kind where the item was what it used, and loses the link. */
+  private async unlinkUsage(tx: DatabaseTransaction, workspaceId: string, kind: UsageInventoryKind, item: InventoryItems[InventoryKind]) {
     const id = item.id
     const field = usageInventoryFields[kind]
     const named = and(eq(usageEvents.workspaceId, workspaceId), eq(usageEvents[field], id))
@@ -3982,6 +4145,14 @@ export class DrizzleRepository implements Repository {
         .get()
       return { ...NO_REFERENCES, bought: bought?.count ?? 0 }
     }
+    if (kind === 'quotingPresets') {
+      const estimates = await database
+        .select({ count: count() })
+        .from(estimateJobs)
+        .where(and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.presetId, id)))
+        .get()
+      return { ...NO_REFERENCES, estimates: estimates?.count ?? 0 }
+    }
     const usage = await database
       .select({ stage: usageEvents.stage, count: count() })
       .from(usageEvents)
@@ -4008,7 +4179,7 @@ export class DrizzleRepository implements Repository {
       return { ...references, supplies: supplied.length, materials: madeIn?.count ?? 0, storeProducts: linked?.count ?? 0 }
     }
     if (kind !== 'printers') return references
-    const [assigned, plated, parts] = await Promise.all([
+    const [assigned, plated, parts, presets] = await Promise.all([
       database
         .select({ count: count() })
         .from(requests)
@@ -4024,12 +4195,18 @@ export class DrizzleRepository implements Repository {
         .from(consumables)
         .where(and(eq(consumables.workspaceId, workspaceId), eq(consumables.kind, 'part'), eq(consumables.printerId, id)))
         .get(),
+      database
+        .select({ count: count() })
+        .from(quotingPresets)
+        .where(and(eq(quotingPresets.workspaceId, workspaceId), eq(quotingPresets.printerId, id)))
+        .get(),
     ])
     return {
       ...references,
       requests: assigned?.count ?? 0,
       plates: plated?.count ?? 0,
       parts: parts?.count ?? 0,
+      quotingPresets: presets?.count ?? 0,
     }
   }
 
@@ -5909,6 +6086,12 @@ export class DrizzleRepository implements Repository {
         .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, operation.payload.requestId)))
         .run()
       if (replacing) {
+        // A replacement under the same file name keeps the model's key, so its estimate, and any claim out on the old
+        // bytes, goes with the old model here rather than staying current.
+        await tx
+          .delete(estimateJobs)
+          .where(and(eq(estimateJobs.workspaceId, await this.workspace()), eq(estimateJobs.requestId, operation.payload.requestId)))
+          .run()
         await tx
           .update(assetGenerationJobs)
           .set({ status: 'pending', error: null, failureKind: null, queuedAt: now, startedAt: null, finishedAt: null })

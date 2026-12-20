@@ -26,6 +26,8 @@ async function route(pathname: string) {
     [/^\/api\/v1\/openapi\.json$/, () => import('../routes/api/v1/openapi[.]json')],
     [/^\/api\/v1\/printers$/, () => import('../routes/api/v1/printers')],
     [/^\/api\/v1\/materials$/, () => import('../routes/api/v1/materials')],
+    [/^\/api\/v1\/estimate-jobs$/, () => import('../routes/api/v1/estimate-jobs')],
+    [/^\/api\/v1\/estimate-jobs\/(?<id>[^/]+)\/(?<action>[^/]+)$/, () => import('../routes/api/v1/estimate-jobs.$id.$action')],
     [/^\/api\/mcp$/, () => import('../routes/api/mcp')],
   ]
   for (const [pattern, load] of routes) {
@@ -970,27 +972,46 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
     )
     expect(operations.sort()).toEqual(
       [
+        'GET /api/v1/estimate-jobs/{id}/model',
         'GET /api/v1/materials',
         'GET /api/v1/openapi.json',
         'GET /api/v1/printers',
         'GET /api/v1/requests',
         'GET /api/v1/requests/{id}',
+        'POST /api/v1/estimate-jobs',
+        'POST /api/v1/estimate-jobs/{id}/failure',
+        'POST /api/v1/estimate-jobs/{id}/result',
         'POST /api/v1/quotes',
         'POST /api/v1/requests',
         'POST /api/v1/requests/{id}/copies:move',
       ].sort(),
     )
     const routeFiles = (await fs.promises.readdir(path.join(import.meta.dirname, '../routes/api/v1'))).filter((file) => file !== '$.ts')
-    const documented = new Set(Object.keys(document.body.paths))
+    const documented = Object.keys(document.body.paths)
+    // Every route file is documented, and every documented operation is served: without a token, a served one asks
+    // for it, where a path or action with no handler answers 404 and a method with none 405.
     expect(
       routeFiles
         .map((file) =>
-          `/api/v1/${file.replace(/\.ts$/, '').replaceAll('[.]', '\u0000').replaceAll('.', '/').replaceAll('\u0000', '.')}`
-            .replace('$id', '{id}')
-            .replace('$action', 'copies:move'),
+          `/api/v1/${file.replace(/\.ts$/, '').replaceAll('[.]', '\u0000').replaceAll('.', '/').replaceAll('\u0000', '.')}`.replace(
+            '$id',
+            '{id}',
+          ),
         )
-        .filter((pathname) => !documented.has(pathname)),
+        .filter((pathname) => {
+          const [prefix, action] = pathname.split('$action')
+          return !documented.some((served) =>
+            action === undefined ? served === prefix : served.startsWith(prefix) && !served.slice(prefix.length).includes('/'),
+          )
+        }),
     ).toEqual([])
+    const answers = await Promise.all(
+      operations.map(async (operation) => {
+        const [method, pathname] = operation.split(' ')
+        return `${operation} ${(await call(undefined, method, pathname.replace('{id}', 'unknown'))).status}`
+      }),
+    )
+    expect(answers).toEqual(operations.map((operation) => `${operation} ${operation.endsWith('/openapi.json') ? 200 : 401}`))
   })
 
   describe('MCP server', () => {

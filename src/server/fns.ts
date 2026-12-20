@@ -223,7 +223,7 @@ import { clientAddress, publicFormLimiter } from './publicRequestForm'
 import { readRequestFormCaptcha, saveRequestFormCaptcha } from './requestFormCaptcha'
 import { confirmPublicFormRequest, publicRequestConfirmation, submitPublicFormRequest } from './publicSubmissions'
 import { requestFormPath } from '../core/requestForm'
-import { API_TOKEN_PREFIX } from '../core/apiTokens'
+import { apiTokenPrefix } from '../core/apiTokens'
 
 const INVITE_TTL = 7 * 24 * 60 * 60 * 1000
 
@@ -1363,6 +1363,16 @@ export const getStores = createServerFn({ method: 'GET' })
     }),
   )
 
+// Read by admins only: a preset's profiles are the operator's own slicer settings.
+export const getQuotingPresets = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceAdmin(await app(), data.workspaceSlug)
+      return { quotingPresets: await context.repository.listInventory('quotingPresets') }
+    }),
+  )
+
 // Read by admins only, like consumables: the steps that ask which equipment a print used are admin board moves.
 export const getEquipment = createServerFn({ method: 'GET' })
   .validator(workspaceInputSchema)
@@ -2261,7 +2271,7 @@ export const createApiToken = createServerFn({ method: 'POST' })
     const { workspaceSlug, ...input } = data
     return workspaceMutation(workspaceSlug, async (context) => {
       // The raw token exists only in this response; the database keeps a hash.
-      const token = `${API_TOKEN_PREFIX}${crypto.randomBytes(32).toString('base64url')}`
+      const token = `${apiTokenPrefix(input.scope)}${crypto.randomBytes(32).toString('base64url')}`
       await context.service.createApiToken(input, hashToken(token), context.identity)
       return { token }
     })

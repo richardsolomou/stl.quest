@@ -53,6 +53,7 @@ import type { OrderRestockInput } from '../core/orders/orderRestock'
 import { isPrinterAddOn } from '../core/equipmentPresets'
 import { EQUIPMENT_KINDS, EQUIPMENT_STAGES, MAX_EQUIPMENT } from '../core/equipment'
 import { INVENTORY_KINDS } from '../core/inventory'
+import { canonicalProfile, MAX_QUOTING_PRESET_NAME_LENGTH, MAX_QUOTING_PROFILE_BYTES, SLICER_ENGINES } from '../core/quotingPresets'
 import { PRINT_TYPE_CHOICES } from '../core/printTypes'
 import { USAGE_TRACKING_SOURCES } from '../core/usageTracking'
 import { PRICE_CALCULATOR_CURRENCIES, PRICE_CALCULATOR_MAXIMUMS } from '../core/priceCalculator'
@@ -389,12 +390,34 @@ const storeSchema = z
     'a store in its own currency needs an exchange rate and the currency it converts into',
   )
 const shippingShareSchema = z.number().nonnegative().max(1_000)
+/** One exported engine profile: a JSON object, stored as compact JSON with sorted keys so a re-export reads the same. */
+const quotingProfileSchema = z
+  .string()
+  .max(MAX_QUOTING_PROFILE_BYTES * 2)
+  .transform((text, ctx) => {
+    const profile = canonicalProfile(text)
+    if (profile === undefined) ctx.addIssue({ code: 'custom', message: 'must be a JSON object, as the slicer exports it' })
+    else if (new TextEncoder().encode(profile).length > MAX_QUOTING_PROFILE_BYTES)
+      ctx.addIssue({ code: 'custom', message: `must be at most ${MAX_QUOTING_PROFILE_BYTES / 1024} KB` })
+    return profile ?? ''
+  })
+const quotingPresetSchema = z
+  .object({
+    id: z.string().trim().min(1).max(200),
+    name: z.string().trim().min(1).max(MAX_QUOTING_PRESET_NAME_LENGTH),
+    printerId: z.string().trim().min(1).max(200).optional(),
+    engine: z.enum(SLICER_ENGINES),
+    profiles: z.object({ machine: quotingProfileSchema, process: quotingProfileSchema, filament: quotingProfileSchema }),
+  })
+  // The digest is the service's to set from the profiles (see `withServerFields`); a caller's is never read.
+  .transform((preset) => ({ ...preset, digest: '' }))
 
 /** One printer, piece of equipment, consumable, or store; whether it is archived is changed only by `inventoryArchiveSchema`. */
 export const inventoryItemSchema = z.discriminatedUnion('inventory', [
   z.object({ inventory: z.literal('printers'), item: printerProfileSchema }),
   z.object({ inventory: z.literal('equipment'), item: equipmentItemSchema }),
   z.object({ inventory: z.literal('consumables'), item: consumableSchema }),
+  z.object({ inventory: z.literal('quotingPresets'), item: quotingPresetSchema }),
   z.object({
     inventory: z.literal('stores'),
     item: storeSchema,

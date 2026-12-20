@@ -97,6 +97,42 @@ export const stores = sqliteTable(
 )
 
 /**
+ * Slicer profiles an operator approved for estimates, each a JSON object as the engine exported it. `printer_id` binds a
+ * preset to one printer; with none it estimates for any filament printer without a preset of its own. `digest` is the
+ * SHA-256 of the engine and canonical profiles, which an estimate keeps so a profile change makes it stale.
+ */
+export const quotingPresets = sqliteTable(
+  'quoting_presets',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    id: text().notNull(),
+    position: integer().notNull(),
+    name: text().notNull(),
+    printerId: text('printer_id'),
+    engine: text({ enum: ['orcaslicer'] }).notNull(),
+    machineProfile: text('machine_profile').notNull(),
+    processProfile: text('process_profile').notNull(),
+    filamentProfile: text('filament_profile').notNull(),
+    digest: text().notNull(),
+    archivedAt: integer('archived_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id] }),
+    check('quoting_presets_engine_check', sql`${table.engine} IN ('orcaslicer')`),
+    index('quoting_presets_position').on(table.workspaceId, table.position),
+    foreignKey({
+      columns: [table.workspaceId, table.printerId],
+      foreignColumns: [printers.workspaceId, printers.id],
+      name: 'quoting_presets_workspace_printer_fk',
+    }),
+  ],
+)
+
+/**
  * Resins, filaments, wear parts, and supplies in one table: `price` is per litre, per kilogram, or per unit as the kind
  * is bought, `preset_id` is the resin, filament, part, or supply catalogue entry, and the remaining columns belong to one kind.
  * A part's `printer_id` is the custom printer it belongs to; it has no foreign key, since a part may name a printer that
