@@ -37,7 +37,7 @@ import { storageSetupState } from '../client/onboarding'
 import type { PublicPrintRequest } from '../core/types'
 import { printGroupBranchIds } from '../core/printGroups'
 import { createPrintGroup, deletePrintGroup, updatePrintGroup } from '../server/fns'
-import { errorMessage } from '../core/error'
+import { shownFailure } from '../core/error'
 import { droppedFileRole } from '../client/coverImage'
 import { useI18n } from '../client/i18n'
 export const Route = createFileRoute('/')({
@@ -148,7 +148,7 @@ function AuthenticatedHome() {
   const [draggedType, setDraggedType] = useState<string>()
   const [openRequestId, setOpenRequestId] = useState<string | null>(null)
   const [manageTags, setManageTags] = useState(false)
-  const [tagError, setTagError] = useState<string>()
+  const [tagError, setTagError] = useState<Error | string>()
   const refreshRequests = () => queryClient.invalidateQueries({ queryKey: ['requests', workspaceSlug] })
   const updateTagMutation = useMutation({ mutationFn: useServerFn(updatePrintGroup), onSuccess: refreshRequests })
   const deleteTagMutation = useMutation({ mutationFn: useServerFn(deletePrintGroup), onSuccess: refreshRequests })
@@ -305,7 +305,7 @@ function AuthenticatedHome() {
                     data: { workspaceSlug, name, parentId, status: workflow.statuses[0].id, items: [] },
                   })
                 } catch (error) {
-                  setTagError(errorMessage(error, page.tagCreateFailed))
+                  setTagError(shownFailure(error, page.tagCreateFailed))
                 }
               }}
               onSave={async (id, fields) => {
@@ -314,7 +314,7 @@ function AuthenticatedHome() {
                   await updateTagMutation.mutateAsync({ data: { workspaceSlug, id, ...fields } })
                   return true
                 } catch (error) {
-                  setTagError(errorMessage(error, page.tagUpdateFailed))
+                  setTagError(shownFailure(error, page.tagUpdateFailed))
                   return false
                 }
               }}
@@ -323,7 +323,7 @@ function AuthenticatedHome() {
                 try {
                   await deleteTagMutation.mutateAsync({ data: { workspaceSlug, id: tag.id } })
                 } catch (error) {
-                  setTagError(errorMessage(error, page.tagDeleteFailed))
+                  setTagError(shownFailure(error, page.tagDeleteFailed))
                 }
               }}
               onCancel={() => {

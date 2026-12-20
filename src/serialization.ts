@@ -9,3 +9,19 @@ export const requestRefusalAdapter = createSerializationAdapter({
   toSerializable: (refusal) => ({ message: refusal.message, status: refusal.status }),
   fromSerializable: ({ message, status }) => new RequestRefusal(message, status),
 })
+
+/**
+ * Marks a server-function call from a bundle that decodes `requestRefusalAdapter`. A tab opened before the adapter
+ * shipped cannot decode it and would show a decoding error, so the server sends refusals as one only to calls with this.
+ */
+export const REFUSAL_HEADER = 'x-stlquest-refusals'
+
+export function withRefusals(init?: RequestInit): RequestInit {
+  const headers = new Headers(init?.headers)
+  headers.set(REFUSAL_HEADER, '1')
+  return { ...init, headers }
+}
+
+export function decodesRefusals(request: Request | undefined) {
+  return request?.headers.get(REFUSAL_HEADER) === '1'
+}

@@ -30,10 +30,19 @@ describe('rpc', () => {
   })
 
   it('marks a client error response as a refusal carrying its status', async () => {
+    ambient.request = new Request('https://app.example/_serverFn/abc', { method: 'POST', headers: { 'x-stlquest-refusals': '1' } })
     const refusal = await rpc(() => Promise.reject(new Response('quantity below started copies', { status: 409 }))).catch(
       (error: unknown) => error,
     )
     expect(refusal).toMatchObject({ name: 'RequestRefusal', message: 'quantity below started copies', status: 409 })
+  })
+
+  it('sends a refusal as a plain error to a tab that cannot decode one', async () => {
+    ambient.request = new Request('https://app.example/_serverFn/abc', { method: 'POST' })
+    const refusal = await rpc(() => Promise.reject(new Response('quantity below started copies', { status: 409 }))).catch(
+      (error: unknown) => error,
+    )
+    expect(refusal).toMatchObject({ name: 'Error', message: 'quantity below started copies' })
   })
 
   it('leaves a server error response a plain error', async () => {
