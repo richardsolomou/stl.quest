@@ -15,6 +15,12 @@ export const email: typeof en = {
     templateSubject: (workspaceName) => `Ihre Drucke sind in ${workspaceName} fertig`,
     templateIntro: (name, workspaceName) => `Hallo ${name}, Ihre Drucke liegen in ${workspaceName} zur Abholung bereit:`,
   },
+  requestConfirmation: {
+    subject: (workspaceName) => `Bestätigen Sie Ihre Druckanfrage an ${workspaceName}`,
+    intro: (workspaceName) => `Bestätigen Sie Ihre E-Mail-Adresse, damit ${workspaceName} Ihre Druckanfrage annehmen kann.`,
+    action: 'Anfrage bestätigen',
+    note: 'Wenn Sie diesen Druck nicht angefragt haben, können Sie diese E-Mail ignorieren.',
+  },
   stage: {
     names: { received: 'Eingegangen', printing: 'Im Druck', finishing: 'In Nachbearbeitung', ready: 'Fertig', archived: 'Archiviert' },
     received: {

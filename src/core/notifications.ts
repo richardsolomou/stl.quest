@@ -158,6 +158,23 @@ export function inviteEmail(input: { t: EmailMessages; workspaceName: string; lo
 }
 
 /**
+ * Asks the contact of a request taken through the public form to confirm their address, in the language they used the
+ * form in. It carries nothing the visitor typed, since anyone can make the application send it to any address.
+ */
+export function requestConfirmationEmail(input: { t: EmailMessages; workspaceName: string; logoSrc?: string; url: string }) {
+  const { t } = input
+  return renderEmail({
+    workspaceName: input.workspaceName,
+    logoSrc: input.logoSrc,
+    subject: t.requestConfirmation.subject(input.workspaceName),
+    intro: t.requestConfirmation.intro(input.workspaceName),
+    action: { label: t.requestConfirmation.action, url: input.url },
+    note: t.requestConfirmation.note,
+    footer: t.footer(input.workspaceName),
+  })
+}
+
+/**
  * Tells a workspace admin STL Quest switched an endpoint off. It names the endpoint by host and path only, since a
  * query string often carries a receiver's token. No custom template covers it: it is for admins, not requesters.
  */

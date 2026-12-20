@@ -91,6 +91,11 @@ export class S3UploadStaging implements UploadStagingArea, UploadStore {
     await this.datastore.remove(stagedPath)
   }
 
+  async publishUpload(stagedPath: string, destinationPath: string, assets: AssetStore) {
+    // The part is the tus upload itself, and finishing it already writes through `assets`, so the store meters it.
+    await this.finalizeUpload(stagedPath, stagedPath, destinationPath, assets)
+  }
+
   async size(stagedPath: string) {
     const upload = await this.getUpload(stagedPath)
     return upload?.offset ?? 0

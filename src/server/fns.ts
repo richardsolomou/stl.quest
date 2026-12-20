@@ -169,6 +169,9 @@ import {
   priceCalculatorSettingsSchema,
   publicQuoteSchema,
   publicUploadSchema,
+  publicSubmissionSchema,
+  confirmationSchema,
+  requestFormCaptchaSchema,
   requestFormSettingsSchema,
   onboardingUpdateSchema,
   notificationPreferenceSchema,
@@ -217,6 +220,8 @@ import { storeShop } from '../core/storeOrders'
 import { copyStoreModelsLater } from './storeModels'
 import { registerStore, unregisterStore } from './stores'
 import { clientAddress, publicFormLimiter } from './publicRequestForm'
+import { readRequestFormCaptcha, saveRequestFormCaptcha } from './requestFormCaptcha'
+import { confirmPublicFormRequest, publicRequestConfirmation, submitPublicFormRequest } from './publicSubmissions'
 import { requestFormPath } from '../core/requestForm'
 import { API_TOKEN_PREFIX } from '../core/apiTokens'
 
@@ -1409,6 +1414,36 @@ export const saveRequestFormSettings = createServerFn({ method: 'POST' })
     }),
   )
 
+// The site key of the workspace's captcha, while its form asks for one; the secret never comes back.
+export const getRequestFormCaptcha = createServerFn({ method: 'GET' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    rpc(async () => {
+      const context = await workspaceAdmin(await app(), data.workspaceSlug)
+      const captcha = await readRequestFormCaptcha(context.repository)
+      return captcha ? { siteKey: captcha.siteKey } : null
+    }),
+  )
+
+export const saveRequestFormCaptchaKeys = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(requestFormCaptchaSchema))
+  .handler(async ({ data }) =>
+    mutationRpc(async () => {
+      const context = await workspaceAdmin(await app(), data.workspaceSlug)
+      await saveRequestFormCaptcha(context.repository, { siteKey: data.siteKey, secretKey: data.secretKey })
+      return { siteKey: data.siteKey }
+    }),
+  )
+
+export const removeRequestFormCaptcha = createServerFn({ method: 'POST' })
+  .validator(workspaceInputSchema)
+  .handler(async ({ data }) =>
+    mutationRpc(async () => {
+      const context = await workspaceAdmin(await app(), data.workspaceSlug)
+      await saveRequestFormCaptcha(context.repository, undefined)
+    }),
+  )
+
 // Public: the signed-out request form, or null, which the page answers with 404, for a workspace that does not exist or
 // keeps its form closed. Its token authorises the visitor's model uploads to this workspace's form.
 export const getPublicRequestForm = createServerFn({ method: 'GET' })
@@ -1419,14 +1454,16 @@ export async function publicRequestFormFor(instance: Awaited<ReturnType<typeof a
   const context = await instance.publicFormBySlug(workspaceSlug)
   if (!context) return null
   const { workspace } = context
+  const captcha = await readRequestFormCaptcha(context.repository)
   return {
     workspaceName: workspace.name,
     ...(await context.service.publicRequestForm()),
     formToken: instance.signPublicFormToken(workspace.id),
+    captchaSiteKey: captcha?.siteKey ?? null,
   }
 }
 
-/** The workspace at `slug` while its public form quotes visitors; otherwise the 404 of a workspace that does not exist. */
+/** The workspace at `slug` while its public form is open; otherwise the 404 of a workspace that does not exist. */
 async function publicForm(instance: Awaited<ReturnType<typeof app>>, workspaceSlug: string) {
   const context = await instance.publicFormBySlug(workspaceSlug)
   if (!context) throw new Response(errors().workspace.notFound, { status: 404 })
@@ -1465,6 +1502,21 @@ export async function quotePublicFormRequest(
   const context = await publicForm(instance, workspaceSlug)
   return await context.service.quotePublicRequest(input)
 }
+
+// Public: a visitor's request through the form. Origin-checked like any mutation, since the form page posts it.
+export const submitPublicRequest = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(publicSubmissionSchema))
+  .handler(async ({ data }) => mutationRpc(async () => await submitPublicFormRequest(await app(), getRequest(), data)))
+
+// Public: what a confirmation link's page shows, or null once the link was used or never existed.
+export const getPublicRequestConfirmation = createServerFn({ method: 'GET' })
+  .validator(confirmationSchema)
+  .handler(async ({ data }) => rpc(async () => await publicRequestConfirmation(await app(), data.token)))
+
+// Public: the contact confirms their email by pressing the page's button, never by opening the link, which mail scanners do.
+export const confirmPublicRequest = createServerFn({ method: 'POST' })
+  .validator(confirmationSchema)
+  .handler(async ({ data }) => mutationRpc(async () => ({ confirmed: await confirmPublicFormRequest(await app(), data.token) })))
 
 export const getEmailBranding = createServerFn({ method: 'GET' })
   .validator(workspaceInputSchema)

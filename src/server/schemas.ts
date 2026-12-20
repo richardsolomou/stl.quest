@@ -30,7 +30,7 @@ import { MAX_USER_NAME_LENGTH, normalizeEmail } from '../core/identity'
 import { MAX_PRINT_GROUP_NAME_LENGTH } from '../core/printGroups'
 import { PRINT_TYPES, printGroupColors, REQUEST_SORTS } from '../core/types'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
-import { REQUEST_FORM_LIMITS, validAccentColor, validEmbedOrigins } from '../core/requestForm'
+import { REQUEST_FORM_LIMITS, validAccentColor, validCaptchaKey, validEmbedOrigins } from '../core/requestForm'
 import { MAX_SPOOLMAN_SPOOLS, type SpoolmanChange } from '../core/spoolman'
 import type { StoreProductLink } from '../core/storeOrders'
 import {
@@ -304,6 +304,12 @@ export const requestFormSettingsSchema = z.object({
   // Optional: a settings tab opened before these fields existed autosaves without them, and the stored values stay.
   accentColor: z.string().refine(validAccentColor).optional(),
   embedOrigins: z.array(z.string()).refine(validEmbedOrigins).optional(),
+  dailySubmissionLimit: z
+    .number()
+    .int()
+    .min(REQUEST_FORM_LIMITS.dailySubmissionLimit.min)
+    .max(REQUEST_FORM_LIMITS.dailySubmissionLimit.max)
+    .optional(),
 })
 
 export const publicQuoteSchema = z.object({
@@ -314,6 +320,27 @@ export const publicQuoteSchema = z.object({
 })
 
 export const publicUploadSchema = z.object({ uploadId: z.string().uuid() })
+
+export const publicSubmissionSchema = z.object({
+  model: z.union([
+    z.strictObject({ uploadId: z.string().uuid() }),
+    z.strictObject({ sourceUrl: z.string().trim().min(1).max(MAX_REQUEST_SOURCE_URL_LENGTH) }),
+  ]),
+  printType: z.enum(PRINT_TYPES),
+  materialId: z.string().min(1).max(100).optional(),
+  quantity: z.number().int().min(MIN_REQUEST_QUANTITY).max(MAX_REQUEST_QUANTITY),
+  notes: z.string().max(MAX_REQUEST_NOTES_LENGTH).optional(),
+  contact: z.object({ name: z.string().max(MAX_USER_NAME_LENGTH), email: z.string().max(320) }),
+  website: z.string().max(500).optional(),
+  captchaToken: z.string().max(4096).optional(),
+})
+
+export const confirmationSchema = z.object({ token: z.string().refine(isTrackingToken) })
+
+export const requestFormCaptchaSchema = z.object({
+  siteKey: z.string().trim().refine(validCaptchaKey),
+  secretKey: z.string().trim().refine(validCaptchaKey),
+})
 
 export const printTypeChoiceSchema = z.object({ choice: z.enum(PRINT_TYPE_CHOICES) })
 

@@ -18,3 +18,9 @@ export const contentSecurityPolicy: Record<string, string[]> = {
   // Nothing may frame a page, except a public request form, which `middleware.ts` opens to its workspace's listed sites.
   'frame-ancestors': ["'none'"],
 }
+
+/**
+ * Where a public request form's optional Turnstile captcha loads its script and widget frame from. `middleware.ts` adds
+ * them to `script-src` and `frame-src` on form pages only, so no other page may load them.
+ */
+export const captchaSources = ['https://challenges.cloudflare.com']

@@ -39,6 +39,8 @@ import type {
   StoreConnectionRecord,
   Role,
   UploadOperation,
+  GuestUploadOperation,
+  PublicIntake,
   AttachOperation,
   AssetGenerationOutcome,
   AssetGenerationStage,
@@ -76,7 +78,13 @@ import type { SpoolmanRestock, SpoolmanRestockResult } from '../core/spoolmanRes
 import type { PendingOrder, ReceivedOrder } from '../core/orders/pendingOrders'
 import type { StoreConnectionView, StoreModelView, StoreOrder, StoreProductLink, StoreProductView } from '../core/storeOrders'
 import { QuantityEditRefused } from '../core/request'
-import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation } from '../core/requestForm'
+import {
+  PUBLIC_SUBMISSION_WINDOW_MS,
+  type GuestUpload,
+  type GuestUploadMeasurement,
+  type GuestUploadReservation,
+  type PublicAdmission,
+} from '../core/requestForm'
 import { supportsDatabaseBackup, type DatabaseBackend } from './backend'
 import type { MigrationLog } from './dataMigrations/types'
 import { SQLiteBackend } from './backends/sqlite'
@@ -935,6 +943,139 @@ export class DrizzleRepository implements Repository {
       await tx.delete(guestUploads).where(expired).run()
       return ids
     })
+  }
+  async publicAdmission(email: string, now: number, dailyLimit: number) {
+    return await this.publicAdmissionIn(this.database, await this.workspace(), email, now, dailyLimit)
+  }
+
+  async createPublicRequest(
+    request: NewPrintRequest & { publicIntake: PublicIntake; contact: RequestContact },
+    now: number,
+    dailyLimit: number,
+  ) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      // Concurrent submissions take turns, so each counts the others before the daily limit and the confirmation rule.
+      await this.lockWorkspace(tx, workspaceId)
+      const admission = await this.publicAdmissionIn(tx, workspaceId, request.contact.email, now, dailyLimit)
+      if (admission.status !== 'admitted') return admission
+      const id = crypto.randomUUID()
+      await this.insertRequest(tx, id, await this.withStoredInventory(tx, request))
+      return { status: 'created' as const, id }
+    })
+  }
+
+  async beginGuestUploadOperation(id: string, payload: GuestUploadOperation, now: number, dailyLimit: number) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const claimed = and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, payload.uploadId), gt(guestUploads.expiresAt, now))
+      const upload = await tx.select({ widthMm: guestUploads.widthMm }).from(guestUploads).where(claimed).get()
+      if (!upload || upload.widthMm === null) return { status: 'expired' as const }
+      const email = payload.request.contact?.email
+      if (!email) throw new Error('a public request needs a contact')
+      const admission = await this.publicAdmissionIn(tx, workspaceId, email, now, dailyLimit)
+      if (admission.status !== 'admitted') return admission
+      // The upload leaves the guest uploads here, so the expiry sweep no longer removes its file; the journal owns it now.
+      await tx.delete(guestUploads).where(claimed).run()
+      await tx
+        .insert(operations)
+        .values({
+          id,
+          workspaceId,
+          kind: 'guestUpload',
+          requestId: payload.requestId,
+          uploadId: payload.uploadId,
+          payloadJson: JSON.stringify(payload),
+          state: 'prepared',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run()
+      return { status: 'begun' as const }
+    })
+  }
+
+  async completeGuestUploadOperation(id: string, { forgetConfirmation = false } = {}) {
+    return await this.database.transaction(async (tx) => {
+      const operation = await this.operationForCompletion(tx, id, 'guestUpload')
+      if (!operation) throw new Error('guest upload operation is missing')
+      const { requestId, request, destinationPath } = operation.payload
+      if (operation.state === 'committed') return requestId
+      const publicIntake = forgetConfirmation ? { quote: request.publicIntake.quote } : request.publicIntake
+      await this.insertRequest(tx, requestId, {
+        ...(await this.withStoredInventory(tx, request)),
+        publicIntake,
+        filePath: destinationPath,
+      })
+      await tx
+        .update(operations)
+        .set({ state: 'committed', updatedAt: Date.now() })
+        .where(and(eq(operations.workspaceId, await this.workspace()), eq(operations.id, id)))
+        .run()
+      return requestId
+    })
+  }
+
+  async confirmPublicRequest(tokenHash: string, now: number) {
+    const confirmed = await this.database
+      .update(requests)
+      .set({ confirmationTokenHash: null, contactConfirmedAt: now })
+      .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.confirmationTokenHash, tokenHash)))
+      .returning({ id: requests.id })
+      .all()
+    return confirmed[0]?.id
+  }
+
+  async forgetPublicConfirmation(requestId: string) {
+    await this.database
+      .update(requests)
+      .set({ confirmationTokenHash: null })
+      .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, requestId)))
+      .run()
+  }
+
+  /**
+   * Counts the workspace's public requests of the last day and its public submissions still in the journal against the
+   * daily limit, then refuses an address with an open request still waiting on its confirmation link, whether or not the
+   * address confirmed another before. A request whose email never went out keeps no token hash, so it holds nothing.
+   */
+  private async publicAdmissionIn(
+    db: DatabaseExecutor,
+    workspaceId: string,
+    email: string,
+    now: number,
+    dailyLimit: number,
+  ): Promise<PublicAdmission> {
+    const pending = (
+      await db
+        .select({ payloadJson: operations.payloadJson })
+        .from(operations)
+        .where(and(eq(operations.workspaceId, workspaceId), eq(operations.kind, 'guestUpload'), ne(operations.state, 'committed')))
+        .all()
+    ).map(({ payloadJson }) => parseOperationPayload(payloadJson) as GuestUploadOperation)
+    const fromForm = and(eq(requests.workspaceId, workspaceId), eq(requests.intake, 'public_form'))
+    const recent =
+      (
+        await db
+          .select({ count: count() })
+          .from(requests)
+          .where(and(fromForm, gt(requests.createdAt, now - PUBLIC_SUBMISSION_WINDOW_MS)))
+          .get()
+      )?.count ?? 0
+    if (recent + pending.length >= dailyLimit) return { status: 'dailyLimit' }
+    // Every address, confirmed before or not, holds one request waiting on its link: each request mails its own.
+    const sameAddress = and(eq(requests.workspaceId, workspaceId), eq(requests.contactEmail, email))
+    const waiting = await db
+      .select({ id: requests.id })
+      .from(requests)
+      .where(and(sameAddress, eq(requests.intake, 'public_form'), isNotNull(requests.confirmationTokenHash), isNull(requests.archivedAt)))
+      .get()
+    const waitingInJournal = pending.some(
+      ({ request }) => request.contact?.email === email && request.publicIntake.confirmationTokenHash !== undefined,
+    )
+    if (waiting || waitingInJournal) return { status: 'unconfirmed' }
+    return { status: 'admitted' }
   }
 
   async activeUploadIds(now: number) {
@@ -4196,6 +4337,16 @@ export class DrizzleRepository implements Repository {
       .get()
   }
 
+  /** The request a confirmation link's token hash opens, with its workspace; global, since the token is all the link carries. */
+  async requestForConfirmationToken(tokenHash: string) {
+    return await this.database
+      .select({ requestId: requests.id, workspace: { id: organization.id, name: organization.name, slug: organization.slug } })
+      .from(requests)
+      .innerJoin(organization, eq(organization.id, requests.workspaceId))
+      .where(eq(requests.confirmationTokenHash, tokenHash))
+      .get()
+  }
+
   async workspaceBySlug(slug: string) {
     return await this.database
       .select({ id: organization.id, name: organization.name, slug: organization.slug })
@@ -5911,6 +6062,11 @@ export class DrizzleRepository implements Repository {
         printerId: request.printerId,
         automaticPrinterAssignment: request.automaticPrinterAssignment ?? false,
         materialId: request.materialId,
+        ...(request.publicIntake && {
+          intake: 'public_form' as const,
+          quoteJson: request.publicIntake.quote ? JSON.stringify(request.publicIntake.quote) : null,
+          confirmationTokenHash: request.publicIntake.confirmationTokenHash,
+        }),
         createdAt: now,
         updatedAt: now,
       })

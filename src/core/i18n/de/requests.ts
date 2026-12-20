@@ -91,6 +91,13 @@ export const requests: typeof en = {
     copyCount: (count: number) => `${count} ${count === 1 ? 'Exemplar' : 'Exemplare'}`,
     openSourceLink: 'Quelllink öffnen',
     linkOnly: 'Nur Link – es ist keine Modelldatei gespeichert.',
+    fromForm: 'Über das Anfrageformular gesendet',
+    emailConfirmed: 'E-Mail-Adresse bestätigt',
+    emailUnconfirmed: 'E-Mail-Adresse noch nicht bestätigt',
+    formQuote: 'Schätzung im Formular',
+    formQuoteValue: (total: string, quantity: number, perCopy: string) =>
+      `${total} für ${quantity} ${quantity === 1 ? 'Exemplar' : 'Exemplare'} (${perCopy} pro Stück)`,
+    formQuoteMinimum: 'Der Mindestbestellwert hat diese Summe bestimmt.',
   },
   modelField: {
     chooseReplacement: 'Ersatzmodell auswählen',
