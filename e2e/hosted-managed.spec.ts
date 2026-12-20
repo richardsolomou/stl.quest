@@ -1,9 +1,12 @@
+import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { devices, type Page } from '@playwright/test'
 import { nativeUserAgent } from '../src/contracts/nativeBridge'
 import { expect, test } from './fixtures/test'
 import { boxStl } from './fixtures/stl'
+import { e2eContainer, e2eDataRoot } from './fixtures/environment'
 import { expectPagesAskShellForProvider } from './fixtures/nativeShell'
 
 const captureScreenshots = process.env.CAPTURE_E2E_SCREENSHOTS === '1'
@@ -196,6 +199,7 @@ test('lets a hosted user find the public deletion page and delete their own acco
 })
 
 test('lets a super admin allow provider sign-in in the app on a platform the server can check', async ({ browser, baseURL, page }) => {
+  await makeSuperAdmin('hosted-owner@example.com')
   await page.goto('/sign-in')
   await page.getByLabel('Email').fill('hosted-owner@example.com')
   await page.getByLabel('Password').fill('correct-horse-battery-staple')
@@ -253,6 +257,19 @@ async function screenshot(page: Page, name: string, fullPage = false) {
   if (!captureScreenshots) return
   await page.waitForTimeout(400)
   await page.screenshot({ path: path.join(screenshots, `${name}.png`), fullPage, animations: 'disabled' })
+}
+
+/** A hosted deployment claims no super admin at sign-up, so the operator grants the role in the database, as here. */
+async function makeSuperAdmin(email: string) {
+  const script = [
+    "const path=require('node:path');const {DatabaseSync}=require('node:sqlite')",
+    'const [dataDir,email]=process.argv.slice(1)',
+    "const db=new DatabaseSync(path.join(dataDir,'stlquest.sqlite'));db.exec('PRAGMA busy_timeout=5000')",
+    "if(db.prepare(\"UPDATE user SET role='super_admin' WHERE email=?\").run(email).changes!==1)throw new Error('no such user')",
+  ].join(';')
+  const args = ['-e', script, path.join(`${e2eDataRoot}-hosted`, 'data'), email]
+  if (process.env.PLAYWRIGHT_DEV_SERVER || process.env.PLAYWRIGHT_FAST_SERVER) await promisify(execFile)('node', args)
+  else await promisify(execFile)('docker', ['exec', e2eContainer('hosted'), 'node', ...args])
 }
 
 async function upload(page: Page, name: string) {
