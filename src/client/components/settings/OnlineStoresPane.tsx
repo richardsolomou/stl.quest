@@ -29,6 +29,7 @@ import {
 } from '../../../core/storeOrders'
 import { connectStore, disconnectStore, linkStoreProduct } from '../../../server/fns'
 import { useI18n } from '../../i18n'
+import type { Messages } from '../../../core/i18n'
 import { consumablesQuery, storeConnectionsQuery, type StoreConnectionsView } from '../../queries'
 import { invalidateQueries } from '../../queryState'
 import { REPOSITORY_URL } from '../../sourceCode'
@@ -52,6 +53,19 @@ type Connection = StoreConnectionsView['connections'][number]
 
 function printMaterials(consumables: Consumable[]) {
   return consumables.filter((item): item is Material => !item.archived && (item.kind === 'filament' || item.kind === 'resin'))
+}
+
+/**
+ * What the material select reads for a chosen material it cannot show: one no longer in use once the materials load,
+ * else that they are loading, or that they did not load.
+ */
+export function chosenMaterialFallback(
+  copy: Pick<Messages['settings']['onlineStores']['productDialog'], 'materialUnavailable' | 'materialsLoading' | 'materialNotLoaded'>,
+  materials: Material[] | undefined,
+  failed: boolean,
+) {
+  if (materials) return copy.materialUnavailable
+  return failed ? copy.materialNotLoaded : copy.materialsLoading
 }
 
 /** The stores whose paid orders arrive here, and what each product those orders named prints as. */
@@ -403,7 +417,7 @@ function ProductDialog({
   }
   const model = models.find(({ id }) => id === draft.modelRequestId) ?? null
   const material = materials?.find(({ id }) => id === draft.consumableId)
-  const unavailable = materials ? copy.materialUnavailable : copy.materialsLoading
+  const unavailable = chosenMaterialFallback(copy, materials, Boolean(materialsError))
   const materialLabel = material?.name ?? (draft.consumableId ? unavailable : copy.defaultMaterial)
   const materialOptions = [
     { value: DEFAULT_MATERIAL, label: copy.defaultMaterial, hex: undefined as string | undefined },

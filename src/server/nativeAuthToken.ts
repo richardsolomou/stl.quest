@@ -35,6 +35,11 @@ const ANSWER_POLL_MS = 250
  * name must still be this application's.
  */
 const PROOF_ENDPOINTS = new Set(['/native-auth-token/exchange', '/native-auth-token/consume'])
+/** The refusal the shell is given, and the code the page hands back, while the deployment keeps native social sign-in off. */
+const NATIVE_SIGN_IN_OFF = 'native_sign_in_off'
+
+/** Read on every step, so turning the setting off also strands each sign-in already under way. */
+type NativeSocialSignInAllowed = () => Promise<boolean>
 
 const asked = z.object({
   action: z.enum(['link', 'sign-in']),
@@ -170,6 +175,14 @@ async function repeatedAnswer(context: GenericEndpointContext, key: string | nul
   }
 }
 
+/** An answer turned into the refusal: the same page with `native_sign_in_off` and no exchange token. */
+function refusedAnswer(answer: string) {
+  const page = new URL(answer)
+  page.hash = ''
+  page.searchParams.set('error', NATIVE_SIGN_IN_OFF)
+  return page.toString()
+}
+
 /**
  * The provider's answer to what the shell started, or the answer it was already given when the browser repeats the
  * callback, or null for a callback the site started or nobody did. A sign-in gets its session stored for the shell to
@@ -179,7 +192,7 @@ async function repeatedAnswer(context: GenericEndpointContext, key: string | nul
  * can, is sent to the same page instead of failing on the state the first one consumed. It carries the exchange token,
  * so it is stored encrypted; collecting a sign-in from it still needs the verifier only the shell holds.
  */
-async function answerShell(context: GenericEndpointContext, state: string) {
+async function answerShell(context: GenericEndpointContext, state: string, allowed: NativeSocialSignInAllowed) {
   const internal = context.context.internalAdapter
   const key = answerKey(state, context.query?.code)
   // A read first, so only a callback the shell started marks itself, and it does so before the state is gone: a repeat
@@ -215,7 +228,7 @@ async function answerShell(context: GenericEndpointContext, state: string) {
       clear ||= Boolean(answer)
       return answer
     }
-    const answer = await answerStarted(context, started)
+    const answer = await answerStarted(context, started, allowed)
     if (key) {
       const expiresAt = new Date(Date.now() + ANSWER_MINUTES * 60 * 1000)
       await keep(async () => {
@@ -249,8 +262,10 @@ function providerUser(value: string | undefined) {
 }
 
 /** Runs the checks Better Auth's own callback runs on the provider's answer, then signs the person in without a cookie. */
-async function answerStarted(context: GenericEndpointContext, started: Started) {
+async function answerStarted(context: GenericEndpointContext, started: Started, allowed: NativeSocialSignInAllowed) {
   const back = (answer: Parameters<typeof pageReturn>[2]) => pageReturn(context.context.baseURL, started, answer)
+  // A sign-in started before native social sign-in went off gets no session.
+  if (!(await allowed())) return back({ error: NATIVE_SIGN_IN_OFF })
   const query = callbackQuery.parse(context.query)
   const provider = context.context.socialProviders.find((candidate) => candidate.id === started.provider)
   // The path names the provider the site's own rules read, such as whether OpenID Connect may sign people up, so it must
@@ -392,8 +407,11 @@ function nativeAuthProofRequest(request: Request, baseURL: string) {
  * Signs a person in through their provider in the system browser the native app opens, since providers refuse an
  * embedded WebView. The browser never receives the session: the callback stores it for the app to collect with the
  * PKCE verifier only the app holds.
+ *
+ * Any installed app can claim the scheme the answer comes back on and start a sign-in with a verifier of its own, so every
+ * step refuses while `allowed` says the deployment keeps native social sign-in off. Password sign-in is untouched.
  */
-export function nativeAuthToken() {
+export function nativeAuthToken({ allowed }: { allowed: NativeSocialSignInAllowed }) {
   return {
     id: 'stlquest-native-auth-token',
     onRequest: async (request: Request, context: AuthContext) => {
@@ -408,14 +426,16 @@ export function nativeAuthToken() {
             Boolean(context.path?.startsWith('/callback/')) && context.method === 'GET',
           handler: createAuthMiddleware(async (context) => {
             const state: unknown = context.query?.state
-            const answer = typeof state === 'string' ? await answerShell(context, state) : null
-            if (answer) throw context.redirect(answer)
+            const answer = typeof state === 'string' ? await answerShell(context, state, allowed) : null
+            // A repeat after native social sign-in went off gets the refusal, not the exchange token the first was given.
+            if (answer) throw context.redirect((await allowed()) ? answer : refusedAnswer(answer))
           }),
         },
       ],
     },
     endpoints: {
       startNativeAuth: createAuthEndpoint('/native-auth-token/start', { method: 'POST', body: startBody }, async (context) => {
+        if (!(await allowed())) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
         const provider = context.context.socialProviders.find((candidate) => candidate.id === context.body.provider)
         if (!provider) throw context.error('BAD_REQUEST', { message: 'Provider is not available' })
         const state = randomToken(32)
@@ -446,8 +466,9 @@ export function nativeAuthToken() {
             context.setHeader('cache-control', 'no-store')
             return context.redirect(destination.toString())
           }
-          const refuse = (message: string) =>
-            context.body.navigation === '1' ? land('/sign-in', NATIVE_AUTH_ERROR_QUERY) : context.error('BAD_REQUEST', { message })
+          const refuse = (message: string, status: 'BAD_REQUEST' | 'FORBIDDEN' = 'BAD_REQUEST') =>
+            context.body.navigation === '1' ? land('/sign-in', NATIVE_AUTH_ERROR_QUERY) : context.error(status, { message })
+          if (!(await allowed())) throw refuse(NATIVE_SIGN_IN_OFF, 'FORBIDDEN')
           const record = await exchangeRecord(context, exchangeIdentifier(context.body.id, context.body.token))
           if (!record || !hasChallenge(record, context.body.verifier)) throw refuse('Invalid token')
           if (record.action === 'link') {
@@ -470,6 +491,7 @@ export function nativeAuthToken() {
       ),
       /** Spends the answer once the shell has taken it, so nobody, the shell included, collects it again. */
       consumeNativeAuthToken: createAuthEndpoint('/native-auth-token/consume', { method: 'POST', body: exchangeBody }, async (context) => {
+        if (!(await allowed())) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
         const identifier = exchangeIdentifier(context.body.id, context.body.token)
         const record = await exchangeRecord(context, identifier)
         if (!record || !hasChallenge(record, context.body.verifier)) throw context.error('BAD_REQUEST', { message: 'Invalid token' })

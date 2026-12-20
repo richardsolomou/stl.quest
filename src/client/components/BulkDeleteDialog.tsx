@@ -1,6 +1,7 @@
 import type { PublicPrintRequest } from '../../core/types'
 import { BulkRequestRow } from './BulkRequestRow'
 import { ConfirmDialog } from './ConfirmDialog'
+import { RequestStoreProducts } from './RequestStoreProducts'
 import { useI18n } from '../i18n'
 
 export function BulkDeleteDialog({
@@ -9,6 +10,7 @@ export function BulkDeleteDialog({
   title,
   confirmLabel,
   error,
+  wholeRequestIds,
   onConfirm,
   onCancel,
 }: {
@@ -18,6 +20,8 @@ export function BulkDeleteDialog({
   title?: string
   confirmLabel?: string
   error?: Error | string
+  /** Prints the deletion removes whole, for an admin, whose store products it says lose their model. */
+  wholeRequestIds?: string[]
   onConfirm: () => void
   onCancel: () => void
 }) {
@@ -38,10 +42,13 @@ export function BulkDeleteDialog({
       onConfirm={onConfirm}
       onCancel={onCancel}
       details={
-        <div className="max-h-[50dvh] space-y-2 overflow-y-auto">
-          {entries.map(({ key, request, count }) => (
-            <BulkRequestRow key={key ?? request.id} request={request} detail={d.instances(count)} />
-          ))}
+        <div className="space-y-3">
+          <div className="max-h-[50dvh] space-y-2 overflow-y-auto">
+            {entries.map(({ key, request, count }) => (
+              <BulkRequestRow key={key ?? request.id} request={request} detail={d.instances(count)} />
+            ))}
+          </div>
+          {wholeRequestIds && <RequestStoreProducts ids={wholeRequestIds} />}
         </div>
       }
     />

@@ -5,6 +5,7 @@ import {
   linkedAccountActive,
   normalizeAppleIdentifier,
   normalizeOidcIssuer,
+  offeredSocialProviders,
   oidcDiscoveryUrl,
   oidcDisplayName,
   oidcIssuerMatches,
@@ -33,6 +34,20 @@ describe('authErrorMessage', () => {
 
   it('falls back to the fallback without a message', () => {
     expect(authErrorMessage(fr, {}, 'fallback')).toBe('fallback')
+  })
+})
+
+describe('offeredSocialProviders', () => {
+  it('offers every enabled provider in a browser', () => {
+    expect(offeredSocialProviders(['google', 'apple'], { nativeApp: false, nativeSocialSignIn: false })).toEqual(['google', 'apple'])
+  })
+
+  it('offers no provider in the app while native social sign-in is off', () => {
+    expect(offeredSocialProviders(['google', 'apple'], { nativeApp: true, nativeSocialSignIn: false })).toEqual([])
+  })
+
+  it('offers every enabled provider in the app once native social sign-in is on', () => {
+    expect(offeredSocialProviders(['google', 'apple'], { nativeApp: true, nativeSocialSignIn: true })).toEqual(['google', 'apple'])
   })
 })
 

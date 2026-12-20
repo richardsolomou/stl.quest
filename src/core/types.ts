@@ -667,12 +667,15 @@ interface RepositoryShape {
   retrySpoolmanRestock(id: string, now: number): boolean
   deleteSpoolmanRestock(id: string): boolean
   listStoreConnections(): StoreConnectionView[]
-  createStoreConnection(connection: StoreConnectionRecord, now: number): void
+  /** False, keeping nothing, when the workspace already has a connection to the same store. */
+  createStoreConnection(connection: StoreConnectionRecord, now: number): boolean
   /** The connection with its encrypted credentials, for removing its webhook. */
   storeConnection(id: string): StoreConnectionRecord | undefined
   deleteStoreConnection(id: string): boolean
   setStoreProductLink(connectionId: string, link: StoreProductLink, now: number): void
   storeProductLink(connectionId: string, productId: string): StoreProductLink | undefined
+  /** How many store products keep one of these requests as their model, printed or not. */
+  countStoreProductsWithModel(requestIds: string[]): number
   /** The products that arrived in each connection's orders, newest title first. */
   listStoreProducts(): StoreProductView[]
   /** Every request with a model file, archived ones included, that a store product can print: newest first. */
@@ -926,6 +929,7 @@ export interface UploadStore {
 
 export type TelemetryConfig = { enabled: boolean }
 export type SelfSignupConfig = { enabled: boolean }
+export type NativeSocialSignInConfig = { enabled: boolean }
 
 export type StorageConfig =
   | { adapter: 'managed' }

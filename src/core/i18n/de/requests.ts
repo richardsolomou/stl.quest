@@ -68,6 +68,8 @@ export const requests: typeof en = {
     deleteTitle: (name) => `„${name}“ löschen?`,
     deleteWithModel: 'Dadurch wird auch das Modell aus dem Speicher gelöscht.',
     deleteLinked: 'Dadurch wird der verlinkte Druck aus der Warteschlange entfernt.',
+    deleteStoreProducts: (count: number) =>
+      `${count} ${count === 1 ? 'Onlineshop-Produkt verliert sein' : 'Onlineshop-Produkte verlieren ihr'} Modell. Wählen Sie unter Einstellungen → Onlineshops ein anderes.`,
     deleteConfirm: 'Anfrage löschen',
     discardTitle: 'Änderungen verwerfen?',
     discardDescription: 'Ihre nicht gespeicherten Änderungen gehen verloren.',

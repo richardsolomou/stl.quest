@@ -89,6 +89,17 @@ export type AuthCapabilities = {
 
 export type SignInCapabilities = AuthCapabilities & { selfSignup: boolean }
 
+/**
+ * The providers a page may offer to sign in with or link. The app's web view cannot finish a provider's sign-in itself, so
+ * it offers them only while the deployment allows native social sign-in, which hands that sign-in to the system browser.
+ */
+export function offeredSocialProviders(
+  providers: SocialAuthProvider[],
+  { nativeApp, nativeSocialSignIn }: { nativeApp: boolean; nativeSocialSignIn: boolean },
+) {
+  return nativeApp && !nativeSocialSignIn ? [] : providers
+}
+
 export type SocialProviderConfig = {
   enabled: boolean
   clientId: string

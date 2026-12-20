@@ -72,6 +72,7 @@ describe('Store webhook ingest', () => {
         provider: 'shopify',
         shop: 'my-shop.myshopify.com',
         credentialsJson: JSON.stringify(encryptSetting({ clientId: 'client-id', clientSecret, accessToken })),
+        webhookId: 'webhook-1',
       },
       Date.now(),
     )
@@ -250,14 +251,19 @@ describe('Store webhook ingest', () => {
     expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 413, lines: [] })
   })
 
-  it('acknowledges a signed paid order it cannot read and reports it, so the store does not retry it forever', async () => {
+  it('acknowledges a signed paid order it cannot read and reports which connection, webhook, and order, so the store does not retry it forever', async () => {
     const { logger } = await import('./logger')
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
 
-    const response = await receive(delivery({ id: 'order', line_items: 'not lines' }))
+    const response = await receive(delivery({ id: 5891234567890, line_items: 'not lines' }))
+    await receive(delivery({ line_items: 'not lines' }))
 
     expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 204, lines: [] })
-    expect(warn).toHaveBeenCalledWith({ event: 'store_order_unreadable', provider: 'shopify' }, expect.any(String))
+    const reported = { event: 'store_order_unreadable', provider: 'shopify', connection_id: connectionId, webhook_id: 'webhook-1' }
+    expect(warn.mock.calls).toEqual([
+      [{ ...reported, order_id: '5891234567890' }, expect.any(String)],
+      [reported, expect.any(String)],
+    ])
   })
 
   it('acknowledges and drops a signed delivery of another topic', async () => {
@@ -435,28 +441,36 @@ describe('Store webhook ingest from WooCommerce', () => {
     })
   })
 
-  it('turns deliveries away for the rest of the minute once a connection has refused too many', async () => {
+  it('turns unsigned deliveries away for the rest of the minute once a connection has refused too many, but still takes signed ones', async () => {
     holdTheClock()
     for (let attempt = 0; attempt < 120; attempt++) await receive(wooDelivery(wooOrder, { secret: 'someone-else' }))
 
-    const response = await receive(wooDelivery())
+    const forged = await receive(wooDelivery(wooOrder, { secret: 'someone-else' }))
+    const signed = await receive(wooDelivery())
 
-    expect({ status: response.status, retryAfter: Number(response.headers.get('retry-after')) > 0, lines: await wooLines() }).toEqual({
-      status: 429,
-      retryAfter: true,
-      lines: [],
-    })
+    expect({
+      forged: forged.status,
+      retryAfter: Number(forged.headers.get('retry-after')) > 0,
+      signed: signed.status,
+      lines: (await wooLines()).length,
+    }).toEqual({ forged: 429, retryAfter: true, signed: 204, lines: 3 })
   })
 
   it.each([
     ['under another provider', () => ({ ...wooDelivery(), provider: 'shopify' })],
     ['over the size limit', () => wooDelivery('x'.repeat(2 * 1024 * 1024 + 1))],
-    ['signed but not JSON', () => wooDelivery('not json')],
   ])('counts each delivery %s as a refusal toward the limit', async (_kind, refused) => {
     holdTheClock()
     for (let attempt = 0; attempt < 120; attempt++) await receive(refused())
 
-    expect((await receive(wooDelivery())).status).toBe(429)
+    expect((await receive(refused())).status).toBe(429)
+  })
+
+  it('answers a signed body that is not JSON with 400 even once the limit is reached, as the store sent it', async () => {
+    holdTheClock()
+    for (let attempt = 0; attempt < 120; attempt++) await receive(wooDelivery(wooOrder, { secret: 'someone-else' }))
+
+    expect((await receive(wooDelivery('not json'))).status).toBe(400)
   })
 
   it('refuses a delivery for the connection under another provider', async () => {

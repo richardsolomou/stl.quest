@@ -1259,6 +1259,20 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ])
     })
 
+    it('records a large order, a line it names twice, and the same delivery arriving twice at once, each line once', async () => {
+      await repository.createStoreConnection(shop, 1)
+      const lines = Array.from({ length: 1_201 }, (_, index) => ({ id: `bulk-${index}`, title: `Custom ${index}`, quantity: 1 }))
+      const large = { id: 'order-large', number: '#2000', lines: [...lines, { ...lines[0]!, title: 'Again' }] }
+
+      const [first, second] = await Promise.all([
+        repository.recordStoreOrder(shop.id, large, none, 2),
+        repository.recordStoreOrder(shop.id, large, none, 2),
+      ])
+
+      expect([...first!, ...second!].map(({ lineId }) => lineId).sort()).toEqual(lines.map(({ id }) => id).sort())
+      expect(await repository.recordStoreOrder(shop.id, large, none, 3)).toEqual([])
+    })
+
     it('counts an order once and lists its product once when the order names the product on two lines', async () => {
       await repository.createStoreConnection(shop, 1)
       await repository.recordStoreOrder(
@@ -1298,6 +1312,20 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       await repository.deleteRequest(modelRequestId)
 
       expect((await repository.listStoreProducts())[0]?.link).toEqual({ productId: 'dragon', printed: true })
+    })
+
+    it('keeps one connection per store in a workspace, and lets another workspace or platform connect the same address', async () => {
+      const other = await repository.scoped((await repository.createWorkspace({ id: 'maker' }, 'Second farm')).id)
+      const again = { ...shop, id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b03', webhookId: 'gid://shopify/WebhookSubscription/2' }
+
+      expect([
+        await repository.createStoreConnection(shop, 1),
+        await repository.createStoreConnection(again, 2),
+        await repository.createStoreConnection({ ...again, provider: 'woocommerce' }, 3),
+        await other.createStoreConnection({ ...again, id: '6f1d3c1e-58a4-4f40-9f55-6a1d1c0a7b04' }, 4),
+      ]).toEqual([true, false, true, true])
+      expect(await repository.storeConnection(again.id)).toMatchObject({ provider: 'woocommerce' })
+      expect((await repository.listStoreConnections()).map(({ provider }) => provider)).toEqual(['shopify', 'woocommerce'])
     })
 
     it('finds a connection by its webhook URL from any workspace, with the store’s webhook ID, and keeps it to its own', async () => {
@@ -2924,7 +2952,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 70 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 71 })
     await migrated.close()
   })
 

@@ -23,6 +23,7 @@ import { DialogShell } from './DialogShell'
 import { ConfirmDialog } from './ConfirmDialog'
 import { RequestDetails } from './RequestDetails'
 import { RequestDownloadButton } from './RequestDownloadButton'
+import { RequestStoreProducts } from './RequestStoreProducts'
 import { MoveDialog } from './MoveDialog'
 import { AddOptionalFieldButton, RemovableField } from './OptionalFieldControls'
 import { printTypeLabel, requestPrintTypeChoices } from '../fleet'
@@ -479,6 +480,7 @@ export function RequestModal({
             : t.requests.modal.discardDescription
         }
         confirmLabel={confirmation === 'delete' ? t.requests.modal.deleteConfirm : t.requests.modal.discard}
+        details={confirmation === 'delete' && isAdmin ? <RequestStoreProducts ids={[request.id]} /> : undefined}
         destructive
         pending={deleteMutation.isPending}
         onCancel={() => setConfirmation(null)}
