@@ -3,7 +3,7 @@ import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { DataMigration } from './types'
 
 // Every column is named explicitly: drizzle caches key-derived names per table name, so a key-named column here would
-// hide the live schema's other columns of these tables for the rest of the process.
+// hide the live schema's other columns of this table for the rest of the process.
 const storeConnections = sqliteTable('store_connections', {
   workspaceId: text('workspace_id').notNull(),
   id: text('id').notNull(),
@@ -11,19 +11,12 @@ const storeConnections = sqliteTable('store_connections', {
   shop: text('shop').notNull(),
   createdAt: integer('created_at').notNull(),
 })
-const storeProductLinks = sqliteTable('store_product_links', {
-  workspaceId: text('workspace_id').notNull(),
-  connectionId: text('connection_id').notNull(),
-})
-const storeOrderLines = sqliteTable('store_order_lines', {
-  workspaceId: text('workspace_id').notNull(),
-  connectionId: text('connection_id').notNull(),
-})
 
 /**
  * Keeps one connection per store in each workspace before a unique index holds it to that. Two connects racing for the
- * same store could both be kept, and each then recorded every order. The oldest stays; each later one goes with its
- * product links and order lines, and is logged. The requests its lines made stay, as deleting a connection leaves them.
+ * same store could both be kept, and each then recorded every order. The oldest stays; each later one is deleted and
+ * logged, and its product links and order lines go with it through their cascading foreign keys. The requests its lines
+ * made stay, as deleting a connection leaves them.
  */
 export const storeConnectionDuplicatesMigration: DataMigration = {
   id: '0007_store_connection_duplicates',
@@ -47,14 +40,6 @@ export const storeConnectionDuplicatesMigration: DataMigration = {
         continue
       }
       const { workspaceId, id } = connection
-      await database
-        .delete(storeProductLinks)
-        .where(and(eq(storeProductLinks.workspaceId, workspaceId), eq(storeProductLinks.connectionId, id)))
-        .run()
-      await database
-        .delete(storeOrderLines)
-        .where(and(eq(storeOrderLines.workspaceId, workspaceId), eq(storeOrderLines.connectionId, id)))
-        .run()
       await database
         .delete(storeConnections)
         .where(and(eq(storeConnections.workspaceId, workspaceId), eq(storeConnections.id, id)))

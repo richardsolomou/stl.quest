@@ -587,6 +587,15 @@ describe.each(backends)('keeping one connection per store (%s)', (dialect) => {
       barn: ['barn-shop'],
       products: [{ connectionId: 'oldest', productId: 'dragon', printed: false }],
     })
+    const left = async (table: 'store_order_lines' | 'store_product_links') =>
+      Number(
+        (
+          await backend.database.get<{ count: number | string }>(
+            sql`SELECT count(*) count FROM ${sql.identifier(table)} WHERE connection_id = 'later'`,
+          )
+        )?.count,
+      )
+    expect({ lines: await left('store_order_lines'), links: await left('store_product_links') }).toEqual({ lines: 0, links: 0 })
     expect(log.warn).toHaveBeenCalledWith(
       { event: 'store_connection_duplicate_removed', workspace_id: 'farm', connection_id: 'later', provider: 'shopify' },
       expect.any(String),
