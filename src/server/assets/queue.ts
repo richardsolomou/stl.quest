@@ -166,7 +166,8 @@ function resolveWorkerConfig(): WorkerConfig | undefined {
 export class AssetGenerationQueue {
   private queue: PQueue
   // STEP models wait in a lane of their own, so a backlog waiting for the process's STEP slot holds no place that the
-  // workspace's other models need.
+  // workspace's other models need. Each STEP pass reserves at least TESSELLATION_HEAP_BYTES while it waits, so the lane
+  // runs one at a time and a STEP backlog can't take the whole source budget either.
   private stepQueue: PQueue
   private queued = new Set<string>()
   // Prints queued again while their pass ran, such as by a model replaced mid-pass, which run again once it ends.
@@ -176,6 +177,9 @@ export class AssetGenerationQueue {
   private updateDone: Promise<void> | undefined
   private resolveUpdate: (() => void) | undefined
   private preflight: PQueue
+  // With a work locker, scheduling holds its preflight place until the pass ends, so STEP models schedule in a line of
+  // their own, one at a time, and their wait for the slot fills no place that other models need.
+  private stepPreflight = new PQueue({ concurrency: 1 })
   private sourceBytes: ByteBudget
   private initialized: Promise<void>
   private workLocker?: WorkLocker
@@ -206,7 +210,7 @@ export class AssetGenerationQueue {
       measureSlotWaitMs = 30_000,
     } = options
     this.queue = new PQueue({ concurrency })
-    this.stepQueue = new PQueue({ concurrency })
+    this.stepQueue = new PQueue({ concurrency: 1 })
     this.measureSlotWaitMs = measureSlotWaitMs
     this.preflight = new PQueue({ concurrency })
     this.workerConfig = workerConfig
@@ -230,13 +234,23 @@ export class AssetGenerationQueue {
       return
     }
     this.queued.add(requestId)
-    void this.preflight
-      .add(() => this.schedule(requestId))
-      .catch((error) => {
-        this.queued.delete(requestId)
-        this.queuedAgain.delete(requestId)
-        logger.error({ err: error, event: 'asset_generation_queue_failed', request_id: requestId }, 'visual asset queue job failed')
-      })
+    void this.preflight.add(() => this.route(requestId)).catch((error) => this.scheduleFailed(requestId, error))
+  }
+
+  /** Sends a STEP model to its own scheduling line and lane by the file's name, and schedules any other model here. */
+  private async route(requestId: string) {
+    const request = await this.repository.getRequest(requestId)
+    if (request?.filePath && isTessellatedFormat(modelFormat(request.filePath))) {
+      void this.stepPreflight.add(() => this.schedule(requestId, this.stepQueue)).catch((error) => this.scheduleFailed(requestId, error))
+      return
+    }
+    await this.schedule(requestId, this.queue)
+  }
+
+  private scheduleFailed(requestId: string, error: unknown) {
+    this.queued.delete(requestId)
+    this.queuedAgain.delete(requestId)
+    logger.error({ err: error, event: 'asset_generation_queue_failed', request_id: requestId }, 'visual asset queue job failed')
   }
 
   /** Frees a print's slot once its pass ends, and queues it again when something asked for that while the pass ran. */
@@ -265,6 +279,7 @@ export class AssetGenerationQueue {
     await this.initialized
     await this.backfillDone
     await this.preflight.onIdle()
+    await this.stepPreflight.onIdle()
     await Promise.all([this.queue.onIdle(), this.stepQueue.onIdle()])
     await this.updateDone
   }
@@ -274,7 +289,8 @@ export class AssetGenerationQueue {
     for (const timer of this.retryTimers.values()) clearTimeout(timer)
     this.retryTimers.clear()
     this.preflight.pause()
-    await this.preflight.onPendingZero()
+    this.stepPreflight.pause()
+    await Promise.all([this.preflight.onPendingZero(), this.stepPreflight.onPendingZero()])
     await Promise.all([this.queue.onIdle(), this.stepQueue.onIdle()])
     this.queue.pause()
     this.stepQueue.pause()
@@ -311,7 +327,7 @@ export class AssetGenerationQueue {
       // A print waiting out its retry delay is queued again by that retry.
       for (const requestId of requestIds) if (!this.retryTimers.has(requestId)) this.add(requestId)
       afterId = requestIds.at(-1)
-      await Promise.all([this.preflight.onSizeLessThan(100), this.queue.onSizeLessThan(100), this.stepQueue.onSizeLessThan(100)])
+      await Promise.all([this.preflight, this.stepPreflight, this.queue, this.stepQueue].map((queue) => queue.onSizeLessThan(100)))
     }
   }
 
@@ -327,10 +343,10 @@ export class AssetGenerationQueue {
     }
   }
 
-  private async schedule(requestId: string) {
+  private async schedule(requestId: string, lane: PQueue) {
     if (!this.workLocker) {
       // A pass in the worker queue frees the print's slot when it ends, so a pass that starts no work frees it here.
-      if (!(await this.scheduleClaimed(requestId))) this.settle(requestId)
+      if (!(await this.scheduleClaimed(requestId, lane))) this.settle(requestId)
       return
     }
     const lease = await acquireWorkLease(this.workLocker, `assets:${requestId}`, false)
@@ -339,22 +355,22 @@ export class AssetGenerationQueue {
       return
     }
     try {
-      await this.scheduleClaimed(requestId, lease.signal)
+      await this.scheduleClaimed(requestId, lane, lease.signal)
     } finally {
       await lease.release()
       this.settle(requestId)
     }
   }
 
-  private async scheduleClaimed(requestId: string, signal?: AbortSignal) {
+  private async scheduleClaimed(requestId: string, lane: PQueue, signal?: AbortSignal) {
     signal?.throwIfAborted()
     if (!(await this.currentStorage())) return false
     const request = await this.repository.getRequest(requestId)
     if (!request?.filePath) return false
     const memory = await this.sourceMemory(requestId, request.filePath)
     const priority = memory ? -memory.reservation : Number.MIN_SAFE_INTEGER
-    // The file's name picks the lane. A model replaced by a STEP file after this still takes the slot, from the other lane.
-    const lane = isTessellatedFormat(modelFormat(request.filePath)) ? this.stepQueue : this.queue
+    // The file's name picked the lane in `route`. A model replaced by a STEP file since still takes the slot, from the
+    // other lane.
     if (!this.workLocker) {
       void lane
         .add(() => this.processWithinBudget(requestId, memory), { priority })
@@ -611,6 +627,13 @@ export class AssetGenerationQueue {
           () => undefined,
         )
         return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
+      } catch (error) {
+        if (error instanceof TessellationBusyError)
+          logger.warn(
+            { event: 'asset_measure_slot_busy', wait_ms: this.measureSlotWaitMs },
+            'model measurement waited too long for the STEP slot',
+          )
+        throw error
       } finally {
         clearTimeout(timer)
       }

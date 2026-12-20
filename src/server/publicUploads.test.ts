@@ -189,10 +189,11 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     const { context, create, send } = await openForm()
     const { AssetGenerationQueue, TessellationBusyError } = await import('./assets/queue')
     const measure = vi.spyOn(AssetGenerationQueue.prototype, 'measureModel').mockRejectedValueOnce(new TessellationBusyError())
-    const bytes = boxStl('bracket', 40, 30, 20)
+    const bytes = new Uint8Array(fs.readFileSync(new URL('../../e2e/fixtures/step/cube-with-hole.step', import.meta.url)))
 
-    const location = (await create(bytes)).headers.get('location')!
+    const location = (await create(bytes, 'bracket.step')).headers.get('location')!
     const response = await send(location, bytes)
+    expect(measure).toHaveBeenCalledWith('bracket.step', bytes.length, expect.any(Function))
     measure.mockRestore()
 
     expect({ status: response.status, body: await response.text() }).toEqual({
