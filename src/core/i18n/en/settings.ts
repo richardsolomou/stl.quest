@@ -893,7 +893,7 @@ export const settings = {
   api: {
     title: 'API',
     description:
-      'Let your website, scripts, home automation, or an AI agent work with this workspace. Each token acts as the admin who creates it, and stops working if they are no longer an owner or admin here.',
+      'Let your website, scripts, home automation, or an AI agent work with this workspace. A read or write token acts as the admin who creates it, a slicer worker token only as a slicer worker, and each stops working if its creator is no longer an owner or admin here.',
     loading: 'Loading API tokens…',
     loadError: 'Could not load API tokens',
     tokens: {
@@ -919,7 +919,8 @@ export const settings = {
       nameLabel: 'Name',
       namePlaceholder: 'Website order form',
       scopeLabel: 'Access',
-      scopeHint: 'Choose read only unless the tool needs to make changes. A slicer worker token only claims slicer estimates.',
+      scopeHint:
+        'Choose read only unless the tool needs to make changes. A slicer worker token only claims slicer estimates, and can download the models of the workspace’s open requests to slice them.',
       submit: 'Create token',
       error: 'The token could not be created.',
       createdTitle: 'Copy your token',

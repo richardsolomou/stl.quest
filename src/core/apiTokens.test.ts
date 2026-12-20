@@ -7,7 +7,7 @@ import { UploadStaging } from '../adapters/staging'
 import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
 import { user } from '../db/schema'
-import { apiScopeAllows, MAX_API_TOKENS } from './apiTokens'
+import { API_TOKEN_SCOPES, apiScopeAllows, MAX_API_TOKENS, type ApiTokenScope } from './apiTokens'
 import { STLQuestService } from './services'
 import type { Identity } from './types'
 
@@ -155,5 +155,11 @@ describe('apiScopeAllows', () => {
     )
 
     expect(allowed).toEqual(['read→read', 'write→read', 'write→write', 'estimate→estimate'])
+  })
+
+  it('lets a scope this release does not know do nothing', () => {
+    const unknown = 'admin' as ApiTokenScope
+
+    expect(API_TOKEN_SCOPES.filter((needed) => apiScopeAllows(unknown, needed))).toEqual([])
   })
 })

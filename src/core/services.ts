@@ -294,6 +294,25 @@ type EstimateBasis = { settings: PriceCalculatorSettings; consumables: Consumabl
 /** Request form settings added after the form shipped, which a settings tab opened before them saves without. */
 type LaterRequestFormSetting = 'accentColor' | 'embedOrigins' | 'dailySubmissionLimit'
 
+/** The service methods a slicer worker's identity may call: the estimate endpoints' own, and the call record. */
+const ESTIMATE_WORKER_METHODS: ReadonlySet<string> = new Set([
+  'claimEstimate',
+  'estimateModel',
+  'completeEstimate',
+  'failEstimate',
+  'apiRequestCompleted',
+] satisfies (keyof STLQuestService)[])
+const AsyncFunction = (async () => undefined).constructor
+
+function isEstimateWorker(value: unknown) {
+  return typeof value === 'object' && value !== null && (value as Identity).estimateWorker === true
+}
+
+/** Refuses anyone but a slicer worker; outside the class, so the guard on its methods never wraps it. */
+function requireEstimateWorker(identity: Identity, forbidden: string) {
+  if (!identity.estimateWorker) throw new Response(forbidden, { status: 403 })
+}
+
 export class STLQuestService {
   constructor(
     private repository: Repository,
@@ -2270,7 +2289,10 @@ export class STLQuestService {
     return await this.repository.listApiTokens()
   }
 
-  /** Stores the hash of a new API token that acts as the admin who creates it; the secret itself is never stored. */
+  /**
+   * Stores the hash of a new API token, which acts as the admin who creates it, or only as a slicer worker for an estimate
+   * token; the secret itself is never stored.
+   */
   async createApiToken(input: { name: string; scope: ApiTokenScope }, tokenHash: string, identity: Identity) {
     this.requireAdmin(identity)
     // A token outlives the session that made it, so impersonating an admin must not leave one behind in their name.
@@ -2308,7 +2330,7 @@ export class STLQuestService {
    * way are given up as `abandoned`.
    */
   async claimEstimate(identity: Identity) {
-    this.requireAdmin(identity)
+    requireEstimateWorker(identity, this.text.access.forbidden)
     const now = Date.now()
     const { job, preset, abandoned } = await this.repository.claimEstimateJob(
       (candidates, presets, printers) =>
@@ -2321,7 +2343,7 @@ export class STLQuestService {
 
   /** The model asset a claim slices, while the claim still holds its request. */
   async estimateModel(jobId: string, identity: Identity) {
-    this.requireAdmin(identity)
+    requireEstimateWorker(identity, this.text.access.forbidden)
     const claimed = await this.repository.estimateJob(jobId)
     if (!claimed) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
     this.heldEstimateClaim(claimed.job, claimed.current)
@@ -2334,7 +2356,7 @@ export class STLQuestService {
    * the request again with what it has now.
    */
   async completeEstimate(jobId: string, result: EstimateResult, identity: Identity) {
-    this.requireAdmin(identity)
+    requireEstimateWorker(identity, this.text.access.forbidden)
     const job = await this.finishEstimate(jobId, (claimed) => {
       if (result.presetDigest !== claimed.presetDigest) throw new Response(this.text.api.estimateDigestMismatch, { status: 409 })
       return { status: 'done', seconds: result.seconds, grams: result.grams, engineVersion: result.engineVersion, completedAt: Date.now() }
@@ -2345,7 +2367,7 @@ export class STLQuestService {
 
   /** Stores why a worker could not estimate its claim; final for that model and preset, as a result is. */
   async failEstimate(jobId: string, failure: EstimateFailure, identity: Identity) {
-    this.requireAdmin(identity)
+    requireEstimateWorker(identity, this.text.access.forbidden)
     return await this.finishEstimate(jobId, () => ({
       status: 'failed',
       failureCode: failure.code,
@@ -4385,6 +4407,26 @@ export class STLQuestService {
 
   private capture(identity: string, event: string, properties?: Record<string, unknown>) {
     this.telemetry.capture(identity, event, properties)
+  }
+
+  /**
+   * A slicer worker's token is made by an admin, but its identity must never act as one: every method that is passed a
+   * worker's identity refuses it but the ones in `ESTIMATE_WORKER_METHODS`, so a method added later stays closed to
+   * workers until it is listed there. A method that takes no identity cannot tell who calls it.
+   */
+  static {
+    const prototype = this.prototype as unknown as Record<string, unknown>
+    for (const name of Object.getOwnPropertyNames(prototype)) {
+      const method = Object.getOwnPropertyDescriptor(prototype, name)?.value
+      if (name === 'constructor' || ESTIMATE_WORKER_METHODS.has(name) || typeof method !== 'function') continue
+      const asynchronous = method instanceof AsyncFunction
+      prototype[name] = function (this: STLQuestService, ...args: unknown[]) {
+        if (!args.some(isEstimateWorker)) return method.apply(this, args)
+        const refusal = new Response(this.text.access.forbidden, { status: 403 })
+        if (asynchronous) return Promise.reject(refusal)
+        throw refusal
+      }
+    }
   }
 }
 

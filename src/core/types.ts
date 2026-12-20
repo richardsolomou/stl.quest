@@ -69,6 +69,12 @@ export type Identity = {
   superAdmin?: boolean
   /** The user's chosen interface language; undefined follows the browser. */
   locale?: Locale
+  /**
+   * Set on the identity a slicer worker's token acts with: only the estimate methods of `STLQuestService` take it, and
+   * every other method it is passed to refuses it. A method that takes no identity cannot tell, so the estimate scope of
+   * the routes still decides what a worker reaches.
+   */
+  estimateWorker?: true
 }
 
 export type Account = Pick<Identity, 'id' | 'email' | 'name' | 'image'> & {

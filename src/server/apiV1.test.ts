@@ -201,6 +201,27 @@ describe('API v1', () => {
     expect(tokens.find(({ id }) => id === 'read')?.lastUsedAt).toBe(Date.parse('2026-12-19T12:00:00Z'))
   })
 
+  it('authenticates a token whose stored scope this release does not know as nothing, and records no use of it', async () => {
+    const { apiTokens } = await import('../db/schema')
+    const { eq } = await import('drizzle-orm')
+    await seeded(async (seed) => {
+      // A scope a later release added, or a row edited by hand, which this release must not read as read.
+      await seed.database
+        .update(apiTokens)
+        .set({ scope: 'admin' as ApiTokenScope })
+        .where(eq(apiTokens.id, 'read'))
+        .run()
+    })
+
+    const response = await printers(readToken)
+
+    const tokens = await seeded(async (seed) => (await seed.scoped(workspaces.home)).listApiTokens())
+    expect({ status: response.status, lastUsedAt: tokens.find(({ id }) => id === 'read')?.lastUsedAt }).toEqual({
+      status: 401,
+      lastUsedAt: undefined,
+    })
+  })
+
   it('answers an error the service throws in the error shape', async () => {
     const { apiRoute } = await import('./api')
     const missing = apiRoute('GET /api/v1/example', 'read', async () => {

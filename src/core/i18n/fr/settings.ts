@@ -918,7 +918,7 @@ export const settings: typeof en = {
   api: {
     title: 'API',
     description:
-      'Laissez votre site web, vos scripts, votre domotique ou un agent IA travailler avec cet espace de travail. Chaque jeton agit au nom de l’administrateur qui le crée, et cesse de fonctionner si cette personne n’est plus propriétaire ou administratrice ici.',
+      'Laissez votre site web, vos scripts, votre domotique ou un agent IA travailler avec cet espace de travail. Un jeton de lecture ou d’écriture agit au nom de l’administrateur qui le crée, un jeton de worker de découpe seulement comme worker de découpe, et chacun cesse de fonctionner si la personne qui l’a créé n’est plus propriétaire ou administratrice ici.',
     loading: 'Chargement des jetons d’API…',
     loadError: 'Impossible de charger les jetons d’API',
     tokens: {
@@ -946,7 +946,7 @@ export const settings: typeof en = {
       namePlaceholder: 'Formulaire de commande du site',
       scopeLabel: 'Accès',
       scopeHint:
-        'Choisissez la lecture seule, sauf si l’outil doit faire des modifications. Un jeton de worker de découpe ne prend que des estimations de découpe.',
+        'Choisissez la lecture seule, sauf si l’outil doit faire des modifications. Un jeton de worker de découpe ne prend que des estimations de découpe, et peut pour cela télécharger les modèles des demandes ouvertes de l’espace de travail.',
       submit: 'Créer le jeton',
       error: 'Le jeton n’a pas pu être créé.',
       createdTitle: 'Copiez votre jeton',

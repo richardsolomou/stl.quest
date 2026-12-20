@@ -105,7 +105,7 @@ describe('slicer estimate API', () => {
       await seed.close()
     }
     const { app } = await import('./app')
-    const context = await (await app()).apiWorkspace(hashToken(estimateToken))
+    const context = await (await app()).apiWorkspace(estimateToken)
     await context!.assets.write(modelPath, model)
     storedModel = modelPath
     // The first test also loads the app and migrates a fresh database, which a busy machine can take past the default.
@@ -178,11 +178,11 @@ describe('slicer estimate API', () => {
   })
 
   it('answers a claim whose model is gone from storage with 404, and logs no path or file name', async () => {
-    const { app, hashToken } = await import('./app')
+    const { app } = await import('./app')
     const { logger } = await import('./logger')
     const warn = vi.spyOn(logger, 'warn')
     const job = await (await claim(estimateToken)).json()
-    await (await (await app()).apiWorkspace(hashToken(estimateToken)))!.assets.remove(storedModel)
+    await (await (await app()).apiWorkspace(estimateToken))!.assets.remove(storedModel)
 
     const download = await action(estimateToken, job.id, 'model')
 
@@ -243,6 +243,45 @@ describe('slicer estimate API', () => {
     ]
 
     expect(statuses).toEqual([401, 401, 401, 401])
+  })
+
+  it('records no use of a token refused for its prefix', async () => {
+    const { listPrinters } = await import('./apiV1')
+    const { DrizzleRepository } = await import('../db/repository')
+    const { apiTokens } = await import('../db/schema')
+
+    await claim(estimateAsApi)
+    await listPrinters({ request: call(writeAsSlicer, '/api/v1/printers') })
+
+    const seed = await DrizzleRepository.open(path.join(process.env.DATA_DIR!, 'stlquest.sqlite'))
+    let used: { id: string; lastUsedAt: number | null }[]
+    try {
+      used = await seed.database.select({ id: apiTokens.id, lastUsedAt: apiTokens.lastUsedAt }).from(apiTokens).all()
+    } finally {
+      await seed.close()
+    }
+    expect(used.filter(({ lastUsedAt }) => lastUsedAt !== null).map(({ id }) => id)).toEqual(['worker'])
+  })
+
+  it('acts for a worker with an identity that only the estimate methods accept', async () => {
+    const { app } = await import('./app')
+    const { service, identity } = (await (await app()).apiWorkspace(estimateToken))!
+    const refusal = async (pending: () => Promise<unknown>) => {
+      try {
+        await pending()
+        return 200
+      } catch (error) {
+        return (error as Response).status
+      }
+    }
+
+    const refusals = await Promise.all([
+      refusal(() => service.listApiTokens(identity)),
+      refusal(() => service.notificationPreferences(identity)),
+    ])
+
+    expect(refusals).toEqual([403, 403])
+    expect((await claim(estimateToken)).status).toBe(201)
   })
 
   it('keeps another workspace’s worker away from this workspace’s requests and claims', async () => {

@@ -913,7 +913,7 @@ export const settings: typeof en = {
   api: {
     title: 'API',
     description:
-      'Lassen Sie Ihre Website, Skripte, Hausautomation oder einen KI-Agenten mit diesem Arbeitsbereich arbeiten. Jedes Token handelt als der Admin, der es erstellt, und funktioniert nicht mehr, sobald diese Person hier kein Eigentümer oder Admin mehr ist.',
+      'Lassen Sie Ihre Website, Skripte, Hausautomation oder einen KI-Agenten mit diesem Arbeitsbereich arbeiten. Ein Lese- oder Schreib-Token handelt als der Admin, der es erstellt, ein Slicer-Worker-Token nur als Slicer-Worker, und jedes funktioniert nicht mehr, sobald die Person, die es erstellt hat, hier kein Eigentümer oder Admin mehr ist.',
     loading: 'API-Tokens werden geladen…',
     loadError: 'API-Tokens konnten nicht geladen werden',
     tokens: {
@@ -941,7 +941,7 @@ export const settings: typeof en = {
       namePlaceholder: 'Bestellformular der Website',
       scopeLabel: 'Zugriff',
       scopeHint:
-        'Wählen Sie „Nur lesen“, außer das Werkzeug muss Änderungen vornehmen. Ein Slicer-Worker-Token holt nur Slicer-Schätzungen ab.',
+        'Wählen Sie „Nur lesen“, außer das Werkzeug muss Änderungen vornehmen. Ein Slicer-Worker-Token holt nur Slicer-Schätzungen ab und kann dafür die Modelle der offenen Anfragen des Arbeitsbereichs herunterladen.',
       submit: 'Token erstellen',
       error: 'Das Token konnte nicht erstellt werden.',
       createdTitle: 'Token kopieren',
