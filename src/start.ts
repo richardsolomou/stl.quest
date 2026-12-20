@@ -1,6 +1,7 @@
 import { createStart } from '@tanstack/react-start'
 import { appPath } from './basePath'
-import { requestRefusalAdapter, withRefusals } from './serialization'
+import { withRefusals } from './refusalMarker'
+import { requestRefusalAdapter } from './serialization'
 import { csrf, securityHeadersMiddleware, serverFunctionIdentity, staleServerFunctions } from './server/middleware'
 
 export const startInstance = createStart(() => ({

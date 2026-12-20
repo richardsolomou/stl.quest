@@ -1,6 +1,6 @@
 import { getRequest } from '@tanstack/react-start/server'
 import { RequestRefusal } from '../core/error'
-import { decodesRefusals } from '../serialization'
+import { decodesRefusals } from '../refusalMarker'
 import { observeRpc } from './optionalTelemetry'
 import { withRequestLocale } from './locale'
 import { logger } from './logger'
