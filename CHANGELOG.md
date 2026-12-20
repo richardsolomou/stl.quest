@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.41.4
+
+### Patch Changes
+
+- d5b2acf: Convert one STEP model at a time per server process, so that several workspaces converting STEP files at once can't run the server out of memory.
+
+## 2.41.3
+
+### Patch Changes
+
+- f4730b4: Leave stalled store model copies waiting while a storage migration runs, so their requests still get their model once it ends.
+
+## 2.41.2
+
+### Patch Changes
+
+- 8c6def7: Save an online store product's model link even when one of its waiting requests was deleted a moment before, instead of refusing the save.
+- 8c6def7: Finish an online store model copy that a database error interrupted within about half an hour, so that its request is not locked until the next restart.
+- 8c6def7: Spread an online store order's lines across printers as separate requests would be, so that one order no longer puts every line on the same printer.
+- 8c6def7: Show the store order a request came from in its details, and say it is waiting for its product's model instead of calling it link only.
+
+## 2.41.1
+
+### Patch Changes
+
+- 5b2eec1: Hold the printing, finishing, ready, and archived emails of a public-form request until its contact confirms their address or an admin corrects it, so an operator's moves never email an address nobody confirmed.
+
 ## 2.41.0
 
 ### Minor Changes

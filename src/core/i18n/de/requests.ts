@@ -98,6 +98,9 @@ export const requests: typeof en = {
     formQuoteValue: (total: string, quantity: number, perCopy: string) =>
       `${total} für ${quantity} ${quantity === 1 ? 'Exemplar' : 'Exemplare'} (${perCopy} pro Stück)`,
     formQuoteMinimum: 'Der Mindestbestellwert hat diese Summe bestimmt.',
+    storeOrder: (store: string, number: string) => `${store}-Bestellung ${number}`,
+    waitingForStoreModel:
+      'Wartet auf das Modell dieses Produkts. Es wird hierher kopiert, sobald das Produkt mit einem Modell verknüpft ist.',
   },
   modelField: {
     chooseReplacement: 'Ersatzmodell auswählen',

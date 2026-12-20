@@ -96,6 +96,8 @@ export const requests = {
     formQuoteValue: (total: string, quantity: number, perCopy: string) =>
       `${total} for ${quantity} ${quantity === 1 ? 'copy' : 'copies'} (${perCopy} each)`,
     formQuoteMinimum: 'The minimum order set this total.',
+    storeOrder: (store: string, number: string) => `${store} order ${number}`,
+    waitingForStoreModel: 'Waiting for this product’s model, which is copied here once the product is linked to one.',
   },
   modelField: {
     chooseReplacement: 'Choose the model that replaces it',

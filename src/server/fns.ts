@@ -530,6 +530,20 @@ export const setInventoryItemArchived = createServerFn({ method: 'POST' })
     }),
   )
 
+/** The store order a request came from, for its details; null for a request no store order made. */
+export const getRequestStoreOrder = createServerFn({ method: 'GET' })
+  .validator(inWorkspace(idSchema))
+  .handler(async ({ data: { workspaceSlug, id } }) =>
+    rpc(async () => {
+      const context = await workspaceContext(await app(), workspaceSlug)
+      return await context.service.requestStoreOrder(
+        id,
+        context.identity,
+        await memberSeesOnlyOwnRequests(context.repository, context.identity),
+      )
+    }),
+  )
+
 /**
  * What deleting whole requests unlinks, which the confirmation before deleting them states. A POST, as a bulk delete
  * can name hundreds of requests, more than a GET's URL carries.

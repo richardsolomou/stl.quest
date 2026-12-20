@@ -8,8 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAssetKey } from '../core/assetKeys'
 import {
   account as accountTable,
+  assetGenerationJobs,
   member,
+  operations,
   organization,
+  requests,
   subscription,
   user,
   webhookDeliveries,
@@ -162,6 +165,102 @@ describe('app initialization', () => {
       await vi.waitFor(() => expect(runtime.storageReady).toBe(true))
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('leaves a store copy changed just now to the sweep when an instance with other instances starts, and queues assets for each copy the sweep makes', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-store-copies-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { DrizzleRepository } = await import('../db/repository')
+    const { STALE_MODEL_COPY_MS } = await import('../core/services')
+    const repository = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
+    const now = new Date()
+    await repository.database
+      .insert(user)
+      .values({ id: 'owner', name: 'Owner', email: 'owner@example.com', emailVerified: true, createdAt: now, updatedAt: now })
+      .run()
+    await repository.database.insert(organization).values({ id: 'farm', name: 'Farm', slug: 'farm', createdAt: now }).run()
+    const workspace = (await repository.listWorkspaces())[0]
+    const farm = await repository.scoped('farm')
+    // The dragon's model sits at its stable key, as the startup asset migrations leave it.
+    const source = await farm.createRequest({ name: 'Dragon', quantity: 1, ownerUserId: 'owner', sourceUrl: 'https://example.com/dragon' })
+    const sourcePath = createAssetKey(source, 'dragon.stl')
+    await repository.database.update(requests).set({ fileName: 'dragon.stl', filePath: sourcePath }).where(eq(requests.id, source)).run()
+    await fs.promises.mkdir(path.dirname(path.join(process.env.PRINTS_DIR, 'farm', sourcePath)), { recursive: true })
+    await fs.promises.writeFile(path.join(process.env.PRINTS_DIR, 'farm', sourcePath), 'solid dragon\nendsolid dragon\n')
+    // Two store order requests wait for the dragon's model; a stopped run left one copy idle, another instance is writing the other.
+    const journal = async (name: string, updatedAt: number) => {
+      const requestId = await farm.createRequest({ name, quantity: 1, ownerUserId: 'owner', sourceUrl: 'https://example.com/dragon' })
+      const payload = {
+        kind: 'copyModel',
+        requestId,
+        sourceRequestId: source,
+        sourcePath,
+        destinationPath: createAssetKey(requestId, 'dragon.stl'),
+        fileName: 'dragon.stl',
+      }
+      await repository.database
+        .insert(operations)
+        .values({
+          id: crypto.randomUUID(),
+          workspaceId: 'farm',
+          kind: 'copyModel',
+          requestId,
+          payloadJson: JSON.stringify(payload),
+          state: 'prepared',
+          createdAt: updatedAt,
+          updatedAt,
+        })
+        .run()
+      return requestId
+    }
+    const idle = await journal('Idle copy', Date.now() - STALE_MODEL_COPY_MS - 60_000)
+    const fresh = await journal('Fresh copy', Date.now())
+
+    const { UploadStaging } = await import('../adapters/staging')
+    const { TusUploadStore } = await import('../adapters/tus')
+    const { OptionalPostHogTelemetry } = await import('./optionalTelemetry')
+    const staging = new UploadStaging(process.env.DATA_DIR)
+    await staging.initialize()
+    const workLocker: WorkLocker = { newLock: () => ({ lock: async () => undefined, unlock: async () => undefined }) }
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const { createWorkspaceRuntime } = await import('./app')
+      const runtime = await createWorkspaceRuntime({
+        rootRepository: repository,
+        workspace,
+        staging,
+        tusUploads: new TusUploadStore(process.env.DATA_DIR),
+        telemetry: new OptionalPostHogTelemetry(() => false),
+        invalidate: async () => undefined,
+        workLocker,
+      })
+      expect(runtime.storageReady).toBe(true)
+
+      expect(await farm.getRequest(idle)).toMatchObject({ fileName: 'dragon.stl' })
+      expect((await farm.getRequest(fresh))?.filePath).toBeUndefined()
+      expect((await farm.listOperations()).map((operation) => (operation.payload as { requestId?: string }).requestId)).toEqual([fresh])
+
+      // The other instance stops before finishing; once the copy sits idle, the sweep takes it.
+      await repository.database
+        .update(operations)
+        .set({ updatedAt: Date.now() - STALE_MODEL_COPY_MS - 60_000 })
+        .where(eq(operations.requestId, fresh))
+        .run()
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+
+      await vi.waitFor(async () => expect(await farm.getRequest(fresh)).toMatchObject({ fileName: 'dragon.stl' }))
+      await vi.waitFor(async () =>
+        expect(
+          await repository.database.select().from(assetGenerationJobs).where(eq(assetGenerationJobs.requestId, fresh)).all(),
+        ).not.toEqual([]),
+      )
+      expect(await farm.listOperations()).toEqual([])
+      await runtime.close()
+    } finally {
+      vi.useRealTimers()
+      await repository.close()
     }
   })
 

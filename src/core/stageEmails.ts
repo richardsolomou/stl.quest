@@ -48,18 +48,23 @@ export type StageEmailRecipient =
   | { kind: 'member'; userId: string; email: string; name: string }
   | { kind: 'contact'; email: string; name: string }
 
-export type StageEmailRequest = Pick<PrintRequest, 'ownerUserId' | 'ownerEmail' | 'ownerName' | 'contact' | 'contactUnsubscribedAt'>
+export type StageEmailRequest = Pick<
+  PrintRequest,
+  'ownerUserId' | 'ownerEmail' | 'ownerName' | 'contact' | 'contactUnsubscribedAt' | 'contactConfirmed'
+>
 
 /**
  * Who hears about a request's stages: its member, unless they made the change themselves, or else its contact, unless
- * they unsubscribed from this request. The member's own account switch is checked by the caller, which can look it up.
+ * they unsubscribed from this request or it came through the public form and its address is not confirmed yet, by the
+ * contact's link or an admin setting it. A stage reached before that sends nothing later. The member's own account
+ * switch is checked by the caller, which can look it up.
  */
 export function stageEmailRecipient(request: StageEmailRequest, actorId: string | undefined): StageEmailRecipient | undefined {
   if (request.ownerUserId) {
     if (request.ownerUserId === actorId) return undefined
     return { kind: 'member', userId: request.ownerUserId, email: request.ownerEmail, name: request.ownerName }
   }
-  if (!request.contact || request.contactUnsubscribedAt !== undefined) return undefined
+  if (!request.contact || request.contactUnsubscribedAt !== undefined || request.contactConfirmed === false) return undefined
   return { kind: 'contact', email: request.contact.email, name: request.contact.name }
 }
 

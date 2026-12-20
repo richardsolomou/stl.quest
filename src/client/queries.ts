@@ -13,6 +13,7 @@ import {
   getEquipment,
   getInventoryReferences,
   getRequestReferences,
+  getRequestStoreOrder,
   getAuthCapabilities,
   getAccountDeletionPreview,
   getAccountMethods,
@@ -185,6 +186,11 @@ export const requestReferencesQuery = (workspaceSlug: string, ids: string[]) =>
   queryOptions({
     queryKey: ['requestReferences', workspaceSlug, [...ids].sort()],
     queryFn: () => getRequestReferences({ data: { workspaceSlug, ids } }),
+  })
+export const requestStoreOrderQuery = (workspaceSlug: string, id: string) =>
+  queryOptions({
+    queryKey: ['requestStoreOrder', workspaceSlug, id],
+    queryFn: () => getRequestStoreOrder({ data: { workspaceSlug, id } }),
   })
 export const usageQuery = (workspaceSlug: string, filters: UsageFilters = {}) =>
   queryOptions({ queryKey: ['usage', workspaceSlug, filters], queryFn: () => listUsage({ data: { ...filters, workspaceSlug } }) })

@@ -10,7 +10,7 @@ import { DrizzleRepository } from '../db/repository'
 import { messagesFor } from './i18n'
 import { member, operations, organization, requests, requestStatuses, user } from '../db/schema'
 import type { CopyModelOperation, EventBus, Identity, Notifier, PrinterProfile, Telemetry } from './types'
-import { STLQuestService } from './services'
+import { STALE_MODEL_COPY_MS, STLQuestService } from './services'
 import { SLICED_FILE_WAIT_MS } from './printJobs'
 import { consumablePrice, consumablesOfKind, MAX_CONSUMABLES, type Consumable } from './consumables'
 import type { Store } from './stores'
@@ -7350,6 +7350,192 @@ describe('STLQuestService crash recovery', () => {
 
       expect(await service.copyStoreModels(copies)).toEqual([waiting!.id])
       expect(await repository.listOperations()).toEqual([])
+    })
+
+    it('spreads an order’s lines across printers, counting each line toward its printer before placing the next', async () => {
+      const twin = { ...slaPrinter, id: 'twin-printer', name: 'Twin printer' }
+      await stock('printers', [slaPrinter, twin])
+      await repository.setSetting(PRINT_TYPE_SETTING, 'resin')
+      const id = await connected()
+
+      await service.receiveStoreOrder(id, 'shopify', {
+        ...order,
+        buyer,
+        lines: [order.lines[0]!, { id: 'line-2', productId: 'knight', title: 'Knight', quantity: 2 }],
+      })
+
+      const placed = await storeRequests()
+      expect(placed).toHaveLength(2)
+      expect(new Set(placed.map(({ printerId }) => printerId))).toEqual(new Set([slaPrinter.id, twin.id]))
+    })
+
+    it('saves a product’s link when a request waiting for its model was deleted since they were listed', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      await service.receiveStoreOrder(id, 'shopify', { ...order, id: 'order-2', number: '#1002', buyer })
+      const [waiting, deleted] = await storeRequests()
+      const listed = await repository.storeRequestsWaitingForModel(id, 'dragon')
+      expect(listed.toSorted()).toEqual([waiting!.id, deleted!.id].toSorted())
+      await repository.deleteRequest(deleted!.id)
+      vi.spyOn(repository, 'storeRequestsWaitingForModel').mockResolvedValueOnce(listed)
+
+      const copies = await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+
+      expect(copies.map(({ payload }) => (payload as CopyModelOperation).requestId)).toEqual([waiting!.id])
+      expect(await service.copyStoreModels(copies)).toEqual([waiting!.id])
+    })
+
+    it('finishes a copy left journaled by a failure once it has sat idle, without waiting for a restart', async () => {
+      const exception = vi.spyOn(telemetry, 'exception').mockImplementation(() => {})
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const requestId = (copy!.payload as CopyModelOperation).requestId
+      vi.spyOn(repository, 'completeCopyModelOperation').mockRejectedValueOnce(new Error('database locked'))
+      expect(await service.copyStoreModels([copy!])).toEqual([])
+      exception.mockRestore()
+
+      expect(await service.recoverStoreModelCopies(Date.now())).toEqual([])
+      expect(await repository.listOperations()).toHaveLength(1)
+
+      expect(await service.recoverStoreModelCopies(Date.now() + STALE_MODEL_COPY_MS + 1)).toEqual([requestId])
+      expect(await repository.getRequest(requestId)).toMatchObject({ fileName: 'model.stl' })
+      expect(await repository.listOperations()).toEqual([])
+    })
+
+    it('leaves a copy another instance’s sweep is running to it when an instance starts, and takes it once idle', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const requestId = (copy!.payload as CopyModelOperation).requestId
+      // The sweep on another instance claims the copy and is still writing it.
+      expect(await repository.claimOperation(copy!.id, copy!.updatedAt!, Date.now())).toBe(true)
+
+      await service.recoverOperations({ copiesIdleBefore: Date.now() - STALE_MODEL_COPY_MS })
+
+      expect(await repository.listOperations()).toHaveLength(1)
+      expect((await repository.getRequest(requestId))?.filePath).toBeUndefined()
+
+      await service.recoverOperations({ copiesIdleBefore: Date.now() + STALE_MODEL_COPY_MS })
+
+      expect(await repository.getRequest(requestId)).toMatchObject({ fileName: 'model.stl' })
+      expect(await repository.listOperations()).toEqual([])
+    })
+
+    it('leaves a copy another run claimed after a start read the journal to that run', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const requestId = (copy!.payload as CopyModelOperation).requestId
+      const read = repository.listOperations.bind(repository)
+      vi.spyOn(repository, 'listOperations').mockImplementationOnce(async (updatedBefore) => {
+        const listed = await read(updatedBefore)
+        // Another run claims the copy between the start's read and its own claim, and is still writing it.
+        expect(await repository.claimOperation(copy!.id, copy!.updatedAt!, Date.now())).toBe(true)
+        return listed
+      })
+
+      await service.recoverOperations()
+
+      expect((await repository.getRequest(requestId))?.filePath).toBeUndefined()
+      expect(await repository.listOperations()).toHaveLength(1)
+    })
+
+    it('leaves an idle copy journaled while a storage migration pauses assets, and finishes it after', async () => {
+      const exception = vi.spyOn(telemetry, 'exception').mockImplementation(() => {})
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      // A run that stopped before writing the file, such as a restart mid-batch, leaves the copy prepared.
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const requestId = (copy!.payload as CopyModelOperation).requestId
+      const migrating = new STLQuestService(repository, assets, staging, eventBus(), telemetry, { remove: removeTusUpload }, async () => {
+        throw new Response('assets paused', { status: 423 })
+      })
+      const later = Date.now() + STALE_MODEL_COPY_MS + 1
+
+      expect(await migrating.recoverStoreModelCopies(later)).toEqual([])
+      expect(await repository.listOperations()).toHaveLength(1)
+      expect((await repository.getRequest(requestId))?.filePath).toBeUndefined()
+      const reported = exception.mock.calls.length
+      exception.mockRestore()
+      expect(reported).toBe(0)
+
+      expect(await service.recoverStoreModelCopies(later)).toEqual([requestId])
+      expect(await repository.getRequest(requestId)).toMatchObject({ fileName: 'model.stl' })
+    })
+
+    it('runs each copy of a long batch once when the sweep comes while the batch still runs', async () => {
+      const exception = vi.spyOn(telemetry, 'exception')
+      const id = await connected()
+      const model = await request()
+      await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      await service.receiveStoreOrder(id, 'shopify', { ...order, id: 'order-2', number: '#1002', buyer })
+      const journaled = Date.now()
+      const copies = await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [first, second] = copies.map(({ payload }) => (payload as CopyModelOperation).requestId)
+      // The batch reaches its copies past the window from when it journaled them all, and the sweep comes meanwhile.
+      const later = journaled + STALE_MODEL_COPY_MS + 60_000
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
+      const write = assets.writeStream.bind(assets)
+      let swept: string[] = []
+      const writes = vi.spyOn(assets, 'writeStream').mockImplementation(async (key, stream, size) => {
+        if (writes.mock.calls.length === 1) swept = await service.recoverStoreModelCopies(later)
+        return await write(key, stream, size)
+      })
+
+      const batch = await service.copyStoreModels(copies)
+      const [written, reported] = [writes.mock.calls.length, exception.mock.calls]
+      clock.mockRestore()
+      writes.mockRestore()
+      exception.mockRestore()
+
+      expect(batch).toEqual([first])
+      expect(swept).toEqual([second])
+      expect(written).toBe(2)
+      expect(reported).toEqual([])
+      expect(await repository.listOperations()).toEqual([])
+      expect(await repository.getRequest(first!)).toMatchObject({ fileName: 'model.stl' })
+      expect(await repository.getRequest(second!)).toMatchObject({ fileName: 'model.stl' })
+    })
+
+    it('keeps the model attached when a second run of the same copy, as the sweep takes over, finishes after the first', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      const [copy] = await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const { requestId, destinationPath } = copy!.payload as CopyModelOperation
+      const finish = repository.finishOperation.bind(repository)
+      // The second run, which took the copy before (as the sweep does one still running past the window), has written
+      // the same file and reaches its commit after the first committed, before it finished.
+      vi.spyOn(repository, 'finishOperation').mockImplementationOnce(async (operation) => {
+        expect(await service.copyStoreModels([{ ...copy!, state: 'assets_moved', updatedAt: undefined }])).toEqual([])
+        return await finish(operation)
+      })
+
+      expect(await service.copyStoreModels([copy!])).toEqual([requestId])
+
+      expect(await repository.getRequest(requestId)).toMatchObject({ filePath: destinationPath })
+      expect(await assets.exists(destinationPath)).toBe(true)
+      expect(await repository.listOperations()).toEqual([])
+    })
+
+    it('names the store order a request came from to anyone who sees the request, and nothing for any other request', async () => {
+      const id = await connected()
+      await service.receiveStoreOrder(id, 'shopify', { ...order, buyer })
+      const [made] = await storeRequests()
+      const other = await request()
+
+      expect(await service.requestStoreOrder(made!.id, admin)).toEqual({ provider: 'shopify', orderNumber: '#1001' })
+      expect(await service.requestStoreOrder(made!.id, requester)).toEqual({ provider: 'shopify', orderNumber: '#1001' })
+      expect(await service.requestStoreOrder(other, admin)).toBeNull()
+      await expect(service.requestStoreOrder('missing', admin)).rejects.toMatchObject({ status: 404 })
+      await expect(service.requestStoreOrder(made!.id, requester, true)).rejects.toMatchObject({ status: 404 })
+      expect(await service.requestStoreOrder(made!.id, admin, true)).toEqual({ provider: 'shopify', orderNumber: '#1001' })
     })
 
     it('only clears the journal of a copy a restart interrupted after the request took it', async () => {

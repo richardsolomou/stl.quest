@@ -561,7 +561,10 @@ export class STLQuestService {
     return token
   }
 
-  /** Changes a contact request's name and address; a new address starts stage emails again for whoever now has it. */
+  /**
+   * Changes a contact request's name and address; a new address starts stage emails again for whoever now has it, and
+   * counts as confirmed on a public request, since the admin vouches for it.
+   */
   async setRequestContact(id: string, contact: RequestContact, identity: Identity) {
     this.requireAdmin(identity)
     const normalized = requestContact(contact.name, contact.email)
@@ -1293,6 +1296,17 @@ export class STLQuestService {
     return { storeProducts: await this.repository.countStoreProductsWithModel(ids) }
   }
 
+  /**
+   * The store order a request came from, for anyone who sees the request, since its notes already name the order. A
+   * member who sees only their own requests gets a not-found for anyone else's, as the board leaves it out for them.
+   */
+  async requestStoreOrder(id: string, identity: Identity, ownRequestsOnly = false) {
+    const request = await this.requiredRequest(id)
+    if (identity.role !== 'admin' && ownRequestsOnly && request.ownerUserId !== identity.id)
+      throw new Response(this.text.access.notFound, { status: 404 })
+    return (await this.repository.requestStoreOrder(id)) ?? null
+  }
+
   async remove(id: string, identity: Identity) {
     const request = await this.repository.getRequest(id)
     if (!request) return
@@ -1551,13 +1565,14 @@ export class STLQuestService {
   async receiveStoreOrder(connectionId: string, provider: StoreProvider, order: StoreOrder) {
     const connection = await this.repository.storeConnection(connectionId)
     if (!connection) return []
-    const [links, consumables, offered, requester] = await Promise.all([
+    const [links, consumables, offered, requester, pickPrinter] = await Promise.all([
       Promise.all(
         order.lines.map(async (line) => line.productId && (await this.repository.storeProductLink(connectionId, line.productId))),
       ),
       this.consumables(),
       storedWorkspacePrintTypes(this.repository),
       this.storeRequester(order),
+      this.printerPicker(),
     ])
     const orderUrl = storeOrderUrl(provider, connection.shop, order.id)
     const requests = new Map<string, NewPrintRequest>()
@@ -1566,11 +1581,9 @@ export class STLQuestService {
       const link = links[index] || undefined
       // A line without a product, such as a custom item, never shows among the products to link, so it is only recorded.
       if (!line.productId || (link && !link.printed)) continue
-      requests.set(line.id, {
-        ...lineRequest(provider, order, line, orderUrl, this.text.stores),
-        ...requester,
-        ...(await this.storeLineTarget(line, link?.consumableId, consumables, offered)),
-      })
+      const request = lineRequest(provider, order, line, orderUrl, this.text.stores)
+      const { printType, materialId } = storeLineTarget(line, link?.consumableId, consumables, offered)
+      requests.set(line.id, { ...request, ...requester, ...pickPrinter(printType, request.quantity), materialId })
       if (link?.modelRequestId) models.set(line.id, link.modelRequestId)
     }
     const recorded = await this.repository.recordStoreOrder(connectionId, order, requests, Date.now())
@@ -1596,21 +1609,6 @@ export class STLQuestService {
     return requesterColumns({ kind: 'member', userId: owner })
   }
 
-  /**
-   * What a store line prints on: the product's material, or else the one its options name, with that material's print
-   * type, or the workspace's only print type. A material the workspace no longer prints with is left out, never refused,
-   * since a refused delivery only comes back.
-   */
-  private async storeLineTarget(line: StoreOrderLine, consumableId: string | undefined, consumables: Consumable[], offered: PrintType[]) {
-    const usable = consumables.filter(
-      (consumable): consumable is typeof consumable & { kind: PrintType } =>
-        !consumable.archived && isPrintType(consumable.kind) && offered.includes(consumable.kind),
-    )
-    const material = usable.find(({ id }) => id === consumableId) ?? lineMaterial(line, usable)
-    const printType = material?.kind ?? (offered.length === 1 ? offered[0] : undefined)
-    return { ...(await this.resolveTarget(printType)), materialId: material?.id }
-  }
-
   /** Journals a copy of the model request's model for each request, so a restart finishes the ones it interrupts. */
   private async beginModelCopies(modelRequestId: string, requestIds: string[]) {
     const model = await this.repository.getRequest(modelRequestId)
@@ -1626,14 +1624,16 @@ export class STLQuestService {
         fileName: model.fileName,
       }
       const id = crypto.randomUUID()
+      const at = Date.now()
       try {
-        await this.repository.beginOperation(id, payload)
+        await this.repository.beginOperation(id, payload, at)
       } catch (error) {
-        // Another change to the request began meanwhile, such as the same copy from a second save: it settles the model.
-        if (error instanceof Response && error.status === 409) continue
+        // Another change to the request began meanwhile, such as the same copy from a second save, and settles the model;
+        // or the request was deleted since the list, and needs none.
+        if (error instanceof Response && (error.status === 409 || error.status === 404)) continue
         throw error
       }
-      copies.push({ id, state: 'prepared', payload })
+      copies.push({ id, state: 'prepared', payload, updatedAt: at })
     }
     return copies
   }
@@ -1646,6 +1646,9 @@ export class STLQuestService {
     const copied: string[] = []
     for (const copy of copies) {
       try {
+        // A copy another run took since this list was read, such as the sweep taking one a long batch had not reached
+        // yet, is that run's to finish.
+        if (!(await this.claimCopy(copy))) continue
         const requestId = await this.resumeOperation(copy)
         if (requestId) copied.push(requestId)
       } catch (error) {
@@ -1656,8 +1659,50 @@ export class STLQuestService {
     return copied
   }
 
-  async recoverOperations() {
-    for (const operation of await this.repository.listOperations()) await this.resumeOperation(operation)
+  /**
+   * Finishes the store model copies a failure left journaled, such as a database error once the file was written, so
+   * their requests are not locked until the next start. Only copies idle for `STALE_MODEL_COPY_MS` are taken, so one
+   * still running is left alone, and while a storage migration pauses assets every copy waits for a later sweep rather
+   * than fail and drop. Returns the requests that got their model.
+   */
+  async recoverStoreModelCopies(now: number) {
+    try {
+      await this.assertAssetsMutable()
+    } catch (error) {
+      if (error instanceof Response) return []
+      throw error
+    }
+    const stale = await this.repository.listOperations(now - STALE_MODEL_COPY_MS)
+    return await this.copyStoreModels(stale.filter((operation) => operation.payload.kind === 'copyModel'))
+  }
+
+  /**
+   * Removes a model copy its request did not take. A copy the request points at stays: the sweep can resume a copy
+   * still running elsewhere, and whichever finishes first attaches the same file the other would remove.
+   */
+  private async dropModelCopy({ requestId, destinationPath }: CopyModelOperation) {
+    if ((await this.repository.getRequest(requestId))?.filePath === destinationPath) return
+    await this.assets.remove(destinationPath).catch(() => undefined)
+  }
+
+  /**
+   * Replays the journal after a start. Each store model copy is claimed first, as the sweep claims it, so one another run
+   * took since the list was read stays that run's. With other instances about, `copiesIdleBefore` leaves a copy changed
+   * since then to the sweep: it may still be running on another instance, and the sweep takes it once it sits idle.
+   */
+  async recoverOperations({ copiesIdleBefore }: { copiesIdleBefore?: number } = {}) {
+    for (const operation of await this.repository.listOperations()) {
+      if (operation.payload.kind === 'copyModel') {
+        if (copiesIdleBefore !== undefined && (operation.updatedAt ?? 0) >= copiesIdleBefore) continue
+        if (!(await this.claimCopy(operation))) continue
+      }
+      await this.resumeOperation(operation)
+    }
+  }
+
+  /** Takes a journaled copy for this run, unless another run changed it since it was read. */
+  private async claimCopy(copy: PendingOperation) {
+    return copy.updatedAt === undefined || (await this.repository.claimOperation(copy.id, copy.updatedAt, Date.now()))
   }
 
   /** `live` while a visitor waits on the operation, rather than replaying it after a restart. */
@@ -1825,7 +1870,7 @@ export class STLQuestService {
         } catch (error) {
           // Dropping the copy frees the request, which waits for the next model its product links. A model whose request
           // was deleted meanwhile is expected; anything else is reported.
-          await this.assets.remove(operation.payload.destinationPath).catch(() => undefined)
+          await this.dropModelCopy(operation.payload)
           await this.repository.abandonOperation(operation.id)
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.telemetry.exception(error, { source: 'store_model_copy' })
           return
@@ -1833,7 +1878,7 @@ export class STLQuestService {
         await this.repository.markOperationAssetsMoved(operation.id)
       }
       const copied = await this.repository.completeCopyModelOperation(operation.id, operation.payload)
-      if (!copied) await this.assets.remove(operation.payload.destinationPath).catch(() => undefined)
+      if (!copied) await this.dropModelCopy(operation.payload)
       await this.repository.finishOperation(operation.id)
       return copied ? operation.payload.requestId : undefined
     }
@@ -3876,8 +3921,9 @@ export class STLQuestService {
     if (!requestId) return false
     this.changed('request.updated')
     this.capture('server', 'public_request_confirmed', {})
-    // Like every new request, it emails its requester, here the contact, that it arrived, with its tracking link. That
-    // waits for the confirmation, so a visitor can make the workspace mail only an address its owner opened a link at.
+    // Its stage emails wait for this confirmation (see `stageEmailRecipient`), so a visitor can make the workspace mail
+    // only an address its owner opened a link at. The received email goes now, with its tracking link; a stage the
+    // request reached before the confirmation sends nothing, and the stages it reaches from here on email as usual.
     await this.notifyStages({ stage: 'received', requestIds: [requestId] }, undefined)
     return true
   }
@@ -4085,19 +4131,31 @@ export class STLQuestService {
       return { requestedPrintType: undefined, printerId: printerId ?? undefined, automaticPrinterAssignment: false }
     }
     if (normalizeBoardConfig(await this.repository.getSetting<Partial<BoardConfig>>('board')).manualPrinterAssignment) {
-      return { requestedPrintType, printerId: undefined, automaticPrinterAssignment: true }
+      return printerTarget(requestedPrintType, true, [], [])
     }
-    const profiles = await this.repository.listInventory('printers')
-    const automatic = automaticallyAssignedPrinter(
-      profiles,
-      await this.repository.listRequests(),
-      requestedPrintType,
-      excludeRequestId,
-      modelDimensions,
-    )
-    return automatic
-      ? { requestedPrintType: undefined, printerId: automatic.id, automaticPrinterAssignment: true }
-      : { requestedPrintType, printerId: undefined, automaticPrinterAssignment: true }
+    const [profiles, requests] = await Promise.all([this.repository.listInventory('printers'), this.repository.listRequests()])
+    return printerTarget(requestedPrintType, false, profiles, requests, excludeRequestId, modelDimensions)
+  }
+
+  /**
+   * Places a batch of new requests, such as a store order's lines, as `resolveTarget` places one: the board, printers
+   * and requests are read once, and each placement counts toward its printer's load before the next, so the batch spreads
+   * across printers instead of all landing on the one least loaded before it.
+   */
+  private async printerPicker() {
+    const [board, profiles, requests] = await Promise.all([
+      this.repository.getSetting<Partial<BoardConfig>>('board'),
+      this.repository.listInventory('printers'),
+      this.repository.listRequests(),
+    ])
+    const manual = normalizeBoardConfig(board).manualPrinterAssignment === true
+    const load: Pick<PrintRequest, 'id' | 'printerId' | 'counts'>[] = [...requests]
+    return (printType: PrintType | undefined, copies: number) => {
+      const target = printerTarget(printType, manual, profiles, load)
+      if (target.printerId)
+        load.push({ id: `placed-${load.length}`, printerId: target.printerId, counts: { [initialStatus().id]: copies } })
+      return target
+    }
   }
 
   private async validateTarget(requestedPrintType?: PrintType | null, printerId?: string | null, currentPrintType?: PrintType) {
@@ -4172,14 +4230,16 @@ export class STLQuestService {
       const emails = Array.isArray(source) ? source : await this.savedRequestEmails(source)
       const due = emails.filter(({ stage }) => enabled[stage])
       const now = Date.now()
-      for (const { request, stage, count } of due) {
+      for (const { request: read, stage, count } of due) {
+        // Who hears is decided on the request as it is now, so a confirmation that landed during the change counts.
+        const current = Array.isArray(source) ? await this.repository.getRequest(read.id) : read
+        const request = current ?? read
         const recipient = stageEmailRecipient(request, actor?.id)
         if (!recipient) continue
         if (recipient.kind === 'member' && !(await this.repository.notificationPreferences(recipient.userId))?.['print-ready']) continue
         if (!(await this.repository.claimStageEmail(request.id, stage, now, STAGE_EMAIL_WINDOW_MS))) continue
-        const current = stage === 'ready' ? await this.repository.getRequest(request.id) : undefined
         const delivery = { id: request.id, name: request.name, trackingToken: request.trackingToken, quantity: request.quantity }
-        const copies = current ? Math.max(readyCopyCount(current.counts), count) : count
+        const copies = stage === 'ready' && current ? Math.max(readyCopyCount(current.counts), count) : count
         void this.notifier.stageEmail({ stage, request: delivery, count: copies, recipient, actorId: actor?.id }).catch(() => undefined)
       }
     } catch (error) {
@@ -4244,4 +4304,40 @@ function effectiveEstimate(request: PublicPrintRequest, field: 'material' | 'tim
   return field === 'material'
     ? (request.estimatedMaterialOverride ?? request.automaticEstimatedMaterial ?? Number.POSITIVE_INFINITY)
     : (request.estimatedPrintMinutesOverride ?? request.automaticEstimatedPrintMinutes ?? Number.POSITIVE_INFINITY)
+}
+
+/** How long a store model copy sits unchanged before a sweep takes it as abandoned rather than running. */
+export const STALE_MODEL_COPY_MS = 15 * 60_000
+
+/**
+ * Where a new request without a chosen printer goes: unassigned without a print type, waiting for an admin when the
+ * board assigns printers by hand, else on the least-loaded printer of its type that fits, or unassigned when none does.
+ */
+function printerTarget(
+  printType: PrintType | undefined,
+  manual: boolean,
+  profiles: PrinterProfile[],
+  requests: Pick<PrintRequest, 'id' | 'printerId' | 'counts'>[],
+  excludeRequestId?: string,
+  modelDimensions?: import('./types').ModelDimensions,
+) {
+  if (!printType) return { requestedPrintType: undefined, printerId: undefined, automaticPrinterAssignment: false }
+  const automatic = manual ? undefined : automaticallyAssignedPrinter(profiles, requests, printType, excludeRequestId, modelDimensions)
+  return automatic
+    ? { requestedPrintType: undefined, printerId: automatic.id, automaticPrinterAssignment: true }
+    : { requestedPrintType: printType, printerId: undefined, automaticPrinterAssignment: true }
+}
+
+/**
+ * What a store line prints on: the product's material, or else the one its options name, with that material's print
+ * type, or the workspace's only print type. A material the workspace no longer prints with is left out, never refused,
+ * since a refused delivery only comes back.
+ */
+function storeLineTarget(line: StoreOrderLine, consumableId: string | undefined, consumables: Consumable[], offered: PrintType[]) {
+  const usable = consumables.filter(
+    (consumable): consumable is typeof consumable & { kind: PrintType } =>
+      !consumable.archived && isPrintType(consumable.kind) && offered.includes(consumable.kind),
+  )
+  const material = usable.find(({ id }) => id === consumableId) ?? lineMaterial(line, usable)
+  return { printType: material?.kind ?? (offered.length === 1 ? offered[0] : undefined), materialId: material?.id }
 }

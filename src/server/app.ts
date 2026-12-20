@@ -19,7 +19,7 @@ import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../ad
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
 import { apiTokenUseDue } from '../core/apiTokens'
 import { errorMessage } from '../core/error'
-import { oneAtATime, STLQuestService, type Serial } from '../core/services'
+import { oneAtATime, STALE_MODEL_COPY_MS, STLQuestService, type Serial } from '../core/services'
 import { normalizeBoardConfig, seesOnlyOwnRequests } from '../core/visibility'
 import { workflow } from '../core/workflow'
 import { accountDeletionWorkspaces, leavesNoSuperAdmin, MEMBER_ACTIVITY_INTERVAL_MS } from '../core/workspaces'
@@ -1168,7 +1168,8 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
           async () => {
             await assets.initialize()
             await assets.writable()
-            await service.recoverOperations()
+            // Another instance may still be running a fresh store model copy; the sweep takes it once it sits idle.
+            await service.recoverOperations(workLocker ? { copiesIdleBefore: Date.now() - STALE_MODEL_COPY_MS } : {})
             const migration = await repository.getSetting<StorageMigration>(STORAGE_MIGRATION_SETTING)
             if (migration?.state !== 'running') await runAssetMigrations(repository, assets)
             try {
@@ -1256,6 +1257,7 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
     // Storage that was unavailable at startup gets the startup recovery again, which also backfills the queue.
     sweep: async () => {
       if (storageReady) {
+        for (const requestId of await service.recoverStoreModelCopies(Date.now())) await assetQueue.enqueue(requestId)
         await assetQueue.recoverStorageFailures(STORAGE_FAILURE_RECOVERY_BATCH)
         if (!(await storageMigration.active())) await assetQueue.resumePending()
       } else if (await recoverStorage()) await startStorageMigrations()
