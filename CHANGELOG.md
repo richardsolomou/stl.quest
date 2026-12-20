@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.41.2
+
+### Patch Changes
+
+- 8c6def7: Save an online store product's model link even when one of its waiting requests was deleted a moment before, instead of refusing the save.
+- 8c6def7: Finish an online store model copy that a database error interrupted within about half an hour, so that its request is not locked until the next restart.
+- 8c6def7: Spread an online store order's lines across printers as separate requests would be, so that one order no longer puts every line on the same printer.
+- 8c6def7: Show the store order a request came from in its details, and say it is waiting for its product's model instead of calling it link only.
+
 ## 2.41.1
 
 ### Patch Changes
