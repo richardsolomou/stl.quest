@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.37.0
+
+### Minor Changes
+
+- 2783039: Connect an AI agent to your workspace through the MCP server at `/api/mcp` with an API token, so that it can list and read requests, create one from a link, move copies, and price a request.
+
+### Patch Changes
+
+- 2783039: Accept an API model of exactly the upload limit, and answer a model the server has no disk space for with `413 payload_too_large`, so that callers get the limit and error code the API guide documents.
+
 ## 2.36.0
 
 ### Minor Changes
