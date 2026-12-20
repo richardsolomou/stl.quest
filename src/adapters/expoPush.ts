@@ -5,6 +5,8 @@
  * fail or delay the change that caused it. Tokens identify a person's phone, so they never reach a log line.
  */
 
+import { chunks } from '../core/chunks'
+
 /** `path` is an app-relative destination the app checks before it opens it. */
 export type PushMessage = { to: string; title: string; body: string; path: string }
 
@@ -154,10 +156,4 @@ export function expoPushSender(options: ExpoPushSenderOptions): PushSender {
 function errorCode(outcome: Outcome) {
   const code = outcome.details?.error
   return typeof code === 'string' && /^[A-Za-z]{1,64}$/.test(code) ? code : 'unknown'
-}
-
-function chunks<Item>(items: readonly Item[], size: number) {
-  const batches: Item[][] = []
-  for (let start = 0; start < items.length; start += size) batches.push(items.slice(start, start + size))
-  return batches
 }

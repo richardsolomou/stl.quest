@@ -15,7 +15,7 @@ const settings = sqliteTable('settings', {
  * on, and it must not start taking requests on upgrade without an admin opening it again.
  */
 export const closedRequestFormsMigration: DataMigration = {
-  id: '0007_closed_request_forms',
+  id: '0008_closed_request_forms',
   after: 'public_request_submissions',
   async run(database, log) {
     const forms = await database.select().from(settings).where(eq(settings.key, 'request-form')).all()

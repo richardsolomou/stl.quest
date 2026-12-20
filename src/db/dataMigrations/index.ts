@@ -7,7 +7,8 @@ import { markupPercentMigration } from './0003MarkupPercent'
 import { requestNumbersMigration } from './0004RequestNumbers'
 import { detachRebalancedPrintsMigration } from './0005DetachRebalancedPrints'
 import { requestTrackingTokensMigration } from './0006RequestTrackingTokens'
-import { closedRequestFormsMigration } from './0007ClosedRequestForms'
+import { storeConnectionDuplicatesMigration } from './0007StoreConnectionDuplicates'
+import { closedRequestFormsMigration } from './0008ClosedRequestForms'
 import type { DataMigration, MigrationLog, SchemaMigrator } from './types'
 
 export const dataMigrations: readonly DataMigration[] = [
@@ -17,6 +18,7 @@ export const dataMigrations: readonly DataMigration[] = [
   requestNumbersMigration,
   detachRebalancedPrintsMigration,
   requestTrackingTokensMigration,
+  storeConnectionDuplicatesMigration,
   closedRequestFormsMigration,
 ]
 

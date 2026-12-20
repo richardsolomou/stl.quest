@@ -54,6 +54,7 @@ import type {
 } from '../core/types'
 import { initialStatus, workflow } from '../core/workflow'
 import { normalizeEmail } from '../core/identity'
+import { chunks } from '../core/chunks'
 import { printGroupCohortTakes, printGroupCohorts, printGroupNameTaken } from '../core/printGroups'
 import {
   MAX_WORKSPACE_NAME_LENGTH,
@@ -195,6 +196,8 @@ type InventoryTable = typeof printers
 const MANAGED_STORAGE_DELETION_QUEUE = 'managed-storage-deletion-queue'
 const MANAGED_STORAGE_HOLDER_ATTEMPTS = 5
 const USAGE_INSERT_BATCH = 500
+/** Store order lines inserted per statement, well under either dialect's limit on bound parameters. */
+const STORE_LINES_PER_STATEMENT = 500
 /** The usage-event column that names an item of each kind. */
 const usageInventoryFields = { printers: 'printerId', equipment: 'equipmentId', consumables: 'consumableId' } as const
 const UNRECORDED_PLATE = {
@@ -4971,10 +4974,13 @@ export class DrizzleRepository implements Repository {
   }
 
   async createStoreConnection(connection: StoreConnectionRecord, now: number) {
-    await this.database
+    const created = await this.database
       .insert(storeConnections)
       .values({ ...connection, workspaceId: await this.workspace(), createdAt: now })
-      .run()
+      .onConflictDoNothing({ target: [storeConnections.workspaceId, storeConnections.provider, storeConnections.shop] })
+      .returning({ id: storeConnections.id })
+      .get()
+    return Boolean(created)
   }
 
   async storeConnection(id: string): Promise<StoreConnectionRecord | undefined> {
@@ -5056,6 +5062,16 @@ export class DrizzleRepository implements Repository {
     return row && mapStoreProductLink(row)
   }
 
+  async countStoreProductsWithModel(requestIds: string[]) {
+    if (!requestIds.length) return 0
+    const row = await this.database
+      .select({ count: count() })
+      .from(storeProductLinks)
+      .where(and(eq(storeProductLinks.workspaceId, await this.workspace()), inArray(storeProductLinks.modelRequestId, requestIds)))
+      .get()
+    return row?.count ?? 0
+  }
+
   async listStoreProducts(): Promise<StoreProductView[]> {
     const workspaceId = await this.workspace()
     // One row per product, so the list costs the products orders named, not every line ever received.
@@ -5115,29 +5131,16 @@ export class DrizzleRepository implements Repository {
 
   async recordStoreOrder(connectionId: string, order: StoreOrder, lineRequests: ReadonlyMap<string, NewPrintRequest>, now: number) {
     const workspaceId = await this.workspace()
-    try {
-      return await this.database.transaction(async (tx) => {
-        const recorded: { lineId: string; requestId?: string }[] = []
-        for (const line of order.lines) {
-          const seen = await tx
-            .select({ lineId: storeOrderLines.lineId })
-            .from(storeOrderLines)
-            .where(
-              and(
-                eq(storeOrderLines.workspaceId, workspaceId),
-                eq(storeOrderLines.connectionId, connectionId),
-                eq(storeOrderLines.orderId, order.id),
-                eq(storeOrderLines.lineId, line.id),
-              ),
-            )
-            .get()
-          if (seen) continue
-          const request = lineRequests.get(line.id)
-          const requestId = request && crypto.randomUUID()
-          if (request) await this.insertRequest(tx, requestId!, request)
-          await tx
-            .insert(storeOrderLines)
-            .values({
+    return await this.database.transaction(async (tx) => {
+      // A line recorded before, by an earlier delivery, the same one arriving at once, or the order naming it twice, is
+      // skipped by its key, so it makes nothing twice; any other failure fails the whole order. A few statements cover
+      // even a large order.
+      const recorded: { lineId: string; requestId?: string }[] = []
+      for (const chunk of chunks(order.lines, STORE_LINES_PER_STATEMENT)) {
+        const inserted = await tx
+          .insert(storeOrderLines)
+          .values(
+            chunk.map((line) => ({
               workspaceId,
               connectionId,
               orderId: order.id,
@@ -5146,24 +5149,39 @@ export class DrizzleRepository implements Repository {
               productId: line.productId,
               title: line.title,
               quantity: line.quantity,
-              requestId,
               receivedAt: now,
-            })
-            .run()
-          recorded.push({ lineId: line.id, ...(requestId && { requestId }) })
-        }
+            })),
+          )
+          .onConflictDoNothing()
+          .returning({ lineId: storeOrderLines.lineId })
+          .all()
+        recorded.push(...inserted)
+      }
+      for (const line of recorded) {
+        const request = lineRequests.get(line.lineId)
+        if (!request) continue
+        line.requestId = crypto.randomUUID()
+        await this.insertRequest(tx, line.requestId, request)
         await tx
-          .update(storeConnections)
-          .set({ receivedAt: now })
-          .where(and(eq(storeConnections.workspaceId, workspaceId), eq(storeConnections.id, connectionId)))
+          .update(storeOrderLines)
+          .set({ requestId: line.requestId })
+          .where(
+            and(
+              eq(storeOrderLines.workspaceId, workspaceId),
+              eq(storeOrderLines.connectionId, connectionId),
+              eq(storeOrderLines.orderId, order.id),
+              eq(storeOrderLines.lineId, line.lineId),
+            ),
+          )
           .run()
-        return recorded
-      })
-    } catch (error) {
-      // The same delivery arriving twice at once: whichever recorded its lines first made their requests.
-      if (this.backend.isUniqueConstraintError(error)) return []
-      throw error
-    }
+      }
+      await tx
+        .update(storeConnections)
+        .set({ receivedAt: now })
+        .where(and(eq(storeConnections.workspaceId, workspaceId), eq(storeConnections.id, connectionId)))
+        .run()
+      return recorded
+    })
   }
 
   async storeRequestsWaitingForModel(connectionId: string, productId: string) {

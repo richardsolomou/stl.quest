@@ -50,3 +50,30 @@ describe('social sign-in failure feedback', () => {
     expect(html).not.toContain('private-provider-details')
   })
 })
+
+describe('a sign-in screen with nothing to offer', () => {
+  const render = (auth: { password: boolean; socialProviders: ('google' | 'oidc')[] }) =>
+    renderToStaticMarkup(
+      createElement(AuthenticationMethods, {
+        auth: { ...auth, passwordReset: false, selfSignup: false },
+        hydrated: true,
+        initialAdmin: false,
+        setupRequired: false,
+        signingUp: false,
+        creatingAccount: false,
+        setCreatingAccount: () => {},
+      }),
+    )
+
+  // The app on a deployment with password sign-in off and provider sign-in in the app off gets no method at all.
+  it('says so instead of showing an empty card', () => {
+    expect(render({ password: false, socialProviders: [] })).toContain('This server offers no way to sign in here. Ask your administrator.')
+  })
+
+  it.each([
+    { password: true, socialProviders: [] },
+    { password: false, socialProviders: ['google' as const] },
+  ])('says nothing of it while there is a way to sign in (%o)', (auth) => {
+    expect(render(auth)).not.toContain('This server offers no way to sign in here.')
+  })
+})

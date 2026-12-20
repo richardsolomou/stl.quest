@@ -68,6 +68,8 @@ export const requests: typeof en = {
     deleteTitle: (name) => `Supprimer « ${name} » ?`,
     deleteWithModel: 'Le modèle est également supprimé du stockage.',
     deleteLinked: 'L’impression liée est retirée de la file d’attente.',
+    deleteStoreProducts: (count: number) =>
+      `${count} ${count === 1 ? 'produit de boutique en ligne perd son' : 'produits de boutique en ligne perdent leur'} modèle. Choisissez-en un autre dans Paramètres → Boutiques en ligne.`,
     deleteConfirm: 'Supprimer la demande',
     discardTitle: 'Abandonner les modifications ?',
     discardDescription: 'Vos modifications non enregistrées seront perdues.',

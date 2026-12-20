@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "0353ed1c-f413-4f6b-a531-56f529d7b582",
+  "id": "1652f292-0680-4805-900c-c23d21bce372",
   "prevId": "9cac6594-fd00-4354-8bdb-51c1c7e29cfd",
   "tables": {
     "asset_generation_jobs": {
@@ -3134,7 +3134,7 @@
       "checkConstraints": {
         "operations_kind_check": {
           "name": "operations_kind_check",
-          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat', 'copyModel', 'guestUpload')"
+          "value": "\"operations\".\"kind\" IN ('move', 'delete', 'upload', 'attach', 'repeat', 'copyModel')"
         },
         "operations_state_check": {
           "name": "operations_state_check",
@@ -4321,34 +4321,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "intake": {
-          "name": "intake",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "quote_json": {
-          "name": "quote_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "confirmation_token_hash": {
-          "name": "confirmation_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "contact_confirmed_at": {
-          "name": "contact_confirmed_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
@@ -4410,21 +4382,6 @@
             "tracking_token"
           ],
           "isUnique": true
-        },
-        "requests_confirmation_token_hash_unique": {
-          "name": "requests_confirmation_token_hash_unique",
-          "columns": [
-            "confirmation_token_hash"
-          ],
-          "isUnique": true
-        },
-        "requests_workspace_contact_email": {
-          "name": "requests_workspace_contact_email",
-          "columns": [
-            "workspace_id",
-            "contact_email"
-          ],
-          "isUnique": false
         },
         "requests_material": {
           "name": "requests_material",
@@ -4575,6 +4532,15 @@
           "name": "store_connections_id",
           "columns": [
             "id"
+          ],
+          "isUnique": true
+        },
+        "store_connections_shop": {
+          "name": "store_connections_shop",
+          "columns": [
+            "workspace_id",
+            "provider",
+            "shop"
           ],
           "isUnique": true
         }

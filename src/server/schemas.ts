@@ -139,6 +139,7 @@ export const acceptInviteSchema = z.object({
 
 export const telemetrySettingsSchema = z.object({ enabled: z.boolean() })
 export const selfSignupSettingsSchema = z.object({ enabled: z.boolean() })
+export const nativeSocialSignInSettingsSchema = z.object({ enabled: z.boolean() })
 const supportsAndWastePercentSchema = z
   .number()
   .min(MATERIAL_ESTIMATE_LIMITS.supportsAndWastePercent.min)
@@ -752,6 +753,8 @@ export const deleteRequestsSchema = z.object({
 })
 
 export const archiveRequestsSchema = z.object({ ids: z.array(id).min(1).max(MAX_BULK_CARDS) })
+
+export const requestReferencesSchema = z.object({ ids: z.array(id).min(1).max(MAX_BULK_CARDS) })
 
 export const assignRequestsSchema = z.object({ ids: z.array(id).min(1).max(MAX_BULK_CARDS), printerId: id })
 

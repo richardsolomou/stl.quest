@@ -15,6 +15,7 @@ import { acceptInvite, acceptWorkspaceInvite, beginProviderInvite, inviteInfo, s
 import { AuthTicket } from '../client/components/AuthTicket'
 import { AuthBrand } from '../client/components/Brand'
 import { AuthMethodIcon } from '../client/components/AuthMethodIcon'
+import { NoSignInMethod } from '../client/components/NoSignInMethod'
 import { PasswordAuthDivider } from '../client/components/PasswordAuthDivider'
 import { authClient } from '../client/authClient'
 import { useI18n } from '../client/i18n'
@@ -144,6 +145,7 @@ function InvitePage() {
                   {auth.password && <PasswordAuthDivider />}
                 </div>
               )}
+              {!signedIn && <NoSignInMethod auth={auth} />}
               {!signedIn && auth.password && (
                 <form
                   ref={formRef}

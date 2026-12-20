@@ -6954,6 +6954,7 @@ describe('STLQuestService crash recovery', () => {
       lines: [{ id: 'line-1', productId: 'dragon', title: 'Dragon', quantity: 2 }],
     }
     const registered = { credentialsJson: '{"encrypted":true}', webhookId: 'webhook-1' }
+    const unregistered = async () => {}
     let publish: Mock<EventBus['publish']>
 
     beforeEach(async () => {
@@ -6969,7 +6970,7 @@ describe('STLQuestService crash recovery', () => {
     })
 
     async function connected() {
-      return await service.connectStore('shopify', 'my-shop.myshopify.com', async () => registered, admin)
+      return await service.connectStore('shopify', 'my-shop.myshopify.com', async () => registered, unregistered, admin)
     }
 
     it('keeps a store whose webhook was set up, and counts it by provider only', async () => {
@@ -6990,6 +6991,7 @@ describe('STLQuestService crash recovery', () => {
         'shopify',
         'my-shop.myshopify.com',
         () => Promise.reject(new Response('refused', { status: 400 })),
+        unregistered,
         admin,
       )
 
@@ -7002,7 +7004,9 @@ describe('STLQuestService crash recovery', () => {
       const id = await connected()
 
       await expect(service.storeConnections(requester)).rejects.toMatchObject({ status: 403 })
-      await expect(service.connectStore('shopify', 'other.myshopify.com', register, requester)).rejects.toMatchObject({ status: 403 })
+      await expect(service.connectStore('shopify', 'other.myshopify.com', register, unregistered, requester)).rejects.toMatchObject({
+        status: 403,
+      })
       await expect(service.disconnectStore(id, async () => {}, requester)).rejects.toMatchObject({ status: 403 })
       await expect(service.linkStoreProduct(id, { productId: 'dragon', printed: false }, requester)).rejects.toMatchObject({ status: 403 })
       expect(register).not.toHaveBeenCalled()
@@ -7012,13 +7016,47 @@ describe('STLQuestService crash recovery', () => {
       await connected()
       const register = vi.fn(async () => registered)
 
-      await expect(service.connectStore('shopify', 'my-shop.myshopify.com', register, admin)).rejects.toMatchObject({ status: 409 })
+      await expect(service.connectStore('shopify', 'my-shop.myshopify.com', register, unregistered, admin)).rejects.toMatchObject({
+        status: 409,
+      })
       expect(register).not.toHaveBeenCalled()
       expect((await service.storeConnections(admin)).connections).toHaveLength(1)
     })
 
+    it('keeps one of two connects racing for the same store, removing the webhook the other set up', async () => {
+      let release!: () => void
+      const bothRegistered = new Promise<void>((resolve) => (release = resolve))
+      let waiting = 0
+      const register = (webhookId: string) => async () => {
+        if (++waiting === 2) release()
+        await bothRegistered
+        return { ...registered, webhookId }
+      }
+      const unregister = vi.fn(async () => {})
+      const connect = (webhookId: string) =>
+        service.connectStore('shopify', 'my-shop.myshopify.com', register(webhookId), unregister, admin).then(
+          (id) => ({ id }),
+          (error: Response) => ({ status: error.status }),
+        )
+
+      const results = await Promise.all([connect('webhook-a'), connect('webhook-b')])
+
+      expect(results).toEqual(expect.arrayContaining([{ id: expect.any(String) }, { status: 409 }]))
+      const { connections } = await service.storeConnections(admin)
+      const kept = await repository.storeConnection(connections[0]!.id)
+      expect(connections).toHaveLength(1)
+      expect(unregister.mock.calls).toEqual([
+        [
+          expect.objectContaining({
+            shop: 'my-shop.myshopify.com',
+            webhookId: kept?.webhookId === 'webhook-a' ? 'webhook-b' : 'webhook-a',
+          }),
+        ],
+      ])
+    })
+
     it('connects at most ten stores', async () => {
-      const connect = (shop: string) => service.connectStore('shopify', shop, async () => registered, admin)
+      const connect = (shop: string) => service.connectStore('shopify', shop, async () => registered, unregistered, admin)
       for (let count = 0; count < 10; count++) await connect(`shop-${count}.myshopify.com`)
 
       await expect(connect('shop-10.myshopify.com')).rejects.toMatchObject({ status: 409 })
@@ -7276,6 +7314,24 @@ describe('STLQuestService crash recovery', () => {
       await expect(service.linkStoreProduct(id, { ...chosen, modelRequestId: 'missing' }, admin)).rejects.toMatchObject({ status: 400 })
     })
 
+    it('saves a product that is not printed once its model has lost its file, and refuses printing it again until it has one', async () => {
+      const id = await connected()
+      const model = await request()
+      await service.receiveStoreOrder(id, 'shopify', order)
+      const chosen = { productId: 'dragon', printed: true, modelRequestId: model }
+      await service.linkStoreProduct(id, chosen, admin)
+      await repository.database
+        .update(requests)
+        .set({ filePath: null, fileName: null, sourceUrl: 'https://example.com/dragon' })
+        .where(eq(requests.id, model))
+        .run()
+
+      await service.linkStoreProduct(id, { ...chosen, printed: false }, admin)
+
+      expect((await service.storeConnections(admin)).products[0]?.link).toEqual({ ...chosen, printed: false })
+      await expect(service.linkStoreProduct(id, chosen, admin)).rejects.toMatchObject({ status: 400 })
+    })
+
     it('refuses a model without a file, a material of another print type, and an archived material', async () => {
       const id = await connected()
       await service.receiveStoreOrder(id, 'shopify', order)
@@ -7329,6 +7385,33 @@ describe('STLQuestService crash recovery', () => {
       await repository.deleteRequest(model)
 
       expect((await service.storeConnections(admin)).products[0]?.link).toEqual({ productId: 'dragon', printed: true })
+    })
+
+    it('fails an order whose request hits a unique key, recording none of it, rather than taking it for a replay', async () => {
+      const id = await connected()
+      await request()
+      // Rewinding the counter makes the order's request take a number the workspace already used.
+      await repository.database.update(organization).set({ lastRequestNumber: 0 }).where(eq(organization.id, 'test-workspace')).run()
+
+      await expect(service.receiveStoreOrder(id, 'shopify', { ...order, buyer })).rejects.toThrow(/UNIQUE/)
+
+      expect(await repository.recordStoreOrder(id, order, new Map(), Date.now())).toEqual([{ lineId: 'line-1' }])
+    })
+
+    it('counts the store products that print the models of requests about to be deleted, for admins only', async () => {
+      const id = await connected()
+      const model = await request()
+      const other = await request()
+      await service.receiveStoreOrder(id, 'shopify', {
+        ...order,
+        lines: [...order.lines, { id: 'line-2', productId: 'knight', title: 'Knight', quantity: 1 }],
+      })
+      await service.linkStoreProduct(id, { productId: 'dragon', printed: true, modelRequestId: model }, admin)
+      await service.linkStoreProduct(id, { productId: 'knight', printed: false, modelRequestId: model }, admin)
+
+      expect(await service.requestReferences([model, other], admin)).toEqual({ storeProducts: 2 })
+      expect(await service.requestReferences([other], admin)).toEqual({ storeProducts: 0 })
+      await expect(service.requestReferences([model], requester)).rejects.toMatchObject({ status: 403 })
     })
 
     it('keeps another workspace from seeing, linking, or disconnecting a store', async () => {
