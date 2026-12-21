@@ -1,5 +1,47 @@
 # Changelog
 
+## 2.44.5
+
+### Patch Changes
+
+- d34191d: Show a member whose stored workspace role this version does not know as a member who needs a role reset, so that the members screen shows the access the server gives them instead of listing them as an admin.
+- 0fefcfe: Reserve a plate build's memory for the triangles and vertices its models hold, so that a dense 3MF, OBJ, or STL opened in a slicer waits for room or fails as too large instead of holding several times its reservation.
+
+## 2.44.4
+
+### Patch Changes
+
+- 1f6ff07: Reserve a mesh's asset memory for the triangles it holds, counted before it is built, so that a 3MF, an OBJ, or an `.stl` in the preview format that packs many triangles into a small file waits for room or fails as too large instead of holding several times its reservation.
+
+## 2.44.3
+
+### Patch Changes
+
+- 9196be9: Give requester access to a workspace member whose stored role is anything other than exactly `owner`, `admin` or `member`, such as a combined `admin,member` that a direct organization API call could write before v1.52.2 or a role with stray spaces, so that only owners and admins can administer a workspace; that member's API tokens now answer 401. If you ever called the organization API directly, check before upgrading that each workspace has a member stored as exactly `owner` or `admin`, then reset any combined role from the Members screen.
+
+## 2.44.2
+
+### Patch Changes
+
+- da3cfdc: Refuse an API token whose stored access this release does not know or whose prefix does not match it, and keep a slicer worker token to the estimate endpoints inside the service, so that a worker token can never act as the admin who made it.
+
+## 2.44.1
+
+### Patch Changes
+
+- d0d1d99: Measure a mesh pass's memory in its own worker, from what the worker holds once its garbage is collected, so that `asset_mesh_memory` no longer logs a peak of 0, and logs null for a pass that runs on the server's own thread.
+
+## 2.44.0
+
+### Minor Changes
+
+- 4b1f8b9: Add quoting presets and a slicer worker API token, so that an optional slicer worker can estimate print time and filament for open requests.
+
+### Patch Changes
+
+- 3f43202: Count a model preview's simplification in the asset memory budget, and weld a mesh before simplifying it, so that a large model no longer holds more memory than it reserved while its preview is made.
+- 23c75c1: Take in a Bambuddy sliced file for a workspace with no filament set up, recording the print's hours without grams, so that the bridge stops getting a server error and sending the file again for a day.
+
 ## 2.43.5
 
 ### Patch Changes

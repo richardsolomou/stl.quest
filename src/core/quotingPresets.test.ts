@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { canonicalProfile, quotingPresetDigest, quotingPresetFor, type QuotingPreset } from './quotingPresets'
+import {
+  canonicalProfile,
+  MAX_QUOTING_PROFILE_BYTES,
+  quotingPresetDigest,
+  quotingPresetFor,
+  quotingPresetShadowedBy,
+  quotingProfileName,
+  readQuotingProfile,
+  type QuotingPreset,
+} from './quotingPresets'
 
 const profiles = { machine: '{"a":1}', process: '{"b":2}', filament: '{"c":3}' }
 const preset = (id: string, extra: Partial<QuotingPreset> = {}): QuotingPreset => ({
@@ -49,5 +58,34 @@ describe('quotingPresetFor', () => {
 
   it('never picks a preset bound to another printer', () => {
     expect(quotingPresetFor({}, [preset('mk4', { printerId: 'mk4' })])).toBeUndefined()
+  })
+})
+
+describe('quotingPresetShadowedBy', () => {
+  it('names the earlier active preset a request would use instead', () => {
+    const presets = [
+      preset('old', { archived: true }),
+      preset('first'),
+      preset('second'),
+      preset('mk4', { printerId: 'mk4' }),
+      preset('mk4-later', { printerId: 'mk4' }),
+    ]
+
+    expect(presets.map((item) => quotingPresetShadowedBy(item, presets)?.id)).toEqual([undefined, undefined, 'first', undefined, 'mk4'])
+  })
+})
+
+describe('readQuotingProfile', () => {
+  it('reads an exported profile as canonical JSON and names it by its own name', () => {
+    const read = readQuotingProfile('{ "name": " Bambu PLA Basic ", "inherits": "x" }')
+
+    expect(read).toEqual({ profile: '{"inherits":"x","name":" Bambu PLA Basic "}' })
+    expect(quotingProfileName('profile' in read ? read.profile : '')).toBe('Bambu PLA Basic')
+    expect([quotingProfileName('{"name":3}'), quotingProfileName('{oops')]).toEqual([undefined, undefined])
+  })
+
+  it('refuses a file that is not a profile, or one past the size a preset keeps', () => {
+    expect(readQuotingProfile('[1]')).toEqual({ problem: 'unreadable' })
+    expect(readQuotingProfile(JSON.stringify({ name: 'x'.repeat(MAX_QUOTING_PROFILE_BYTES) }))).toEqual({ problem: 'tooLarge' })
   })
 })

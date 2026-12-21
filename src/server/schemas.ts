@@ -53,7 +53,7 @@ import type { OrderRestockInput } from '../core/orders/orderRestock'
 import { isPrinterAddOn } from '../core/equipmentPresets'
 import { EQUIPMENT_KINDS, EQUIPMENT_STAGES, MAX_EQUIPMENT } from '../core/equipment'
 import { INVENTORY_KINDS } from '../core/inventory'
-import { canonicalProfile, MAX_QUOTING_PRESET_NAME_LENGTH, MAX_QUOTING_PROFILE_BYTES, SLICER_ENGINES } from '../core/quotingPresets'
+import { MAX_QUOTING_PRESET_NAME_LENGTH, MAX_QUOTING_PROFILE_BYTES, readQuotingProfile, SLICER_ENGINES } from '../core/quotingPresets'
 import { PRINT_TYPE_CHOICES } from '../core/printTypes'
 import { USAGE_TRACKING_SOURCES } from '../core/usageTracking'
 import { PRICE_CALCULATOR_CURRENCIES, PRICE_CALCULATOR_MAXIMUMS } from '../core/priceCalculator'
@@ -395,11 +395,16 @@ const quotingProfileSchema = z
   .string()
   .max(MAX_QUOTING_PROFILE_BYTES * 2)
   .transform((text, ctx) => {
-    const profile = canonicalProfile(text)
-    if (profile === undefined) ctx.addIssue({ code: 'custom', message: 'must be a JSON object, as the slicer exports it' })
-    else if (new TextEncoder().encode(profile).length > MAX_QUOTING_PROFILE_BYTES)
-      ctx.addIssue({ code: 'custom', message: `must be at most ${MAX_QUOTING_PROFILE_BYTES / 1024} KB` })
-    return profile ?? ''
+    const read = readQuotingProfile(text)
+    if ('profile' in read) return read.profile
+    ctx.addIssue({
+      code: 'custom',
+      message:
+        read.problem === 'unreadable'
+          ? 'must be a JSON object, as the slicer exports it'
+          : `must be at most ${MAX_QUOTING_PROFILE_BYTES / 1024} KB`,
+    })
+    return ''
   })
 const quotingPresetSchema = z
   .object({

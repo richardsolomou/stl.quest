@@ -17,12 +17,12 @@ import { OptionalPostHogTelemetry, setRpcTelemetry, withTelemetryContext } from 
 import { resolveAuthAdapterConfig } from '../adapters/auth'
 import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../adapters/email'
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
-import { apiTokenUseDue } from '../core/apiTokens'
+import { apiTokenScopeFor, apiTokenUseDue } from '../core/apiTokens'
 import { errorMessage } from '../core/error'
 import { oneAtATime, STALE_MODEL_COPY_MS, STLQuestService, type Serial } from '../core/services'
 import { normalizeBoardConfig, seesOnlyOwnRequests } from '../core/visibility'
 import { workflow } from '../core/workflow'
-import { accountDeletionWorkspaces, leavesNoSuperAdmin, MEMBER_ACTIVITY_INTERVAL_MS } from '../core/workspaces'
+import { accountDeletionWorkspaces, leavesNoSuperAdmin, MEMBER_ACTIVITY_INTERVAL_MS, workspaceAccess } from '../core/workspaces'
 import { AssetGenerationQueue, resolveAssetQueueLimits } from './assets/queue'
 import { PlateFiles, sweepPlateDirectories } from './plateFile'
 import { APIError } from 'better-auth/api'
@@ -243,10 +243,6 @@ export function deploymentSettings(repository: DrizzleRepository) {
     getSetting: async <T>(key: string) => await repository.getDeploymentSetting<T>(key),
     setSetting: async (key: string, value: unknown) => await repository.setDeploymentSetting(key, value),
   }
-}
-
-function identityRole(role: WorkspaceSummary['role']): Identity['role'] {
-  return role === 'member' ? 'requester' : 'admin'
 }
 
 async function resolveAuthSecret(repository: DrizzleRepository) {
@@ -539,7 +535,7 @@ async function createApp() {
       await recordMemberActivity(workspaceRuntime, membership.id, baseIdentity)
       const workspaceIdentity: Identity = {
         ...baseIdentity,
-        role: identityRole(membership.role),
+        role: workspaceAccess(membership.role),
         workspaceRole: membership.role,
         workspaceId: membership.id,
         workspaceSlug: membership.slug,
@@ -560,7 +556,7 @@ async function createApp() {
       return {
         ...(await runtime(membership)),
         link: claims,
-        identity: { id: claims.userId, role: identityRole(membership.role) },
+        identity: { id: claims.userId, role: workspaceAccess(membership.role) },
       }
     }
 
@@ -852,23 +848,25 @@ async function createApp() {
     }
 
     /**
-     * The workspace an API token opens, as the admin who created it, or undefined once the token is revoked or that
-     * member is no longer an owner or admin there. Records the token's use, at most once a minute.
+     * The workspace an API token opens, as the admin who created it or, for a slicer worker's token, only as a worker; or
+     * undefined once the token is revoked, its scope or prefix is not one this release accepts, or its creator is no
+     * longer an owner or admin there. Records the token's use, at most once a minute.
      */
-    const apiWorkspace = async (tokenHash: string) => {
-      const found = await repository!.apiTokenForHash(tokenHash)
-      if (!found || identityRole(found.role) !== 'admin') return undefined
+    const apiWorkspace = async (token: string) => {
+      const found = await repository!.apiTokenForHash(hashToken(token))
+      // Checked before anything is recorded, so a token that opens nothing is never counted as used.
+      const scope = found && apiTokenScopeFor(token, found.scope)
+      if (!found || !scope || workspaceAccess(found.role) !== 'admin') return undefined
       const now = Date.now()
       if (apiTokenUseDue(found.lastUsedAt ?? undefined, now)) await repository!.recordApiTokenUse(found.workspace.id, found.id, now)
-      const apiIdentity: Identity = {
-        ...found.user,
-        role: 'admin',
-        workspaceRole: found.role,
-        workspaceId: found.workspace.id,
-        workspaceSlug: found.workspace.slug,
-      }
+      const membership = { workspaceId: found.workspace.id, workspaceSlug: found.workspace.slug }
+      // A slicer worker acts as no member of the workspace: only the estimate methods take its identity.
+      const apiIdentity: Identity =
+        scope === 'estimate'
+          ? { ...found.user, ...membership, role: 'requester', estimateWorker: true }
+          : { ...found.user, ...membership, role: 'admin', workspaceRole: found.role }
       setRequestIdentity(apiIdentity)
-      return { ...(await runtime(found.workspace)), workspace: found.workspace, identity: apiIdentity, token: { scope: found.scope } }
+      return { ...(await runtime(found.workspace)), workspace: found.workspace, identity: apiIdentity, token: { scope } }
     }
 
     const defaultWorkspaceRuntime = async () => {

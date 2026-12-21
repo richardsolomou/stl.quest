@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { strFromU8, unzipSync } from 'fflate'
 import { MAX_PLATE_FILE_BYTES } from '../core/plates'
+import { ASSET_GENERATION_MEMORY_BUDGET } from '../core/uploadLimits'
 import { parseThreeMf } from '../core/mesh/threeMf'
 import { type PlateObject, writePlateObject } from './assets/plateObject'
 import { AssetMemoryBusyError } from './assets/queue'
@@ -74,7 +75,10 @@ function plateFiles(keepMs?: number, before: () => Promise<void> = async () => u
     writePlateObject: async (path: string, object: PlateObject, xmlPath: string) => {
       converted.push(path)
       await before()
-      return writePlateObject(files.get(path)!, object, xmlPath)
+      return writePlateObject(files.get(path)!, object, xmlPath, {
+        reserved: ASSET_GENERATION_MEMORY_BUDGET,
+        limit: ASSET_GENERATION_MEMORY_BUDGET,
+      })
     },
   }
   return { files: new PlateFiles(converter, keepMs), converted }

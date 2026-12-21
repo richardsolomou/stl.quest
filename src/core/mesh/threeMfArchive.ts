@@ -4,19 +4,31 @@ import { InvalidMeshError } from './stl'
 export const isModelPart = (name: string) => /^3D\/.*\.model$/i.test(name)
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 const MAX_ENTRIES = 4096
+// What may follow `<triangle` in a triangle's own tag, rather than in a longer name such as `<triangles>`.
+const TRIANGLE_NAME_END = /[\s/>]/
 
-export function readThreeMfArchive(file: Uint8Array, include: (name: string) => boolean) {
+/**
+ * Inflates the members `include` picks. `declared`, when given, learns what they add up to by the ZIP's directory
+ * before any is inflated, and inflating then stops at that total, so what it learned holds.
+ */
+export function readThreeMfArchive(file: Uint8Array, include: (name: string) => boolean, declared?: (bytes: number) => void) {
   if (file.length < 4 || file[0] !== 0x50 || file[1] !== 0x4b || file[2] !== 3 || file[3] !== 4) throw new Error('invalid ZIP header')
   let directoryEntries = 0
+  let declaredBytes = 0
   // Streaming inflation consumes local members; the directory must also be present for a complete ZIP.
   unzipSync(file, {
-    filter: () => {
+    filter: (entry) => {
       if (++directoryEntries > MAX_ENTRIES) throw new InvalidMeshError('too many 3MF archive entries')
+      if (include(entry.name)) declaredBytes += entry.originalSize
       return false
     },
   })
   const entries: Record<string, Uint8Array> = Object.create(null)
   let remaining = Math.min(MAX_ARCHIVE_BYTES, Math.max(1024 * 1024, file.length * 64))
+  if (declared) {
+    declared(Math.min(remaining, declaredBytes))
+    remaining = Math.min(remaining, declaredBytes)
+  }
   let count = 0
   const archive = new Unzip((entry) => {
     if (++count > MAX_ENTRIES) throw new InvalidMeshError('too many 3MF archive entries')
@@ -52,8 +64,17 @@ export function readThreeMfArchive(file: Uint8Array, include: (name: string) => 
 }
 
 export function modelXml(bytes: Uint8Array) {
+  return scanModelXml(bytes).xml
+}
+
+/**
+ * A model part's text, after checking its markup, with how many tags it holds, opening and closing, and how many of
+ * them open a triangle, which a parser that builds every element can tell what it will hold from.
+ */
+export function scanModelXml(bytes: Uint8Array) {
   const xml = new TextDecoder().decode(bytes)
   let tags = 0
+  let triangles = 0
   for (let index = xml.indexOf('<'); index !== -1; index = xml.indexOf('<', index + 1)) {
     const end = xml.startsWith('<!--', index)
       ? '-->'
@@ -67,6 +88,7 @@ export function modelXml(bytes: Uint8Array) {
       if (index === -1) throw new InvalidMeshError('unterminated 3MF markup')
     } else if (xml.startsWith('<!DOCTYPE', index)) throw new InvalidMeshError('3MF document types are unsupported')
     else if (++tags > 1_000_000) throw new InvalidMeshError('3MF exceeds the XML element budget')
+    else if (xml.startsWith('<triangle', index) && TRIANGLE_NAME_END.test(xml[index + 9] ?? '')) triangles++
   }
-  return xml
+  return { xml, tags, triangles }
 }

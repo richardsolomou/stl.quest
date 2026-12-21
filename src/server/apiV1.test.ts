@@ -140,6 +140,22 @@ describe('API v1', () => {
     expect(response.status).toBe(401)
   })
 
+  it('refuses a token whose creator holds a workspace role this release does not know', async () => {
+    const { and, eq } = await import('drizzle-orm')
+    const { member } = await import('../db/schema')
+    await seeded(async (seed) => {
+      await seed.database
+        .update(member)
+        .set({ role: 'auditor' as 'member' })
+        .where(and(eq(member.organizationId, workspaces.home), eq(member.userId, 'helper')))
+        .run()
+    })
+
+    const response = await printers(writeToken)
+
+    expect(response.status).toBe(401)
+  })
+
   it('refuses a read-only token on a write endpoint', async () => {
     const { apiRoute } = await import('./api')
     const write = apiRoute('POST /api/v1/example', 'write', async () => new Response(null, { status: 204 }))
@@ -199,6 +215,27 @@ describe('API v1', () => {
 
     const tokens = await seeded(async (seed) => (await seed.scoped(workspaces.home)).listApiTokens())
     expect(tokens.find(({ id }) => id === 'read')?.lastUsedAt).toBe(Date.parse('2026-12-19T12:00:00Z'))
+  })
+
+  it('authenticates a token whose stored scope this release does not know as nothing, and records no use of it', async () => {
+    const { apiTokens } = await import('../db/schema')
+    const { eq } = await import('drizzle-orm')
+    await seeded(async (seed) => {
+      // A scope a later release added, or a row edited by hand, which this release must not read as read.
+      await seed.database
+        .update(apiTokens)
+        .set({ scope: 'admin' as ApiTokenScope })
+        .where(eq(apiTokens.id, 'read'))
+        .run()
+    })
+
+    const response = await printers(readToken)
+
+    const tokens = await seeded(async (seed) => (await seed.scoped(workspaces.home)).listApiTokens())
+    expect({ status: response.status, lastUsedAt: tokens.find(({ id }) => id === 'read')?.lastUsedAt }).toEqual({
+      status: 401,
+      lastUsedAt: undefined,
+    })
   })
 
   it('answers an error the service throws in the error shape', async () => {

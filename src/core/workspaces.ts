@@ -1,4 +1,6 @@
 import type { Messages } from './i18n'
+import { WORKSPACE_ROLES, type Role, type WorkspaceRole } from './types'
+
 export function workspaceSlug(name: string) {
   const slug = name
     .normalize('NFKD')
@@ -57,4 +59,17 @@ export function accountDeletionWorkspaces(owned: OwnedWorkspace[]) {
  */
 export function leavesNoSuperAdmin(superAdmin: boolean, others: { accounts: number; superAdmins: number }) {
   return superAdmin && others.superAdmins === 0 && others.accounts > 0
+}
+
+/** Whether a stored workspace role is one this release knows. Another release, or a hand edit, can store any other text. */
+export function isWorkspaceRole(role: unknown): role is WorkspaceRole {
+  return (WORKSPACE_ROLES as readonly unknown[]).includes(role)
+}
+
+/**
+ * The rights a stored workspace role grants: only owners and admins administer a workspace, and a member, or a role
+ * this release does not know, only requests. The server authorizes with it and the members screen shows it.
+ */
+export function workspaceAccess(role: unknown): Role {
+  return role === 'owner' || role === 'admin' ? 'admin' : 'requester'
 }

@@ -9,7 +9,7 @@ import type { MaintenanceTotals } from './maintenance'
 import type { StockTotal, UsageEvent, UsageFilters } from './usage'
 import type { InventoryItems, InventoryKind } from './inventory'
 import type { QuotingPreset } from './quotingPresets'
-import type { EstimateCandidate, EstimateClaim, EstimateFailureCode, EstimateJob } from './slicerEstimates'
+import type { EstimateCandidate, EstimateClaim, EstimateFailureCode, EstimateJob, EstimateJobCount } from './slicerEstimates'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
 import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation, PublicAdmission, StoredQuote } from './requestForm'
@@ -39,7 +39,8 @@ import type { NewWebhookEndpoint, WebhookDeliveryLogEntry, WebhookEndpoint, Webh
 
 export type Role = 'admin' | 'requester'
 export type AccountRole = 'super_admin' | 'requester'
-export type WorkspaceRole = 'owner' | 'admin' | 'member'
+export const WORKSPACE_ROLES = ['owner', 'admin', 'member'] as const
+export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number]
 export type AssignableWorkspaceRole = Exclude<WorkspaceRole, 'owner'>
 export const PRINT_TYPES = ['resin', 'filament'] as const
 export type PrintType = (typeof PRINT_TYPES)[number]
@@ -69,6 +70,12 @@ export type Identity = {
   superAdmin?: boolean
   /** The user's chosen interface language; undefined follows the browser. */
   locale?: Locale
+  /**
+   * Set on the identity a slicer worker's token acts with: only the estimate methods of `STLQuestService` take it, and
+   * every other method it is passed to refuses it. A method that takes no identity cannot tell, so the estimate scope of
+   * the routes still decides what a worker reaches.
+   */
+  estimateWorker?: true
 }
 
 export type Account = Pick<Identity, 'id' | 'email' | 'name' | 'image'> & {
@@ -1003,6 +1010,10 @@ export type Repository = Omit<AsyncRepositoryShape, 'getSetting'> & {
   ): Promise<{ job?: EstimateJob; preset?: QuotingPreset; abandoned: number }>
   /** The claim named `id` with its request as it stands, so a caller can tell whether the claim still holds. */
   estimateJob(id: string): Promise<{ job: EstimateJob; current: EstimateJobState } | undefined>
+  /** The estimate rows of the named requests, one at most for each. */
+  estimateJobsFor(requestIds: string[]): Promise<EstimateJob[]>
+  /** How many estimate rows each preset digest has, by status and failure. */
+  estimateJobCounts(): Promise<EstimateJobCount[]>
   /**
    * Under the workspace lock, hands `finish` the claim named `id` with its request as it stands, and stores the outcome
    * it returns as the claim's estimate. `finish` may throw a `Response`, which writes nothing.

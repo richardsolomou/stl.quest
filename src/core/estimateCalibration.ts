@@ -50,7 +50,7 @@ export const CALIBRATION_HISTORY_LIMIT = 2_000
 export type PrintGeometry = EstimateGeometry & { densityGramsPerCm3?: number }
 
 /** One print recorded on a plate with figures of its own, per copy, beside the geometry its estimate reads. */
-export type RecordedPrint = PrintGeometry & { printerId?: string; printType: PrintType; amount: number; minutes: number }
+export type RecordedPrint = PrintGeometry & { requestId: string; printerId?: string; printType: PrintType; amount: number; minutes: number }
 
 /** Where an estimate's print time came from: the printer's recorded plates, an operator's pinned rate, or the default curve. */
 export type EstimateTimeSource = 'calibrated' | 'pinned' | 'default'
@@ -217,8 +217,8 @@ export function estimateError(
       material: estimate?.material === undefined ? undefined : Math.abs(estimate.material - print.amount) / print.amount,
     }
   })
-  const minutes = spread(errors.flatMap((error) => (error.minutes === undefined ? [] : [error.minutes])))
-  const material = spread(errors.flatMap((error) => (error.material === undefined ? [] : [error.material])))
+  const minutes = errorSpread(errors.flatMap((error) => (error.minutes === undefined ? [] : [error.minutes])))
+  const material = errorSpread(errors.flatMap((error) => (error.material === undefined ? [] : [error.material])))
   return { prints: prints.length, ...(minutes && { minutes }), ...(material && { material }) }
 }
 
@@ -253,7 +253,8 @@ export function calibrationReport(
   }
 }
 
-function spread(values: number[]): ErrorSpread | undefined {
+/** The median and 90th percentile of relative errors, or undefined when there are none. */
+export function errorSpread(values: number[]): ErrorSpread | undefined {
   if (values.length === 0) return undefined
   const sorted = [...values].sort((left, right) => left - right)
   return { median: percentile(sorted, 0.5), p90: percentile(sorted, 0.9) }

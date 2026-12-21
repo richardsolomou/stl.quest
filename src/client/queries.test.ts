@@ -4,18 +4,36 @@ import { describe, expect, it, vi } from 'vitest'
 import type { PublicPrintRequest, PublicRequestQueryResult } from '../core/types'
 import {
   pendingEstimateRefetchInterval,
+  slicerEstimateRefetchInterval,
   preloadSessionQueries,
   preloadSettingsSection,
+  printersQuery,
   publicQuoteQuery,
+  quotingPresetsQuery,
   removeRequestFromQueries,
   requestFormCaptchaQuery,
   restoreRequestQueries,
+  sessionQuery,
+  slicerEstimateReportQuery,
+  slicerWorkerTokensQuery,
   webhookDeliveriesQuery,
 } from './queries'
 import type { SettingsSection } from './settingsSections'
 
-const { getRequestFormCaptcha } = vi.hoisted(() => ({ getRequestFormCaptcha: vi.fn(async () => ({ siteKey: 'site-key' })) }))
-vi.mock('../server/fns', async (importOriginal) => ({ ...(await importOriginal<typeof import('../server/fns')>()), getRequestFormCaptcha }))
+const { getRequestFormCaptcha, slicerSectionFns } = vi.hoisted(() => ({
+  getRequestFormCaptcha: vi.fn(async () => ({ siteKey: 'site-key' })),
+  slicerSectionFns: {
+    getQuotingPresets: vi.fn(async () => ({ quotingPresets: [{ id: 'mk4' }] })),
+    getSlicerEstimateReport: vi.fn(async () => ({ presets: [{ presetId: 'mk4' }] })),
+    getPrinters: vi.fn(async () => ({ profiles: [{ id: 'printer' }] })),
+    getApiTokens: vi.fn(async () => ({ tokens: [{ id: 'worker' }] })),
+  },
+}))
+vi.mock('../server/fns', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/fns')>()),
+  getRequestFormCaptcha,
+  ...slicerSectionFns,
+}))
 
 const request = {
   id: 'request-1',
@@ -114,6 +132,18 @@ describe('optimistic request deletion', () => {
   })
 })
 
+describe('slicerEstimateRefetchInterval', () => {
+  const refetchInterval = (status?: string) => slicerEstimateRefetchInterval({ state: { data: status ? { status } : undefined } })
+
+  it('reads a request’s slicer estimate again each minute while it waits for a worker or is being sliced', () => {
+    expect([refetchInterval('waiting'), refetchInterval('slicing')]).toEqual([60_000, 60_000])
+  })
+
+  it('stops once the estimate is done or failed, or nothing estimates the request', () => {
+    expect([refetchInterval('done'), refetchInterval('failed'), refetchInterval()]).toEqual([false, false, false])
+  })
+})
+
 describe('pendingEstimateRefetchInterval', () => {
   function refetchInterval(requests?: PublicPrintRequest[]) {
     const data = requests && { requests, groups: [], facets: { requesters: [], total: 0, available: 0 } }
@@ -157,6 +187,17 @@ describe('preloadSettingsSection', () => {
       ['price-calculator-settings', 'workshop'],
       ['estimate-calibration', 'workshop'],
     ])
+  })
+
+  it('loads the slicer estimates section with its presets, their report, the printers they bind to, and the worker tokens', async () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(sessionQuery().queryKey, admin as never)
+    await preloadSettingsSection(queryClient, 'slicer-estimates')
+    expect(queryClient.getQueryData(quotingPresetsQuery('workshop').queryKey)).toEqual({ quotingPresets: [{ id: 'mk4' }] })
+    expect(queryClient.getQueryData(slicerEstimateReportQuery('workshop').queryKey)).toEqual({ presets: [{ presetId: 'mk4' }] })
+    expect(queryClient.getQueryData(printersQuery('workshop').queryKey)).toEqual({ profiles: [{ id: 'printer' }] })
+    expect(queryClient.getQueryData(slicerWorkerTokensQuery('workshop').queryKey)).toEqual({ tokens: [{ id: 'worker' }] })
+    for (const read of Object.values(slicerSectionFns)) expect(read).toHaveBeenCalledWith({ data: { workspaceSlug: 'workshop' } })
   })
 
   it('loads the request form section with its settings and its captcha', async () => {
