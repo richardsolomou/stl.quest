@@ -166,6 +166,16 @@ labels:
   - traefik.http.services.stlquest.loadbalancer.server.port=3000
 ```
 
+## Slicer worker
+
+The optional [slicer worker](../slicer-worker/README.md) estimates each open request's print time and filament with OrcaSlicer and the quoting presets you approve under **Settings → Slicer estimates**. It only estimates: it never makes the files you print and never talks to a printer. It runs in its own image, `ghcr.io/richardsolomou/stl.quest-slicer-worker` for amd64 and arm64, never in the STL Quest container. It connects out to STL Quest with a Slicer worker token from **Settings → API**, so it needs no port or volume and can run on any machine that reaches STL Quest.
+
+- Docker Compose: uncomment `stlquest-slicer-worker` in `docker-compose.yml` and set `STLQUEST_SLICER_TOKEN`.
+- Unraid: apply the repository's [`stlquest-slicer-worker.xml`](../deploy/unraid/stlquest-slicer-worker.xml) template.
+- TrueNAS: install it as a Custom App, as the [TrueNAS deployment notes](../deploy/truenas/README.md#slicer-worker) describe.
+
+Each of these gives the container 3 GB of memory, 2 CPUs, a read-only filesystem with a temporary `/tmp`, and no capabilities, as the worker's README recommends. The worker calls `/api/v1/estimate-jobs` (below `BASE_PATH` when set) with a bearer token and no browser origin, so a proxy in front of STL Quest must let that path through without a login wall.
+
 ## Health checks
 
 Use `GET /api/health` for container, proxy, and uptime checks. The container image already uses this endpoint.

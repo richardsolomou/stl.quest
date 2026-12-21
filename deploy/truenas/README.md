@@ -29,3 +29,29 @@ If the Apps catalog is unavailable or the system does not list STL Quest, create
 - Health check: `wget -q --spider http://127.0.0.1:3000/api/health`
 
 Keep `/data` on a local filesystem because it contains the SQLite database. Open the web UI immediately after deployment; the first account created becomes the super admin.
+
+## Slicer worker
+
+The optional [slicer worker](../../slicer-worker/README.md) estimates print time and filament with OrcaSlicer. It runs as its own app and only connects out to STL Quest, so it needs no port or storage. Create a Slicer worker token under **Settings → API** in STL Quest, then open **Apps → Discover Apps → Custom App → Install via YAML** and paste:
+
+```yaml
+services:
+  stlquest-slicer-worker:
+    image: ghcr.io/richardsolomou/stl.quest-slicer-worker:latest
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 3g
+    cpus: 2
+    environment:
+      STLQUEST_URL: http://192.168.1.10:30455
+      STLQUEST_ALLOW_HTTP: 'true'
+      STLQUEST_TOKEN: stlq_slicer_replace_me
+```
+
+Replace `STLQUEST_URL` with STL Quest's address on your network, with its base path if it has one, and `STLQUEST_TOKEN` with the token. Leave out `STLQUEST_ALLOW_HTTP` when the address uses HTTPS.

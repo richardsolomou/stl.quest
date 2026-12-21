@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>STL Quest Slicer Worker</Name>
+  <Repository>ghcr.io/richardsolomou/stl.quest-slicer-worker:latest</Repository>
+  <Registry>https://github.com/richardsolomou/stl.quest/pkgs/container/stl.quest-slicer-worker</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <ExtraParams>--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 3g --cpus 2</ExtraParams>
+  <Support>https://github.com/richardsolomou/stl.quest/issues</Support>
+  <Project>https://github.com/richardsolomou/stl.quest</Project>
+  <TemplateURL>https://raw.githubusercontent.com/richardsolomou/stl.quest/main/deploy/unraid/stlquest-slicer-worker.xml</TemplateURL>
+  <ReadMe>https://raw.githubusercontent.com/richardsolomou/stl.quest/main/slicer-worker/README.md</ReadMe>
+  <Overview>An optional companion to STL Quest that estimates each open request's print time and filament with OrcaSlicer and the quoting presets you approve under Settings → Slicer estimates. It only estimates: you still slice what you print in your own slicer, and it never talks to a printer. It only connects out to STL Quest with a Slicer worker token from Settings → API, so it needs no port or share.</Overview>
+  <Category>Productivity: Tools:Utilities</Category>
+  <Icon>https://raw.githubusercontent.com/richardsolomou/stl.quest/main/public/favicon.svg</Icon>
+  <Config Name="STL Quest URL" Target="STLQUEST_URL" Default="" Mode="" Description="STL Quest's address, with its base path if it has one, such as http://192.168.1.10:30455. It must use HTTPS unless Allow HTTP is true." Type="Variable" Display="always" Required="true" Mask="false"></Config>
+  <Config Name="Slicer worker token" Target="STLQUEST_TOKEN" Default="" Mode="" Description="A Slicer worker token from Settings → API in STL Quest. It starts with stlq_slicer_." Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="Allow HTTP" Target="STLQUEST_ALLOW_HTTP" Default="false" Mode="" Description="Set true to reach STL Quest over plain HTTP on a network you trust, such as its port on this server." Type="Variable" Display="always" Required="false" Mask="false">false</Config>
+</Container>
