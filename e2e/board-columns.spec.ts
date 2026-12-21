@@ -66,6 +66,7 @@ test('lays every stage out side by side on a desktop board, scrolls when they do
   await expect.poll(() => lanes.evaluate((grid) => getComputedStyle(grid).gridAutoFlow)).toBe('column')
   expect(await lanes.evaluate((grid) => getComputedStyle(grid).overflowX)).toBe('auto')
   await expect(page.locator('.board > nav')).toBeVisible()
+  await screenshot(page, 'board-columns-just-under-1200')
   await page.locator('.board').evaluate((board: HTMLElement) => board.removeAttribute('style'))
 
   await upNextCard(page).click({ button: 'right' })
@@ -100,10 +101,12 @@ test('sets printer stations two-up once the printing column is 30rem wide', asyn
   // At 2560 the printing column is wider than 30rem, so its two stations share a row.
   expect((await zone(page, 'in_progress').boundingBox())!.width).toBeGreaterThan(30 * 18)
   await expect.poll(rows).toBe('two-up')
+  await screenshot(page, 'board-columns-two-up')
   // At 1920 it is narrower than 30rem, so they stack.
   await page.setViewportSize({ width: 1920, height: 900 })
   expect((await zone(page, 'in_progress').boundingBox())!.width).toBeLessThan(30 * 18)
   await expect.poll(rows).toBe('stacked')
+  await screenshot(page, 'board-columns-stacked-stations')
 
   // The specs after this one share the server and expect one printer.
   await page.goto('/settings/printers')
