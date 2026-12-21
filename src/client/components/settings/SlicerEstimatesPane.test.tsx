@@ -13,7 +13,7 @@ import { SlicerEstimatesPane } from './SlicerEstimatesPane'
 
 const server = vi.hoisted(() => {
   // What the server holds, so each save answers with the list it now has, as the real one does.
-  const stored = { items: [] as { id: string; archived?: boolean }[] }
+  const stored = { items: [] as { id: string; archived?: boolean }[], quotes: {} as Record<string, { enabled: boolean }> }
   const save = ({ data }: { data: { item: { id: string } } }) => {
     stored.items = stored.items.some(({ id }) => id === data.item.id)
       ? stored.items.map((item) => (item.id === data.item.id ? data.item : item))
@@ -30,10 +30,13 @@ const server = vi.hoisted(() => {
     }),
     getApiTokens: vi.fn(),
     getSlicerEstimateReport: vi.fn(),
-    saveSlicerQuoteSettings: vi.fn(async ({ data }: { data: { enabled: boolean } }) => ({ enabled: data.enabled })),
+    saveSlicerQuoteSettings: vi.fn(async ({ data }: { data: { workspaceSlug: string; enabled: boolean } }) => {
+      stored.quotes[data.workspaceSlug] = { enabled: data.enabled }
+      return stored.quotes[data.workspaceSlug]
+    }),
   }
 })
-const { getApiTokens, getSlicerEstimateReport, saveSlicerQuoteSettings } = server
+const { getApiTokens, getSlicerEstimateReport } = server
 /** The preset the mocked server holds under `id`, as the pane last saved it. */
 const stored = (id: string) => server.stored.items.find((item) => item.id === id)
 vi.mock('@tanstack/react-start', () => ({ useServerFn: <T,>(fn: T) => fn }))
@@ -116,6 +119,7 @@ async function renderPane(
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   server.stored.items = data.presets ?? presets
+  server.stored.quotes = { home: { enabled: data.quotes?.enabled ?? false } }
   queryClient.setQueryData(quotingPresetsQuery('home').queryKey, { quotingPresets: data.presets ?? presets })
   if (data.unloaded !== 'report')
     queryClient.setQueryData(slicerEstimateReportQuery('home').queryKey, {
@@ -219,6 +223,9 @@ describe('SlicerEstimatesPane', () => {
     expect(await gateLine({ enabled: true, gate: { status: 'less_accurate', presetId: 'any', measure: 'material' } })).toBe(
       'Any PLA lands further off on filament than the geometry estimate does on the same prints, so the form keeps pricing from geometry.',
     )
+    expect(await gateLine({ enabled: true, gate: { status: 'no_comparison', presetId: 'any', measure: 'minutes' } })).toBe(
+      'Any PLA has no geometry estimate of print time on its recorded prints to compare with, so it does not price public quotes yet.',
+    )
     expect(await gateLine({ enabled: false, gate: { status: 'ready', presetId: 'any' } })).toBe(
       'Any PLA is ready: on recorded plates it lands no further off than the geometry estimate.',
     )
@@ -239,7 +246,8 @@ describe('SlicerEstimatesPane', () => {
     // Past the autosave's pause, on a fake clock.
     await act(() => vi.advanceTimersByTimeAsync(1_000))
 
-    expect(saveSlicerQuoteSettings).toHaveBeenCalledWith({ data: { workspaceSlug: 'home', enabled: true } })
+    expect(server.stored.quotes).toEqual({ home: { enabled: true } })
+    expect(section.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
     expect(text(container.querySelector('[data-testid="slicer-quotes-gate"]'))).toMatch(/^MK4 PLA prices public quotes/)
   })
 

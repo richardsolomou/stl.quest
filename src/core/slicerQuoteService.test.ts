@@ -57,7 +57,10 @@ describe('slicer quotes', () => {
     )
   const refusal = async (pending: Promise<unknown>) => await pending.then(() => 200).catch((error: Response) => error.status)
 
-  /** Estimates and records `prints` requests of the public preset, each landing exactly on its plate. */
+  /**
+   * Estimates and records `prints` requests of the public preset, each landing exactly on its plate, with the model
+   * measured as the asset worker leaves it, so the geometry estimate has figures for the gate to compare with.
+   */
   async function provePreset(prints: number, scoped = repository, scopedService = service) {
     for (const print of Array.from({ length: prints }, () => (printed += 1))) {
       const requestId = await scoped.createRequest({
@@ -68,6 +71,7 @@ describe('slicer quotes', () => {
         ownerUserId: admin.id,
         printerId: 'mk4',
       })
+      await scoped.setModelDimensions(requestId, measured.dimensions, measured.volumeMm3, measured.surfaceAreaMm2)
       const claimed = await scopedService.claimEstimate(worker)
       await scopedService.completeEstimate(claimed!.job.id, result(claimed!.preset.digest), worker)
       const plate = await scopedService.createPlate(

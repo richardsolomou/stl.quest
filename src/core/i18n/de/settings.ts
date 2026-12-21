@@ -1723,6 +1723,8 @@ export const settings: typeof en = {
         `${preset} ist an ${prints} von ${needed} erfassten Drucken gemessen, die sie braucht, bevor sie öffentliche Preise berechnet. Bis dahin rechnet das Formular aus der Geometrie.`,
       lessAccurate: (preset: string, measure: string) =>
         `${preset} liegt bei ${measure} weiter daneben als die Geometrie-Schätzung auf denselben Drucken, deshalb rechnet das Formular weiter aus der Geometrie.`,
+      noComparison: (preset: string, measure: string) =>
+        `Für ${preset} fehlt auf den erfassten Drucken eine Geometrie-Schätzung bei ${measure} zum Vergleich, deshalb berechnet sie noch keine öffentlichen Preise.`,
       measures: { minutes: 'der Druckzeit', material: 'dem Filament' },
     },
     failures: {

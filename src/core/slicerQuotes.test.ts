@@ -97,9 +97,22 @@ describe('publicQuoteGate', () => {
     expect(publicQuoteGate(presets, [outlier])).toMatchObject({ status: 'ready' })
   })
 
-  it('counts a measure the plates never recorded as too few prints, and geometry with no error as no better', () => {
+  it('counts a measure the plates never recorded as too few prints', () => {
     expect(publicQuoteGate(presets, [report('any', 8, { minutes: 0.05 }, geometry)])).toMatchObject({ status: 'few_prints', prints: 8 })
-    expect(publicQuoteGate(presets, [report('any', 8, better, {})])).toMatchObject({ status: 'ready' })
+  })
+
+  it('waits while geometry has no error on the prints to compare with, however far off the preset lands', () => {
+    const farOff = { minutes: 100, material: 100 }
+    expect(publicQuoteGate(presets, [report('any', 8, farOff, {})])).toEqual({
+      status: 'no_comparison',
+      presetId: 'any',
+      measure: 'minutes',
+    })
+    expect(publicQuoteGate(presets, [report('any', 8, better, { minutes: 0.3 })])).toEqual({
+      status: 'no_comparison',
+      presetId: 'any',
+      measure: 'material',
+    })
   })
 })
 

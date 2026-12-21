@@ -1671,6 +1671,8 @@ export const settings = {
         `${preset} is measured on ${prints} of the ${needed} recorded prints it needs before it prices public quotes. Until then the form prices from geometry.`,
       lessAccurate: (preset: string, measure: string) =>
         `${preset} lands further off on ${measure} than the geometry estimate does on the same prints, so the form keeps pricing from geometry.`,
+      noComparison: (preset: string, measure: string) =>
+        `${preset} has no geometry estimate of ${measure} on its recorded prints to compare with, so it does not price public quotes yet.`,
       measures: { minutes: 'print time', material: 'filament' },
     },
     failures: {

@@ -190,6 +190,7 @@ function gateLine(
   if (gate.status === 'no_preset') return copy.noPreset
   if (gate.status === 'few_prints') return copy.fewPrints(preset, gate.prints, MIN_PUBLIC_QUOTE_PRINTS)
   if (gate.status === 'less_accurate') return copy.lessAccurate(preset, copy.measures[gate.measure])
+  if (gate.status === 'no_comparison') return copy.noComparison(preset, copy.measures[gate.measure])
   return enabled ? copy.ready(preset) : copy.readyOff(preset)
 }
 

@@ -47,13 +47,14 @@ export type PublicQuoteGate =
   | { status: 'no_preset' }
   | { status: 'few_prints'; presetId: string; prints: number }
   | { status: 'less_accurate'; presetId: string; measure: 'minutes' | 'material' }
+  | { status: 'no_comparison'; presetId: string; measure: 'minutes' | 'material' }
 
 /**
  * Whether the public quote preset's estimates may price public quotes: it has been measured against at least
  * `MIN_PUBLIC_QUOTE_PRINTS` verified prints (see `presetEstimateReports`), and on those prints its median time and
- * material errors are no worse than the geometry estimate's. The gate reads medians only, so one print far off, a plate
- * that failed partway or one paired with the wrong model, moves it by one rank at most; the 90th percentile is shown
- * beside it but never decides. Geometry with no error to compare, as before any calibration, counts as no better.
+ * material errors are no worse than the geometry estimate's. Geometry with no error on those prints leaves nothing to
+ * compare with, so the preset waits however far off it lands. The gate reads medians only, so one print far off, a plate that failed partway or one paired with the
+ * wrong model, moves it by one rank at most; the 90th percentile is shown beside it but never decides.
  */
 export function publicQuoteGate(presets: QuotingPreset[], reports: PresetEstimateReport[]): PublicQuoteGate {
   const preset = publicQuotePreset(presets)
@@ -65,7 +66,8 @@ export function publicQuoteGate(presets: QuotingPreset[], reports: PresetEstimat
     const slicer = accuracy.slicer[measure]?.median
     const geometry = accuracy.geometry[measure]?.median
     if (slicer === undefined) return { status: 'few_prints', presetId: preset.id, prints }
-    if (geometry !== undefined && slicer > geometry) return { status: 'less_accurate', presetId: preset.id, measure }
+    if (geometry === undefined) return { status: 'no_comparison', presetId: preset.id, measure }
+    if (slicer > geometry) return { status: 'less_accurate', presetId: preset.id, measure }
   }
   return { status: 'ready', presetId: preset.id }
 }
