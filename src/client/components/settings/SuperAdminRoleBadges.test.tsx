@@ -1,22 +1,17 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, type QueryKey } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AdminAccountDetails, AdminWorkspaceDetails, AdminWorkspaceMember } from '../../../core/admin'
 import type { Account, Identity, WorkspaceRole } from '../../../core/types'
+import { accountsQuery, adminAccountQuery, adminWorkspaceQuery, sessionQuery } from '../../queries'
 import { SuperAdminRemoveMemberDialog } from './SuperAdminRemoveMemberDialog'
 import { SuperAdminUserDetailDialog } from './SuperAdminUserDetailDialog'
 import { SuperAdminWorkspaceDialog } from './SuperAdminWorkspaceDialog'
 
 vi.mock('@tanstack/react-start', () => ({ useServerFn: <T,>(fn: T) => fn }))
 vi.mock('../../../server/fns', () => ({ addAdminWorkspaceMember: vi.fn(), removeAdminWorkspaceMember: vi.fn() }))
-vi.mock('../../queries', () => ({
-  accountsQuery: () => ({ queryKey: ['accounts'], queryFn: async () => [] }),
-  adminAccountQuery: (id: string) => ({ queryKey: ['admin-account', id], queryFn: async () => undefined }),
-  adminWorkspaceQuery: (id: string) => ({ queryKey: ['admin-workspace', id], queryFn: async () => undefined }),
-  sessionQuery: () => ({ queryKey: ['session', undefined], queryFn: async () => ({}) }),
-}))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 // A release that stored a role this one does not know leaves it in the database as it was.
@@ -69,12 +64,15 @@ afterEach(async () => {
   document.body.innerHTML = ''
 })
 
+/** Seeds a query with the shape the server sends; its serialized type spells optional fields differently from the domain types. */
+const seed = (queryClient: QueryClient, { queryKey }: { queryKey: QueryKey }, data: unknown) => queryClient.setQueryData(queryKey, data)
+
 async function render(node: React.ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-  queryClient.setQueryData(['admin-workspace', workspace.id], workspace)
-  queryClient.setQueryData(['admin-account', account.id], account)
-  queryClient.setQueryData(['session', undefined], { identity: me })
-  queryClient.setQueryData(['accounts'], [])
+  seed(queryClient, adminWorkspaceQuery(workspace.id), workspace)
+  seed(queryClient, adminAccountQuery(account.id), account)
+  seed(queryClient, sessionQuery(), { identity: me })
+  seed(queryClient, accountsQuery(), [])
   const container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
