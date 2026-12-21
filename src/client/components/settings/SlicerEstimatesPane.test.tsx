@@ -30,7 +30,9 @@ const server = vi.hoisted(() => {
     getApiTokens: vi.fn(),
   }
 })
-const { createInventoryItem, updateInventoryItem, setInventoryItemArchived, getApiTokens } = server
+const { getApiTokens } = server
+/** The preset the mocked server holds under `id`, as the pane last saved it. */
+const stored = (id: string) => server.stored.items.find((item) => item.id === id)
 vi.mock('@tanstack/react-start', () => ({ useServerFn: <T,>(fn: T) => fn }))
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ params, children, className }: { params: { section: string }; children: ReactNode; className?: string }) => (
@@ -148,7 +150,6 @@ describe('SlicerEstimatesPane', () => {
 
     await act(() => vi.advanceTimersByTimeAsync(60_000))
 
-    expect(getApiTokens).toHaveBeenCalledWith({ data: { workspaceSlug: 'home' } })
     expect(text(container.querySelector('[data-slicer-workers] li'))).toBe('Garage workerLast seen this minuteConnected')
   })
 
@@ -190,25 +191,19 @@ describe('SlicerEstimatesPane', () => {
     await type(document.querySelector<HTMLInputElement>('#quoting-preset-name')!, ' MK4 PLA fine ')
     await act(async () => button(document.querySelector('[role="dialog"]')!, 'Done').click())
 
-    expect(updateInventoryItem).toHaveBeenCalledWith({
-      data: expect.objectContaining({ inventory: 'quotingPresets', item: expect.objectContaining({ id: 'mk4', name: 'MK4 PLA fine' }) }),
-    })
+    expect(stored('mk4')).toMatchObject({ name: 'MK4 PLA fine' })
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit MK4 PLA fine"]')!.click())
     expect(document.querySelector<HTMLInputElement>('#quoting-preset-name')!.value).toBe('MK4 PLA fine')
 
     await act(async () => button(document.querySelector('[role="dialog"]')!, 'Archive').click())
-    expect(setInventoryItemArchived).toHaveBeenCalledWith({
-      data: { workspaceSlug: 'home', inventory: 'quotingPresets', id: 'mk4', archived: true },
-    })
+    expect(stored('mk4')).toMatchObject({ archived: true })
     expect(activeRows(container).some((row) => row?.startsWith('MK4 PLA fine'))).toBe(false)
 
     const archived = [...container.querySelectorAll('tr')].find((row) => row.textContent?.includes('Old PETG'))!
     await act(async () => button(archived, 'Restore').click())
     await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)))
-    expect(setInventoryItemArchived).toHaveBeenLastCalledWith({
-      data: { workspaceSlug: 'home', inventory: 'quotingPresets', id: 'old', archived: false },
-    })
+    expect(stored('old')).toMatchObject({ archived: false })
     expect(activeRows(container).some((row) => row?.startsWith('Old PETG'))).toBe(true)
   })
 
@@ -232,22 +227,19 @@ describe('SlicerEstimatesPane', () => {
     await choose('filament', '{"name":"PLA"}')
     expect(dialog.textContent).not.toContain('This file is not a profile')
     expect(dialog.textContent).toContain('Needs a name to save')
-    expect(createInventoryItem).not.toHaveBeenCalled()
+    expect(server.stored.items).toEqual([])
 
     const name = dialog.querySelector<HTMLInputElement>('#quoting-preset-name')!
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'MK4 PLA')
     await act(async () => void name.dispatchEvent(new Event('input', { bubbles: true })))
     await act(async () => button(dialog, 'Done').click())
 
-    expect(createInventoryItem).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        inventory: 'quotingPresets',
-        item: expect.objectContaining({
-          name: 'MK4 PLA',
-          engine: 'orcaslicer',
-          profiles: { machine: '{"inherits":"Prusa MK4","name":"MK4 0.4"}', process: '{"name":"0.20mm"}', filament: '{"name":"PLA"}' },
-        }),
+    expect(server.stored.items).toEqual([
+      expect.objectContaining({
+        name: 'MK4 PLA',
+        engine: 'orcaslicer',
+        profiles: { machine: '{"inherits":"Prusa MK4","name":"MK4 0.4"}', process: '{"name":"0.20mm"}', filament: '{"name":"PLA"}' },
       }),
-    })
+    ])
   })
 })

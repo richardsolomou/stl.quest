@@ -307,10 +307,14 @@ export const slicerEstimateReportQuery = (workspaceSlug: string) =>
     queryKey: ['slicer-estimate-report', workspaceSlug],
     queryFn: () => getSlicerEstimateReport({ data: { workspaceSlug } }),
   })
+// A claim and a lease running out publish no workspace event, so an open request reads its estimate again while it waits.
+export const slicerEstimateRefetchInterval = (query: { state: { data?: { status: string } | null } }) =>
+  query.state.data?.status === 'waiting' || query.state.data?.status === 'slicing' ? API_TOKEN_USE_RESOLUTION_MS : false
 export const requestSlicerEstimateQuery = (workspaceSlug: string, id: string) =>
   queryOptions({
     queryKey: ['request-slicer-estimate', workspaceSlug, id],
     queryFn: () => getRequestSlicerEstimate({ data: { workspaceSlug, id } }),
+    refetchInterval: slicerEstimateRefetchInterval,
   })
 export const estimateCalibrationQuery = (workspaceSlug: string) =>
   queryOptions({

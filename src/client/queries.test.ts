@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { PublicPrintRequest, PublicRequestQueryResult } from '../core/types'
 import {
   pendingEstimateRefetchInterval,
+  slicerEstimateRefetchInterval,
   preloadSessionQueries,
   preloadSettingsSection,
   publicQuoteQuery,
@@ -111,6 +112,18 @@ describe('optimistic request deletion', () => {
     restoreRequestQueries(queryClient, snapshots)
 
     expect(queryClient.getQueryData(queryKey)).toEqual(result)
+  })
+})
+
+describe('slicerEstimateRefetchInterval', () => {
+  const refetchInterval = (status?: string) => slicerEstimateRefetchInterval({ state: { data: status ? { status } : undefined } })
+
+  it('reads a request’s slicer estimate again each minute while it waits for a worker or is being sliced', () => {
+    expect([refetchInterval('waiting'), refetchInterval('slicing')]).toEqual([60_000, 60_000])
+  })
+
+  it('stops once the estimate is done or failed, or nothing estimates the request', () => {
+    expect([refetchInterval('done'), refetchInterval('failed'), refetchInterval()]).toEqual([false, false, false])
   })
 })
 

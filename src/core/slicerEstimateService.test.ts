@@ -520,6 +520,20 @@ describe('slicer estimates', () => {
       ])
     })
 
+    it('stops measuring an estimate once its request’s model is replaced under another name', async () => {
+      const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+      const id = await request('models/first.stl', { printerId: 'mk4' })
+      await finish(stored.digest)
+      await recordPlate(id, 25, 50)
+      expect((await service.slicerEstimateReport(admin)).presets[0].accuracy.slicer.prints).toBe(1)
+
+      await attach(id, 'second.stl', 'solid second')
+
+      const [report] = (await service.slicerEstimateReport(admin)).presets
+      expect(report.accuracy).toEqual({ slicer: { prints: 0 }, geometry: { prints: 0 } })
+      expect(await service.requestSlicerEstimate(id, admin)).toMatchObject({ status: 'waiting' })
+    })
+
     it('measures the geometry estimate on the same recorded prints as the preset, and no others', async () => {
       const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
       const sliced = await request('models/sliced.stl', { printerId: 'mk4' })
