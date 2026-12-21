@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3'
-import { and, count, eq, sql as drizzleSql } from 'drizzle-orm'
+import { and, count, eq, inArray, sql as drizzleSql } from 'drizzle-orm'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -22,6 +22,7 @@ import {
   account,
   assetGenerationJobs,
   member,
+  operations,
   organization,
   pendingOrders,
   printGroups,
@@ -141,7 +142,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         abandoned: 0,
       })
       expect(stored).toMatchObject({ id: 'claim-1', status: 'done', seconds: 60, grams: 2.5, engineVersion: '2.5.4' })
-      expect((await repository.estimateJob('claim-1'))?.current.request).toEqual({ filePath: 'models/old.stl' })
+      expect((await repository.estimateJob('claim-1'))?.current.request).toEqual({ filePath: 'models/old.stl', modelRevision: 0 })
       expect(await repository.claimEstimateJob(choose, { id: 'claim-2', ...lease })).toEqual({ abandoned: 0 })
     } finally {
       vi.useRealTimers()
@@ -207,7 +208,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ownerUserId: 'maker',
     })
     const lease = { claimedAt: Date.now(), leaseExpiresAt: Date.now() + 60_000 }
-    const claim = { requestId, presetId: 'pla', presetDigest: 'd', modelPath: 'models/a.stl', attempts: 3 }
+    const claim = { requestId, presetId: 'pla', presetDigest: 'd', modelPath: 'models/a.stl', modelRevision: 0, attempts: 3 }
     await repository.claimEstimateJob(() => ({ claim, abandoned: [] }), { id: 'exhausted', ...lease })
     // A scan that pages deep gathers the claims it gives up from every page, past SQLite's and PostgreSQL's limits.
     const abandoned = ['exhausted', ...Array.from({ length: 70_000 }, (_, index) => `gone-${index}`)]
@@ -1971,6 +1972,50 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       }))
     }
 
+    it('leaves out a plate once any write puts another model on its request, an older release’s too, and not for a move', async () => {
+      const moved = await print(repository, 'moved')
+      const replaced = await print(repository, 'replaced')
+      await recordedPlate(repository, 'both', [moved, replaced], { method: 'measured', otherAmount: 0 })
+      // As a release before model revisions replaces a model: under its attach operation, the file name and path, and
+      // no revision.
+      const workspaceId = (await repository.database.select({ workspaceId: requests.workspaceId }).from(requests).get())!.workspaceId
+      await repository.database
+        .insert(operations)
+        .values({
+          id: 'older-attach',
+          workspaceId,
+          kind: 'attach',
+          requestId: replaced,
+          payloadJson: '{}',
+          state: 'assets_moved',
+          createdAt: 3,
+          updatedAt: 3,
+        })
+        .run()
+      await repository.database
+        .update(requests)
+        .set({ fileName: 'replaced.stl', filePath: 'todo/replaced.stl', updatedAt: 3 })
+        .where(eq(requests.id, replaced))
+        .run()
+      await repository.database.update(operations).set({ state: 'committed' }).where(eq(operations.id, 'older-attach')).run()
+      // A stage move writes only the path, and a measurement pass locks the row without writing the file name.
+      await repository.moveCopies({ id: moved, from: 'todo', to: 'in_progress', count: 1, filePath: 'in_progress/moved.stl' })
+      await repository.setModelDimensions(moved, { widthMm: 40, depthMm: 40, heightMm: 12 }, 9000, 4200, ['geometry'])
+
+      expect((await repository.recordedPlateItems(10)).map(({ requestId }) => requestId)).toEqual([moved])
+      expect(
+        await repository.database
+          .select({ id: requests.id, modelRevision: requests.modelRevision })
+          .from(requests)
+          .where(inArray(requests.id, [moved, replaced]))
+          .orderBy(requests.name)
+          .all(),
+      ).toEqual([
+        { id: moved, modelRevision: 0 },
+        { id: replaced, modelRevision: 1 },
+      ])
+    })
+
     it('reads each print on a recorded plate whose figures may be its own, with its recording and model', async () => {
       const bracket = await print(repository, 'bracket')
       const hook = await print(repository, 'hook')
@@ -1983,13 +2028,13 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       await recordedPlate(repository, 'planned', [spare])
 
       const model = { modelVolumeMm3: 9000, modelSurfaceAreaMm2: 4200, modelHeightMm: 12 }
-      const figures = { copies: 2, amount: 24, minutes: 45, unit: 'g', otherAmount: 0, plateMinutes: 90 }
+      const figures = { copies: 2, amount: 24, minutes: 45, unit: 'g', otherAmount: 0, plateMinutes: 90, modelRevisionVerified: true }
       expect(sortBy(await repository.recordedPlateItems(10), ({ requestId }) => requestId)).toEqual(
         sortBy(
           [
-            { requestId: bracket, method: 'measured', ...figures, ...model },
-            { requestId: hook, method: 'measured', ...figures, ...model },
-            { requestId: clip, method: 'volume', ...figures, ...model },
+            { requestId: bracket, method: 'measured', modelRevision: 0, ...figures, ...model },
+            { requestId: hook, method: 'measured', modelRevision: 0, ...figures, ...model },
+            { requestId: clip, method: 'volume', modelRevision: 0, ...figures, ...model },
           ],
           ({ requestId }) => requestId,
         ),
@@ -3417,7 +3462,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 76 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 77 })
     await migrated.close()
   })
 
@@ -4280,6 +4325,329 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     })
     await expect(repository.completeDeleteOperation(moveOperationId, requestId)).rejects.toThrow('operation kind mismatch')
     expect(await repository.getRequest(requestId)).toBeDefined()
+  })
+
+  it('starts one model revision for an upload however many completions of it run at once, and puts the model on once', async () => {
+    const requestId = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'bracket.stl',
+      filePath: 'todo/bracket.stl',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    const payload = {
+      kind: 'attach' as const,
+      uploadId: 'raced-upload',
+      ownerId: 'owner',
+      requestId,
+      partPath: 'uploads/raced-upload.part',
+      destinationPath: 'todo/bracket.stl',
+      fileName: 'bracket.stl',
+      replaced: [{ originalPath: 'todo/bracket.stl', trashPath: 'trash/raced/todo/bracket.stl' }],
+    }
+    await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
+    await repository.beginUploadOperation('raced', payload)
+    // Counts each statement that puts a model on the request, so a completion that repeats the first one's writes shows.
+    if (backend === 'postgres') {
+      await repository.database.run(drizzleSql.raw(`CREATE TABLE model_writes (request_id text NOT NULL)`))
+      await repository.database.run(
+        drizzleSql.raw(
+          `CREATE FUNCTION count_model_writes() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO model_writes VALUES (NEW.id); RETURN NEW; END; $$`,
+        ),
+      )
+      await repository.database.run(
+        drizzleSql.raw(
+          `CREATE TRIGGER count_model_writes AFTER UPDATE OF file_name ON requests FOR EACH ROW EXECUTE FUNCTION count_model_writes()`,
+        ),
+      )
+    }
+    // On PostgreSQL another connection holds the request's row, so both completions are under way before either commits.
+    const blocker = backend === 'postgres' ? postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined }) : undefined
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const holding = blocker?.begin(async (sql) => {
+      await sql`SELECT id FROM requests WHERE id = ${requestId} FOR UPDATE`
+      await held
+    })
+    // A live completion, and another instance's start-up replay of the same upload.
+    const replay = await reopenRepository()
+    try {
+      const completions = Promise.all([
+        repository.completeAttachOperation('raced', payload),
+        replay.completeAttachOperation('raced', payload),
+      ])
+      if (blocker) {
+        await waitForLockWaiters(2)
+        release()
+        await holding
+      }
+      expect(await completions).toEqual([requestId, requestId])
+      if (backend === 'postgres') {
+        // The second completion finds the upload complete rather than putting the model on again after the first.
+        expect(await repository.database.all(drizzleSql.raw(`SELECT request_id FROM model_writes`))).toEqual([{ request_id: requestId }])
+      }
+    } finally {
+      release()
+      await blocker?.end()
+      await replay.close()
+      if (backend === 'postgres') {
+        await repository.database.run(drizzleSql.raw(`DROP TRIGGER count_model_writes ON requests`))
+        await repository.database.run(drizzleSql.raw(`DROP FUNCTION count_model_writes()`))
+        await repository.database.run(drizzleSql.raw(`DROP TABLE model_writes`))
+      }
+    }
+
+    expect(
+      await repository.database.select({ modelRevision: requests.modelRevision }).from(requests).where(eq(requests.id, requestId)).get(),
+    ).toEqual({ modelRevision: 1 })
+  })
+
+  it('starts one model revision when a release before this one completes the same upload beside it', async () => {
+    const requestId = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'bracket.stl',
+      filePath: 'todo/bracket.stl',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    const payload = {
+      kind: 'attach' as const,
+      uploadId: 'rolling-upload',
+      ownerId: 'owner',
+      requestId,
+      partPath: 'uploads/rolling-upload.part',
+      destinationPath: 'todo/bracket.stl',
+      fileName: 'bracket.stl',
+      replaced: [{ originalPath: 'todo/bracket.stl', trashPath: 'trash/rolling/todo/bracket.stl' }],
+    }
+    await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
+    await repository.beginUploadOperation('rolling', payload)
+    // As that release completes an attach: no workspace lock, and the revision raised by hand.
+    const putOn = drizzleSql`
+      UPDATE requests SET file_name = 'bracket.stl', file_path = 'todo/bracket.stl', model_revision = model_revision + 1, updated_at = 2
+      WHERE id = ${requestId}
+    `
+    const revision = async () =>
+      (await repository.database.select({ modelRevision: requests.modelRevision }).from(requests).where(eq(requests.id, requestId)).get())
+        ?.modelRevision
+
+    if (backend === 'postgres') {
+      // It holds the request's row while this release's completion waits on it, then commits the upload complete.
+      const older = postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined })
+      let release = () => {}
+      const held = new Promise<void>((resolve) => (release = resolve))
+      let wrote = () => {}
+      const written = new Promise<void>((resolve) => (wrote = resolve))
+      try {
+        const completing = older.begin(async (sql) => {
+          await sql`UPDATE requests SET file_name = 'bracket.stl', file_path = 'todo/bracket.stl', model_revision = model_revision + 1, updated_at = 2 WHERE id = ${requestId}`
+          wrote()
+          await held
+          await sql`UPDATE upload_sessions SET completed_request_id = ${requestId}, bytes = 0 WHERE id = ${payload.uploadId}`
+          await sql`UPDATE operations SET state = 'committed' WHERE id = 'rolling'`
+        })
+        await written
+        const current = repository.completeAttachOperation('rolling', payload)
+        await waitForLockWaiters(1)
+        release()
+        await completing
+        expect(await current).toBe(requestId)
+      } finally {
+        release()
+        await older.end()
+      }
+    } else {
+      // SQLite runs one writer at a time, so this release completes first and the older one writes after it commits.
+      await repository.completeAttachOperation('rolling', payload)
+    }
+    // The older release's completion that read the upload unfinished before the other committed.
+    await repository.database.run(putOn)
+
+    expect(await revision()).toBe(1)
+  })
+
+  it('starts a model revision when a model is copied onto a request that had only a link, and none when it had a model', async () => {
+    const source = await repository.createRequest({
+      name: 'Source',
+      fileName: 'gear.stl',
+      filePath: 'todo/gear.stl',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    const linked = await repository.createRequest({
+      name: 'Linked',
+      sourceUrl: 'https://example.com/gear',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    const copy = (id: string, requestId: string) => ({
+      id,
+      payload: {
+        kind: 'copyModel' as const,
+        requestId,
+        sourceRequestId: source,
+        sourcePath: 'todo/gear.stl',
+        destinationPath: `todo/${id}.stl`,
+        fileName: 'gear.stl',
+      },
+    })
+    const revisions = async () =>
+      (await repository.database.select({ modelRevision: requests.modelRevision }).from(requests).where(eq(requests.id, linked)).get())
+        ?.modelRevision
+    const first = copy('copy-1', linked)
+    await repository.beginOperation(first.id, first.payload)
+
+    const copied = await repository.completeCopyModelOperation(first.id, first.payload)
+    const afterCopy = await revisions()
+    await repository.finishOperation(first.id)
+    const again = copy('copy-2', linked)
+    await repository.beginOperation(again.id, again.payload)
+
+    expect({
+      copied,
+      afterCopy,
+      kept: await repository.completeCopyModelOperation(again.id, again.payload),
+      final: await revisions(),
+    }).toEqual({
+      copied: true,
+      afterCopy: 1,
+      kept: false,
+      final: 1,
+    })
+  })
+
+  it('slices no mesh of the first model once a second upload that raced it is put on, and slices the new one once it is ready', async () => {
+    const profiles = { machine: '{}', process: '{}', filament: '{}' }
+    await repository.changeInventory('quotingPresets', () => [{ id: 'pla', name: 'PLA', engine: 'orcaslicer', profiles, digest: 'd' }])
+    const requestId = await repository.createRequest({
+      name: 'Linked',
+      sourceUrl: 'https://example.com/bracket',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    // Both uploads read the request while it had only a link, so neither names a model it replaces.
+    const attach = async (name: string) => {
+      const payload = {
+        kind: 'attach' as const,
+        uploadId: `${name}-upload`,
+        ownerId: 'owner',
+        requestId,
+        partPath: `uploads/${name}-upload.part`,
+        destinationPath: `todo/${name}.step`,
+        fileName: `${name}.step`,
+      }
+      await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
+      await repository.beginUploadOperation(name, payload)
+      await repository.completeAttachOperation(name, payload)
+    }
+    const setMesh = async (meshPath: string) =>
+      await repository.database.update(requests).set({ meshPath }).where(eq(requests.id, requestId)).run()
+    const now = Date.now()
+    const choose: Parameters<DrizzleRepository['claimEstimateJob']>[0] = (candidates, presets, printers) =>
+      nextEstimateClaim(candidates, presets, new Map(printers.map((printer) => [printer.id, printer.printType])), now)
+    const lease = { claimedAt: now, leaseExpiresAt: now + 60_000 }
+
+    await attach('first')
+    // The asset worker tessellates the first model.
+    await setMesh('meshes/first.stl')
+    await attach('second')
+    const replaced = await repository.database
+      .select({ meshPath: requests.meshPath, modelRevision: requests.modelRevision })
+      .from(requests)
+      .where(eq(requests.id, requestId))
+      .get()
+    // Were the first model's mesh still on the request, it would not be the second model's.
+    await setMesh('meshes/first.stl')
+    const beforeMesh = await repository.claimEstimateJob(choose, { id: 'stale-mesh', ...lease })
+    await setMesh('meshes/second.stl')
+    const claimed = await repository.claimEstimateJob(choose, { id: 'own-mesh', ...lease })
+
+    expect({
+      replaced,
+      beforeMesh,
+      claimed: claimed.job && { modelPath: claimed.job.modelPath, modelRevision: claimed.job.modelRevision },
+    }).toEqual({
+      replaced: { meshPath: null, modelRevision: 2 },
+      beforeMesh: { abandoned: 0 },
+      claimed: { modelPath: 'meshes/second.stl', modelRevision: 2 },
+    })
+  })
+
+  it('keeps the model revision when a write puts the file name back without a model', async () => {
+    const requestId = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'bracket.stl',
+      filePath: 'todo/bracket.stl',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    // A replacement under way on another request starts no revision on this one.
+    const otherId = await repository.createRequest({
+      name: 'Hinge',
+      fileName: 'hinge.stl',
+      filePath: 'todo/hinge.stl',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    const other = {
+      kind: 'attach' as const,
+      uploadId: 'other-upload',
+      ownerId: 'owner',
+      requestId: otherId,
+      partPath: 'uploads/other-upload.part',
+      destinationPath: 'todo/hinge.stl',
+      fileName: 'hinge.stl',
+      replaced: [{ originalPath: 'todo/hinge.stl', trashPath: 'trash/other/todo/hinge.stl' }],
+    }
+    await repository.createUploadSession(other.uploadId, other.ownerId, Date.now() + 60_000, 3)
+    await repository.beginUploadOperation('other', other)
+    // A release before this one locks the row this way when it measures a model, and raises the revision by hand when it
+    // puts one on; with no attach or copy under way, neither is another model.
+    await repository.database.run(drizzleSql`UPDATE requests SET file_name = file_name WHERE id = ${requestId}`)
+    await repository.database.run(
+      drizzleSql`UPDATE requests SET file_name = 'bracket.stl', model_revision = model_revision + 1 WHERE id = ${requestId}`,
+    )
+    const unchanged = await repository.database
+      .select({ modelRevision: requests.modelRevision })
+      .from(requests)
+      .where(eq(requests.id, requestId))
+      .get()
+    // This release's measurement pass of the model it has, while a replacement is under way, is not the replacement.
+    const payload = {
+      kind: 'attach' as const,
+      uploadId: 'measured-upload',
+      ownerId: 'owner',
+      requestId,
+      partPath: 'uploads/measured-upload.part',
+      destinationPath: 'todo/bracket.stl',
+      fileName: 'bracket.stl',
+      replaced: [{ originalPath: 'todo/bracket.stl', trashPath: 'trash/measured/todo/bracket.stl' }],
+    }
+    await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
+    await repository.beginUploadOperation('measured', payload)
+    await repository.setModelDimensions(requestId, { widthMm: 40, depthMm: 40, heightMm: 12 }, 9000, 4200, ['geometry'])
+
+    expect({
+      unchanged,
+      measured: await repository.database
+        .select({ modelRevision: requests.modelRevision })
+        .from(requests)
+        .where(eq(requests.id, requestId))
+        .get(),
+    }).toEqual({ unchanged: { modelRevision: 0 }, measured: { modelRevision: 0 } })
+  })
+
+  it('has the trigger that raises model revisions once every migration has run', async () => {
+    const triggers =
+      backend === 'postgres'
+        ? await repository.database.all<{ name: string }>(
+            drizzleSql`SELECT tgname AS name FROM pg_trigger WHERE tgrelid = 'requests'::regclass AND NOT tgisinternal`,
+          )
+        : await repository.database.all<{ name: string }>(
+            drizzleSql`SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'requests'`,
+          )
+
+    expect(triggers).toEqual([{ name: 'requests_model_revision' }])
   })
 
   it('rejects upload completion data that differs from the stored operation payload', async () => {

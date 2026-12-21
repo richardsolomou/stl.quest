@@ -48,6 +48,12 @@ export const estimateJobs = sqliteTable(
     presetId: text('preset_id').notNull(),
     presetDigest: text('preset_digest').notNull(),
     modelPath: text('model_path').notNull(),
+    /**
+     * The request's model revision at the claim: the estimate describes that model, and is stale once the request has
+     * another. A job stored before this column, or written by a release that does not set it, takes -1, which no revision
+     * matches: whether it sliced the request's current model cannot be shown, so it is never current and never pairs.
+     */
+    modelRevision: integer('model_revision').notNull().default(-1),
     status: text({ enum: ['claimed', 'done', 'failed'] }).notNull(),
     attempts: integer().notNull(),
     claimedAt: integer('claimed_at').notNull(),

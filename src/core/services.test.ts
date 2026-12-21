@@ -4799,7 +4799,7 @@ describe('STLQuestService crash recovery', () => {
           return linked
         }
 
-        it('keeps counting a recorded plate once a request that had only a link gets a copied model', async () => {
+        it('leaves out a recorded plate once a request that had only a link gets a copied model', async () => {
           for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
           const linked = await recordedLinkedPrint()
           const payload: CopyModelOperation = {
@@ -4813,7 +4813,18 @@ describe('STLQuestService crash recovery', () => {
           await repository.beginOperation('copy-linked-model', payload, Date.now())
 
           expect(await repository.completeCopyModelOperation('copy-linked-model', payload)).toBe(true)
+          // The copied model may not be what the plate printed, so the plate stops counting, as for an uploaded one.
+          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'default', prints: 4 })
+        })
+
+        it('leaves out a recorded plate once a request that had only a link gets its first uploaded model', async () => {
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const linked = await recordedLinkedPrint()
           expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'calibrated', prints: 5 })
+
+          await replaceModel(linked)
+
+          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'default', prints: 4 })
         })
 
         it('leaves out a plate built before its print’s model was replaced, though recorded after', async () => {
@@ -4868,6 +4879,70 @@ describe('STLQuestService crash recovery', () => {
           const [report] = (await service.slicerEstimateReport(admin)).presets
 
           expect(report.estimated).toBe(1)
+          expect(report.accuracy).toEqual({ slicer: { prints: 0 }, geometry: { prints: 0 } })
+        })
+
+        it('compares a preset’s estimate of a replaced model with the plate the new model recorded', async () => {
+          const worker: Identity = { ...admin, role: 'requester', estimateWorker: true }
+          const [preset] = await service.createInventoryItem(
+            'quotingPresets',
+            {
+              id: 'pla',
+              name: 'X1C PLA',
+              engine: 'orcaslicer',
+              profiles: { machine: '{"printer_model":"X1C"}', process: '{"layer_height":"0.2"}', filament: '{"filament_type":["PLA"]}' },
+              digest: '',
+            },
+            admin,
+          )
+          const replaced = await squarePrint()
+          await replaceModel(replaced)
+          const claimed = await service.claimEstimate(worker)
+          await service.completeEstimate(
+            claimed!.job.id,
+            { seconds: 1_500, grams: 50, engineVersion: '2.5.4', presetDigest: preset.digest },
+            worker,
+          )
+
+          await recordAt120GramsPerHour(replaced)
+
+          expect((await service.slicerEstimateReport(admin)).presets[0].accuracy.slicer.prints).toBe(1)
+        })
+
+        it('never pairs a plate with the estimate of a model that replaced its own between the report’s reads', async () => {
+          const worker: Identity = { ...admin, role: 'requester', estimateWorker: true }
+          const [preset] = await service.createInventoryItem(
+            'quotingPresets',
+            {
+              id: 'pla',
+              name: 'X1C PLA',
+              engine: 'orcaslicer',
+              profiles: { machine: '{"printer_model":"X1C"}', process: '{"layer_height":"0.2"}', filament: '{"filament_type":["PLA"]}' },
+              digest: '',
+            },
+            admin,
+          )
+          async function slice(seconds: number) {
+            const claimed = await service.claimEstimate(worker)
+            await service.completeEstimate(
+              claimed!.job.id,
+              { seconds, grams: 50, engineVersion: '2.5.4', presetDigest: preset.digest },
+              worker,
+            )
+          }
+          const replaced = await squarePrint()
+          await slice(1_500)
+          await recordAt120GramsPerHour(replaced)
+          // The report has read the plate when the model is replaced and the new one estimated, before it reads estimates.
+          const readEstimates = repository.estimateJobsFor.bind(repository)
+          vi.spyOn(repository, 'estimateJobsFor').mockImplementationOnce(async (requestIds) => {
+            await replaceModel(replaced)
+            await slice(600)
+            return await readEstimates(requestIds)
+          })
+
+          const [report] = (await service.slicerEstimateReport(admin)).presets
+
           expect(report.accuracy).toEqual({ slicer: { prints: 0 }, geometry: { prints: 0 } })
         })
 

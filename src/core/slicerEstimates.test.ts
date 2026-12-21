@@ -32,6 +32,7 @@ const job = (extra: Partial<EstimateJob> = {}): EstimateJob => ({
   presetId: 'pla',
   presetDigest: 'd1',
   modelPath: 'r1/model.stl',
+  modelRevision: 0,
   status: 'done',
   attempts: 1,
   claimedAt: now - 1000,
@@ -41,6 +42,7 @@ const job = (extra: Partial<EstimateJob> = {}): EstimateJob => ({
 const candidate = (extra: Partial<EstimateCandidate> = {}): EstimateCandidate => ({
   requestId: 'r1',
   filePath: 'r1/model.stl',
+  modelRevision: 0,
   ...extra,
 })
 const claimOf = (candidates: EstimateCandidate[], presets = [preset]) => nextEstimateClaim(candidates, presets, printTypes, now)
@@ -50,8 +52,12 @@ describe('estimateModelPath', () => {
     expect([
       estimateModelPath({ filePath: 'a/model.STL' }),
       estimateModelPath({ filePath: 'a/model.obj' }),
-      estimateModelPath({ filePath: 'a/part.step', meshPath: 'a/part.mesh.stl' }),
-    ]).toEqual(['a/model.STL', 'a/model.obj', 'a/part.mesh.stl'])
+      estimateModelPath({ filePath: 'a/part.step', meshPath: 'meshes/part.stl' }),
+    ]).toEqual(['a/model.STL', 'a/model.obj', 'meshes/part.stl'])
+  })
+
+  it('slices no mesh tessellated from another CAD model than the one the request has', () => {
+    expect(estimateModelPath({ filePath: 'a/second.step', meshPath: 'meshes/first.stl' })).toBeUndefined()
   })
 
   it('leaves out 3MF, a CAD model not tessellated yet, and a request without a model', () => {
@@ -66,7 +72,7 @@ describe('estimateModelPath', () => {
 describe('nextEstimateClaim', () => {
   it('claims a request without an estimate with its preset, model, and digest', () => {
     expect(claimOf([candidate()])).toEqual({
-      claim: { requestId: 'r1', presetId: 'pla', presetDigest: 'd1', modelPath: 'r1/model.stl', attempts: 1 },
+      claim: { requestId: 'r1', presetId: 'pla', presetDigest: 'd1', modelPath: 'r1/model.stl', modelRevision: 0, attempts: 1 },
       abandoned: [],
     })
   })
@@ -101,6 +107,13 @@ describe('nextEstimateClaim', () => {
     expect(claimOf([candidate({ filePath: 'r1/new.stl', job: job() })]).claim?.modelPath).toBe('r1/new.stl')
   })
 
+  it('claims again once the request has another model at the same path, stamping its revision', () => {
+    expect(claimOf([candidate({ modelRevision: 2, job: job({ modelRevision: 1 }) })]).claim).toMatchObject({
+      modelRevision: 2,
+      attempts: 1,
+    })
+  })
+
   it('claims a request whose claim ran out, counting the attempt', () => {
     const expired = job({ status: 'claimed', attempts: 1, leaseExpiresAt: now })
 
@@ -111,7 +124,7 @@ describe('nextEstimateClaim', () => {
     const exhausted = job({ id: 'stuck', status: 'claimed', attempts: MAX_ESTIMATE_ATTEMPTS, leaseExpiresAt: now - 1 })
 
     expect(claimOf([candidate({ job: exhausted }), candidate({ requestId: 'r2', filePath: 'r2/model.stl' })])).toEqual({
-      claim: { requestId: 'r2', presetId: 'pla', presetDigest: 'd1', modelPath: 'r2/model.stl', attempts: 1 },
+      claim: { requestId: 'r2', presetId: 'pla', presetDigest: 'd1', modelPath: 'r2/model.stl', modelRevision: 0, attempts: 1 },
       abandoned: ['stuck'],
     })
   })
@@ -130,7 +143,7 @@ describe('workerConnected', () => {
 
 describe('requestSlicerEstimate', () => {
   const shown = (row?: EstimateJob, extra: Partial<EstimateCandidate> & { archived?: boolean } = {}, presets = [preset]) =>
-    requestSlicerEstimate({ filePath: 'r1/model.stl', ...extra }, row, presets, printTypes, now)
+    requestSlicerEstimate({ filePath: 'r1/model.stl', modelRevision: 0, ...extra }, row, presets, printTypes, now)
 
   it('shows the estimate made for the model and preset the request has now', () => {
     expect(shown(job({ seconds: 600, grams: 5, engineVersion: '2.5.4', completedAt: now }))).toEqual({
@@ -149,9 +162,11 @@ describe('requestSlicerEstimate', () => {
       shown(undefined),
       shown(job({ presetDigest: 'old', seconds: 600, grams: 5 })),
       shown(job({ modelPath: 'r1/old.stl', seconds: 600, grams: 5 })),
+      shown(job({ modelRevision: 1, seconds: 600, grams: 5 }), { modelRevision: 2 }),
       shown(job({ status: 'claimed' })),
       shown(job({ status: 'claimed', leaseExpiresAt: now })),
     ]).toEqual([
+      { presetId: 'pla', status: 'waiting' },
       { presetId: 'pla', status: 'waiting' },
       { presetId: 'pla', status: 'waiting' },
       { presetId: 'pla', status: 'waiting' },
@@ -175,6 +190,8 @@ describe('requestSlicerEstimate', () => {
 describe('presetEstimateReports', () => {
   const recorded = (requestId: string, amount: number, minutes: number, extra: Partial<RecordedPrint> = {}): RecordedPrint => ({
     requestId,
+    modelRevision: 0,
+    modelRevisionVerified: true,
     printType: 'filament',
     amount,
     minutes,
@@ -210,6 +227,39 @@ describe('presetEstimateReports', () => {
     expect(report.accuracy.slicer.minutes?.p90).toBeCloseTo(0.16)
     expect(report.accuracy.slicer.material?.median).toBeCloseTo(0.1)
     expect(report.accuracy.slicer.material?.p90).toBeCloseTo(0.18)
+  })
+
+  it('compares a print only with an estimate of the model revision it printed', () => {
+    const [report] = presetEstimateReports(
+      [preset],
+      [{ presetId: 'pla', presetDigest: 'd1', status: 'done', count: 2 }],
+      [
+        job({ requestId: 'r1', modelRevision: 2, seconds: 60, grams: 1 }),
+        job({ requestId: 'r2', modelRevision: 1, seconds: 60, grams: 1 }),
+      ],
+      [recorded('r1', 1, 1, { modelRevision: 1 }), recorded('r2', 2, 2, { modelRevision: 1 })],
+      geometry,
+    )
+
+    expect(report.accuracy).toEqual({
+      slicer: { prints: 1, minutes: { median: 0.5, p90: 0.5 }, material: { median: 0.5, p90: 0.5 } },
+      geometry: { prints: 1 },
+    })
+  })
+
+  it('compares no print whose plate predates a verified revision, even beside an estimate of that revision', () => {
+    const [report] = presetEstimateReports(
+      [preset],
+      [{ presetId: 'pla', presetDigest: 'd1', status: 'done', count: 2 }],
+      [job({ requestId: 'r1', seconds: 60, grams: 1 }), job({ requestId: 'r2', seconds: 60, grams: 1 })],
+      [recorded('r1', 1, 1, { modelRevisionVerified: false }), recorded('r2', 2, 2)],
+      geometry,
+    )
+
+    expect(report.accuracy).toEqual({
+      slicer: { prints: 1, minutes: { median: 0.5, p90: 0.5 }, material: { median: 0.5, p90: 0.5 } },
+      geometry: { prints: 1 },
+    })
   })
 
   it('leaves out estimates of other presets, earlier profiles, and failures', () => {

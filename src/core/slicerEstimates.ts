@@ -1,5 +1,5 @@
 import { API_TOKEN_USE_RESOLUTION_MS } from './apiTokens'
-import { isTessellatedFormat, modelFormat } from './assetKeys'
+import { isTessellatedFormat, meshKey, modelFormat } from './assetKeys'
 import { errorSpread, type EstimateError, type RecordedPrint } from './estimateCalibration'
 import { quotingPresetFor, type QuotingPreset } from './quotingPresets'
 import type { PrintType } from './types'
@@ -42,6 +42,11 @@ export type EstimateJob = {
   presetDigest: string
   /** The model asset sliced; the estimate is stale once the model moves, and is deleted when it is replaced in place. */
   modelPath: string
+  /**
+   * The request's model revision at the claim (see `requests.model_revision`): the estimate describes that model, so it
+   * is stale once the request has another, and is compared only with plates the same model printed.
+   */
+  modelRevision: number
   status: EstimateJobStatus
   attempts: number
   claimedAt: number
@@ -61,23 +66,41 @@ export type EstimateCandidate = {
   meshPath?: string
   printerId?: string
   requestedPrintType?: PrintType
+  /** Rises with each model the request gets, so an estimate or plate of an earlier one can tell it is not current. */
+  modelRevision: number
   job?: EstimateJob
 }
 
-/** The asset a worker slices for a request: an STL or OBJ as uploaded, or a CAD model's tessellated STL. */
+/**
+ * The asset a worker slices for a request: an STL or OBJ as uploaded, or a CAD model's tessellated STL once it is the
+ * mesh of the model the request has now. A mesh kept from another file, as a request whose model was put on twice at once
+ * could have been left with, is never sliced for it.
+ */
 export function estimateModelPath(request: { filePath?: string; meshPath?: string }) {
   if (!request.filePath) return undefined
   const format = modelFormat(request.filePath)
-  if (isTessellatedFormat(format)) return request.meshPath
+  if (isTessellatedFormat(format)) return request.meshPath === meshKey(request.filePath) ? request.meshPath : undefined
   return format && SLICED_FORMATS.has(format) ? request.filePath : undefined
 }
 
 /** Whether an estimate row was made for this model and preset, so a new claim would only repeat it. */
-export function estimateIsCurrent(job: EstimateJob, preset: Pick<QuotingPreset, 'id' | 'digest'>, modelPath: string) {
-  return job.presetId === preset.id && job.presetDigest === preset.digest && job.modelPath === modelPath
+export function estimateIsCurrent(job: EstimateJob, { preset, modelPath, modelRevision }: EstimateTarget) {
+  return (
+    job.presetId === preset.id && job.presetDigest === preset.digest && job.modelPath === modelPath && job.modelRevision === modelRevision
+  )
 }
 
-export type EstimateClaim = { requestId: string; presetId: string; presetDigest: string; modelPath: string; attempts: number }
+export type EstimateClaim = {
+  requestId: string
+  presetId: string
+  presetDigest: string
+  modelPath: string
+  modelRevision: number
+  attempts: number
+}
+
+/** The model a request is estimated from, at its revision, and the preset it is sliced with. */
+export type EstimateTarget = { modelPath: string; modelRevision: number; preset: Pick<QuotingPreset, 'id' | 'digest'> }
 
 /**
  * What a request is estimated with as it stands: the model a worker slices and the preset it is sliced with. Undefined
@@ -88,12 +111,12 @@ export function estimateTarget(
   request: Omit<EstimateCandidate, 'requestId' | 'job'>,
   presets: QuotingPreset[],
   printTypes: Map<string, PrintType>,
-): { modelPath: string; preset: QuotingPreset } | undefined {
+): (EstimateTarget & { preset: QuotingPreset }) | undefined {
   const printType = (request.printerId && printTypes.get(request.printerId)) || request.requestedPrintType
   if (printType === 'resin') return undefined
   const modelPath = estimateModelPath(request)
   const preset = modelPath && quotingPresetFor(request, presets)
-  return modelPath && preset ? { modelPath, preset } : undefined
+  return modelPath && preset ? { modelPath, modelRevision: request.modelRevision, preset } : undefined
 }
 
 /**
@@ -111,9 +134,9 @@ export function nextEstimateClaim(
   for (const candidate of candidates) {
     const target = estimateTarget(candidate, presets, printTypes)
     if (!target) continue
-    const { modelPath, preset } = target
+    const { modelPath, modelRevision, preset } = target
     const { job } = candidate
-    const current = job && estimateIsCurrent(job, preset, modelPath)
+    const current = job && estimateIsCurrent(job, target)
     let attempts = 1
     if (job && current) {
       if (job.status !== 'claimed' || job.leaseExpiresAt > now) continue
@@ -124,7 +147,7 @@ export function nextEstimateClaim(
       attempts = job.attempts + 1
     }
     return {
-      claim: { requestId: candidate.requestId, presetId: preset.id, presetDigest: preset.digest, modelPath, attempts },
+      claim: { requestId: candidate.requestId, presetId: preset.id, presetDigest: preset.digest, modelPath, modelRevision, attempts },
       abandoned,
     }
   }
@@ -171,7 +194,7 @@ export function requestSlicerEstimate(
   const target = estimateTarget(request, presets, printTypes)
   if (!target) return undefined
   const presetId = target.preset.id
-  const current = job && estimateIsCurrent(job, target.preset, target.modelPath) ? job : undefined
+  const current = job && estimateIsCurrent(job, target) ? job : undefined
   if (current?.status === 'done' && current.seconds !== undefined && current.grams !== undefined)
     return {
       presetId,
@@ -216,6 +239,8 @@ export type PresetEstimateReport = {
  * its material against the slicer's grams. `geometryError` measures the geometry estimate on the same prints, each as
  * on new work (see `heldOutEstimateError`).
  * Estimates made with a preset's earlier profiles are left out, as they say nothing of how it slices now.
+ * A print counts only beside an estimate of the model revision it printed, and only when that revision is verified: a
+ * plate stored before the revision rose on every model change can share it with a model it never printed.
  */
 export function presetEstimateReports(
   presets: QuotingPreset[],
@@ -237,6 +262,11 @@ export function presetEstimateReports(
         job?.status === 'done' &&
         job.presetId === preset.id &&
         job.presetDigest === preset.digest &&
+        // The plate and the estimate must describe the same model: the two are read apart, and a model can be replaced
+        // and estimated again between the reads.
+        job.modelRevision === print.modelRevision &&
+        // A plate stored before every model change raised the revision can share its revision with another model.
+        print.modelRevisionVerified &&
         job.seconds !== undefined &&
         job.grams !== undefined
       return sliced ? [{ print, minutes: job.seconds! / 60, grams: job.grams! }] : []

@@ -1012,6 +1012,13 @@ export type Repository = Omit<AsyncRepositoryShape, 'getSetting'> & {
   estimateJob(id: string): Promise<{ job: EstimateJob; current: EstimateJobState } | undefined>
   /** The estimate rows of the named requests, one at most for each. */
   estimateJobsFor(requestIds: string[]): Promise<EstimateJob[]>
+  /**
+   * One request as an estimate sees it, with its estimate row, in one read, so the row is weighed against the model
+   * revision it was read with. Undefined when the request is gone.
+   */
+  requestEstimate(
+    id: string,
+  ): Promise<{ request: Omit<EstimateCandidate, 'requestId' | 'job'> & { archived: boolean }; job?: EstimateJob } | undefined>
   /** How many estimate rows each preset digest has, by status and failure. */
   estimateJobCounts(): Promise<EstimateJobCount[]>
   /**

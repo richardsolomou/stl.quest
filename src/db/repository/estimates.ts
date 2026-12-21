@@ -10,6 +10,7 @@ export const estimateRequestColumns = {
   meshPath: requests.meshPath,
   printerId: requests.printerId,
   printType: requests.printType,
+  modelRevision: requests.modelRevision,
 }
 
 export function estimateRequest(row: {
@@ -17,8 +18,10 @@ export function estimateRequest(row: {
   meshPath: string | null
   printerId: string | null
   printType: 'resin' | 'filament' | null
+  modelRevision: number
 }): Omit<EstimateCandidate, 'requestId' | 'job'> {
   return {
+    modelRevision: row.modelRevision,
     ...(row.filePath !== null && { filePath: row.filePath }),
     ...(row.meshPath !== null && { meshPath: row.meshPath }),
     ...(row.printerId !== null && { printerId: row.printerId }),
@@ -33,6 +36,7 @@ export function estimateJob(row: Row): EstimateJob {
     presetId: row.presetId,
     presetDigest: row.presetDigest,
     modelPath: row.modelPath,
+    modelRevision: row.modelRevision,
     status: row.status,
     attempts: row.attempts,
     claimedAt: row.claimedAt,

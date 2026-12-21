@@ -421,6 +421,13 @@
       "when": 1797821611067,
       "tag": "0060_plate_model_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797834429834,
+      "tag": "0061_model_revision_stamps",
+      "breakpoints": true
     }
   ]
 }
