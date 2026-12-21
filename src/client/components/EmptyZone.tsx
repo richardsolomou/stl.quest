@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowDown, ArrowLeft, Plus, UserPlus } from 'lucide-react'
+import { ArrowLeft, Plus, UserPlus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button, buttonVariants } from '@/components/ui/button'
 
@@ -9,7 +9,7 @@ const slot = 'rounded-[3px] border-2 border-dashed border-foreground/25 text-sm 
 
 /** Each rail ticket carries its stretch of rail, so an empty rail still hangs. */
 export const railStretch =
-  'relative @min-[960px]:before:absolute @min-[960px]:before:-inset-x-2 @min-[960px]:before:-top-[11px] @min-[960px]:before:h-1.5 @min-[960px]:before:bg-rail/70'
+  'relative @min-[1200px]:before:absolute @min-[1200px]:before:-inset-x-2 @min-[1200px]:before:-top-[11px] @min-[1200px]:before:h-1.5 @min-[1200px]:before:bg-rail/70'
 
 /** An empty queue: what lands there, with the add action, and on a brand-new board a welcome title. */
 export function EmptyQueue({
@@ -50,40 +50,18 @@ export function EmptyQueue({
   )
 }
 
-/**
- * An empty up next, with a pointer back to the queue when it has prints: in a narrow lane a ghost lead ticket on its
- * stretch of rail, and on a wide board a muted line above the queue it points down to.
- */
-export function EmptyRail({ hint, nudge, stacked = false }: { hint: string; nudge?: string; stacked?: boolean }) {
-  // On the wide workbench an empty up next folds to its heading and a line, so the queue below keeps the column.
-  if (stacked)
-    return (
-      <div className="flex flex-col gap-1 px-1 text-sm text-pretty text-muted-foreground">
-        <p>{hint}</p>
-        {nudge && (
-          <p className="flex items-start gap-1.5">
-            <ArrowDown aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span>{nudge}</span>
-          </p>
-        )}
-      </div>
-    )
+/** An empty up next: a ghost ticket holding the line that says what lands there, with a pointer back to the queue when it has prints. */
+export function EmptyRail({ hint, nudge }: { hint: string; nudge?: string }) {
   return (
-    <>
-      <div className={cn(railStretch, '@min-[960px]:max-w-[16rem] @min-[960px]:flex-[1_1_13rem]')}>
-        <span
-          aria-hidden="true"
-          className="absolute -top-3 left-1/2 hidden h-4 w-8 -translate-x-1/2 rounded-[3px] border border-foreground/25 bg-rail @min-[960px]:block"
-        />
-        <p className={cn(slot, 'flex min-h-24 items-center px-3 pt-4 pb-3 text-pretty @min-[960px]:min-h-36')}>{hint}</p>
-      </div>
+    <div className="flex flex-col gap-2">
+      <p className={cn(slot, 'flex min-h-24 items-center px-3 py-3 text-pretty')}>{hint}</p>
       {nudge && (
-        <p className="flex items-start gap-1.5 px-1 text-sm text-muted-foreground @min-[960px]:max-w-[16rem] @min-[960px]:flex-[1_1_9.5rem] @min-[960px]:self-center">
+        <p className="flex items-start gap-1.5 px-1 text-sm text-muted-foreground">
           <ArrowLeft aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span className="text-pretty">{nudge}</span>
         </p>
       )}
-    </>
+    </div>
   )
 }
 
@@ -111,8 +89,7 @@ export function AddPrintersLink({ label }: { label: string }) {
   )
 }
 
-/** An empty shelf: a slip-shaped slot holding the one line that says what lands there, or the line alone when folded. */
-export function EmptyShelf({ hint, folded = false }: { hint: string; folded?: boolean }) {
-  if (folded) return <p className="px-1 text-sm text-pretty text-muted-foreground">{hint}</p>
+/** An empty shelf: a slip-shaped slot holding the one line that says what lands there. */
+export function EmptyShelf({ hint }: { hint: string }) {
   return <p className={cn(slot, 'px-2.5 py-2 text-pretty')}>{hint}</p>
 }

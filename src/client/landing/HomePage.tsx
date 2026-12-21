@@ -223,8 +223,8 @@ export function HomePage() {
                 One board, five stages
               </h2>
               <p className="mt-4 text-[0.95rem] leading-relaxed text-muted-foreground">
-                The board is laid out like an expo pass: what to print next hangs in the middle, every printer shows what it is doing, and
-                finished prints wait for pickup on the right.
+                Every stage has its own column, read left to right: the queue, what to print next in firing order, every printer and what it
+                is doing, then finishing and the prints waiting for pickup.
               </p>
             </header>
             <figure className="relative min-w-0 lg:pb-10">
@@ -235,7 +235,7 @@ export function HomePage() {
                   width={2000}
                   height={1250}
                   sizes="(min-width: 1296px) 56rem, (min-width: 1024px) 70vw, 100vw"
-                  alt="The STL Quest board for a print farm: the queue on the left, tickets hanging in firing order with printers idle and busy above them, and finishing and ready shelves on the right."
+                  alt="The STL Quest board for a print farm in five columns: the queue, up next in firing order, printers idle and busy, finishing, and prints ready for pickup."
                 />
               </div>
               <div className="mx-auto w-[14rem] overflow-hidden rounded-[1.4rem] border-[5px] border-shell shadow-2xl ring-1 ring-foreground/10 sm:hidden lg:absolute lg:-left-8 lg:-bottom-2 lg:block lg:w-[11.5rem] xl:w-[13rem]">

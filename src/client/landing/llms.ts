@@ -34,7 +34,7 @@ STL Quest replaces spreadsheets and chat threads for hobbyists printing for frie
 
 ## What it does
 
-- The board: the queue as a backlog, tickets hanging in firing order, printing grouped by printer with idle printers flagged, and finished prints grouped by who is collecting them. It works on phones as well as desktops.
+- The board: one column per stage, with the queue as a backlog, up next in firing order, printing grouped by printer with idle printers flagged, and finished prints grouped by who is collecting them. It works on phones as well as desktops.
 - Catalogues: printers, resins, filaments (from SpoolmanDB, with every colour), equipment, wear parts for each printer model, and supplies such as wash fluids and gloves ship with the app, so operators pick products instead of typing specifications and enter only their own prices.
 - Quotes: a calculator turns the slicer's material and print time into a suggested price from printer, material, wear-part, electricity, and labour costs, and prices a batch of prints selected on the board.
 - Public request form, off until an admin opens it: a link anyone can send a request through without an account, by uploading a model or linking one, with an instant estimate from the quote calculator when the operator chooses to show prices. It can be embedded on any website, and requests from it land in the queue with the visitor's contact and the estimate they saw.
