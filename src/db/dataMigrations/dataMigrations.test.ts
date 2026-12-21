@@ -324,6 +324,7 @@ describe.each(backends)('upgrading stored inventory (%s)', (dialect) => {
         '0007_store_connection_duplicates',
         '0008_closed_request_forms',
         '0009_native_social_sign_in_off',
+        '0010_estimate_model_revisions',
       ],
       printers: [resin],
     })

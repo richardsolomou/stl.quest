@@ -185,7 +185,7 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": 0
+          "default": -1
         },
         "status": {
           "name": "status",

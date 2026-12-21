@@ -4012,8 +4012,8 @@ export class DrizzleRepository implements Repository {
         .delete(estimateJobs)
         .where(and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.requestId, requestId)))
         .run()
-      // The revision was read under the workspace lock, which a model's attach also takes, so it names the model at
-      // `modelPath` now; an attach that follows deletes this claim.
+      // The claim records the revision it read with `modelPath`: a later model raises the request's revision, which makes
+      // this claim stale.
       const [row] = await tx
         .insert(estimateJobs)
         .values({ workspaceId, requestId, presetId, presetDigest, modelPath, modelRevision, status: 'claimed', attempts, ...claim })
@@ -6153,8 +6153,7 @@ export class DrizzleRepository implements Repository {
   async completeAttachOperation(id: string, payload: AttachOperation) {
     return await this.database.transaction(async (tx) => {
       // A live completion and a start-up replay of the same upload can run at once. Under the lock the second reads the
-      // upload the first completed, rather than putting the model on again and starting another model revision. The
-      // lock also keeps an estimate claim from reading the request between the model and its revision.
+      // upload the first completed, rather than putting the model on again and starting another model revision.
       await this.lockWorkspace(tx, await this.workspace())
       const operation = await this.operationForCompletion(tx, id, 'attach')
       if (!operation) throw new Error('attach operation is missing')

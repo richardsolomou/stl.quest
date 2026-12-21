@@ -1,4 +1,4 @@
-ALTER TABLE "estimate_jobs" ADD COLUMN "model_revision" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "estimate_jobs" ADD COLUMN "model_revision" integer DEFAULT -1 NOT NULL;--> statement-breakpoint
 -- Every statement that writes a request's file name puts a model on it, so the request starts a new model revision,
 -- whichever release wrote it. drizzle-kit does not know of triggers or functions.
 CREATE FUNCTION "requests_model_revision"() RETURNS trigger LANGUAGE plpgsql AS $$

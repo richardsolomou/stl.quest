@@ -16,7 +16,7 @@ describe('SQLiteBackend', () => {
     backend.close()
   })
 
-  it('keeps the estimates and model revisions the release before wrote, and counts that release’s model writes', async () => {
+  it('stamps the estimates the release before wrote with their model’s revision, and counts that release’s writes after a rollback', async () => {
     const backend = new SQLiteBackend(createDatabase(':memory:'))
     await backend.migrateSchema('plate_model_revision')
     // Raw SQL, as the release before estimate revisions stored them: one request replaced once, one never.
@@ -38,19 +38,32 @@ describe('SQLiteBackend', () => {
         ('farm', 'job-original', 'original', 'pla', 'd', 'todo/b.stl', 'done', 1, 2, 3, 600, 5)
     `)
 
-    await backend.migrateSchema()
-    // That release, run again after a rollback: it replaces a model and moves another between stages.
+    await backend.initialize({ info: () => undefined, warn: () => undefined })
+    const stamped = await backend.database.all(sql`SELECT id, model_revision FROM estimate_jobs ORDER BY id`)
+    // That release, run again after a rollback: it replaces a model, dropping its estimate, and slices the new model
+    // without a revision; and it moves another model between stages.
     await backend.database.run(sql`UPDATE requests SET file_name = 'b.stl', file_path = 'todo/b.stl', updated_at = 4 WHERE id = 'original'`)
+    await backend.database.run(sql`DELETE FROM estimate_jobs WHERE id = 'job-original'`)
+    await backend.database.run(sql`
+      INSERT INTO estimate_jobs (workspace_id, id, request_id, preset_id, preset_digest, model_path, status, attempts, claimed_at, lease_expires_at, seconds, grams)
+      VALUES ('farm', 'job-original-again', 'original', 'pla', 'd', 'todo/b.stl', 'done', 1, 5, 6, 900, 7)
+    `)
     await backend.database.run(sql`UPDATE requests SET file_path = 'done/a.stl', updated_at = 4 WHERE id = 'replaced'`)
 
     expect({
-      // Each estimate reads as made for the first revision, so the replaced request's is sliced again.
+      // Each estimate that release left describes its request's model as it stands.
+      stamped,
+      // One it writes after the rollback matches no revision, so it never pairs with a plate and is sliced again.
       jobs: await backend.database.all(sql`SELECT id, model_revision FROM estimate_jobs ORDER BY id`),
       requests: await backend.database.all(sql`SELECT id, model_revision FROM requests ORDER BY id`),
     }).toEqual({
-      jobs: [
+      stamped: [
         { id: 'job-original', model_revision: 0 },
-        { id: 'job-replaced', model_revision: 0 },
+        { id: 'job-replaced', model_revision: 1 },
+      ],
+      jobs: [
+        { id: 'job-original-again', model_revision: -1 },
+        { id: 'job-replaced', model_revision: 1 },
       ],
       requests: [
         { id: 'original', model_revision: 1 },
