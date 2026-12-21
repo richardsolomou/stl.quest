@@ -1706,7 +1706,7 @@ export const settings: typeof en = {
       time: 'Druckzeit',
       material: 'Filament',
       spread: (median: string, p90: string) => `${median} % · ${p90} %`,
-      hint: 'Wie weit Schätzungen von den erfassten Platten abweichen: die Hälfte innerhalb der ersten Zahl, 9 von 10 innerhalb der zweiten.',
+      hint: 'Wie weit Schätzungen von den erfassten Platten abweichen: die Hälfte innerhalb der ersten Zahl, 9 von 10 innerhalb der zweiten. Die Geometrie-Schätzung jedes Drucks ist ohne die eigenen Platten dieser Anfrage kalibriert, wie bei neuen Aufträgen.',
     },
     failures: {
       unsupported_model: 'Modell nicht unterstützt',

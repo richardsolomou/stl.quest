@@ -4,10 +4,12 @@ import {
   calibratedPrintEstimate,
   calibrationReport,
   estimateError,
+  heldOutEstimateError,
   pinnedRateEntry,
   recordedPrints,
   type CalibrationPrinter,
   type PrintGeometry,
+  type RecordedPrint,
   type RecordedPlateItem,
 } from './estimateCalibration'
 import type { PlateItem, PlateRecording } from './plates'
@@ -272,6 +274,56 @@ describe('estimate error', () => {
     expect(estimateError([], settings, calibrateEstimates([], [], settings))).toEqual({ prints: 0 })
   })
 })
+
+describe('held-out estimate error', () => {
+  /** What the estimate of each print's request would be if its own plates had never been recorded. */
+  const refitWithout = (prints: RecordedPrint[], measured: RecordedPrint[], printers: CalibrationPrinter[]) =>
+    measured.map((print) => {
+      const others = prints.filter(({ requestId }) => requestId !== print.requestId)
+      return estimateError([print], settings, calibrateEstimates(others, printers, settings))
+    })
+
+  it('measures each print with the calibration fitted on every other request’s plates', () => {
+    // Twelve models on a fast printer, the first one printed a second time and slower; five on a slow printer, so holding
+    // one of them out drops it below the prints a rate needs.
+    const prints = recordedPrints([
+      ...slicedOn('fast', 140, 6, 12),
+      ...plate([{ requestId: 'model-0', copies: 1, amount: 30, minutes: 40 }], {}, 'fast'),
+      ...slicedOn('slow', 22, 30, 5),
+    ])
+    const printers = [fast, slow]
+    const measured = prints.filter(({ requestId }) => ['model-0', 'model-3', 'model-5'].includes(requestId))
+
+    const error = heldOutEstimateError(prints, measured, printers, settings)
+
+    const expected = refitWithout(prints, measured, printers)
+    const errors = (key: 'minutes' | 'material') => expected.map((each) => each[key]!.median).sort((left, right) => left - right)
+    expect(error.prints).toBe(measured.length)
+    expect(error.minutes!.median).toBeCloseTo(median(errors('minutes')), 9)
+    expect(error.material!.median).toBeCloseTo(median(errors('material')), 9)
+    expect(error.minutes!.median).toBeGreaterThan(
+      estimateError(measured, settings, calibrateEstimates(prints, printers, settings)).minutes!.median,
+    )
+  })
+
+  it('keeps an operator’s pinned rate however few prints are left', () => {
+    const prints = recordedPrints(slicedOn('fast', 120, 10, 5))
+    const pinned = [{ ...fast, pinnedGramsPerHour: 120 }]
+
+    const error = heldOutEstimateError(prints, prints, pinned, settings)
+
+    expect(error).toEqual(estimateError(prints, settings, calibrateEstimates([], pinned, settings)))
+  })
+
+  it('reports no figures without measured prints', () => {
+    expect(heldOutEstimateError(recordedPrints(slicedOn('fast', 120, 10, 6)), [], [fast], settings)).toEqual({ prints: 0 })
+  })
+})
+
+function median(sorted: number[]) {
+  const middle = (sorted.length - 1) / 2
+  return (sorted[Math.floor(middle)] + sorted[Math.ceil(middle)]) / 2
+}
 
 describe('calibration report', () => {
   const named = [

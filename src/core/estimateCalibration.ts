@@ -110,23 +110,77 @@ export function calibrateEstimates(
   printers: CalibrationPrinter[],
   settings: MaterialEstimateSettings,
 ): EstimateCalibration {
+  return calibrationFrom(fitTotals(prints, settings), printers)
+}
+
+/**
+ * What the fit sums from recorded prints: per printer, the prints its extrusion timed and what they laid down in how
+ * long; per print type, the prints with a modelled amount and what they used beside it. Being sums, one request's share
+ * can be taken back out without fitting again.
+ */
+type FitTotals = {
+  printers: Map<string, { prints: number; grams: number; minutes: number }>
+  printTypes: Map<PrintType, { prints: number; recorded: number; modelled: number }>
+}
+
+function fitTotals(prints: RecordedPrint[], settings: MaterialEstimateSettings): FitTotals {
+  const totals: FitTotals = { printers: new Map(), printTypes: new Map() }
+  for (const print of prints) {
+    if (print.printerId && print.printType === 'filament' && extrusionBound(print)) {
+      const printer = totals.printers.get(print.printerId) ?? { prints: 0, grams: 0, minutes: 0 }
+      totals.printers.set(print.printerId, {
+        prints: printer.prints + 1,
+        grams: printer.grams + print.amount,
+        minutes: printer.minutes + print.minutes,
+      })
+    }
+    const modelled = modelMaterial(print, settings)
+    if (positive(modelled)) {
+      const printType = totals.printTypes.get(print.printType) ?? { prints: 0, recorded: 0, modelled: 0 }
+      totals.printTypes.set(print.printType, {
+        prints: printType.prints + 1,
+        recorded: printType.recorded + (print.amount - perPartMaterial(print.printType, settings)),
+        modelled: printType.modelled + modelled,
+      })
+    }
+  }
+  return totals
+}
+
+/**
+ * The totals of `all` without those of `part`, which must be summed from a subset of the prints `all` was, kept only
+ * for the printers in `printerIds`.
+ */
+function withoutTotals(all: FitTotals, part: FitTotals, printerIds: string[]): FitTotals {
+  return {
+    printers: new Map(
+      printerIds.flatMap((id) => {
+        const total = all.printers.get(id)
+        return total ? [[id, less(total, part.printers.get(id))] as const] : []
+      }),
+    ),
+    printTypes: new Map([...all.printTypes].map(([printType, total]) => [printType, less(total, part.printTypes.get(printType))])),
+  }
+}
+
+function less<T extends Record<string, number>>(whole: T, share: T | undefined): T {
+  if (!share) return whole
+  return Object.fromEntries(Object.entries(whole).map(([key, value]) => [key, value - share[key]])) as T
+}
+
+function calibrationFrom(totals: FitTotals, printers: CalibrationPrinter[]): EstimateCalibration {
   const throughput = (printer: CalibrationPrinter): PrinterThroughput => {
-    const own = prints.filter((print) => print.printerId === printer.id && print.printType === 'filament' && extrusionBound(print))
-    if (positive(printer.pinnedGramsPerHour)) return { source: 'pinned', gramsPerHour: printer.pinnedGramsPerHour, prints: own.length }
-    if (own.length < CALIBRATED_PRINTER_MIN_PRINTS) return { source: 'default', prints: own.length }
-    const grams = sum(own.map(({ amount }) => amount))
-    const hours = sum(own.map(({ minutes }) => minutes)) / 60
-    return { source: 'calibrated', gramsPerHour: grams / hours, prints: own.length }
+    const own = totals.printers.get(printer.id) ?? { prints: 0, grams: 0, minutes: 0 }
+    if (positive(printer.pinnedGramsPerHour)) return { source: 'pinned', gramsPerHour: printer.pinnedGramsPerHour, prints: own.prints }
+    if (own.prints < CALIBRATED_PRINTER_MIN_PRINTS) return { source: 'default', prints: own.prints }
+    return { source: 'calibrated', gramsPerHour: own.grams / (own.minutes / 60), prints: own.prints }
   }
   const allowance = (printType: PrintType) => {
-    const fitted = prints.flatMap((print) => {
-      const modelled = print.printType === printType ? modelMaterial({ ...print, printType }, settings) : undefined
-      return positive(modelled) ? [{ recorded: print.amount - perPartMaterial(printType, settings), modelled }] : []
-    })
-    if (fitted.length < CALIBRATED_WASTE_MIN_PRINTS) return []
+    const fitted = totals.printTypes.get(printType)
+    if (!fitted || fitted.prints < CALIBRATED_WASTE_MIN_PRINTS) return []
     const { min, max } = MATERIAL_ESTIMATE_LIMITS.supportsAndWastePercent
-    const percent = (sum(fitted.map(({ recorded }) => recorded)) / sum(fitted.map(({ modelled }) => modelled)) - 1) * 100
-    return [[printType, { percent: Math.min(max, Math.max(min, percent)), prints: fitted.length }] as const]
+    const percent = (fitted.recorded / fitted.modelled - 1) * 100
+    return [[printType, { percent: Math.min(max, Math.max(min, percent)), prints: fitted.prints }] as const]
   }
   return {
     printers: Object.fromEntries(
@@ -210,8 +264,51 @@ export function estimateError(
   settings: MaterialEstimateSettings,
   calibration: EstimateCalibration,
 ): EstimateError {
+  return errorAgainst(prints, (print) => calibratedPrintEstimate(print, settings, calibration))
+}
+
+/**
+ * The error of the geometry estimate on each `measured` print as on new work: calibrated on every recorded print in
+ * `prints` except its own request's, so no print is measured with a calibration it helped fit.
+ */
+export function heldOutEstimateError(
+  prints: RecordedPrint[],
+  measured: RecordedPrint[],
+  printers: CalibrationPrinter[],
+  settings: MaterialEstimateSettings,
+): EstimateError {
+  const all = fitTotals(prints, settings)
+  const byRequest = new Map<string, RecordedPrint[]>()
+  for (const print of prints) {
+    const own = byRequest.get(print.requestId)
+    if (own) own.push(print)
+    else byRequest.set(print.requestId, [print])
+  }
+  const printerById = new Map(printers.map((printer) => [printer.id, printer]))
+  const shares = new Map<string, FitTotals>()
+  const calibrations = new Map<string, EstimateCalibration>()
+  // A print's estimate reads only its own printer's rate and the allowances, so each calibration holds just that printer.
+  const heldOut = ({ requestId, printerId }: RecordedPrint) => {
+    const key = `${requestId}\n${printerId ?? ''}`
+    let calibration = calibrations.get(key)
+    if (!calibration) {
+      let share = shares.get(requestId)
+      if (!share) {
+        share = fitTotals(byRequest.get(requestId) ?? [], settings)
+        shares.set(requestId, share)
+      }
+      const printer = printerId === undefined ? undefined : printerById.get(printerId)
+      calibration = calibrationFrom(withoutTotals(all, share, printer ? [printer.id] : []), printer ? [printer] : [])
+      calibrations.set(key, calibration)
+    }
+    return calibration
+  }
+  return errorAgainst(measured, (print) => calibratedPrintEstimate(print, settings, heldOut(print)))
+}
+
+function errorAgainst(prints: RecordedPrint[], estimateOf: (print: RecordedPrint) => PrintEstimate | undefined): EstimateError {
   const errors = prints.map((print) => {
-    const estimate = calibratedPrintEstimate(print, settings, calibration)
+    const estimate = estimateOf(print)
     return {
       minutes: estimate?.minutes === undefined ? undefined : Math.abs(estimate.minutes - print.minutes) / print.minutes,
       material: estimate?.material === undefined ? undefined : Math.abs(estimate.material - print.amount) / print.amount,
@@ -272,10 +369,6 @@ function percentile(sorted: number[], at: number) {
 function extrusionBound({ minutes, modelHeightMm }: RecordedPrint) {
   const floor = filamentLayerMinutes(modelHeightMm)
   return floor === undefined || minutes >= floor * EXTRUSION_BOUND_FLOOR_MULTIPLE
-}
-
-function sum(values: number[]) {
-  return values.reduce((total, value) => total + value, 0)
 }
 
 function positive(value?: number): value is number {

@@ -136,7 +136,7 @@ import {
   calibratedPrinters,
   calibrateEstimates,
   calibrationReport,
-  estimateError,
+  heldOutEstimateError,
   recordedPrints,
   type EstimateCalibration,
 } from './estimateCalibration'
@@ -4218,7 +4218,6 @@ export class STLQuestService {
     const consumables = await this.consumables()
     const printers = await this.repository.listInventory('printers')
     const prints = await this.recordedPrints(consumables)
-    const calibration = calibrateEstimates(prints, printers, settings)
     const filament = prints.filter(({ printType }) => printType === 'filament')
     const jobs = await this.repository.estimateJobsFor(filament.map(({ requestId }) => requestId))
     return {
@@ -4227,7 +4226,7 @@ export class STLQuestService {
         await this.repository.estimateJobCounts(),
         jobs,
         filament,
-        (compared) => estimateError(compared, settings, calibration),
+        (compared) => heldOutEstimateError(prints, compared, printers, settings),
       ),
     }
   }

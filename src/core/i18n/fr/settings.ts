@@ -1703,7 +1703,7 @@ export const settings: typeof en = {
       time: 'Temps d’impression',
       material: 'Filament',
       spread: (median: string, p90: string) => `${median} % · ${p90} %`,
-      hint: 'L’écart entre les estimations et ce que les plateaux ont enregistré : la moitié sous le premier chiffre, 9 sur 10 sous le second.',
+      hint: 'L’écart entre les estimations et ce que les plateaux ont enregistré : la moitié sous le premier chiffre, 9 sur 10 sous le second. L’estimation géométrique de chaque impression est calibrée sans les plateaux de sa propre demande, comme pour un nouveau travail.',
     },
     failures: {
       unsupported_model: 'modèle non pris en charge',

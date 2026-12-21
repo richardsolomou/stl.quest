@@ -50,7 +50,10 @@ describe('slicer estimates', () => {
       { capture, exception: async () => undefined },
       { remove: async () => undefined },
     )
-  const request = async (filePath: string, extra: { printerId?: string; requestedPrintType?: 'resin' | 'filament' } = {}) =>
+  const request = async (
+    filePath: string,
+    extra: { printerId?: string; requestedPrintType?: 'resin' | 'filament'; quantity?: number } = {},
+  ) =>
     await repository.createRequest({
       name: filePath,
       fileName: path.basename(filePath),
@@ -556,6 +559,23 @@ describe('slicer estimates', () => {
         slicer: { prints: 1, minutes: { median: 0.2, p90: 0.2 }, material: { median: 0.2, p90: 0.2 } },
         geometry: alone.error.calibrated,
       })
+    })
+
+    it('measures the geometry estimate on each print as new work, calibrated without its request’s own plates', async () => {
+      const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+      const sliced = await request('models/sliced.stl', { printerId: 'mk4', quantity: 5 })
+      await repository.setModelDimensions(sliced, { widthMm: 60, depthMm: 60, heightMm: 10 }, 36_000, 9_600)
+      await finish(stored.digest, { ...result(stored.digest), seconds: 3_600, grams: 20 })
+      // Five plates of the one model fit the printer's rate and the waste allowance to that model alone.
+      for (let printed = 0; printed < 5; printed += 1) await recordPlate(sliced, 25, 120)
+      const pricing = await service.calibrationReport()
+
+      const [report] = (await service.slicerEstimateReport(admin)).presets
+
+      expect(pricing.printers.find(({ id }) => id === 'mk4')).toMatchObject({ source: 'calibrated', prints: 5 })
+      expect(pricing.error.calibrated.minutes!.median).toBeLessThan(pricing.error.uncalibrated.minutes!.median)
+      // No other request's plates are left to fit on, so the request is estimated as the default would estimate it.
+      expect(report.accuracy.geometry).toEqual(pricing.error.uncalibrated)
     })
 
     it('leaves out estimates made with a preset’s earlier profiles', async () => {
