@@ -131,9 +131,26 @@ test('a proven preset prices a visitor’s public quote from the worker’s esti
   await expect(gate).toContainText('Public preset is compared with the geometry estimate on 0 of the 5 recorded prints')
   await atBothWidths(page, 'slicer-quotes-few-prints', gate)
 
-  // Five recorded plates of a print the preset estimated, and the estimate landed on each.
-  const plates = await recordPrintsOf('quote-proof', 'Public preset', 5)
+  const plates: string[] = []
   try {
+    // A print whose model was never measured has no geometry figure to compare with, so its plates count for nothing,
+    // however close the preset landed on them.
+    await copyUnmeasured('quote-proof', 'quote-unmeasured')
+    plates.push(...(await recordPrintsOf('quote-unmeasured', 'Public preset', 5)))
+    await page.reload()
+    await expect(gate).toHaveAttribute('data-gate', 'few_prints')
+    await expect(gate).toContainText('Public preset is compared with the geometry estimate on 0 of the 5 recorded prints')
+    await expect(page.getByTestId('quoting-preset-accuracy')).toContainText('Measured on 5 recorded prints')
+    // Four plates of the measured model pair up, one short of the floor.
+    await expect.poll(() => modelVolume('quote-proof')).not.toBeNull()
+    plates.push(...(await recordPrintsOf('quote-proof', 'Public preset', 4)))
+    await page.reload()
+    await expect(gate).toHaveAttribute('data-gate', 'few_prints')
+    await expect(gate).toContainText('Public preset is compared with the geometry estimate on 4 of the 5 recorded prints')
+    await atBothWidths(page, 'slicer-quotes-partly-compared', gate)
+
+    // The fifth paired print, and the estimate landed on each.
+    plates.push(...(await recordPrintsOf('quote-proof', 'Public preset', 1)))
     await page.reload()
     await expect(gate).toHaveAttribute('data-gate', 'ready')
     await expect(gate).toContainText('Public preset is ready')
@@ -238,6 +255,8 @@ test('a proven preset prices a visitor’s public quote from the worker’s esti
       [
         "const remove=db.prepare('DELETE FROM plates WHERE workspace_id=? AND id=?')",
         'for(const id of input.plates)remove.run(workspace.id,id)',
+        "const copy=db.prepare('SELECT id FROM requests WHERE workspace_id=? AND name=?').get(workspace.id,'quote-unmeasured')",
+        "if(copy){db.prepare('DELETE FROM estimate_jobs WHERE workspace_id=? AND request_id=?').run(workspace.id,copy.id);db.prepare('DELETE FROM requests WHERE workspace_id=? AND id=?').run(workspace.id,copy.id)}",
       ],
       { plates },
     )
@@ -442,6 +461,36 @@ async function recordPrintsOf(requestName: string, presetName: string, prints: n
     { requestName, presetName, prints },
   )
   return JSON.parse(output) as string[]
+}
+
+/**
+ * Copies the request named `from` as `name`, with the same model file and printer but no measurements, as a model the
+ * asset worker never measured: the geometry estimate has no figure for it.
+ */
+async function copyUnmeasured(from: string, name: string) {
+  await inOwnerWorkspace(
+    [
+      "const columns=db.prepare('PRAGMA table_info(requests)').all().map((column)=>column.name)",
+      "const source=db.prepare('SELECT * FROM requests WHERE workspace_id=? AND name=?').get(workspace.id,input.from)",
+      "const top=db.prepare('SELECT COALESCE(MAX(number),0) AS top FROM requests WHERE workspace_id=?').get(workspace.id).top",
+      "const unmeasured=['model_width_mm','model_depth_mm','model_height_mm','model_volume_mm3','model_surface_area_mm2']",
+      'const row={...source,id:crypto.randomUUID(),name:input.name,number:top+1,tracking_token:crypto.randomUUID(),confirmation_token_hash:null,...Object.fromEntries(unmeasured.map((column)=>[column,null]))}',
+      "db.prepare(`INSERT INTO requests (${columns.join(',')}) VALUES (${columns.map(()=>'?').join(',')})`).run(...columns.map((column)=>row[column]))",
+    ],
+    { from, name },
+  )
+}
+
+/** The model volume the asset worker measured for the request named `requestName`, once it has. */
+async function modelVolume(requestName: string) {
+  const output = await inOwnerWorkspace(
+    [
+      "const row=db.prepare('SELECT model_volume_mm3 AS volume FROM requests WHERE workspace_id=? AND name=?').get(workspace.id,input.requestName)",
+      'process.stdout.write(JSON.stringify(row?.volume??null))',
+    ],
+    { requestName },
+  )
+  return JSON.parse(output) as number | null
 }
 
 /** The estimate stored for the request named `requestName`, if there is one yet. */
