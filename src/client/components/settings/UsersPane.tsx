@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import { createColumnHelper } from '@tanstack/react-table'
-import { Ellipsis, Eye, Send, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
+import { Ellipsis, Eye, Send, ShieldCheck, Trash2, TriangleAlert, UserPlus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DataTable } from '@/components/ui/data-table'
@@ -14,6 +14,7 @@ import { Spinner } from '@/components/ui/spinner'
 import type { Locale, Messages } from '../../../core/i18n'
 import type { Identity, MemberRequestVisibility, WorkspaceRole } from '../../../core/types'
 import type { MemberRequestVisibilityChoice } from '../../../core/visibility'
+import { isWorkspaceRole, workspaceAccess } from '../../../core/workspaces'
 import { removeWorkspaceMember, updateMemberRequestVisibility, updateWorkspaceMemberRole } from '../../../server/fns'
 import { boardQuery, sessionQuery, usersQuery } from '../../queries'
 import { invalidateQueries, retryQueries } from '../../queryState'
@@ -133,7 +134,21 @@ type WorkspaceMember = Identity & {
 }
 type UserAction = 'role' | 'visibility' | 'remove'
 type WorkspaceAccess = 'admin' | 'member'
-const workspaceRoleLabel = (copy: MembersCopy, user: WorkspaceMember) => copy.roles[user.workspaceRole ?? 'member']
+/** What the server lets them do, named as the role that grants it. */
+const memberAccess = (user: WorkspaceMember): WorkspaceAccess => (workspaceAccess(user.workspaceRole) === 'admin' ? 'admin' : 'member')
+/** A stored role this release does not know grants only member access until someone picks a role for them again. */
+const needsRoleReset = (user: WorkspaceMember) => !isWorkspaceRole(user.workspaceRole)
+const workspaceRoleLabel = (copy: MembersCopy, user: WorkspaceMember) =>
+  copy.roles[isWorkspaceRole(user.workspaceRole) ? user.workspaceRole : 'member']
+
+function RoleResetBadge({ copy, className }: { copy: MembersCopy; className?: string }) {
+  return (
+    <Badge variant="outline" className={className}>
+      <TriangleAlert />
+      {copy.table.needsReset}
+    </Badge>
+  )
+}
 
 function userColumns({
   me,
@@ -149,17 +164,27 @@ function userColumns({
   return columnHelper.columns([
     columnHelper.accessor('name', {
       header: copy.table.name,
-      cell: ({ row }) => <UserTableIdentity name={row.original.name} email={row.original.email} image={row.original.image} />,
+      cell: ({ row }) => (
+        <UserTableIdentity name={row.original.name} email={row.original.email} image={row.original.image}>
+          {/* The role column is hidden at this width, so the reset marker moves under the name. */}
+          {needsRoleReset(row.original) && <RoleResetBadge copy={copy} className="mt-1 @sm:hidden" />}
+        </UserTableIdentity>
+      ),
     }),
     columnHelper.accessor('email', {
       header: copy.table.email,
       cell: ({ getValue }) => <ProtectedEmail email={getValue()} className="block max-w-40" />,
       meta: userEmailColumnMeta,
     }),
-    columnHelper.accessor((user): WorkspaceAccess => (user.workspaceRole === 'member' ? 'member' : 'admin'), {
+    columnHelper.accessor(memberAccess, {
       id: 'workspaceAccess',
       header: copy.table.role,
-      cell: ({ getValue }) => <Badge variant="secondary">{copy.roles[getValue()]}</Badge>,
+      cell: ({ row, getValue }) => (
+        <span className="flex flex-wrap items-center gap-1">
+          <Badge variant="secondary">{copy.roles[getValue()]}</Badge>
+          {needsRoleReset(row.original) && <RoleResetBadge copy={copy} />}
+        </span>
+      ),
       meta: { className: '@max-sm:hidden' },
     }),
     columnHelper.accessor((user) => user.effectiveRequestVisibility, {
@@ -257,6 +282,12 @@ function ChangeRoleDialog({ user, onDone }: { user: WorkspaceMember; onDone: () 
   return (
     <DialogShell title={copy.role.title} onClose={onDone} preventClose={mutation.isPending}>
       <UserSummary user={user} role={workspaceRoleLabel(copy, user)} />
+      {needsRoleReset(user) && (
+        <p className="flex gap-2 text-sm text-muted-foreground">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+          <span className="ph-no-capture min-w-0 wrap-anywhere">{copy.role.unknownStored(user.workspaceRole ?? '')}</span>
+        </p>
+      )}
       <Field>
         <FieldLabel htmlFor={`role-${user.id}`}>{copy.role.label}</FieldLabel>
         <Select items={roleOptions} value={role} onValueChange={(value) => setRole(value as Exclude<WorkspaceRole, 'owner'>)}>

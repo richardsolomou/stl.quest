@@ -1,4 +1,5 @@
 import { ASSET_GENERATION_MEMORY_MULTIPLIER } from '../uploadLimits'
+import type { MeshDemandCheck } from './demand'
 import { InvalidMeshError } from './stl'
 
 // Decoding a whole OBJ into one string (as three-stdlib's OBJLoader does) costs about 20x the
@@ -30,14 +31,31 @@ function afterLeadingComments(file: Uint8Array) {
   return index
 }
 
-export function parseObj(file: Uint8Array): Float32Array {
-  let vertices = new Float32Array(3 * 1024)
-  let corners = new Uint32Array(3 * 1024)
-  let vertexCount = 0
-  let cornerCount = 0
+/**
+ * Parses an OBJ into a triangle list. Its vertices and faces are counted first, so `check` learns what the parse holds
+ * before it allocates, and the arrays are allocated once at their size rather than grown.
+ */
+export function parseObj(file: Uint8Array, check?: MeshDemandCheck): Float32Array {
+  // Counting reads the records once more, so the count is theirs, before anything is allocated for them.
+  const count = { vertices: 0, triangles: 0 }
+  for (const fields of objRecords(file)) {
+    if (fields[0] === 'v') count.vertices++
+    else count.triangles += Math.max(0, fields.length - 3)
+  }
   const maxCorners =
     3 *
     Math.floor(Math.max(file.byteLength * (ASSET_GENERATION_MEMORY_MULTIPLIER - 2), MIN_POSITION_BYTES) / (3 * POSITION_BYTES_PER_CORNER))
+  const cornerCapacity = Math.min(count.triangles * 3, maxCorners)
+  check?.({
+    triangles: cornerCapacity / 3,
+    // Reading the text a chunk at a time leaves about one more file of it behind before it is collected, measured in
+    // resident memory at 0.8 bytes a byte on an OBJ of 2 million triangles.
+    bytes: file.byteLength * 2 + count.vertices * 12 + cornerCapacity * (4 + POSITION_BYTES_PER_CORNER),
+  })
+  const vertices = new Float32Array(count.vertices * 3)
+  const corners = new Uint32Array(cornerCapacity)
+  let vertexCount = 0
+  let cornerCount = 0
   const resolve = (reference: string) => {
     const index = Number.parseInt(reference, 10)
     const resolved = index > 0 ? index - 1 : vertexCount + index
@@ -47,7 +65,6 @@ export function parseObj(file: Uint8Array): Float32Array {
   }
   for (const fields of objRecords(file)) {
     if (fields[0] === 'v') {
-      if (vertexCount * 3 === vertices.length) vertices = grow(vertices)
       vertices[vertexCount * 3] = Number.parseFloat(fields[1])
       vertices[vertexCount * 3 + 1] = Number.parseFloat(fields[2])
       vertices[vertexCount * 3 + 2] = Number.parseFloat(fields[3])
@@ -58,7 +75,6 @@ export function parseObj(file: Uint8Array): Float32Array {
       for (let corner = 3; corner < fields.length; corner++) {
         const current = resolve(fields[corner])
         if (cornerCount === maxCorners) throw new InvalidMeshError('OBJ faces exceed the memory budget')
-        if (cornerCount === corners.length) corners = grow(corners)
         corners[cornerCount++] = first
         corners[cornerCount++] = previous
         corners[cornerCount++] = current
@@ -80,12 +96,6 @@ export function parseObj(file: Uint8Array): Float32Array {
   }
   for (let index = 0; index < positions.length; index++) positions[index] -= (min[index % 3] + max[index % 3]) / 2
   return positions
-}
-
-function grow<T extends Float32Array | Uint32Array>(values: T): T {
-  const next = new (values.constructor as new (length: number) => T)(values.length * 2)
-  next.set(values)
-  return next
 }
 
 function* objRecords(file: Uint8Array): Generator<string[]> {

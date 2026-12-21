@@ -22,8 +22,10 @@ export type PlateMesh = { vertices: Float32Array; triangles: Uint32Array; width:
 /**
  * Indexes a triangle list, sharing corners at exactly the same position as STL readers do, so the slicer sees a
  * closed mesh rather than loose triangles; triangles that collapse to a line or point are dropped, and a model with none left is refused.
+ * `grow` learns how many vertices the mesh holds before each of its tables grows and before its final copies, and may
+ * throw to stop it.
  */
-export function plateMesh(positions: Float32Array): PlateMesh {
+export function plateMesh(positions: Float32Array, grow?: (vertices: number) => void): PlateMesh {
   const corners = positions.length / 3
   const bits = new Uint32Array(3)
   const floats = new Float32Array(bits.buffer)
@@ -56,6 +58,7 @@ export function plateMesh(positions: Float32Array): PlateMesh {
       slot = (slot + 1) & (slots.length - 1)
     }
     if (count * 3 === vertices.length) {
+      grow?.(count)
       const grown = new Float32Array(vertices.length * 2)
       grown.set(vertices)
       vertices = grown
@@ -63,6 +66,7 @@ export function plateMesh(positions: Float32Array): PlateMesh {
     vertices.set(floats, count * 3)
     slots[slot] = count
     if (++count * 2 > slots.length) {
+      grow?.(count)
       slots = new Int32Array(slots.length * 2).fill(-1)
       for (let vertex = 0; vertex < count; vertex++) insert(slots, vertex)
     }
@@ -81,6 +85,7 @@ export function plateMesh(positions: Float32Array): PlateMesh {
   }
   // The 3MF core specification requires at least one triangle per mesh.
   if (!kept) throw new InvalidMeshError('model has no triangle with any area')
+  grow?.(count)
   vertices = vertices.slice(0, count * 3)
   const min = [Infinity, Infinity, Infinity]
   const max = [-Infinity, -Infinity, -Infinity]

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { MeshDemand } from './demand'
 import { decodePreviewMesh, encodePreviewMesh } from './previewMesh'
 
 describe('preview mesh format', () => {
@@ -12,6 +13,14 @@ describe('preview mesh format', () => {
         expect.closeTo(value, 3),
       ),
     )
+  })
+
+  it('tells what decoding holds from its header, before it allocates', async () => {
+    const encoded = await encodePreviewMesh(new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0, 10, 10, 0]), new Uint32Array([0, 1, 2, 1, 3, 2]))
+    const demands: MeshDemand[] = []
+    expect((await decodePreviewMesh(encoded, (demand) => void demands.push(demand)))!.length).toBe(18)
+    // The file in the decoder's heap, and the 8-byte vertices and 12-byte triangles out of it, twice, beside the triangle list.
+    expect(demands).toEqual([{ triangles: 2, bytes: encoded.byteLength * 2 + (4 * 8 + 2 * 12) * 2 + 2 * 36 }])
   })
 
   it('compresses repeated indexed geometry', async () => {

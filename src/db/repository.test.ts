@@ -21,6 +21,7 @@ import type { StoreOrder } from '../core/storeOrders'
 import {
   account,
   assetGenerationJobs,
+  member,
   organization,
   pendingOrders,
   printGroups,
@@ -2370,6 +2371,18 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       { id: 'u2', name: 'Zed', color: undefined },
     ])
     expect(await repository.countUsers()).toBe(2)
+  })
+
+  it('lists a member whose stored role this release does not know as a requester, with the stored role kept', async () => {
+    await repository.database.delete(user).run()
+    await insertUser(repository, { id: 'u1', name: 'Maker', email: 'maker@example.com' })
+    await repository.database
+      .update(member)
+      .set({ role: 'admin,member' as 'member' })
+      .where(eq(member.userId, 'u1'))
+      .run()
+
+    expect(await repository.listUsers()).toEqual([expect.objectContaining({ id: 'u1', role: 'requester', workspaceRole: 'admin,member' })])
   })
 
   it('lists accounts independently of workspace membership', async () => {

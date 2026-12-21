@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.44.4
+
+### Patch Changes
+
+- 1f6ff07: Reserve a mesh's asset memory for the triangles it holds, counted before it is built, so that a 3MF, an OBJ, or an `.stl` in the preview format that packs many triangles into a small file waits for room or fails as too large instead of holding several times its reservation.
+
+## 2.44.3
+
+### Patch Changes
+
+- 9196be9: Give requester access to a workspace member whose stored role is anything other than exactly `owner`, `admin` or `member`, such as a combined `admin,member` that a direct organization API call could write before v1.52.2 or a role with stray spaces, so that only owners and admins can administer a workspace; that member's API tokens now answer 401. If you ever called the organization API directly, check before upgrading that each workspace has a member stored as exactly `owner` or `admin`, then reset any combined role from the Members screen.
+
 ## 2.44.2
 
 ### Patch Changes

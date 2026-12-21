@@ -131,6 +131,7 @@ export const settings = {
       setForThem: '(set for them)',
       lastActive: 'Last active',
       unknown: 'Unknown',
+      needsReset: 'Needs reset',
       actions: 'Actions',
       you: 'You',
     },
@@ -147,6 +148,8 @@ export const settings = {
       help: 'Workspace admins can manage members, settings, and every print request in this workspace.',
       notSaved: 'The role was not changed',
       notSavedHint: 'A workspace must keep at least one owner, and only an owner can hand that role over.',
+      unknownStored: (role: string) =>
+        `Their stored role "${role}" is not one this version knows, so they have member access. Choose a role and save it to reset it.`,
     },
     visibility: {
       title: 'Change request visibility',

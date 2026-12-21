@@ -135,6 +135,7 @@ export const settings: typeof en = {
       setForThem: '(réglage individuel)',
       lastActive: 'Dernière activité',
       unknown: 'Inconnue',
+      needsReset: 'À réinitialiser',
       actions: 'Actions',
       you: 'Vous',
     },
@@ -151,6 +152,8 @@ export const settings: typeof en = {
       help: 'Les administrateurs de l’espace de travail peuvent gérer les membres, les paramètres et toutes les demandes d’impression de cet espace.',
       notSaved: 'Le rôle n’a pas été modifié',
       notSavedHint: 'Un espace de travail doit conserver au moins un propriétaire, et seul un propriétaire peut transmettre ce rôle.',
+      unknownStored: (role: string) =>
+        `Son rôle enregistré « ${role} » est inconnu de cette version : cette personne a donc les droits d’un membre. Choisissez un rôle et enregistrez-le pour le réinitialiser.`,
     },
     visibility: {
       title: 'Changer la visibilité des demandes',

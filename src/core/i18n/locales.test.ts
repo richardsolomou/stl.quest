@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { messagesFor, negotiateLocale, resolveLocale, statusText } from '.'
+import { LOCALES } from './locales'
 
 describe('negotiateLocale', () => {
   it('matches a regional tag to its base language', () => {
@@ -48,5 +49,16 @@ describe('statusText', () => {
 
   it('falls back to the id for an unknown status', () => {
     expect(statusText(messagesFor('fr'), 'label', 'custom')).toBe('custom')
+  })
+})
+
+describe('the members role reset copy', () => {
+  it.each(LOCALES.filter((locale) => locale !== 'en'))('names the stored role and the reset marker in %s', (locale) => {
+    const members = messagesFor(locale).settings.members
+    const english = messagesFor('en').settings.members
+
+    expect(members.role.unknownStored('admin,member')).toContain('admin,member')
+    expect(members.table.needsReset).not.toBe('')
+    expect(members.table.needsReset).not.toBe(english.table.needsReset)
   })
 })

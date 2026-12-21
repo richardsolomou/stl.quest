@@ -63,6 +63,7 @@ import {
   MEMBER_ACTIVITY_INTERVAL_MS,
   personalWorkspaceName,
   truncateWorkspaceName,
+  workspaceAccess,
   workspaceSlug,
   type OwnedWorkspace,
 } from '../core/workspaces'
@@ -2564,7 +2565,7 @@ export class DrizzleRepository implements Repository {
         .all()
     ).map((row) => ({
       ...mapUserIdentity(row),
-      role: row.role === 'owner' || row.role === 'admin' ? ('admin' as const) : ('requester' as const),
+      role: workspaceAccess(row.role),
       workspaceRole: row.role,
     }))
   }
