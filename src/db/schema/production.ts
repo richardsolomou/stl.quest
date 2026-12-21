@@ -44,8 +44,8 @@ export const requests = sqliteTable(
     modelSurfaceAreaMm2: real('model_surface_area_mm2'),
     /**
      * Rises with each model the request gets, uploaded or copied, first or replacing, so a plate item or estimate can tell
-     * whether it describes the one it has now. The `requests_model_revision` trigger raises it on every write of
-     * `file_name`, whichever release makes it.
+     * whether it describes the one it has now. Only the `requests_model_revision` trigger changes it: it raises it when
+     * an attach or a model copy writes `file_name`, whichever release makes it, and undoes any other write of it.
      */
     modelRevision: integer('model_revision').notNull().default(0),
     estimatedMaterialOverride: real('estimated_material_override'),
@@ -457,6 +457,13 @@ export const plateItems = sqliteTable(
     minutes: real(),
     /** The request's model revision when the plate was built: its figures describe that model, not a later one. */
     modelRevision: integer('model_revision').notNull().default(0),
+    /**
+     * Whether a slicer estimate of the same revision is of the model this plate printed: true when the plate is recorded
+     * under the `requests_model_revision` trigger, which raises the revision on every model change, since an estimate
+     * that can pair is made under it too. A plate stored before that trigger, or by a release that does not write this
+     * column, keeps false, so no slicer estimate pairs with it, while its geometry still counts.
+     */
+    modelRevisionVerified: integer('model_revision_verified', { mode: 'boolean' }).notNull().default(false),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.plateId, table.requestId] }),

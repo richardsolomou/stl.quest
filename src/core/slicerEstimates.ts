@@ -235,7 +235,8 @@ export type PresetEstimateReport = {
  * its material against the slicer's grams. `geometryError` measures the geometry estimate on the same prints, each as
  * on new work (see `heldOutEstimateError`).
  * Estimates made with a preset's earlier profiles are left out, as they say nothing of how it slices now.
- * A print counts only beside an estimate of the model revision it printed.
+ * A print counts only beside an estimate of the model revision it printed, and only when that revision is verified: a
+ * plate stored before the revision rose on every model change can share it with a model it never printed.
  */
 export function presetEstimateReports(
   presets: QuotingPreset[],
@@ -260,6 +261,8 @@ export function presetEstimateReports(
         // The plate and the estimate must describe the same model: the two are read apart, and a model can be replaced
         // and estimated again between the reads.
         job.modelRevision === print.modelRevision &&
+        // A plate stored before every model change raised the revision can share its revision with another model.
+        print.modelRevisionVerified &&
         job.seconds !== undefined &&
         job.grams !== undefined
       return sliced ? [{ print, minutes: job.seconds! / 60, grams: job.grams! }] : []

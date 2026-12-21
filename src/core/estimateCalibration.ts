@@ -54,6 +54,11 @@ export type RecordedPrint = PrintGeometry & {
   requestId: string
   /** The request's model revision the print's plate was built from, which is the request's revision still. */
   modelRevision: number
+  /**
+   * Whether the plate was recorded while every model change raised that revision. Only then can a slicer estimate of the
+   * revision stand beside the print; the geometry estimate reads the request's model either way.
+   */
+  modelRevisionVerified: boolean
   printerId?: string
   printType: PrintType
   amount: number
@@ -85,6 +90,8 @@ export type RecordedPlateItem = PrintGeometry & {
   requestId: string
   /** The model revision the plate was built from; the repository reads only items whose request still has it. */
   modelRevision: number
+  /** Whether the plate was recorded while every model change raised `modelRevision` (see `RecordedPrint`). */
+  modelRevisionVerified: boolean
   copies: number
   amount?: number
   minutes?: number

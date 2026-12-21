@@ -3794,6 +3794,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "model_revision_verified": {
+          "name": "model_revision_verified",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         }
       },
       "indexes": {

@@ -45,6 +45,7 @@ function plate(
     unit: 'g',
     otherAmount: 0,
     modelRevision: 0,
+    modelRevisionVerified: true,
     ...recording,
     ...item,
     ...models[item.requestId],

@@ -50,7 +50,8 @@ export const estimateJobs = pgTable(
     modelPath: text('model_path').notNull(),
     /**
      * The request's model revision at the claim: the estimate describes that model, and is stale once the request has
-     * another. A job a release before this column writes takes -1, which no revision matches, so it is never current.
+     * another. A job stored before this column, or written by a release that does not set it, takes -1, which no revision
+     * matches: whether it sliced the request's current model cannot be shown, so it is never current and never pairs.
      */
     modelRevision: integer('model_revision').notNull().default(-1),
     status: text({ enum: ['claimed', 'done', 'failed'] }).notNull(),

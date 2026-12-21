@@ -29,6 +29,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it defines the layout (`src/core`
 - **The asset worker is bundled separately**: `pnpm build` runs `src/server/assets/worker.ts` through its own esbuild pass (not the Vite/Nitro bundle) to `assets-worker.mjs`. New imports there must survive standalone bundling; tests run the queue inline (`process.env.VITEST`), so worker-only breakage won't show in unit tests.
 - **Test-mode branches live in production code** on purpose: `NODE_ENV === 'test'` auto-creates a test workspace in the repository, `VITEST` disables worker threads. Don't remove them as dead code, and keep them in mind when touching those paths.
 - **`src/core` stays isomorphic** — no IO, no framework imports. The shared Oxlint domain preset enforces import boundaries; framework configuration lives outside core.
+- **`requests.model_revision` is raised only by a DB trigger** (`requests_model_revision`, see `docs/development/database-changes.md`); a `requests` rebuild must recreate it. Never write the column or `file_name` outside an attach or model copy.
 - Validate URLs by parsed hostname (`new URL(...).hostname` with boundary checks), never substring `includes()` — CodeQL runs on every PR and flags this.
 
 ## Design and refactoring

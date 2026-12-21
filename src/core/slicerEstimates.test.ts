@@ -187,6 +187,7 @@ describe('presetEstimateReports', () => {
   const recorded = (requestId: string, amount: number, minutes: number, extra: Partial<RecordedPrint> = {}): RecordedPrint => ({
     requestId,
     modelRevision: 0,
+    modelRevisionVerified: true,
     printType: 'filament',
     amount,
     minutes,
@@ -233,6 +234,21 @@ describe('presetEstimateReports', () => {
         job({ requestId: 'r2', modelRevision: 1, seconds: 60, grams: 1 }),
       ],
       [recorded('r1', 1, 1, { modelRevision: 1 }), recorded('r2', 2, 2, { modelRevision: 1 })],
+      geometry,
+    )
+
+    expect(report.accuracy).toEqual({
+      slicer: { prints: 1, minutes: { median: 0.5, p90: 0.5 }, material: { median: 0.5, p90: 0.5 } },
+      geometry: { prints: 1 },
+    })
+  })
+
+  it('compares no print whose plate predates a verified revision, even beside an estimate of that revision', () => {
+    const [report] = presetEstimateReports(
+      [preset],
+      [{ presetId: 'pla', presetDigest: 'd1', status: 'done', count: 2 }],
+      [job({ requestId: 'r1', seconds: 60, grams: 1 }), job({ requestId: 'r2', seconds: 60, grams: 1 })],
+      [recorded('r1', 1, 1, { modelRevisionVerified: false }), recorded('r2', 2, 2)],
       geometry,
     )
 

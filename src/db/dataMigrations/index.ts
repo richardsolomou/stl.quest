@@ -10,7 +10,6 @@ import { requestTrackingTokensMigration } from './0006RequestTrackingTokens'
 import { storeConnectionDuplicatesMigration } from './0007StoreConnectionDuplicates'
 import { closedRequestFormsMigration } from './0008ClosedRequestForms'
 import { nativeSocialSignInOffMigration } from './0009NativeSocialSignInOff'
-import { estimateModelRevisionsMigration } from './0010EstimateModelRevisions'
 import type { DataMigration, MigrationLog, SchemaMigrator } from './types'
 
 export const dataMigrations: readonly DataMigration[] = [
@@ -23,7 +22,6 @@ export const dataMigrations: readonly DataMigration[] = [
   storeConnectionDuplicatesMigration,
   closedRequestFormsMigration,
   nativeSocialSignInOffMigration,
-  estimateModelRevisionsMigration,
 ]
 
 /**

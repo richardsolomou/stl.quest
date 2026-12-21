@@ -2452,7 +2452,8 @@ export class DrizzleRepository implements Repository {
       const request = and(eq(requests.workspaceId, workspaceId), eq(requests.id, id))
       // The jobs check runs as its own statement once this holds the request row, so it reads a replacement that committed
       // while this waited; Postgres re-checks only the locked row itself, not a subquery, when a waiting update resumes.
-      // It writes `updated_at` to itself, never `file_name`, whose write starts a new model revision.
+      // It writes `updated_at` to itself, never `file_name`, whose write while an attach is under way starts a new model
+      // revision (the `requests_model_revision` trigger).
       if (pass)
         await tx
           .update(requests)
@@ -3388,6 +3389,7 @@ export class DrizzleRepository implements Repository {
         plateMinutes: plates.minutes,
         requestId: plateItems.requestId,
         modelRevision: plateItems.modelRevision,
+        modelRevisionVerified: plateItems.modelRevisionVerified,
         copies: plateItems.copies,
         amount: plateItems.amount,
         minutes: plateItems.minutes,
@@ -3522,6 +3524,9 @@ export class DrizzleRepository implements Repository {
             requestId,
             copies,
             modelRevision: revisionOf.get(requestId) ?? 0,
+            // The `requests_model_revision` trigger raises the revision on every model change from now on, so an estimate
+            // of the revision read here is of the model the plate prints. A plate stored before it keeps false.
+            modelRevisionVerified: true,
           })),
         )
         .run()
