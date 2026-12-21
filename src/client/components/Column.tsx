@@ -364,9 +364,9 @@ export function Column({
       data-stage={status}
       data-layout={layout}
     >
-      {/* The heading reserves the same scrollbar gutter as the body below it, so both share a right edge; the padding pulled
+      {/* The heading reserves the same thin scrollbar gutter as the body below it, so both share a right edge; the padding pulled
           back by the negative margin keeps the focus ring inside the clip. */}
-      <header className="-mt-1 -ml-1 flex min-w-0 items-center gap-2 overflow-hidden [scrollbar-gutter:stable] px-1 pt-1 pb-2">
+      <header className="app-scrollbar -mt-1 -ml-1 flex min-w-0 items-center gap-2 overflow-hidden [scrollbar-gutter:stable] px-1 pt-1 pb-2">
         <h2 className="shrink-0">
           <button
             type="button"
