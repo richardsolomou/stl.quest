@@ -128,7 +128,7 @@ function WorkerSection() {
           params={{ section: 'api' }}
           className="text-sm font-medium text-foreground underline decoration-primary decoration-2 underline-offset-4 hover:decoration-foreground"
         >
-          {tokens?.length ? copy.manageTokens : copy.createToken}
+          {tokens?.length || tokenQuery.isError ? copy.manageTokens : copy.createToken}
         </Link>
       </div>
     </SettingsSection>

@@ -165,6 +165,7 @@ describe('SlicerEstimatesPane', () => {
     const container = await renderPane({ unloaded: 'tokens' })
     await vi.waitFor(() => expect(container.textContent).toContain('Could not load the Slicer worker tokens'))
     expect(container.textContent).not.toContain('No Slicer worker token yet.')
+    expect(container.querySelector('a[href="/settings/api"]')?.textContent).toBe('Manage tokens in API settings')
 
     getApiTokens.mockResolvedValueOnce({ tokens, apiUrl: 'https://prints.example.com/api/v1' })
     await act(async () => button(container.querySelector('[data-slicer-workers]')!, 'Retry').click())
