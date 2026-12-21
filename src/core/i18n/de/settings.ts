@@ -1661,7 +1661,8 @@ export const settings: typeof en = {
       shadowed: (name: string) => `Nicht genutzt: ${name} kommt zuerst`,
       estimated: (count: number) => `${count} geschätzt`,
       failed: (count: number) => `${count} fehlgeschlagen`,
-      accuracy: (time: string, material: string) => `Zeit ±${time} % · Filament ±${material} %`,
+      timeError: (percent: string) => `Zeit ±${percent} %`,
+      materialError: (percent: string) => `Filament ±${percent} %`,
     },
     archived: {
       title: 'Archivierte Voreinstellungen',

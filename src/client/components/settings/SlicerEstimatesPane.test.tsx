@@ -124,7 +124,7 @@ describe('SlicerEstimatesPane', () => {
 
     expect(rows).toEqual([
       'Any PLAFor any filament printer without its own preset0 estimated',
-      'MK4 PLAFor MK4 · A12 estimated · 2 failed · Time ±6% · filament ±3%',
+      'MK4 PLAFor MK4 · A12 estimated · 2 failed · time ±6% · filament ±3%',
       'Later PLAFor any filament printer without its own presetNot used: Any PLA comes first',
     ])
     expect(container.textContent).toContain('Archived presets')

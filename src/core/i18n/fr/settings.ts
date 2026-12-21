@@ -1658,7 +1658,8 @@ export const settings: typeof en = {
       shadowed: (name: string) => `Non utilisé : ${name} passe avant`,
       estimated: (count: number) => `${count} ${count === 1 ? 'estimée' : 'estimées'}`,
       failed: (count: number) => `${count} en échec`,
-      accuracy: (time: string, material: string) => `Temps ±${time} % · filament ±${material} %`,
+      timeError: (percent: string) => `temps ±${percent} %`,
+      materialError: (percent: string) => `filament ±${percent} %`,
     },
     archived: {
       title: 'Préréglages archivés',

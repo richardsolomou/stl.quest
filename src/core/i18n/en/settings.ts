@@ -1613,7 +1613,8 @@ export const settings = {
       shadowed: (name: string) => `Not used: ${name} comes first`,
       estimated: (count: number) => `${count} estimated`,
       failed: (count: number) => `${count} failed`,
-      accuracy: (time: string, material: string) => `Time ±${time}% · filament ±${material}%`,
+      timeError: (percent: string) => `time ±${percent}%`,
+      materialError: (percent: string) => `filament ±${percent}%`,
     },
     archived: {
       title: 'Archived presets',

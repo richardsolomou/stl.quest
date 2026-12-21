@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, FileJson, Plus, Search, SlidersHorizontal } from 'lucide-react'
@@ -9,6 +9,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
 import type { ErrorSpread, EstimateError } from '../../../core/estimateCalibration'
 import { activeItems } from '../../../core/inventory'
 import {
@@ -258,8 +259,9 @@ function PresetRow({
   const figures = [
     report && copy.estimated(report.estimated),
     failures > 0 && copy.failed(failures),
-    minutes && material && copy.accuracy(percent(minutes.median, locale), percent(material.median, locale)),
-  ].filter(Boolean)
+    minutes && copy.timeError(percent(minutes.median, locale)),
+    material && copy.materialError(percent(material.median, locale)),
+  ].filter((figure): figure is string => Boolean(figure))
   return (
     <button
       type="button"
@@ -276,12 +278,24 @@ function PresetRow({
           <span className="block text-xs text-muted-foreground">{printerLine}</span>
           {shadowedBy && <span className="block text-xs text-muted-foreground">{copy.shadowed(shadowedBy.name)}</span>}
         </span>
-        {figures.length > 0 && (
-          <span className="font-mono text-xs text-muted-foreground tabular-nums sm:text-right">{figures.join(' · ')}</span>
-        )}
+        {figures.length > 0 && <Figures className="sm:text-right" items={figures} />}
       </span>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     </button>
+  )
+}
+
+/** Figures separated by dots, each kept on one line so a narrow row wraps between them rather than inside one. */
+function Figures({ items, className }: { items: string[]; className?: string }) {
+  return (
+    <span className={cn('block font-mono text-xs text-muted-foreground tabular-nums', className)}>
+      {items.map((item, index) => (
+        <Fragment key={item}>
+          {index > 0 && ' · '}
+          <span className="whitespace-nowrap">{item}</span>
+        </Fragment>
+      ))}
+    </span>
   )
 }
 
@@ -504,12 +518,12 @@ function PresetResults({ report }: { report?: PresetEstimateReport }) {
       {estimated === 0 ? (
         <p className="text-sm text-muted-foreground">{copy.dialog.noEstimates}</p>
       ) : (
-        <p className="font-mono text-xs text-muted-foreground tabular-nums">
-          {[
+        <Figures
+          items={[
             copy.presets.estimated(report.estimated),
             ...failures.map(([code, count]) => `${copy.presets.failed(count)} (${copy.failures[code]})`),
-          ].join(' · ')}
-        </p>
+          ]}
+        />
       )}
       <AccuracyTable accuracy={report.accuracy} locale={locale} />
     </section>
@@ -530,10 +544,10 @@ function AccuracyTable({ accuracy, locale }: { accuracy: PresetEstimateReport['a
       <table className="w-full text-sm">
         <thead className="text-left text-muted-foreground">
           <tr>
-            <th scope="col" className="py-1 pr-4 font-normal">
+            <th scope="col" className="py-1 pr-3 font-normal">
               <span className="sr-only">{copy.title}</span>
             </th>
-            <th scope="col" className="py-1 pr-4 font-normal">
+            <th scope="col" className="py-1 pr-3 font-normal">
               {copy.time}
             </th>
             <th scope="col" className="py-1 font-normal">
@@ -544,11 +558,11 @@ function AccuracyTable({ accuracy, locale }: { accuracy: PresetEstimateReport['a
         <tbody>
           {rows.map(({ label, value }) => (
             <tr key={label} className="border-t">
-              <th scope="row" className="py-1 pr-4 text-left font-normal">
+              <th scope="row" className="py-1 pr-3 text-left font-normal">
                 {label}
               </th>
-              <td className="py-1 pr-4 font-mono tabular-nums">{spread(value.minutes)}</td>
-              <td className="py-1 font-mono tabular-nums">{spread(value.material)}</td>
+              <td className="py-1 pr-3 font-mono text-xs whitespace-nowrap tabular-nums">{spread(value.minutes)}</td>
+              <td className="py-1 font-mono text-xs whitespace-nowrap tabular-nums">{spread(value.material)}</td>
             </tr>
           ))}
         </tbody>
