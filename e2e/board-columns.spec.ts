@@ -86,28 +86,55 @@ test('lays every stage out side by side on a desktop board, scrolls when they do
 })
 
 test('sets printer stations two-up once the printing column is 30rem wide', async ({ page }) => {
-  const printer = 'Board columns two-up'
+  // The spec adds its own two printers, since the shared workspace may start with none or one.
+  const printers = ['Board columns two-up A', 'Board columns two-up B']
   await page.setViewportSize({ width: 2560, height: 900 })
   await enterAdminWorkspace(page)
   await page.goto('/settings/printers')
-  await page.getByRole('button', { name: 'Add printer', exact: true }).click()
-  await page.getByRole('button', { name: 'Custom printer' }).click()
-  await page
-    .getByRole('dialog', { name: /printer/i })
-    .getByLabel('Name', { exact: true })
-    .fill(printer)
-  await page.getByRole('dialog', { name: printer }).getByRole('button', { name: 'Done' }).click()
-  // The printer must be stored before the board loads, or the board can still show one station.
-  await expect(page.getByRole('button', { name: `Edit ${printer}` })).toBeVisible()
+  try {
+    await checkTwoUp(page, printers)
+  } finally {
+    // The specs after this one share the server and expect its printers unchanged.
+    await page.goto('/settings/printers')
+    for (const printer of printers) {
+      const edit = page.getByRole('button', { name: `Edit ${printer}` })
+      if (!(await edit.count())) continue
+      await edit.click()
+      await page.getByRole('dialog', { name: printer }).getByRole('button', { name: 'Archive', exact: true }).click()
+      await page
+        .getByRole('alertdialog', { name: `Archive “${printer}”?` })
+        .getByRole('button', { name: 'Archive printer' })
+        .click()
+      await expect(edit).toHaveCount(0)
+    }
+  }
+})
+
+async function checkTwoUp(page: Page, printers: string[]) {
+  for (const printer of printers) {
+    await page.getByRole('button', { name: 'Add printer', exact: true }).click()
+    await page.getByRole('button', { name: 'Custom printer' }).click()
+    await page
+      .getByRole('dialog', { name: /printer/i })
+      .getByLabel('Name', { exact: true })
+      .fill(printer)
+    await page.getByRole('dialog', { name: printer }).getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByRole('button', { name: `Edit ${printer}` })).toBeVisible()
+  }
 
   await page.goto('/')
+  const station = (printer: string) =>
+    zone(page, 'in_progress')
+      .locator('[data-station]')
+      .filter({ has: page.getByRole('heading', { name: printer, exact: true }) })
+  for (const printer of printers) await expect(station(printer)).toBeVisible()
+  // The first two stations, whichever printers they are, share a row when the grid is two-up.
   const stations = zone(page, 'in_progress').locator('[data-station]')
-  await expect(stations).toHaveCount(2)
   const rows = async () => {
     const [first, second] = await Promise.all([stations.nth(0).boundingBox(), stations.nth(1).boundingBox()])
     return Math.abs(first!.y - second!.y) < 2 ? 'two-up' : 'stacked'
   }
-  // At 2560 the printing column is wider than 30rem, so its two stations share a row.
+  // At 2560 the printing column is wider than 30rem, so stations share rows.
   expect((await zone(page, 'in_progress').boundingBox())!.width).toBeGreaterThan(30 * 18)
   await expect.poll(rows).toBe('two-up')
   await screenshot(page, 'board-columns-two-up')
@@ -116,17 +143,7 @@ test('sets printer stations two-up once the printing column is 30rem wide', asyn
   expect((await zone(page, 'in_progress').boundingBox())!.width).toBeLessThan(30 * 18)
   await expect.poll(rows).toBe('stacked')
   await screenshot(page, 'board-columns-stacked-stations')
-
-  // The specs after this one share the server and expect one printer.
-  await page.goto('/settings/printers')
-  await page.getByRole('button', { name: `Edit ${printer}` }).click()
-  await page.getByRole('dialog', { name: printer }).getByRole('button', { name: 'Archive', exact: true }).click()
-  await page
-    .getByRole('alertdialog', { name: `Archive “${printer}”?` })
-    .getByRole('button', { name: 'Archive printer' })
-    .click()
-  await expect(page.getByText('Archived printers', { exact: true })).toBeVisible()
-})
+}
 
 /** Adds a print and drags it from the queue to up next. */
 async function addToUpNext(page: Page) {
