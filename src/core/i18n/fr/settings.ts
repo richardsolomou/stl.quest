@@ -1637,6 +1637,7 @@ export const settings: typeof en = {
       description: (minutes: number) =>
         `Le worker tourne sur une de vos machines, se connecte à STL Quest avec un jeton Worker de slicer et ne renvoie que des estimations. Il compte comme connecté s’il a appelé dans les ${minutes} dernières minutes.`,
       empty: 'Aucun jeton Worker de slicer pour l’instant.',
+      loadError: 'Impossible de charger les jetons Worker de slicer',
       createToken: 'Créer un jeton dans les réglages API',
       manageTokens: 'Gérer les jetons dans les réglages API',
       connected: 'Connecté',
@@ -1649,6 +1650,7 @@ export const settings: typeof en = {
       description:
         'Les profils d’imprimante, de traitement et de filament avec lesquels une demande est estimée. Une demande utilise le premier préréglage de son imprimante, sinon le premier préréglage pour toute imprimante.',
       empty: 'Aucun préréglage pour l’instant. Ajoutez-en un avec les profils que vous exportez d’OrcaSlicer.',
+      reportError: 'Impossible de charger ce que les préréglages ont estimé',
       search: 'Trouver un préréglage',
       noMatches: (query: string) => `Aucun préréglage ne correspond à « ${query} ».`,
       edit: (name: string) => `Modifier ${name}`,

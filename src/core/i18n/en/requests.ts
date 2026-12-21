@@ -317,5 +317,7 @@ export const requests = {
     accuracy: (prints: number, time: string, material: string) =>
       `On ${prints} recorded ${prints === 1 ? 'print' : 'prints'}, this preset lands within ${time}% on time and ${material}% on filament for half of them.`,
     notMeasured: 'Not yet measured against recorded plates.',
+    loadError: 'Could not load the slicer estimate.',
+    accuracyError: 'Could not load its error against recorded plates.',
   },
 }

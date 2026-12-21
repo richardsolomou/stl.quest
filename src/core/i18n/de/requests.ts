@@ -334,5 +334,7 @@ export const requests: typeof en = {
     accuracy: (prints: number, time: string, material: string) =>
       `Bei ${prints} ${prints === 1 ? 'erfasstem Druck' : 'erfassten Drucken'} liegt diese Voreinstellung für die Hälfte innerhalb von ${time} % bei der Zeit und ${material} % beim Filament.`,
     notMeasured: 'Noch nicht mit erfassten Platten verglichen.',
+    loadError: 'Die Slicer-Schätzung konnte nicht geladen werden.',
+    accuracyError: 'Die Abweichung von erfassten Platten konnte nicht geladen werden.',
   },
 }

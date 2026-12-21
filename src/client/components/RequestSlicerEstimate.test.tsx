@@ -28,18 +28,38 @@ const report = {
   },
 }
 
+/** A read that failed, as the query cache holds it once its fetch gave up. */
+function failed(queryClient: QueryClient, queryKey: readonly unknown[]) {
+  queryClient
+    .getQueryCache()
+    .build(queryClient, { queryKey })
+    .setState({ status: 'error', error: new Error('offline'), fetchStatus: 'idle' })
+}
+
 function render(
   estimate: Estimate | null,
-  { lastUsedAt, now = NOW, measured = true }: { lastUsedAt?: number; now?: number; measured?: boolean } = {},
+  {
+    lastUsedAt,
+    now = NOW,
+    measured = true,
+    tokensLoaded = true,
+    failing,
+  }: { lastUsedAt?: number; now?: number; measured?: boolean; tokensLoaded?: boolean; failing?: 'estimate' | 'report' } = {},
 ) {
   current.now = now
-  const queryClient = new QueryClient()
-  queryClient.setQueryData(requestSlicerEstimateQuery('home', 'request').queryKey, estimate as never)
+  // A failed read stays failed while the row renders, as it does once its own fetch gave up.
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
+  const estimateKey = requestSlicerEstimateQuery('home', 'request').queryKey
+  if (failing === 'estimate') failed(queryClient, estimateKey)
+  else queryClient.setQueryData(estimateKey, estimate as never)
   queryClient.setQueryData(quotingPresetsQuery('home').queryKey, { quotingPresets: [preset] } as never)
-  queryClient.setQueryData(slicerEstimateReportQuery('home').queryKey, { presets: measured ? [report] : [] } as never)
-  queryClient.setQueryData(apiTokensQuery('home').queryKey, {
-    tokens: [{ id: 'worker', name: 'Worker', scope: 'estimate', lastUsedAt }],
-  } as never)
+  const reportKey = slicerEstimateReportQuery('home').queryKey
+  if (failing === 'report') failed(queryClient, reportKey)
+  else queryClient.setQueryData(reportKey, { presets: measured ? [report] : [] } as never)
+  if (tokensLoaded)
+    queryClient.setQueryData(apiTokensQuery('home').queryKey, {
+      tokens: [{ id: 'worker', name: 'Worker', scope: 'estimate', lastUsedAt }],
+    } as never)
   return renderToStaticMarkup(
     <QueryClientProvider client={queryClient}>
       <RequestSlicerEstimate requestId="request" />
@@ -85,5 +105,21 @@ describe('RequestSlicerEstimate', () => {
     expect(stale).toContain('Waiting for the slicer worker')
     expect(stale).toContain('No slicer worker is connected. Slicer estimates settings')
     expect(render(waiting)).toContain('No slicer worker is connected.')
+  })
+
+  it('claims nothing about the worker while its tokens are still loading', () => {
+    const text = render({ presetId: 'preset', status: 'waiting' }, { tokensLoaded: false })
+    expect(text).toContain('Waiting for the slicer worker')
+    expect(text).not.toContain('No slicer worker is connected.')
+  })
+
+  it('says the estimate could not load, with a retry, instead of showing nothing', () => {
+    expect(render(null, { failing: 'estimate' })).toBe('Slicer estimate Could not load the slicer estimate. Retry')
+  })
+
+  it('says the preset’s error could not load, instead of calling it unmeasured', () => {
+    const text = render({ presetId: 'preset', status: 'done', seconds: 60, grams: 1 }, { failing: 'report' })
+    expect(text).toContain('Could not load its error against recorded plates.')
+    expect(text).not.toContain('Not yet measured')
   })
 })

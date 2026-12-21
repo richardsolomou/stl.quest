@@ -1640,6 +1640,7 @@ export const settings: typeof en = {
       description: (minutes: number) =>
         `Der Worker läuft auf einem deiner Rechner, verbindet sich mit einem Slicer-Worker-Token mit STL Quest und sendet nur Schätzungen zurück. Er gilt als verbunden, solange er sich in den letzten ${minutes} Minuten gemeldet hat.`,
       empty: 'Noch kein Slicer-Worker-Token.',
+      loadError: 'Die Slicer-Worker-Tokens konnten nicht geladen werden',
       createToken: 'Token in den API-Einstellungen erstellen',
       manageTokens: 'Tokens in den API-Einstellungen verwalten',
       connected: 'Verbunden',
@@ -1652,6 +1653,7 @@ export const settings: typeof en = {
       description:
         'Die Drucker-, Prozess- und Filamentprofile, mit denen eine Anfrage geschätzt wird. Eine Anfrage nutzt die erste Voreinstellung für ihren Drucker, sonst die erste für jeden Drucker.',
       empty: 'Noch keine Voreinstellungen. Füge eine mit den Profilen hinzu, die du aus OrcaSlicer exportierst.',
+      reportError: 'Was die Voreinstellungen geschätzt haben, konnte nicht geladen werden',
       search: 'Voreinstellung suchen',
       noMatches: (query: string) => `Keine Voreinstellung passt zu „${query}“.`,
       edit: (name: string) => `${name} bearbeiten`,

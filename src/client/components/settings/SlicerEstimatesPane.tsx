@@ -85,7 +85,8 @@ function newPreset(): QuotingPreset {
 function WorkerSection() {
   const { t, locale } = useI18n()
   const copy = t.settings.slicerEstimates.worker
-  const tokens = useQuery(slicerWorkerTokensQuery(useWorkspaceSlug())).data?.tokens.filter(({ scope }) => scope === 'estimate')
+  const tokenQuery = useQuery(slicerWorkerTokensQuery(useWorkspaceSlug()))
+  const tokens = tokenQuery.data?.tokens.filter(({ scope }) => scope === 'estimate')
   const now = useNow()
   return (
     <SettingsSection title={copy.title} description={copy.description(Math.round(WORKER_SEEN_WINDOW_MS / 60_000))}>
@@ -109,8 +110,18 @@ function WorkerSection() {
               )
             })}
           </ul>
+        ) : tokens ? (
+          <p className="text-sm text-muted-foreground">{copy.empty}</p>
         ) : (
-          tokens && <p className="text-sm text-muted-foreground">{copy.empty}</p>
+          tokenQuery.isError && (
+            <QueryState
+              loading={false}
+              error={tokenQuery.error}
+              loadingLabel={copy.title}
+              errorTitle={copy.loadError}
+              onRetry={() => void tokenQuery.refetch()}
+            />
+          )
         )}
         <Link
           to="/settings/$section"
@@ -147,7 +158,8 @@ function PresetsSection({
   const copy = t.settings.slicerEstimates
   const workspaceSlug = useWorkspaceSlug()
   const printers = useQuery(printersQuery(workspaceSlug)).data?.profiles ?? []
-  const reports = useQuery(slicerEstimateReportQuery(workspaceSlug)).data?.presets ?? []
+  const reportQuery = useQuery(slicerEstimateReportQuery(workspaceSlug))
+  const reports = reportQuery.data?.presets ?? []
   const { mutation, save, setArchived, remove } = useInventory('quotingPresets')
   const [search, setSearch] = useState('')
   const active = activeItems(presets)
@@ -187,6 +199,15 @@ function PresetsSection({
               onChange={(event) => setSearch(event.target.value)}
             />
           </InputGroup>
+        )}
+        {reportQuery.isError && active.length > 0 && (
+          <QueryState
+            loading={false}
+            error={reportQuery.error}
+            loadingLabel={copy.presets.title}
+            errorTitle={copy.presets.reportError}
+            onRetry={() => void reportQuery.refetch()}
+          />
         )}
         {search.trim() !== '' && found.length === 0 && (
           <p className="text-sm text-muted-foreground">{copy.presets.noMatches(search.trim())}</p>

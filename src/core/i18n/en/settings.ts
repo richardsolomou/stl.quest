@@ -1592,6 +1592,7 @@ export const settings = {
       description: (minutes: number) =>
         `The worker runs on a machine of yours, connects to STL Quest with a Slicer worker token, and sends back only estimates. It counts as connected while it has called in the last ${minutes} minutes.`,
       empty: 'No Slicer worker token yet.',
+      loadError: 'Could not load the Slicer worker tokens',
       createToken: 'Create a token in API settings',
       manageTokens: 'Manage tokens in API settings',
       connected: 'Connected',
@@ -1604,6 +1605,7 @@ export const settings = {
       description:
         'The printer, process, and filament profiles a request is estimated with. A request uses the first preset for its printer, else the first preset for any printer.',
       empty: 'No presets yet. Add one with the profiles you export from OrcaSlicer.',
+      reportError: 'Could not load what the presets estimated',
       search: 'Find a preset',
       noMatches: (query: string) => `No presets match “${query}”.`,
       edit: (name: string) => `Edit ${name}`,

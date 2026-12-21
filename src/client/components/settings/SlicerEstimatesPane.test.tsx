@@ -28,9 +28,10 @@ const server = vi.hoisted(() => {
       return { items: stored.items }
     }),
     getApiTokens: vi.fn(),
+    getSlicerEstimateReport: vi.fn(),
   }
 })
-const { getApiTokens } = server
+const { getApiTokens, getSlicerEstimateReport } = server
 /** The preset the mocked server holds under `id`, as the pane last saved it. */
 const stored = (id: string) => server.stored.items.find((item) => item.id === id)
 vi.mock('@tanstack/react-start', () => ({ useServerFn: <T,>(fn: T) => fn }))
@@ -47,6 +48,7 @@ vi.mock('../../../server/fns', () => ({
   setInventoryItemArchived: server.setInventoryItemArchived,
   deleteInventoryItem: vi.fn(),
   getApiTokens: server.getApiTokens,
+  getSlicerEstimateReport: server.getSlicerEstimateReport,
 }))
 vi.mock('../../workspace', () => ({ useWorkspaceSlug: () => 'home' }))
 
@@ -99,13 +101,18 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-async function renderPane(data: { presets?: QuotingPreset[]; tokens?: ApiToken[] } = {}) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+/** Renders the pane over loaded data; a read named in `unloaded` is left for the pane to fetch from the mocked server. */
+async function renderPane(data: { presets?: QuotingPreset[]; tokens?: ApiToken[]; unloaded?: 'report' | 'tokens' } = {}) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   server.stored.items = data.presets ?? presets
   queryClient.setQueryData(quotingPresetsQuery('home').queryKey, { quotingPresets: data.presets ?? presets })
-  queryClient.setQueryData(slicerEstimateReportQuery('home').queryKey, { presets: reports })
+  if (data.unloaded !== 'report') queryClient.setQueryData(slicerEstimateReportQuery('home').queryKey, { presets: reports })
   queryClient.setQueryData(printersQuery('home').queryKey, { profiles: printers, runs: [] } as never)
-  queryClient.setQueryData(apiTokensQuery('home').queryKey, { tokens: data.tokens ?? tokens, apiUrl: 'https://prints.example.com/api/v1' })
+  if (data.unloaded !== 'tokens')
+    queryClient.setQueryData(apiTokensQuery('home').queryKey, {
+      tokens: data.tokens ?? tokens,
+      apiUrl: 'https://prints.example.com/api/v1',
+    })
   const container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -151,6 +158,32 @@ describe('SlicerEstimatesPane', () => {
     await act(() => vi.advanceTimersByTimeAsync(60_000))
 
     expect(text(container.querySelector('[data-slicer-workers] li'))).toBe('Garage workerLast seen this minuteConnected')
+  })
+
+  it('says when the worker tokens could not load, instead of claiming there are none, and loads them on retry', async () => {
+    getApiTokens.mockRejectedValueOnce(new Error('offline'))
+    const container = await renderPane({ unloaded: 'tokens' })
+    await vi.waitFor(() => expect(container.textContent).toContain('Could not load the Slicer worker tokens'))
+    expect(container.textContent).not.toContain('No Slicer worker token yet.')
+
+    getApiTokens.mockResolvedValueOnce({ tokens, apiUrl: 'https://prints.example.com/api/v1' })
+    await act(async () => button(container.querySelector('[data-slicer-workers]')!, 'Retry').click())
+
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-slicer-workers] li')).toHaveLength(3))
+    expect(container.textContent).not.toContain('Could not load the Slicer worker tokens')
+  })
+
+  it('says when what the presets estimated could not load, and shows it on retry', async () => {
+    getSlicerEstimateReport.mockRejectedValueOnce(new Error('offline'))
+    const container = await renderPane({ unloaded: 'report' })
+    await vi.waitFor(() => expect(container.textContent).toContain('Could not load what the presets estimated'))
+    expect(activeRows(container)).toContain('MK4 PLAFor MK4 · A')
+
+    getSlicerEstimateReport.mockResolvedValueOnce({ presets: reports })
+    await act(async () => button(container, 'Retry').click())
+
+    await vi.waitFor(() => expect(activeRows(container)).toContain('MK4 PLAFor MK4 · A12 estimated · 2 failed · time ±6% · filament ±3%'))
+    expect(container.textContent).not.toContain('Could not load what the presets estimated')
   })
 
   it('points to API settings to make a token when there is none', async () => {
@@ -202,9 +235,8 @@ describe('SlicerEstimatesPane', () => {
 
     const archived = [...container.querySelectorAll('tr')].find((row) => row.textContent?.includes('Old PETG'))!
     await act(async () => button(archived, 'Restore').click())
-    await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)))
+    await vi.waitFor(() => expect(activeRows(container).some((row) => row?.startsWith('Old PETG'))).toBe(true))
     expect(stored('old')).toMatchObject({ archived: false })
-    expect(activeRows(container).some((row) => row?.startsWith('Old PETG'))).toBe(true)
   })
 
   it('creates a new preset only once it has a name and all three profiles, refusing a file that is not a profile', async () => {
@@ -214,19 +246,18 @@ describe('SlicerEstimatesPane', () => {
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('Needs a name, a printer profile, a process profile, and a filament profile to save')
 
-    const choose = async (kind: string, contents: string) => {
+    // Reading a chosen file resolves on its own; each step waits for what the dialog shows once it has.
+    const choose = async (kind: string, contents: string, shows: string) => {
       const input = dialog.querySelector<HTMLInputElement>(`#quoting-preset-${kind}`)!
       Object.defineProperty(input, 'files', { configurable: true, value: [new File([contents], `${kind}.json`)] })
       await act(async () => void input.dispatchEvent(new Event('change', { bubbles: true })))
-      await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)))
+      await vi.waitFor(() => expect(dialog.textContent).toContain(shows))
     }
-    await choose('machine', '[not a profile]')
-    expect(dialog.textContent).toContain('This file is not a profile exported as JSON.')
-    await choose('machine', '{ "name": "MK4 0.4", "inherits": "Prusa MK4" }')
-    await choose('process', '{"name":"0.20mm"}')
-    await choose('filament', '{"name":"PLA"}')
+    await choose('machine', '[not a profile]', 'This file is not a profile exported as JSON.')
+    await choose('machine', '{ "name": "MK4 0.4", "inherits": "Prusa MK4" }', 'MK4 0.4')
+    await choose('process', '{"name":"0.20mm"}', '0.20mm')
+    await choose('filament', '{"name":"PLA"}', 'Needs a name to save')
     expect(dialog.textContent).not.toContain('This file is not a profile')
-    expect(dialog.textContent).toContain('Needs a name to save')
     expect(server.stored.items).toEqual([])
 
     const name = dialog.querySelector<HTMLInputElement>('#quoting-preset-name')!

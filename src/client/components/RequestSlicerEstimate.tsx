@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { formatEstimateMaterial, formatEstimateTime } from '../../core/printEstimates'
 import { workerConnected } from '../../core/slicerEstimates'
@@ -18,16 +19,32 @@ export function RequestSlicerEstimate({ requestId }: { requestId: string }) {
   const { t, locale } = useI18n()
   const copy = t.requests.slicerEstimate
   const workspaceSlug = useWorkspaceSlug()
-  const estimate = useQuery(requestSlicerEstimateQuery(workspaceSlug, requestId)).data
+  const estimateQuery = useQuery(requestSlicerEstimateQuery(workspaceSlug, requestId))
+  const estimate = estimateQuery.data
   const presets = useQuery(quotingPresetsQuery(workspaceSlug)).data?.quotingPresets
-  const report = useQuery(slicerEstimateReportQuery(workspaceSlug)).data?.presets
+  const reportQuery = useQuery(slicerEstimateReportQuery(workspaceSlug))
+  const report = reportQuery.data?.presets
   const tokens = useQuery(slicerWorkerTokensQuery(workspaceSlug)).data?.tokens
   const now = useNow()
+  if (estimateQuery.isError)
+    return (
+      <DetailRow label={copy.label}>
+        <section aria-label={copy.label} data-testid="request-slicer-estimate" className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">{copy.loadError}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => void estimateQuery.refetch()}>
+            {t.shell.query.retry}
+          </Button>
+        </section>
+      </DetailRow>
+    )
   if (!estimate) return null
   const preset = presets?.find(({ id }) => id === estimate.presetId)
   const accuracy = report?.find(({ presetId }) => presetId === estimate.presetId)?.accuracy.slicer
+  // Until the tokens load, whether a worker is connected is unknown, so the row claims nothing.
   const workerOnline =
-    now === undefined || tokens?.some(({ scope, lastUsedAt }) => scope === 'estimate' && workerConnected(lastUsedAt, now))
+    now === undefined ||
+    tokens === undefined ||
+    tokens.some(({ scope, lastUsedAt }) => scope === 'estimate' && workerConnected(lastUsedAt, now))
   const settingsLink = (
     <Link
       to="/settings/$section"
@@ -63,13 +80,15 @@ export function RequestSlicerEstimate({ requestId }: { requestId: string }) {
         )}
         {estimate.status === 'done' && (
           <span className="block text-xs text-muted-foreground">
-            {accuracy?.minutes && accuracy.material
-              ? copy.accuracy(
-                  accuracy.prints,
-                  formatNumber(accuracy.minutes.median * 100, locale, 0),
-                  formatNumber(accuracy.material.median * 100, locale, 0),
-                )
-              : copy.notMeasured}
+            {reportQuery.isError && !report
+              ? copy.accuracyError
+              : accuracy?.minutes && accuracy.material
+                ? copy.accuracy(
+                    accuracy.prints,
+                    formatNumber(accuracy.minutes.median * 100, locale, 0),
+                    formatNumber(accuracy.material.median * 100, locale, 0),
+                  )
+                : copy.notMeasured}
           </span>
         )}
         {estimate.status === 'waiting' && !workerOnline && (

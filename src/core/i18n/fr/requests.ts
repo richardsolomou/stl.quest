@@ -331,5 +331,7 @@ export const requests: typeof en = {
     accuracy: (prints: number, time: string, material: string) =>
       `Sur ${prints} ${prints === 1 ? 'impression enregistrée' : 'impressions enregistrées'}, ce préréglage tombe à moins de ${time} % sur le temps et ${material} % sur le filament pour la moitié d’entre elles.`,
     notMeasured: 'Pas encore mesuré face aux plateaux enregistrés.',
+    loadError: 'Impossible de charger l’estimation du slicer.',
+    accuracyError: 'Impossible de charger son écart avec les plateaux enregistrés.',
   },
 }
