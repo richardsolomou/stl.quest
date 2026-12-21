@@ -4501,6 +4501,26 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       quantity: 1,
       ownerUserId: 'owner',
     })
+    // A replacement under way on another request starts no revision on this one.
+    const otherId = await repository.createRequest({
+      name: 'Hinge',
+      fileName: 'hinge.stl',
+      filePath: 'todo/hinge.stl',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    const other = {
+      kind: 'attach' as const,
+      uploadId: 'other-upload',
+      ownerId: 'owner',
+      requestId: otherId,
+      partPath: 'uploads/other-upload.part',
+      destinationPath: 'todo/hinge.stl',
+      fileName: 'hinge.stl',
+      replaced: [{ originalPath: 'todo/hinge.stl', trashPath: 'trash/other/todo/hinge.stl' }],
+    }
+    await repository.createUploadSession(other.uploadId, other.ownerId, Date.now() + 60_000, 3)
+    await repository.beginUploadOperation('other', other)
     // A release before this one locks the row this way when it measures a model, and raises the revision by hand when it
     // puts one on; with no attach or copy under way, neither is another model.
     await repository.database.run(drizzleSql`UPDATE requests SET file_name = file_name WHERE id = ${requestId}`)
