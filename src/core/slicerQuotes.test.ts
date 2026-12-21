@@ -120,6 +120,14 @@ describe('publicQuoteGate', () => {
     expect(publicQuoteGate(presets, [report('any', 8, better, geometry, 4)])).toMatchObject({ status: 'few_prints', prints: 4 })
     expect(publicQuoteGate(presets, [report('any', 8, better, geometry, 5)])).toMatchObject({ status: 'ready' })
   })
+
+  it('waits on whichever measure geometry paired on fewer prints', () => {
+    for (const measure of ['minutes', 'material'] as const) {
+      const short = report('any', 8, better, geometry)
+      short.paired[measure] = { ...short.paired[measure], prints: 4 }
+      expect(publicQuoteGate(presets, [short])).toEqual({ status: 'few_prints', presetId: 'any', prints: 4 })
+    }
+  })
 })
 
 describe('guest claims', () => {
