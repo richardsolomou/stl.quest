@@ -4882,6 +4882,33 @@ describe('STLQuestService crash recovery', () => {
           expect(report.accuracy).toEqual({ slicer: { prints: 0 }, geometry: { prints: 0 } })
         })
 
+        it('compares a preset’s estimate of a replaced model with the plate the new model recorded', async () => {
+          const worker: Identity = { ...admin, role: 'requester', estimateWorker: true }
+          const [preset] = await service.createInventoryItem(
+            'quotingPresets',
+            {
+              id: 'pla',
+              name: 'X1C PLA',
+              engine: 'orcaslicer',
+              profiles: { machine: '{"printer_model":"X1C"}', process: '{"layer_height":"0.2"}', filament: '{"filament_type":["PLA"]}' },
+              digest: '',
+            },
+            admin,
+          )
+          const replaced = await squarePrint()
+          await replaceModel(replaced)
+          const claimed = await service.claimEstimate(worker)
+          await service.completeEstimate(
+            claimed!.job.id,
+            { seconds: 1_500, grams: 50, engineVersion: '2.5.4', presetDigest: preset.digest },
+            worker,
+          )
+
+          await recordAt120GramsPerHour(replaced)
+
+          expect((await service.slicerEstimateReport(admin)).presets[0].accuracy.slicer.prints).toBe(1)
+        })
+
         it('never pairs a plate with the estimate of a model that replaced its own between the report’s reads', async () => {
           const worker: Identity = { ...admin, role: 'requester', estimateWorker: true }
           const [preset] = await service.createInventoryItem(
