@@ -4799,15 +4799,6 @@ describe('STLQuestService crash recovery', () => {
           return linked
         }
 
-        it('keeps counting a recorded plate once a request that had only a link gets its first model', async () => {
-          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
-          const linked = await recordedLinkedPrint()
-
-          await replaceModel(linked)
-
-          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'calibrated', prints: 5 })
-        })
-
         it('keeps counting a recorded plate once a request that had only a link gets a copied model', async () => {
           for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
           const linked = await recordedLinkedPrint()

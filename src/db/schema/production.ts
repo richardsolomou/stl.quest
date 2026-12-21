@@ -42,7 +42,7 @@ export const requests = sqliteTable(
     modelHeightMm: real('model_height_mm'),
     modelVolumeMm3: real('model_volume_mm3'),
     modelSurfaceAreaMm2: real('model_surface_area_mm2'),
-    /** Counts the times the request's model was replaced, so a plate item can tell whether it printed the one it has now. */
+    /** Rises with each model uploaded to the request, so a plate item can tell whether it printed the one it has now. */
     modelRevision: integer('model_revision').notNull().default(0),
     estimatedMaterialOverride: real('estimated_material_override'),
     estimatedPrintMinutesOverride: real('estimated_print_minutes_override'),

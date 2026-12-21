@@ -6159,9 +6159,11 @@ export class DrizzleRepository implements Repository {
         .set({
           fileName: operation.payload.fileName,
           filePath: operation.payload.destinationPath,
+          // Every uploaded model starts a new revision. Telling a first model from a replacement here would trust the
+          // request as it was read before the upload, which a second upload of the same request can have changed.
+          modelRevision: sql`${requests.modelRevision} + 1`,
           updatedAt: now,
-          // Only a replacement starts a new revision: a first model is what the request's earlier plates printed.
-          ...(replacing ? { ...derived, modelRevision: sql`${requests.modelRevision} + 1` } : {}),
+          ...(replacing ? derived : {}),
         })
         .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, operation.payload.requestId)))
         .run()
