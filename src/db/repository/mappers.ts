@@ -213,7 +213,10 @@ export function mapRequest(row: RequestRow, states: RequestStatusRow[]): PrintRe
     ...(row.intake === 'public_form' && {
       intake: row.intake,
       contactConfirmed: row.contactConfirmedAt !== null,
-      ...(row.quoteJson !== null && { quote: JSON.parse(row.quoteJson) as StoredQuote }),
+      // A quote stored before quotes named their source was priced from geometry.
+      ...(row.quoteJson !== null && {
+        quote: { source: 'geometry', ...(JSON.parse(row.quoteJson) as Partial<StoredQuote>) } as StoredQuote,
+      }),
     }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

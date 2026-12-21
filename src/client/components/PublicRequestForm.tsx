@@ -522,6 +522,13 @@ function Estimate({
         {copy.quoting}
       </output>
     )
+  if (query.data.status === 'estimating')
+    return (
+      <output className="flex items-center gap-2 text-sm text-muted-foreground" data-testid="public-quote-slicing">
+        <Spinner />
+        {copy.slicing}
+      </output>
+    )
   if (query.data.status === 'rate-limited') return <Problem message={copy.rateLimited(query.data.retryAfterSeconds)} />
   if (query.data.status === 'expired') return <Problem message={copy.expired} />
   const { quote } = query.data
@@ -539,6 +546,11 @@ function Estimate({
       </p>
       <p className="text-sm text-muted-foreground tabular-nums">{copy.perCopy(money(quote.perCopy))}</p>
       {quote.minimumApplied && <p className="text-sm text-muted-foreground">{copy.minimumApplied(money(quote.total))}</p>}
+      {quote.source !== 'geometry' && (
+        <p className="text-sm text-muted-foreground" data-testid="public-quote-source" data-source={quote.source}>
+          {copy.sources[quote.source]}
+        </p>
+      )}
       <p className="mt-2 text-sm">{priceNote || copy.defaultNote(workspaceName)}</p>
     </section>
   )

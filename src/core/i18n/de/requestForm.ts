@@ -93,6 +93,11 @@ export const requestForm: typeof en = {
     minimumApplied: (price: string) => `Enthält den Mindestbestellwert von ${price}.`,
     defaultNote: (workspace: string) => `Schätzung, Endpreis bestätigt von ${workspace}.`,
     quoting: 'Preis wird berechnet…',
+    slicing: 'Ihr Modell wird für einen genaueren Preis gesliced…',
+    sources: {
+      slicer: 'Berechnet aus einer Slicer-Schätzung Ihres Modells.',
+      slicer_unavailable: 'Berechnet aus Größe und Form Ihres Modells, da keine Slicer-Schätzung dafür bereitstand.',
+    },
     rateLimited: (seconds: number) => `Zu viele Schätzungen hintereinander. Versuchen Sie es in ${seconds} Sekunden erneut.`,
     noEstimate: 'Dieses Modell hat kein geschlossenes Volumen und kann daher nicht geschätzt werden.',
     failed: 'Es konnte keine Schätzung erstellt werden. Versuchen Sie es erneut.',

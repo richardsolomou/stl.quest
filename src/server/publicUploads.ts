@@ -104,6 +104,20 @@ async function measure(store: DataStore, upload: Upload, context: FormContext) {
     logger.error({ err: error, event: 'guest_upload_failed', outcome: 'error', status: 422 }, 'guest upload could not be measured')
     throw new GuestUploadError(422, messages.unreadable)
   }
+  // A measured upload is quoted from geometry without its slicer estimate, so failing to ask for one fails nothing else.
+  await context.service.requestGuestEstimate(upload.id).catch((error: unknown) => {
+    logger.warn({ err: error, event: 'guest_estimate_request_failed', outcome: 'error' }, 'guest upload estimate not requested')
+  })
+}
+
+/**
+ * The bytes of a visitor's finished upload, as a slicer worker estimating it for the public quote fetches them; undefined
+ * once the tus upload is gone or never finished.
+ */
+export async function finishedGuestUpload(store: DataStore, uploadId: string) {
+  const upload = await store.getUpload(uploadId).catch(() => undefined)
+  if (!upload?.size || upload.offset !== upload.size) return undefined
+  return await readUpload(store, upload, upload.size)
 }
 
 function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<ReturnType<typeof app>>, 'uploadDatastore' | 'uploadLocker'>) {

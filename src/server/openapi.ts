@@ -220,7 +220,7 @@ export function apiOpenApiDocument() {
           operationId: 'claimEstimateJob',
           summary: 'Claim the next request for a slicer worker to estimate',
           description:
-            'Needs a slicer worker token. Claims the newest open request whose slicer estimate is missing or stale, with the quoting preset to slice it with. Answers 204 when there is nothing to estimate.',
+            'Needs a slicer worker token. While slicer quotes are on, first claims a visitor’s upload to the public form that waits on its estimate; otherwise claims the newest open request whose slicer estimate is missing or stale. Either comes with the quoting preset to slice it with. Answers 204 when there is nothing to estimate.',
           responses: responses(
             {
               201: { description: 'The claim.', content: json('EstimateJob') },

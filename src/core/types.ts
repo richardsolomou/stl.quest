@@ -10,6 +10,7 @@ import type { StockTotal, UsageEvent, UsageFilters } from './usage'
 import type { InventoryItems, InventoryKind } from './inventory'
 import type { QuotingPreset } from './quotingPresets'
 import type { EstimateCandidate, EstimateClaim, EstimateFailureCode, EstimateJob, EstimateJobCount } from './slicerEstimates'
+import type { GuestEstimate } from './slicerQuotes'
 import type { RecentStockUse } from './shopping'
 import type { InventoryReferences } from './inventoryDeletion'
 import type { GuestUpload, GuestUploadMeasurement, GuestUploadReservation, PublicAdmission, StoredQuote } from './requestForm'
@@ -1032,6 +1033,38 @@ export type Repository = Omit<AsyncRepositoryShape, 'getSetting'> & {
     id: string,
     finish: (job: EstimateJob | undefined, current: EstimateJobState) => EstimateOutcome,
   ): Promise<EstimateJob | undefined>
+  /**
+   * Asks for the slicer estimate of a guest upload that is still held, with the preset that prices public quotes; keeps
+   * an estimate the upload already has. False when the upload is gone.
+   */
+  requestGuestEstimate(estimate: { uploadId: string; presetId: string; presetDigest: string; requestedAt: number }): Promise<boolean>
+  /** The slicer estimate of a guest upload, if one was asked for. */
+  guestEstimate(uploadId: string): Promise<GuestEstimate | undefined>
+  /**
+   * Under the workspace lock, hands `choose` the guest estimates that may still be waited on (asked for since
+   * `requestedSince`) of uploads that are still held, beside the quoting presets, and records the claim it picks as
+   * `claim.id` with the lease `choose` gives it. Returns the claimed estimate with its upload's file name and its preset,
+   * if any.
+   */
+  claimGuestEstimate(
+    choose: (estimates: GuestEstimate[], presets: QuotingPreset[]) => { uploadId: string; leaseExpiresAt: number } | undefined,
+    claim: { id: string; claimedAt: number; requestedSince: number },
+  ): Promise<{ estimate: GuestEstimate; fileName: string; preset: QuotingPreset } | undefined>
+  /** The guest estimate a claim named `claimId` holds, with its upload's file name while the upload is still held. */
+  guestEstimateClaim(
+    claimId: string,
+    now: number,
+  ): Promise<{ estimate: GuestEstimate; fileName?: string; presets: QuotingPreset[] } | undefined>
+  /**
+   * Under the workspace lock, hands `finish` the guest estimate a claim named `claimId` holds, its upload's file name while
+   * the upload is still held, and the quoting presets, and stores the outcome it returns. `finish` may throw a `Response`,
+   * which writes nothing.
+   */
+  finishGuestEstimate(
+    claimId: string,
+    now: number,
+    finish: (estimate: GuestEstimate | undefined, current: { fileName?: string; presets: QuotingPreset[] }) => EstimateOutcome,
+  ): Promise<GuestEstimate | undefined>
 }
 
 /**

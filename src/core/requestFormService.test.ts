@@ -179,7 +179,12 @@ describe('public request form', () => {
       ),
     })
     expect(answer).toMatchObject({ quote: { currency: 'USD', total: 1_000, minimumApplied: true } })
-    expect(capture).toHaveBeenCalledWith('server', 'public_quote_shown', { print_type: 'filament', quantity: 2, minimum_applied: true })
+    expect(capture).toHaveBeenCalledWith('server', 'public_quote_shown', {
+      print_type: 'filament',
+      quantity: 2,
+      minimum_applied: true,
+      estimate_source: 'geometry',
+    })
   })
 
   it('stops quoting an upload once it expires', async () => {

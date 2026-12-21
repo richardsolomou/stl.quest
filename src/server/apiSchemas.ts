@@ -154,10 +154,13 @@ export const apiErrorSchema = z.object({
   }),
 })
 
-/** A slicer worker's claim on a request: the model to fetch and the profiles to slice it with, while the lease holds. */
+/**
+ * A slicer worker's claim on a request, or on a visitor's upload to the public form while slicer quotes are on: the model
+ * to fetch and the profiles to slice it with, while the lease holds.
+ */
 export const apiEstimateJobSchema = z.object({
   id: z.string().describe('The claim’s ID; a result or failure names it, and a newer claim on the same request replaces it.'),
-  attempt: z.number().int().min(1).describe('How many claims in a row this request’s model and preset have had.'),
+  attempt: z.number().int().min(1).describe('How many claims in a row this model and preset have had.'),
   leaseExpiresAt: dateTime.describe('Post a result or failure before this, or another claim may take the request over.'),
   model: z.object({
     format: z.enum(['stl', 'obj']),

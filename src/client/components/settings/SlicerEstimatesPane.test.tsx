@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ApiToken } from '../../../core/apiTokens'
 import type { QuotingPreset } from '../../../core/quotingPresets'
 import type { PresetEstimateReport } from '../../../core/slicerEstimates'
+import type { PublicQuoteGate } from '../../../core/slicerQuotes'
 import type { PrinterProfile } from '../../../core/types'
 import { apiTokensQuery, printersQuery, quotingPresetsQuery, slicerEstimateReportQuery } from '../../queries'
 import { SlicerEstimatesPane } from './SlicerEstimatesPane'
@@ -29,9 +30,10 @@ const server = vi.hoisted(() => {
     }),
     getApiTokens: vi.fn(),
     getSlicerEstimateReport: vi.fn(),
+    saveSlicerQuoteSettings: vi.fn(async ({ data }: { data: { enabled: boolean } }) => ({ enabled: data.enabled })),
   }
 })
-const { getApiTokens, getSlicerEstimateReport } = server
+const { getApiTokens, getSlicerEstimateReport, saveSlicerQuoteSettings } = server
 /** The preset the mocked server holds under `id`, as the pane last saved it. */
 const stored = (id: string) => server.stored.items.find((item) => item.id === id)
 vi.mock('@tanstack/react-start', () => ({ useServerFn: <T,>(fn: T) => fn }))
@@ -49,6 +51,7 @@ vi.mock('../../../server/fns', () => ({
   deleteInventoryItem: vi.fn(),
   getApiTokens: server.getApiTokens,
   getSlicerEstimateReport: server.getSlicerEstimateReport,
+  saveSlicerQuoteSettings: server.saveSlicerQuoteSettings,
 }))
 vi.mock('../../workspace', () => ({ useWorkspaceSlug: () => 'home' }))
 
@@ -78,6 +81,7 @@ const reports: PresetEstimateReport[] = [
   },
   { presetId: 'any', estimated: 0, failed: {}, accuracy: { slicer: { prints: 0 }, geometry: { prints: 0 } } },
 ]
+const fewPrints: PublicQuoteGate = { status: 'few_prints', presetId: 'any', prints: 0 }
 const token = (extra: Partial<ApiToken>): ApiToken => ({
   id: 'token',
   name: 'Token',
@@ -102,11 +106,22 @@ afterEach(async () => {
 })
 
 /** Renders the pane over loaded data; a read named in `unloaded` is left for the pane to fetch from the mocked server. */
-async function renderPane(data: { presets?: QuotingPreset[]; tokens?: ApiToken[]; unloaded?: 'report' | 'tokens' } = {}) {
+async function renderPane(
+  data: {
+    presets?: QuotingPreset[]
+    tokens?: ApiToken[]
+    unloaded?: 'report' | 'tokens'
+    quotes?: { enabled: boolean; gate: PublicQuoteGate }
+  } = {},
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   server.stored.items = data.presets ?? presets
   queryClient.setQueryData(quotingPresetsQuery('home').queryKey, { quotingPresets: data.presets ?? presets })
-  if (data.unloaded !== 'report') queryClient.setQueryData(slicerEstimateReportQuery('home').queryKey, { presets: reports })
+  if (data.unloaded !== 'report')
+    queryClient.setQueryData(slicerEstimateReportQuery('home').queryKey, {
+      presets: reports,
+      quotes: data.quotes ?? { enabled: false, gate: fewPrints },
+    })
   queryClient.setQueryData(printersQuery('home').queryKey, { profiles: printers, runs: [] } as never)
   if (data.unloaded !== 'tokens')
     queryClient.setQueryData(apiTokensQuery('home').queryKey, {
@@ -180,11 +195,51 @@ describe('SlicerEstimatesPane', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('Could not load what the presets estimated'))
     expect(activeRows(container)).toContain('MK4 PLAFor MK4 · A')
 
-    getSlicerEstimateReport.mockResolvedValueOnce({ presets: reports })
+    getSlicerEstimateReport.mockResolvedValueOnce({ presets: reports, quotes: { enabled: false, gate: fewPrints } })
     await act(async () => button(container, 'Retry').click())
 
     await vi.waitFor(() => expect(activeRows(container)).toContain('MK4 PLAFor MK4 · A12 estimated · 2 failed · time ±6% · filament ±3%'))
     expect(container.textContent).not.toContain('Could not load what the presets estimated')
+  })
+
+  it('says why the public quote preset does not price public quotes yet, and when it does', async () => {
+    const gateLine = async (quotes: { enabled: boolean; gate: PublicQuoteGate }) => {
+      const container = await renderPane({ quotes })
+      const line = text(container.querySelector('[data-testid="slicer-quotes-gate"]'))
+      await act(async () => root?.unmount())
+      return line
+    }
+
+    expect(await gateLine({ enabled: true, gate: { status: 'no_preset' } })).toBe(
+      'Add a preset for any printer first: the public form picks no printer, so it estimates with that one.',
+    )
+    expect(await gateLine({ enabled: true, gate: { status: 'few_prints', presetId: 'any', prints: 3 } })).toBe(
+      'Any PLA is measured on 3 of the 5 recorded prints it needs before it prices public quotes. Until then the form prices from geometry.',
+    )
+    expect(await gateLine({ enabled: true, gate: { status: 'less_accurate', presetId: 'any', measure: 'material' } })).toBe(
+      'Any PLA lands further off on filament than the geometry estimate does on the same prints, so the form keeps pricing from geometry.',
+    )
+    expect(await gateLine({ enabled: false, gate: { status: 'ready', presetId: 'any' } })).toBe(
+      'Any PLA is ready: on recorded plates it lands no further off than the geometry estimate.',
+    )
+    expect(await gateLine({ enabled: true, gate: { status: 'ready', presetId: 'any' } })).toBe(
+      'Any PLA prices public quotes: on recorded plates it lands no further off than the geometry estimate.',
+    )
+  })
+
+  it('shows the public quote preset’s error beside the geometry estimate, and saves the opt-in as it changes', async () => {
+    const container = await renderPane({ quotes: { enabled: false, gate: { status: 'ready', presetId: 'mk4' } } })
+    const section = container.querySelector('#slicer-quotes')!.closest('fieldset')!
+    expect(text(section.querySelector('[data-testid="quoting-preset-accuracy"]'))).toContain(
+      'This preset6% · 12%3% · 8%Geometry estimate31% · 60%12% · 20%',
+    )
+
+    await act(async () => container.querySelector<HTMLButtonElement>('#slicer-quotes')!.click())
+
+    await vi.waitFor(() => expect(saveSlicerQuoteSettings).toHaveBeenCalledWith({ data: { workspaceSlug: 'home', enabled: true } }))
+    await vi.waitFor(() =>
+      expect(text(container.querySelector('[data-testid="slicer-quotes-gate"]'))).toMatch(/^MK4 PLA prices public quotes/),
+    )
   })
 
   it('points to API settings to make a token when there is none', async () => {

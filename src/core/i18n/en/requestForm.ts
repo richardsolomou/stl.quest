@@ -89,6 +89,11 @@ export const requestForm = {
     minimumApplied: (price: string) => `Includes the minimum order of ${price}.`,
     defaultNote: (workspace: string) => `Estimate, final price confirmed by ${workspace}.`,
     quoting: 'Working out the price…',
+    slicing: 'Slicing your model for a closer price…',
+    sources: {
+      slicer: 'Priced from a slicer estimate of your model.',
+      slicer_unavailable: 'Priced from your model’s size and shape, as no slicer estimate of it was ready.',
+    },
     rateLimited: (seconds: number) => `Too many estimates in a row. Try again in ${seconds} seconds.`,
     noEstimate: 'This model has no closed volume, so it cannot be estimated.',
     failed: 'Could not get an estimate. Try again.',

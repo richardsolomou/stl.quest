@@ -181,6 +181,7 @@ import {
   slicerLinkSchema,
   plateSlicerLinkSchema,
   createApiTokenSchema,
+  slicerQuoteSettingsSchema,
 } from './schemas'
 import { authorizedRequestAsset, requestPrintType } from './requestAssetAccess'
 import { beginCloudStorageAuthorization } from './cloudConnections'
@@ -1412,6 +1413,16 @@ export const getSlicerEstimateReport = createServerFn({ method: 'GET' })
     rpc(async () => {
       const context = await workspaceAdmin(await app(), data.workspaceSlug)
       return await context.service.slicerEstimateReport(context.identity)
+    }),
+  )
+
+/** Admin-only: turns pricing public quotes from the slicer worker's estimates on or off. */
+export const saveSlicerQuoteSettings = createServerFn({ method: 'POST' })
+  .validator(inWorkspace(slicerQuoteSettingsSchema))
+  .handler(async ({ data: { workspaceSlug, ...settings } }) =>
+    mutationRpc(async () => {
+      const context = await workspaceAdmin(await app(), workspaceSlug)
+      return await context.service.saveSlicerQuoteSettings(settings, context.identity)
     }),
   )
 

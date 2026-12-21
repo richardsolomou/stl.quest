@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { Locator, Page } from '@playwright/test'
@@ -129,6 +130,132 @@ test('the slicer worker image estimates a print with its engine and posts the es
   }
 })
 
+test('a proven preset prices a visitor’s public quote from the worker’s estimate, and the form says when it fell back', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(180_000)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await enterAdminWorkspace(page)
+  const token = await printToEstimate(page, {
+    printer: 'Quote printer',
+    name: 'quote-proof',
+    model: boxStl('quote-proof', 20, 20, 10),
+    worker: 'Quote worker',
+  })
+  const worker = { authorization: `Bearer ${token}` }
+
+  // The public form picks no printer, so it quotes with the first preset for any printer.
+  await page.goto('/settings/slicer-estimates')
+  const gate = page.getByTestId('slicer-quotes-gate')
+  await expect(gate).toHaveAttribute('data-gate', 'no_preset')
+  await addQuotingPreset(page, 'Public preset', 'Any filament printer without its own preset')
+  await expect(gate).toHaveAttribute('data-gate', 'few_prints')
+  await expect(gate).toContainText('Public preset is measured on 0 of the 5 recorded prints')
+  await atBothWidths(page, 'slicer-quotes-few-prints', gate)
+
+  // Five recorded plates of a print the preset estimated, and the estimate landed on each.
+  const plates = await recordPrintsOf('quote-proof', 'Public preset', 5)
+  try {
+    await page.reload()
+    await expect(gate).toHaveAttribute('data-gate', 'ready')
+    await expect(gate).toContainText('Public preset is ready')
+    await page.getByRole('switch', { name: 'Price public quotes from slicer estimates' }).click()
+    await expect(autosaveStatus(page)).toHaveText('Saved')
+    await expect(gate).toContainText('Public preset prices public quotes')
+    await atBothWidths(page, 'slicer-quotes-on', gate)
+
+    // The form quotes from saved rates only, so the workspace prices its work and opens the form with prices.
+    await page.goto('/settings/pricing')
+    // Another spec may have saved a rate already, so change it to be sure the pricing is saved.
+    const labour = page.getByLabel(/^Labour \(/)
+    await labour.fill((await labour.inputValue()) === '18' ? '19' : '18')
+    await expect(autosaveStatus(page)).toHaveText('Saved')
+    await page.getByRole('link', { name: 'Request form', exact: true }).click()
+    await switchOn(page.getByRole('switch', { name: 'Open the page' }))
+    await switchOn(page.getByRole('switch', { name: 'Show prices' }))
+    await expect(autosaveStatus(page)).toHaveText('Saved')
+    // The header may still read Saved from the rates, so read the form's settings back as stored.
+    await expect(async () => {
+      await page.reload()
+      for (const name of ['Open the page', 'Show prices'])
+        await expect(page.getByRole('switch', { name })).toHaveAttribute('aria-checked', 'true', { timeout: 2_000 })
+    }).toPass()
+    const link = (await page.getByText(/\/r\//).first().textContent())!.trim()
+
+    const visitor = await browser.newContext()
+    try {
+      // The header may still read Saved from an earlier change, so wait for the page itself.
+      await expect.poll(async () => (await visitor.request.get(link)).status()).toBe(200)
+      const form = await visitor.newPage()
+      await form.goto(link)
+      const printType = form.getByRole('group', { name: 'Print type' })
+      if (await printType.count()) await printType.getByRole('button', { name: 'Filament' }).click()
+      const model = boxStl('visitor-part', 30, 20, 10)
+      await form.locator('#public-request-model').setInputFiles({ name: 'visitor-part.stl', mimeType: 'model/stl', buffer: model })
+      const estimate = form.getByRole('region', { name: 'Estimate' })
+      await expect(form.getByTestId('public-quote-slicing')).toHaveText('Slicing your model for a closer price…')
+      await atBothWidths(form, 'public-quote-slicing')
+
+      // The worker takes the visitor's upload ahead of any request and estimates it as uploaded.
+      const job = await claim(page, worker)
+      expect(job.id).toMatch(/^guest-/)
+      expect(job.preset.name).toBe('Public preset')
+      expect(Buffer.from(await (await page.request.get(job.model.url, { headers: worker })).body()).equals(model)).toBe(true)
+      const stored = await page.request.post(`/api/v1/estimate-jobs/${job.id}/result`, {
+        headers: worker,
+        data: { seconds: 5400, grams: 30, engineVersion: '2.3.1', presetDigest: job.preset.digest },
+      })
+      expect(stored.status()).toBe(200)
+      const source = estimate.getByTestId('public-quote-source')
+      await expect(source).toHaveAttribute('data-source', 'slicer')
+      await expect(source).toHaveText('Priced from a slicer estimate of your model.')
+      await expect(estimate.getByTestId('public-quote-total')).toBeVisible()
+      await atBothWidths(form, 'public-quote-slicer')
+
+      // A model the worker cannot estimate is priced from its size and shape, and the form says so.
+      await form.locator('#public-request-model').setInputFiles({
+        name: 'visitor-other.stl',
+        mimeType: 'model/stl',
+        buffer: boxStl('visitor-other', 40, 20, 10),
+      })
+      await expect(form.getByTestId('public-quote-slicing')).toBeVisible()
+      const failed = await claim(page, worker)
+      expect(failed.id).toMatch(/^guest-/)
+      expect(
+        (
+          await page.request.post(`/api/v1/estimate-jobs/${failed.id}/failure`, { headers: worker, data: { code: 'engine_error' } })
+        ).status(),
+      ).toBe(200)
+      await expect(source).toHaveAttribute('data-source', 'slicer_unavailable')
+      await expect(source).toHaveText('Priced from your model’s size and shape, as no slicer estimate of it was ready.')
+      await expect(estimate.getByTestId('public-quote-total')).toBeVisible()
+      await atBothWidths(form, 'public-quote-geometry-fallback')
+    } finally {
+      await visitor.close()
+    }
+
+    // Other specs share the workspace: close the form, turn slicer quotes off, and archive the preset again.
+    await switchOff(page.getByRole('switch', { name: 'Open the page' }))
+    await expect.poll(async () => (await page.request.get(link)).status()).toBe(404)
+    await page.goto('/settings/slicer-estimates')
+    await page.getByRole('switch', { name: 'Price public quotes from slicer estimates' }).click()
+    await expect(autosaveStatus(page)).toHaveText('Saved')
+    await page.locator('[data-quoting-presets]').getByRole('button', { name: 'Edit Public preset' }).click()
+    await page.getByRole('dialog', { name: 'Public preset' }).getByRole('button', { name: 'Archive' }).click()
+    await expect(page.getByRole('dialog', { name: 'Public preset' })).toHaveCount(0)
+    await expect(gate).toHaveAttribute('data-gate', 'no_preset')
+  } finally {
+    await inOwnerWorkspace(
+      [
+        "const remove=db.prepare('DELETE FROM plates WHERE workspace_id=? AND id=?')",
+        'for(const id of input.plates)remove.run(workspace.id,id)',
+      ],
+      { plates },
+    )
+  }
+})
+
 /**
  * A filament printer of its own, so the preset bound to it estimates this print and no other spec's, a print of `model`
  * on it, and a new slicer worker token named `worker`, which it returns.
@@ -207,6 +334,77 @@ async function addQuotingPreset(page: Page, name: string, printerName: string, p
   }
   await named.getByRole('button', { name: 'Done' }).click()
   await expect(named).toHaveCount(0)
+}
+
+type Claim = { id: string; model: { url: string }; preset: { name: string; digest: string } }
+
+/** The work the slicer worker holding `headers` claims next. */
+async function claim(page: Page, headers: Record<string, string>) {
+  const claimed = await page.request.post('/api/v1/estimate-jobs', { headers })
+  expect(claimed.status()).toBe(201)
+  return (await claimed.json()) as Claim
+}
+
+async function switchOn(control: Locator) {
+  if ((await control.getAttribute('aria-checked')) !== 'true') await control.click()
+  await expect(control).toHaveAttribute('aria-checked', 'true')
+}
+
+async function switchOff(control: Locator) {
+  if ((await control.getAttribute('aria-checked')) === 'true') await control.click()
+  await expect(control).toHaveAttribute('aria-checked', 'false')
+}
+
+/**
+ * Checks the page fits a phone's width as well as the desktop's, and saves both for inspection with
+ * CAPTURE_E2E_SCREENSHOTS=1.
+ */
+async function atBothWidths(page: Page, name: string, focus?: Locator) {
+  const desktop = page.viewportSize()!
+  await focus?.scrollIntoViewIfNeeded()
+  await screenshot(page, `${name}-desktop`)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await focus?.scrollIntoViewIfNeeded()
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(overflow).toBeLessThanOrEqual(0)
+  await screenshot(page, `${name}-phone`)
+  await page.setViewportSize(desktop)
+}
+
+async function screenshot(page: Page, name: string) {
+  if (process.env.CAPTURE_E2E_SCREENSHOTS !== '1') return
+  const directory = path.join(process.cwd(), 'test-results/manual-inspection')
+  await mkdir(directory, { recursive: true })
+  await page.screenshot({ path: path.join(directory, `${name}.png`), fullPage: true })
+}
+
+function autosaveStatus(page: Page) {
+  return page.getByRole('status').filter({ hasText: /Sav/ })
+}
+
+/**
+ * Records `prints` plates of the request named `requestName`, on its printer and of the model it has now, each taking
+ * 40.5 minutes and 24.9 g, and the estimate `presetName` made of it landing on exactly those figures, as a preset proven
+ * on recorded prints has. The plates are stored as a release that verifies model revisions stores them. Returns their IDs.
+ */
+async function recordPrintsOf(requestName: string, presetName: string, prints: number) {
+  const output = await inOwnerWorkspace(
+    [
+      "const request=db.prepare('SELECT id,printer_id AS printerId,model_revision AS revision FROM requests WHERE workspace_id=? AND name=?').get(workspace.id,input.requestName)",
+      "const preset=db.prepare('SELECT id,digest FROM quoting_presets WHERE workspace_id=? AND name=? AND archived_at IS NULL').get(workspace.id,input.presetName)",
+      'const now=Date.now()',
+      "db.prepare('DELETE FROM estimate_jobs WHERE workspace_id=? AND request_id=?').run(workspace.id,request.id)",
+      "db.prepare(\"INSERT INTO estimate_jobs (workspace_id,id,request_id,preset_id,preset_digest,model_path,model_revision,status,attempts,claimed_at,lease_expires_at,seconds,grams,engine_version,completed_at) VALUES (?,?,?,?,?,'e2e',?,'done',1,?,?,2430,24.9,'2.3.1',?)\").run(workspace.id,crypto.randomUUID(),request.id,preset.id,preset.digest,request.revision,now,now,now)",
+      "let number=db.prepare('SELECT COALESCE(MAX(number),0) AS top FROM plates WHERE workspace_id=?').get(workspace.id).top",
+      "const plate=db.prepare(\"INSERT INTO plates (id,workspace_id,number,printer_id,source,method,unit,minutes,other_amount,recorded_at,created_at,updated_at) VALUES (?,?,?,?,'totals','measured','g',40.5,0,?,?,?)\")",
+      "const item=db.prepare('INSERT INTO plate_items (workspace_id,plate_id,request_id,copies,amount,minutes,model_revision,model_revision_verified) VALUES (?,?,?,1,24.9,40.5,?,1)')",
+      'const ids=[]',
+      'for(let i=0;i<input.prints;i++){const id=crypto.randomUUID();plate.run(id,workspace.id,++number,request.printerId,now,now,now);item.run(workspace.id,id,request.id,request.revision);ids.push(id)}',
+      'process.stdout.write(JSON.stringify(ids))',
+    ],
+    { requestName, presetName, prints },
+  )
+  return JSON.parse(output) as string[]
 }
 
 /** The estimate stored for the request named `requestName`, if there is one yet. */

@@ -1,14 +1,16 @@
 import { Fragment, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useServerFn } from '@tanstack/react-start'
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, FileJson, Plus, Search, SlidersHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import type { ErrorSpread, EstimateError } from '../../../core/estimateCalibration'
 import { activeItems } from '../../../core/inventory'
@@ -23,6 +25,8 @@ import {
   type QuotingProfileKind,
 } from '../../../core/quotingPresets'
 import { WORKER_SEEN_WINDOW_MS, workerConnected, type EstimateFailureCode, type PresetEstimateReport } from '../../../core/slicerEstimates'
+import { MIN_PUBLIC_QUOTE_PRINTS, SLICER_QUOTE_WAIT_MS, type PublicQuoteGate } from '../../../core/slicerQuotes'
+import { saveSlicerQuoteSettings } from '../../../server/fns'
 import type { Locale } from '../../../core/i18n/locales'
 import type { PrinterProfile } from '../../../core/types'
 import { useI18n } from '../../i18n'
@@ -30,7 +34,7 @@ import { createId } from '../../id'
 import { useInventory } from '../../inventory'
 import { matchesListSearch, showsListSearch } from '../../listSearch'
 import { printersQuery, quotingPresetsQuery, slicerEstimateReportQuery, slicerWorkerTokensQuery } from '../../queries'
-import { useAutosave } from '../../useAutosave'
+import { useAutosave, useAutosavedDraft } from '../../useAutosave'
 import { useNow } from '../../useNow'
 import { useWorkspaceSlug } from '../../workspace'
 import { AutosaveStatus } from '../AutosaveStatus'
@@ -62,6 +66,7 @@ export function SlicerEstimatesPane() {
         }
       />
       <WorkerSection />
+      {presets && <QuotesSection presets={presets} />}
       {presets ? (
         <PresetsSection presets={presets} editing={editing} onEdit={setEditing} />
       ) : (
@@ -133,6 +138,59 @@ function WorkerSection() {
       </div>
     </SettingsSection>
   )
+}
+
+/**
+ * The opt-in that prices public quotes from the worker's estimates, and whether the preset the form estimates with may
+ * price them yet: why not, or how far off it lands beside the geometry estimate.
+ */
+function QuotesSection({ presets }: { presets: QuotingPreset[] }) {
+  const { t, locale } = useI18n()
+  const copy = t.settings.slicerEstimates.quotes
+  const workspaceSlug = useWorkspaceSlug()
+  const queryClient = useQueryClient()
+  const callSave = useServerFn(saveSlicerQuoteSettings)
+  const report = useQuery(slicerEstimateReportQuery(workspaceSlug)).data
+  const reportKey = slicerEstimateReportQuery(workspaceSlug).queryKey
+  const { draft, setDraft, bind } = useAutosavedDraft(
+    { enabled: report?.quotes.enabled ?? false },
+    {
+      save: async (value) => {
+        const saved = await callSave({ data: { workspaceSlug, ...value } })
+        queryClient.setQueryData(reportKey, (current) => current && { ...current, quotes: { ...current.quotes, ...saved } })
+      },
+    },
+  )
+  if (!report) return null
+  const { gate } = report.quotes
+  const preset = 'presetId' in gate ? presets.find(({ id }) => id === gate.presetId) : undefined
+  const accuracy = preset && report.presets.find(({ presetId }) => presetId === preset.id)?.accuracy
+  return (
+    <SettingsSection {...bind} title={copy.title} description={copy.description(Math.round(SLICER_QUOTE_WAIT_MS / 1000))}>
+      <Field orientation="horizontal">
+        <FieldContent>
+          <FieldLabel htmlFor="slicer-quotes">{copy.toggle}</FieldLabel>
+          <FieldDescription data-testid="slicer-quotes-gate" data-gate={gate.status}>
+            {gateLine(copy, gate, preset?.name ?? '', draft.enabled)}
+          </FieldDescription>
+        </FieldContent>
+        <Switch id="slicer-quotes" checked={draft.enabled} onCheckedChange={(enabled) => setDraft({ enabled })} />
+      </Field>
+      {accuracy && <AccuracyTable accuracy={accuracy} locale={locale} />}
+    </SettingsSection>
+  )
+}
+
+function gateLine(
+  copy: ReturnType<typeof useI18n>['t']['settings']['slicerEstimates']['quotes'],
+  gate: PublicQuoteGate,
+  preset: string,
+  enabled: boolean,
+) {
+  if (gate.status === 'no_preset') return copy.noPreset
+  if (gate.status === 'few_prints') return copy.fewPrints(preset, gate.prints, MIN_PUBLIC_QUOTE_PRINTS)
+  if (gate.status === 'less_accurate') return copy.lessAccurate(preset, copy.measures[gate.measure])
+  return enabled ? copy.ready(preset) : copy.readyOff(preset)
 }
 
 /** How long ago `timestamp` was, in the largest whole unit that fits. */

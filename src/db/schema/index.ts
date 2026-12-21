@@ -15,7 +15,7 @@ import {
   verification,
   workspaceOnboarding,
 } from './auth'
-import { assetGenerationJobs, estimateJobs } from './analysis'
+import { assetGenerationJobs, estimateJobs, guestEstimates } from './analysis'
 import {
   consumables,
   equipment,
@@ -64,6 +64,7 @@ export const schema = {
   apiTokens,
   assetGenerationJobs,
   estimateJobs,
+  guestEstimates,
   assetMigrations,
   consumables,
   copyStageChanges,

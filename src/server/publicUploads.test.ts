@@ -6,6 +6,7 @@ import { boxStl } from '../../e2e/fixtures/stl'
 import { PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS } from '../core/priceCalculator'
 import { DEFAULT_REQUEST_FORM_SETTINGS, PUBLIC_FORM_TOKEN_HEADER, PUBLIC_UPLOAD_LIMITS, REQUEST_FORM_SETTING } from '../core/requestForm'
 import { server as serverText } from '../core/i18n/en/server'
+import { SLICER_QUOTES_SETTING } from '../core/slicerQuotes'
 
 function cookies(headers: Headers) {
   return headers
@@ -454,5 +455,56 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     )
     expect(deleted.status).toBe(404)
     expect((await send(location, bytes)).status).toBe(204)
+  })
+
+  it('lets a slicer worker estimate a visitor’s upload for its quote, fetching the model as it was uploaded', async () => {
+    const { context, create, send } = await openForm()
+    const bytes = boxStl('bracket', 40, 30, 20)
+    const location = (await create(bytes)).headers.get('location')!
+    expect((await send(location, bytes)).status).toBe(204)
+    const uploadId = location.split('/').at(-1)!
+    const profiles = { machine: '{}', process: '{}', filament: '{}' }
+    await context.repository.changeInventory('quotingPresets', () => [
+      { id: 'pla', name: 'Any PLA', engine: 'orcaslicer', profiles, digest: 'digest' },
+    ])
+    await context.repository.setSetting(SLICER_QUOTES_SETTING, { enabled: true })
+    // The preset proving itself against recorded plates is the service's to check; this asks for the estimate directly.
+    await context.repository.requestGuestEstimate({ uploadId, presetId: 'pla', presetDigest: 'digest', requestedAt: Date.now() })
+    const token = `stlq_slicer_${'g'.repeat(43)}`
+    const { hashToken } = await import('./app')
+    await context.repository.createApiToken(
+      { id: 'worker', name: 'worker', scope: 'estimate', tokenHash: hashToken(token), createdBy: context.identity.id },
+      Date.now(),
+      20,
+    )
+    const { claimEstimateJob, getEstimateModel, postEstimateResult } = await import('./apiEstimates')
+    const authorization = { authorization: `Bearer ${token}` }
+
+    const claimed = await claimEstimateJob({
+      request: new Request('http://print.test/api/v1/estimate-jobs', { method: 'POST', headers: authorization }),
+    })
+    const job = (await claimed.json()) as { id: string; model: { format: string; url: string } }
+    const fetched = await getEstimateModel({
+      request: new Request(`http://print.test${job.model.url}`, { headers: authorization }),
+      params: { id: job.id },
+    })
+    const posted = await postEstimateResult({
+      request: new Request(`http://print.test/api/v1/estimate-jobs/${job.id}/result`, {
+        method: 'POST',
+        headers: { ...authorization, 'content-type': 'application/json' },
+        body: JSON.stringify({ seconds: 3_000, grams: 30, engineVersion: '2.5.4', presetDigest: 'digest' }),
+      }),
+      params: { id: job.id },
+    })
+
+    expect(claimed.status).toBe(201)
+    expect(job).toMatchObject({ id: expect.stringMatching(/^guest-/), model: { format: 'stl' } })
+    expect(fetched.headers.get('cache-control')).toBe('private, no-store')
+    expect(new Uint8Array(await fetched.arrayBuffer())).toEqual(new Uint8Array(bytes))
+    expect(await posted.json()).toEqual({ id: job.id, status: 'done', seconds: 3_000, grams: 30 })
+    expect(await context.service.quotePublicRequest({ uploadId, printType: 'filament', quantity: 1 })).toMatchObject({
+      status: 'quoted',
+      quote: { source: 'slicer' },
+    })
   })
 })

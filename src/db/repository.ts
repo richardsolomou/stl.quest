@@ -115,6 +115,7 @@ import {
   assetMigrations,
   deploymentSettings,
   estimateJobs,
+  guestEstimates,
   guestUploads,
   invites,
   member,
@@ -182,7 +183,7 @@ import type { CopyStageChange } from '../core/report'
 import type { PriceCalculatorCurrency } from '../core/priceCalculator'
 import type { Plate, PlateItem, PlateMaterialUse, PlateRecording, PlateRunStage } from '../core/plates'
 import { MAX_PRINT_JOBS, type PrintJob, type PrintJobChanges, type PrintSkips } from '../core/printJobs'
-import { estimateJob, estimateRequest, estimateRequestColumns } from './repository/estimates'
+import { estimateJob, estimateRequest, estimateRequestColumns, guestEstimate } from './repository/estimates'
 import { inventoryColumns, inventoryItem, inventoryTables } from './repository/inventory'
 import { requestConditions, requestOrderBy, requestSelection, type RequestFilterOptions } from './repository/requestQuery'
 import { newTrackingToken, type RequestContact } from '../core/tracking'
@@ -3963,11 +3964,16 @@ export class DrizzleRepository implements Repository {
           .where(and(eq(quotingPresets.workspaceId, workspaceId), eq(quotingPresets.printerId, id)))
           .run()
       }
-      if (kind === 'quotingPresets')
+      if (kind === 'quotingPresets') {
         await tx
           .delete(estimateJobs)
           .where(and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.presetId, id)))
           .run()
+        await tx
+          .delete(guestEstimates)
+          .where(and(eq(guestEstimates.workspaceId, workspaceId), eq(guestEstimates.presetId, id)))
+          .run()
+      }
       if (kind === 'consumables') {
         await tx
           .update(requests)
@@ -4192,6 +4198,154 @@ export class DrizzleRepository implements Repository {
       .groupBy(estimateJobs.presetId, estimateJobs.presetDigest, estimateJobs.status, estimateJobs.failureCode)
       .all()
     return rows.map(({ failureCode, ...row }) => ({ ...row, ...(failureCode !== null && { failureCode }) }))
+  }
+
+  async requestGuestEstimate({ uploadId, presetId, presetDigest, requestedAt }: Parameters<Repository['requestGuestEstimate']>[0]) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      const held = await tx
+        .select({ id: guestUploads.id })
+        .from(guestUploads)
+        .where(and(eq(guestUploads.workspaceId, workspaceId), eq(guestUploads.id, uploadId), gt(guestUploads.expiresAt, requestedAt)))
+        .get()
+      if (!held) return false
+      await tx
+        .insert(guestEstimates)
+        .values({ workspaceId, uploadId, presetId, presetDigest, status: 'waiting', attempts: 0, requestedAt })
+        .onConflictDoNothing()
+        .run()
+      return true
+    })
+  }
+
+  async guestEstimate(uploadId: string) {
+    const workspaceId = await this.workspace()
+    const row = await this.database
+      .select()
+      .from(guestEstimates)
+      .where(and(eq(guestEstimates.workspaceId, workspaceId), eq(guestEstimates.uploadId, uploadId)))
+      .get()
+    return row && guestEstimate(row)
+  }
+
+  async claimGuestEstimate(
+    choose: Parameters<Repository['claimGuestEstimate']>[0],
+    claim: Parameters<Repository['claimGuestEstimate']>[1],
+  ) {
+    const workspaceId = await this.workspace()
+    // An idle worker asks every few seconds, so a scan that finds nothing to claim takes no lock: the lock is a write.
+    if (!(await this.scanGuestEstimates(this.database, workspaceId, choose, claim))) return undefined
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const chosen = await this.scanGuestEstimates(tx, workspaceId, choose, claim)
+      if (!chosen) return undefined
+      const [row] = await tx
+        .update(guestEstimates)
+        .set({
+          status: 'claimed',
+          claimId: claim.id,
+          claimedAt: claim.claimedAt,
+          leaseExpiresAt: chosen.leaseExpiresAt,
+          attempts: sql`${guestEstimates.attempts} + 1`,
+        })
+        .where(and(eq(guestEstimates.workspaceId, workspaceId), eq(guestEstimates.uploadId, chosen.uploadId)))
+        .returning()
+      return row && chosen.preset ? { estimate: guestEstimate(row), fileName: chosen.fileName, preset: chosen.preset } : undefined
+    })
+  }
+
+  /** The guest estimate `choose` picks among those still waited on, of uploads still held, with its upload's file name. */
+  private async scanGuestEstimates(
+    database: DatabaseExecutor,
+    workspaceId: string,
+    choose: Parameters<Repository['claimGuestEstimate']>[0],
+    { claimedAt, requestedSince }: { claimedAt: number; requestedSince: number },
+  ) {
+    const rows = await database
+      .select({ estimate: guestEstimates, fileName: guestUploads.fileName })
+      .from(guestEstimates)
+      .innerJoin(guestUploads, and(eq(guestUploads.workspaceId, guestEstimates.workspaceId), eq(guestUploads.id, guestEstimates.uploadId)))
+      .where(
+        and(
+          eq(guestEstimates.workspaceId, workspaceId),
+          inArray(guestEstimates.status, ['waiting', 'claimed']),
+          gt(guestEstimates.requestedAt, requestedSince),
+          gt(guestUploads.expiresAt, claimedAt),
+        ),
+      )
+      .all()
+    if (!rows.length) return undefined
+    const presets = await this.inventoryWith(database, 'quotingPresets')
+    const picked = choose(
+      rows.map((row) => guestEstimate(row.estimate)),
+      presets,
+    )
+    const row = picked && rows.find(({ estimate }) => estimate.uploadId === picked.uploadId)
+    if (!picked || !row) return undefined
+    return { ...picked, fileName: row.fileName, preset: presets.find(({ id }) => id === row.estimate.presetId) }
+  }
+
+  async guestEstimateClaim(claimId: string, now: number) {
+    const workspaceId = await this.workspace()
+    return await this.guestEstimateHeld(this.database, workspaceId, claimId, now)
+  }
+
+  async finishGuestEstimate(claimId: string, now: number, finish: Parameters<Repository['finishGuestEstimate']>[2]) {
+    const workspaceId = await this.workspace()
+    return await this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId)
+      const held = await this.guestEstimateHeld(tx, workspaceId, claimId, now)
+      const outcome = finish(held?.estimate, {
+        ...(held?.fileName !== undefined && { fileName: held.fileName }),
+        presets: held?.presets ?? [],
+      })
+      if (!held) return undefined
+      const [stored] = await tx
+        .update(guestEstimates)
+        .set(
+          outcome.status === 'done'
+            ? {
+                status: 'done',
+                seconds: outcome.seconds,
+                grams: outcome.grams,
+                engineVersion: outcome.engineVersion,
+                completedAt: outcome.completedAt,
+              }
+            : {
+                status: 'failed',
+                failureCode: outcome.failureCode,
+                failureDetail: outcome.failureDetail ?? null,
+                engineVersion: outcome.engineVersion ?? null,
+                completedAt: outcome.completedAt,
+              },
+        )
+        .where(and(eq(guestEstimates.workspaceId, workspaceId), eq(guestEstimates.claimId, claimId)))
+        .returning()
+      return stored && guestEstimate(stored)
+    })
+  }
+
+  /** The guest estimate a claim holds, its upload's file name while the upload is held, and the quoting presets. */
+  private async guestEstimateHeld(database: DatabaseExecutor, workspaceId: string, claimId: string, now: number) {
+    const row = await database
+      .select({ estimate: guestEstimates, fileName: guestUploads.fileName })
+      .from(guestEstimates)
+      .leftJoin(
+        guestUploads,
+        and(
+          eq(guestUploads.workspaceId, guestEstimates.workspaceId),
+          eq(guestUploads.id, guestEstimates.uploadId),
+          gt(guestUploads.expiresAt, now),
+        ),
+      )
+      .where(and(eq(guestEstimates.workspaceId, workspaceId), eq(guestEstimates.claimId, claimId)))
+      .get()
+    if (!row) return undefined
+    return {
+      estimate: guestEstimate(row.estimate),
+      ...(row.fileName !== null && { fileName: row.fileName }),
+      presets: await this.inventoryWith(database, 'quotingPresets'),
+    }
   }
 
   /** A claimed request as it stands, with what a new claim would weigh it against. */

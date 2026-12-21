@@ -83,7 +83,7 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 | `print_spools_received`           | `spool_count`, `builtin_count`, `matched_count`, `recorded`                                                                                                                                          |
 | `print_sliced_file_received`      | `outcome`, `object_count`, `matched_count`, `cut`, `recorded`                                                                                                                                        |
 | `print_attached`                  | `target` (`plate` or `request`), `outcome`                                                                                                                                                           |
-| `public_quote_shown`              | `print_type`, `quantity`, `minimum_applied`                                                                                                                                                          |
+| `public_quote_shown`              | `print_type`, `quantity`, `minimum_applied`, `estimate_source`                                                                                                                                       |
 | `public_request_submitted`        | `has_upload`, `print_type`, `quote_shown`                                                                                                                                                            |
 | `public_request_confirmed`        | —                                                                                                                                                                                                    |
 | `print_marked_personal`           | `personal`                                                                                                                                                                                           |
@@ -159,7 +159,7 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 
 `interface_language_changed.locale` is `en` or `fr` for a chosen language, or `browser` when the account goes back to following the browser's languages.
 
-`public_quote_shown` records that the public request form showed a visitor an estimate. It uses the fixed ID `server` because the visitor is signed out, and carries the chosen `print_type`, the `quantity` of copies, and whether the workspace's minimum order set the total (`minimum_applied`). It never sends the model, its measurements, or the price.
+`public_quote_shown` records that the public request form showed a visitor an estimate. It uses the fixed ID `server` because the visitor is signed out, and carries the chosen `print_type`, the `quantity` of copies, whether the workspace's minimum order set the total (`minimum_applied`), and what priced it (`estimate_source`: `geometry`, `slicer` for the slicer worker's estimate of the upload, or `slicer_unavailable` when slicer quotes asked for one that did not come in time). It never sends the model, its measurements, or the price.
 
 `public_request_submitted` records that a visitor sent a request through the public request form. It uses the fixed ID `server`, and carries whether the visitor uploaded a model (`has_upload`) rather than linking one, the chosen `print_type`, and whether the form priced it (`quote_shown`). It never sends the visitor's name, email, notes, link, model, or price.
 
