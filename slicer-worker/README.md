@@ -27,7 +27,7 @@ docker run -d --name stlquest-slicer-worker --restart unless-stopped \
 
 ## What its token can do
 
-A Slicer worker token claims the next open request that needs an estimate, downloads that request's model, and posts its estimate or failure. Over time it can download the model of every open, unarchived request in the workspace that a quoting preset applies to. It cannot read or change requests, files, or settings through any other endpoint, and no other token can post estimates. Keep it as you would a password, and revoke it under **Settings → API** if it leaks.
+A Slicer worker token claims the next open request that needs an estimate, downloads that request's model, and posts its estimate or failure. Over time it can download the model of every open, unarchived request in the workspace that a quoting preset applies to. While **Slicer quotes** is on, it can also download each STL or OBJ model a visitor uploads to the public request form, for the minute the form waits on its estimate. Slicer quotes need a worker image pulled after STL Quest gained them: an older one reports each visitor's upload as out of time, so the form prices it from geometry. It cannot read or change requests, files, or settings through any other endpoint, and no other token can post estimates. Keep it as you would a password, and revoke it under **Settings → API** if it leaks.
 
 ## Presets
 

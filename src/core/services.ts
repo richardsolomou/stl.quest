@@ -165,6 +165,22 @@ import {
   type EstimateResult,
 } from './slicerEstimates'
 import {
+  guestClaimId,
+  guestEstimateFormat,
+  nextGuestEstimateClaim,
+  publicQuoteEstimate,
+  publicQuoteGate,
+  publicQuotePreset,
+  SLICER_QUOTES_SETTING,
+  SLICER_QUOTE_WAIT_MS,
+  storedSlicerQuoteSettings,
+  guestEstimateIsCurrent,
+  type GuestEstimate,
+  type PublicQuoteEstimate,
+  type SlicerQuoteSettings,
+  type WorkerClaim,
+} from './slicerQuotes'
+import {
   MAX_WEBHOOK_ENDPOINTS,
   WEBHOOK_DELIVERY_LOG_LIMIT,
   webhookEventSelection,
@@ -299,10 +315,15 @@ type LaterRequestFormSetting = 'accentColor' | 'embedOrigins' | 'dailySubmission
 
 /** The service methods a slicer worker's identity may call: the estimate endpoints' own, and the call record. */
 const ESTIMATE_WORKER_METHODS: ReadonlySet<string> = new Set([
+  'claimEstimateWork',
   'claimEstimate',
   'estimateModel',
   'completeEstimate',
   'failEstimate',
+  'claimGuestEstimate',
+  'guestEstimateUpload',
+  'completeGuestEstimate',
+  'failGuestEstimate',
   'apiRequestCompleted',
 ] satisfies (keyof STLQuestService)[])
 const AsyncFunction = (async () => undefined).constructor
@@ -2344,6 +2365,107 @@ export class STLQuestService {
     return job && preset ? { job, preset } : undefined
   }
 
+  /**
+   * What a slicer worker estimates next, as the claim it reads: a visitor's upload to the public form first while slicer
+   * quotes are on (see `claimGuestEstimate`), since a visitor waits on it, then a request (see `claimEstimate`).
+   */
+  async claimEstimateWork(identity: Identity): Promise<{ claim: WorkerClaim; preset: QuotingPreset } | undefined> {
+    const guest = await this.claimGuestEstimate(identity)
+    if (guest) return guest
+    const claimed = await this.claimEstimate(identity)
+    if (!claimed) return undefined
+    const { job, preset } = claimed
+    const format = modelFormat(job.modelPath) as WorkerClaim['format']
+    return { claim: { id: job.id, attempts: job.attempts, leaseExpiresAt: job.leaseExpiresAt, format }, preset }
+  }
+
+  /**
+   * Claims the next visitor's upload to estimate for its public quote (see `nextGuestEstimateClaim`), while slicer quotes
+   * are on: its claim's lease ends when the form stops waiting for it. Undefined when no visitor waits on one.
+   */
+  async claimGuestEstimate(identity: Identity): Promise<{ claim: WorkerClaim; preset: QuotingPreset } | undefined> {
+    requireEstimateWorker(identity, this.text.access.forbidden)
+    if (!(await this.guestEstimatesOpen())) return undefined
+    const now = Date.now()
+    const claimed = await this.repository.claimGuestEstimate((estimates, presets) => nextGuestEstimateClaim(estimates, presets, now), {
+      id: guestClaimId(),
+      claimedAt: now,
+      requestedSince: now - SLICER_QUOTE_WAIT_MS,
+    })
+    const format = claimed && guestEstimateFormat(claimed.fileName)
+    const { claimId, leaseExpiresAt } = claimed?.estimate ?? {}
+    if (!claimed || !format || claimId === undefined || leaseExpiresAt === undefined) return undefined
+    return { claim: { id: claimId, attempts: claimed.estimate.attempts, leaseExpiresAt, format }, preset: claimed.preset }
+  }
+
+  /** The guest upload a claim estimates, while the claim still holds it. */
+  async guestEstimateUpload(claimId: string, identity: Identity) {
+    requireEstimateWorker(identity, this.text.access.forbidden)
+    const held = await this.repository.guestEstimateClaim(claimId, Date.now())
+    this.heldGuestEstimateClaim(held?.estimate, held ?? { presets: [] })
+    await this.requireGuestEstimatesOpen()
+    return held!.estimate.uploadId
+  }
+
+  /** Stores a worker's estimate of a guest upload for its claim, refused as `completeEstimate` refuses a request's. */
+  async completeGuestEstimate(claimId: string, result: EstimateResult, identity: Identity) {
+    requireEstimateWorker(identity, this.text.access.forbidden)
+    return await this.finishGuestEstimate(claimId, (estimate) => {
+      if (result.presetDigest !== estimate.presetDigest) throw new Response(this.text.api.estimateDigestMismatch, { status: 409 })
+      return { status: 'done', seconds: result.seconds, grams: result.grams, engineVersion: result.engineVersion, completedAt: Date.now() }
+    })
+  }
+
+  /** Stores why a worker could not estimate a guest upload; its quote then comes from geometry. */
+  async failGuestEstimate(claimId: string, failure: EstimateFailure, identity: Identity) {
+    requireEstimateWorker(identity, this.text.access.forbidden)
+    return await this.finishGuestEstimate(claimId, () => ({
+      status: 'failed',
+      failureCode: failure.code,
+      failureDetail: failure.detail,
+      engineVersion: failure.engineVersion,
+      completedAt: Date.now(),
+    }))
+  }
+
+  private async finishGuestEstimate(claimId: string, outcome: (estimate: GuestEstimate) => EstimateOutcome) {
+    await this.requireGuestEstimatesOpen()
+    const stored = await this.repository.finishGuestEstimate(claimId, Date.now(), (estimate, current) =>
+      outcome(this.heldGuestEstimateClaim(estimate, current)),
+    )
+    if (!stored) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
+    return { ...stored, id: claimId }
+  }
+
+  /**
+   * Whether visitors' uploads may go to the slicer worker now: slicer quotes are on and the public form is open with its
+   * prices. Read at the claim, the download, and the outcome, so turning either off takes back a claim already made.
+   */
+  private async guestEstimatesOpen() {
+    return (await this.slicerQuoteSettingsStored()).enabled && Boolean((await openRequestForm(this.repository))?.quotes)
+  }
+
+  private async requireGuestEstimatesOpen() {
+    if (!(await this.guestEstimatesOpen())) throw new Response(this.text.api.estimateStale, { status: 409 })
+  }
+
+  /**
+   * The guest estimate a claim holds, while it still may price a quote: its lease holds, its upload is still held, and it
+   * was asked for with the preset that prices public quotes now. Throws the `Response` that says why not otherwise.
+   */
+  private heldGuestEstimateClaim(
+    estimate: GuestEstimate | undefined,
+    current: { fileName?: string; presets: QuotingPreset[] },
+  ): GuestEstimate {
+    if (!estimate) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
+    if (estimate.status !== 'claimed') throw new Response(this.text.api.estimateJobFinished, { status: 409 })
+    if (estimate.leaseExpiresAt === undefined || estimate.leaseExpiresAt <= Date.now())
+      throw new Response(this.text.api.estimateLeaseExpired, { status: 409 })
+    if (current.fileName === undefined) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
+    if (!guestEstimateIsCurrent(estimate, current.presets)) throw new Response(this.text.api.estimateStale, { status: 409 })
+    return estimate
+  }
+
   /** The model asset a claim slices, while the claim still holds its request. */
   async estimateModel(jobId: string, identity: Identity) {
     requireEstimateWorker(identity, this.text.access.forbidden)
@@ -3986,12 +4108,15 @@ export class STLQuestService {
       throw new Response(this.text.request.printTypeNotOffered, { status: 400 })
     const upload = await this.measuredGuestUpload(input.uploadId, now)
     if (!upload) return { status: 'expired' as const }
-    const quote = await this.quoteGuestUpload(form, upload.measurement, input)
+    const estimate = await this.publicQuoteSource(input.uploadId, input.printType, now, { wait: true })
+    if (estimate.source === 'pending') return { status: 'estimating' as const }
+    const quote = await this.quoteGuestUpload(form, upload.measurement, input, estimate)
     if (quote)
       this.capture('server', 'public_quote_shown', {
         print_type: input.printType,
         quantity: input.quantity,
         minimum_applied: quote.minimumApplied,
+        estimate_source: quote.source,
       })
     return { status: 'quoted' as const, quote: quote ?? null }
   }
@@ -4032,7 +4157,15 @@ export class STLQuestService {
     // A cheap look first, so a refused submission copies no model; the lock in the repository decides.
     const admission = await this.repository.publicAdmission(fields.contact.email, now, form.dailySubmissionLimit)
     if (admission.status !== 'admitted') return admission
-    const priced = form.quotes ? await this.quoteGuestUpload(form, upload.measurement, submission) : undefined
+    // The request stores the quote the form showed: a slicer estimate only once it landed, as the form then showed it.
+    const priced = form.quotes
+      ? await this.quoteGuestUpload(
+          form,
+          upload.measurement,
+          submission,
+          await this.publicQuoteSource(uploadId, submission.printType, now, { wait: false }),
+        )
+      : undefined
     const staged = await stageGuestUpload(uploadId)
     if (!staged) return { status: 'expired' as const }
     const requestId = crypto.randomUUID()
@@ -4121,11 +4254,29 @@ export class STLQuestService {
     }
   }
 
-  /** The estimate for a measured guest upload with a visitor's choices, or undefined when its model has no closed volume. */
+  /**
+   * What prices a guest upload's public quote (see `publicQuoteEstimate`): the slicer worker's estimate of it only for a
+   * filament print while slicer quotes are on, and geometry otherwise.
+   */
+  private async publicQuoteSource(uploadId: string, printType: PrintType, now: number, options: { wait: boolean }) {
+    if (printType !== 'filament' || !(await this.slicerQuoteSettingsStored()).enabled) return { source: 'geometry' as const }
+    return publicQuoteEstimate(
+      await this.repository.guestEstimate(uploadId),
+      await this.repository.listInventory('quotingPresets'),
+      now,
+      options,
+    )
+  }
+
+  /**
+   * The estimate for a measured guest upload with a visitor's choices, priced from the slicer's figures when `estimate`
+   * carries them; undefined when its model has no closed volume.
+   */
   private async quoteGuestUpload(
     form: RequestFormSettings,
     measurement: GuestUploadMeasurement,
     input: Pick<PublicQuoteRequest, 'printType' | 'materialId' | 'quantity'>,
+    estimate: PublicQuoteEstimate,
   ) {
     if (measurement.volumeMm3 === undefined) return undefined
     return quotePublicRequest(
@@ -4144,6 +4295,7 @@ export class STLQuestService {
           surfaceAreaMm2: measurement.surfaceAreaMm2,
           heightMm: measurement.dimensions.heightMm,
         },
+        ...((estimate.source === 'slicer' || estimate.source === 'unavailable') && { slicer: estimate }),
       },
     )
   }
@@ -4213,21 +4365,59 @@ export class STLQuestService {
    */
   async slicerEstimateReport(identity: Identity) {
     this.requireAdmin(identity)
+    const presets = await this.presetEstimateReports()
+    return {
+      presets,
+      quotes: {
+        ...(await this.slicerQuoteSettingsStored()),
+        gate: publicQuoteGate(await this.repository.listInventory('quotingPresets'), presets),
+      },
+    }
+  }
+
+  /** Whether public quotes may be priced from the slicer worker's estimates of visitors' uploads; admin-only. */
+  async saveSlicerQuoteSettings(settings: SlicerQuoteSettings, identity: Identity) {
+    this.requireAdmin(identity)
+    const stored = storedSlicerQuoteSettings(settings)
+    await this.repository.setSetting(SLICER_QUOTES_SETTING, stored)
+    this.changed('settings.changed')
+    return stored
+  }
+
+  private async presetEstimateReports() {
     const settings = await this.rates()
     const consumables = await this.consumables()
     const printers = await this.repository.listInventory('printers')
     const prints = await this.recordedPrints(consumables)
     const filament = prints.filter(({ printType }) => printType === 'filament')
     const jobs = await this.repository.estimateJobsFor(filament.map(({ requestId }) => requestId))
-    return {
-      presets: presetEstimateReports(
-        await this.repository.listInventory('quotingPresets'),
-        await this.repository.estimateJobCounts(),
-        jobs,
-        filament,
-        (compared) => heldOutEstimateError(prints, compared, printers, settings),
-      ),
-    }
+    return presetEstimateReports(
+      await this.repository.listInventory('quotingPresets'),
+      await this.repository.estimateJobCounts(),
+      jobs,
+      filament,
+      (compared) => heldOutEstimateError(prints, compared, printers, settings),
+    )
+  }
+
+  private async slicerQuoteSettingsStored() {
+    return storedSlicerQuoteSettings(await this.repository.getSetting<Partial<SlicerQuoteSettings>>(SLICER_QUOTES_SETTING))
+  }
+
+  /**
+   * Asks the slicer worker to estimate a measured guest upload for its public quote, when that quote may come from one:
+   * slicer quotes are on, the form quotes filament prints, the model is a format the worker slices as uploaded, and the
+   * public quote preset passed its gate (see `publicQuoteGate`). The gate is read here, once per upload, so a quote the
+   * form asks for again and again never weighs every recorded print. False when nothing was asked for.
+   */
+  async requestGuestEstimate(uploadId: string, now = Date.now()) {
+    if (!(await this.guestEstimatesOpen()) || !(await storedWorkspacePrintTypes(this.repository)).includes('filament')) return false
+    const upload = await this.measuredGuestUpload(uploadId, now)
+    if (!upload || upload.measurement.volumeMm3 === undefined || !guestEstimateFormat(upload.fileName)) return false
+    const presets = await this.repository.listInventory('quotingPresets')
+    const preset = publicQuotePreset(presets)
+    if (!preset || publicQuoteGate(presets, await this.presetEstimateReports()).status !== 'ready') return false
+    return await this.repository.requestGuestEstimate({ uploadId, presetId: preset.id, presetDigest: preset.digest, requestedAt: now })
   }
 
   /** Where one request's slicer estimate stands (see `requestSlicerEstimate`), or null when nothing estimates it. */

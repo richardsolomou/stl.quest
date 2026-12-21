@@ -1,5 +1,6 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import type { PublicQuoteRequest } from '../core/requestForm'
+import { SLICER_QUOTE_POLL_MS } from '../core/slicerQuotes'
 import {
   getBoardSettings,
   getEstimateCalibration,
@@ -297,9 +298,13 @@ export const publicQuoteQuery = (workspaceSlug: string, input: PublicQuoteReques
     queryKey: ['public-quote', workspaceSlug, input],
     queryFn: () => quotePublicRequest({ data: { workspaceSlug, ...input } }),
     // Each ask counts against the visitor's limit, so the same model and choices are priced once a visit; a refusal is
-    // asked again once the limit's window has passed.
-    staleTime: (query) => (query.state.data?.status === 'rate-limited' ? 0 : Infinity),
-    refetchInterval: (query) => (query.state.data?.status === 'rate-limited' ? query.state.data.retryAfterSeconds * 1000 : false),
+    // asked again once the limit's window has passed, and a quote still waiting on the slicer worker every few seconds.
+    staleTime: (query) => (query.state.data?.status === 'rate-limited' || query.state.data?.status === 'estimating' ? 0 : Infinity),
+    refetchInterval: (query) => {
+      const data = query.state.data
+      if (data?.status === 'rate-limited') return data.retryAfterSeconds * 1000
+      return data?.status === 'estimating' ? SLICER_QUOTE_POLL_MS : false
+    },
     retry: false,
   })
 export const slicerEstimateReportQuery = (workspaceSlug: string) =>

@@ -10,6 +10,7 @@ import {
 } from './priceCalculator'
 import { automaticPrintEstimate } from './printEstimates'
 import { MAX_REQUEST_NAME_LENGTH } from './request'
+import type { PublicQuoteEstimate } from './slicerQuotes'
 import type { RequestContact } from './tracking'
 import type { ModelDimensions, PrintType } from './types'
 
@@ -180,7 +181,17 @@ export function requestFormMaterials(consumables: Consumable[], printTypes: Prin
 /** The model measurements a quote needs, as the asset worker measured the visitor's upload. */
 export type QuoteGeometry = { volumeMm3: number; surfaceAreaMm2?: number; heightMm?: number }
 
-export type QuoteInput = { printType: PrintType; materialId?: string; quantity: number; geometry: QuoteGeometry }
+export type QuoteInput = {
+  printType: PrintType
+  materialId?: string
+  quantity: number
+  geometry: QuoteGeometry
+  /**
+   * What the slicer worker made of the model, when slicer quotes tried it (see `publicQuoteEstimate`): one copy's time and
+   * material, which price a filament quote in place of its geometry, or `unavailable` when the quote falls back.
+   */
+  slicer?: Exclude<PublicQuoteEstimate, { source: 'geometry' | 'pending' }>
+}
 
 /** What a visitor asks a quote for: their measured upload and their choices. */
 export type PublicQuoteRequest = Omit<QuoteInput, 'geometry'> & { uploadId: string }
@@ -237,11 +248,21 @@ export type PublicQuote = {
   total: number
   /** Whether the total was raised to the workspace's minimum order price. */
   minimumApplied: boolean
+  /**
+   * What priced it: the slicer worker's estimate of the model, or its geometry, as without slicer quotes or as a fallback
+   * when the worker's estimate was asked for and did not come (`slicer_unavailable`).
+   */
+  source: PublicQuoteSource
 }
+
+export const PUBLIC_QUOTE_SOURCES = ['slicer', 'geometry', 'slicer_unavailable'] as const
+export type PublicQuoteSource = (typeof PUBLIC_QUOTE_SOURCES)[number]
 
 /**
  * The estimate the public form shows: the request estimate's price for an unassigned print in the chosen material, each
- * copy rounded up to the workspace's step, and the order raised to its minimum. Undefined when the model gives no estimate.
+ * copy rounded up to the workspace's step, and the order raised to its minimum. A filament print the slicer worker
+ * estimated is priced from its time and grams; any other from the model's geometry. Undefined when the model gives no
+ * estimate.
  */
 export function quotePublicRequest(
   workspace: {
@@ -252,15 +273,19 @@ export function quotePublicRequest(
   },
   input: QuoteInput,
 ): PublicQuote | undefined {
-  const estimate = automaticPrintEstimate(
-    {
-      printType: input.printType,
-      modelVolumeMm3: input.geometry.volumeMm3,
-      modelSurfaceAreaMm2: input.geometry.surfaceAreaMm2,
-      modelHeightMm: input.geometry.heightMm,
-    },
-    workspace.rates,
-  )
+  const slicer = input.printType === 'filament' ? input.slicer : undefined
+  const sliced = slicer?.source === 'slicer' ? slicer : undefined
+  const estimate = sliced
+    ? { material: sliced.grams, materialUnit: 'g' as const, minutes: sliced.minutes }
+    : automaticPrintEstimate(
+        {
+          printType: input.printType,
+          modelVolumeMm3: input.geometry.volumeMm3,
+          modelSurfaceAreaMm2: input.geometry.surfaceAreaMm2,
+          modelHeightMm: input.geometry.heightMm,
+        },
+        workspace.rates,
+      )
   if (!estimate) return undefined
   const quote = priceRequest(
     {
@@ -276,7 +301,13 @@ export function quotePublicRequest(
   const perCopy = roundUpToStep(roundQuote(quote.result, currency).suggestedPrice, workspace.form.priceRoundingStep, currency)
   const copies = roundToCurrency(perCopy * input.quantity, currency)
   const minimum = workspace.form.minimumOrderPrice
-  return { currency, perCopy, total: Math.max(copies, minimum), minimumApplied: minimum > copies }
+  return {
+    currency,
+    perCopy,
+    total: Math.max(copies, minimum),
+    minimumApplied: minimum > copies,
+    source: sliced ? 'slicer' : slicer ? 'slicer_unavailable' : 'geometry',
+  }
 }
 
 function roundUpToStep(price: number, step: number, currency: PriceCalculatorCurrency) {

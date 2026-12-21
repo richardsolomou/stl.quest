@@ -33,7 +33,7 @@ Supporting, not headline: dimension-aware auto-assignment across mixed resin and
 - **Workspaces are the tenancy boundary.** Each has its own board, printers, members, settings, and storage. Users can belong to several by invitation. Roles are owner / admin / member.
 - **Intake is two-track:** uploaded model files, or saved source links. Links to MakerWorld and Printables resolve a cover preview; any other link takes a cover image pasted, dropped, or chosen by the requester.
 - **Models are viewed in-app** through interactive STL previews and generated thumbnails; geometry, thumbnail, and preview assets are generated asynchronously per request.
-- **The slicer stays outside.** Orientation, arrangement, supports, infill, and material use are the operator's slicer's job, not STL Quest's.
+- **The slicer stays outside.** Orientation, arrangement, supports, infill, and material use are the operator's slicer's job, not STL Quest's. The optional slicer worker runs a slicer engine only to estimate print time and filament, for the queue and, once its presets prove themselves against recorded plates, for public quotes. It never makes the files that get printed and never talks to a printer.
 - **The print calculator is a private scratchpad.** Operators manually enter slicer totals and save their material, country electricity, and equipment defaults; calculations never attach to requests or accept payments.
 - **Storage is pluggable:** local filesystem, WebDAV, S3-compatible, Dropbox, Google Drive, OneDrive, or Box, with guided migration when switching.
 - **Deployment is operator-run:** Docker, Docker Compose, TrueNAS SCALE / HexOS, or Unraid, with SQLite by default and PostgreSQL optional. Automatic migrations, backups, and health checks.

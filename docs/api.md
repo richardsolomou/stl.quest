@@ -206,6 +206,8 @@ An optional slicer worker estimates print time and material with a real slicer e
 
 A request is estimated when it is not archived, does not print in resin, has an STL or OBJ model (a STEP model is estimated from the STL STL Quest made from it; 3MF is not estimated), and has a quoting preset: the first active one bound to its printer, else the first active one bound to no printer. Its estimate goes stale, and the request is claimed again, when its model changes, it moves to a printer with another preset, or its preset's profiles change.
 
+With **Slicer quotes** on (Settings → Slicer estimates), the worker also estimates a visitor's STL or OBJ upload to the public request form, so the form can price it from the slicer's figures. The token can then download those uploads as well, for as long as the form waits on each. A visitor's upload is claimed ahead of any request, with the public quote preset (the first active one bound to no printer), and its claim's lease ends when the form stops waiting, 60 seconds after the upload was measured. A claim of an upload has an ID starting `guest-`; it reads and answers like any other claim.
+
 ### `POST /api/v1/estimate-jobs`
 
 Claims the newest request without a current estimate and answers `201` with the claim, or `204` when nothing needs estimating. A claim holds its request for 10 minutes (`leaseExpiresAt`); a request whose claims run out 3 times in a row is given up until its model or preset changes.

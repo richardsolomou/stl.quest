@@ -324,6 +324,8 @@ export const guestUploads = pgTable(
   (table) => [
     index('guest_uploads_workspace_expiry').on(table.workspaceId, table.expiresAt),
     index('guest_uploads_workspace_client').on(table.workspaceId, table.client, table.expiresAt),
+    // What names an upload, such as its slicer estimate, does so within its workspace.
+    uniqueIndex('guest_uploads_workspace_id_unique').on(table.workspaceId, table.id),
   ],
 )
 

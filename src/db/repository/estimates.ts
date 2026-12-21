@@ -1,5 +1,6 @@
 import type { EstimateCandidate, EstimateJob } from '../../core/slicerEstimates'
-import { requests, type estimateJobs } from '../schema'
+import type { GuestEstimate } from '../../core/slicerQuotes'
+import { requests, type estimateJobs, type guestEstimates } from '../schema'
 
 type Row = typeof estimateJobs.$inferSelect
 
@@ -41,6 +42,26 @@ export function estimateJob(row: Row): EstimateJob {
     attempts: row.attempts,
     claimedAt: row.claimedAt,
     leaseExpiresAt: row.leaseExpiresAt,
+    ...(row.seconds !== null && { seconds: row.seconds }),
+    ...(row.grams !== null && { grams: row.grams }),
+    ...(row.engineVersion !== null && { engineVersion: row.engineVersion }),
+    ...(row.failureCode !== null && { failureCode: row.failureCode }),
+    ...(row.failureDetail !== null && { failureDetail: row.failureDetail }),
+    ...(row.completedAt !== null && { completedAt: row.completedAt }),
+  }
+}
+
+export function guestEstimate(row: typeof guestEstimates.$inferSelect): GuestEstimate {
+  return {
+    uploadId: row.uploadId,
+    presetId: row.presetId,
+    presetDigest: row.presetDigest,
+    status: row.status,
+    attempts: row.attempts,
+    requestedAt: row.requestedAt,
+    ...(row.claimId !== null && { claimId: row.claimId }),
+    ...(row.claimedAt !== null && { claimedAt: row.claimedAt }),
+    ...(row.leaseExpiresAt !== null && { leaseExpiresAt: row.leaseExpiresAt }),
     ...(row.seconds !== null && { seconds: row.seconds }),
     ...(row.grams !== null && { grams: row.grams }),
     ...(row.engineVersion !== null && { engineVersion: row.engineVersion }),

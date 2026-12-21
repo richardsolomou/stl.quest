@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { organization } from './auth'
 import { quotingPresets } from './inventory'
-import { requests } from './production'
+import { guestUploads, requests } from './production'
 
 export const assetGenerationJobs = sqliteTable(
   'asset_generation_jobs',
@@ -85,6 +85,57 @@ export const estimateJobs = sqliteTable(
       columns: [table.workspaceId, table.presetId],
       foreignColumns: [quotingPresets.workspaceId, quotingPresets.id],
       name: 'estimate_jobs_workspace_preset_fk',
+    }).onDelete('cascade'),
+  ],
+)
+
+/**
+ * The slicer estimate of a visitor's upload to the public form (see core/slicerQuotes): asked for when the upload is
+ * measured, while slicer quotes are on and their preset has proved itself, and deleted with the upload or the preset.
+ * `claim_id` is new for every claim a worker makes, so a result for a claim that was superseded is refused.
+ */
+export const guestEstimates = sqliteTable(
+  'guest_estimates',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    uploadId: text('upload_id').notNull(),
+    presetId: text('preset_id').notNull(),
+    presetDigest: text('preset_digest').notNull(),
+    status: text({ enum: ['waiting', 'claimed', 'done', 'failed'] }).notNull(),
+    attempts: integer().notNull().default(0),
+    requestedAt: integer('requested_at').notNull(),
+    claimId: text('claim_id'),
+    claimedAt: integer('claimed_at'),
+    leaseExpiresAt: integer('lease_expires_at'),
+    seconds: real(),
+    grams: real(),
+    engineVersion: text('engine_version'),
+    failureCode: text('failure_code', {
+      enum: ['unsupported_model', 'invalid_preset', 'timeout', 'out_of_memory', 'engine_error', 'abandoned'],
+    }),
+    failureDetail: text('failure_detail'),
+    completedAt: integer('completed_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.uploadId] }),
+    uniqueIndex('guest_estimates_workspace_claim_unique').on(table.workspaceId, table.claimId),
+    index('guest_estimates_workspace_status').on(table.workspaceId, table.status, table.requestedAt),
+    check('guest_estimates_status_check', sql`${table.status} IN ('waiting', 'claimed', 'done', 'failed')`),
+    check(
+      'guest_estimates_failure_code_check',
+      sql`${table.failureCode} IN ('unsupported_model', 'invalid_preset', 'timeout', 'out_of_memory', 'engine_error', 'abandoned') OR ${table.failureCode} IS NULL`,
+    ),
+    foreignKey({
+      columns: [table.workspaceId, table.uploadId],
+      foreignColumns: [guestUploads.workspaceId, guestUploads.id],
+      name: 'guest_estimates_workspace_upload_fk',
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [table.workspaceId, table.presetId],
+      foreignColumns: [quotingPresets.workspaceId, quotingPresets.id],
+      name: 'guest_estimates_workspace_preset_fk',
     }).onDelete('cascade'),
   ],
 )

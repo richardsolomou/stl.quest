@@ -1659,6 +1659,22 @@ export const settings = {
       spread: (median: string, p90: string) => `${median}% · ${p90}%`,
       hint: 'How far estimates land from what the plates recorded: half within the first figure, 9 in 10 within the second. The geometry estimate of each print is calibrated without that request’s own plates, as for new work.',
     },
+    quotes: {
+      title: 'Public quotes',
+      description: (seconds: number) =>
+        `Price quotes on the public request form from the worker’s estimate of each visitor’s STL or OBJ model, with the first preset for any printer. The form waits up to ${seconds} seconds for the worker, then prices from the model’s size and shape, and says which it used.`,
+      toggle: 'Price public quotes from slicer estimates',
+      ready: (preset: string) => `${preset} prices public quotes: on recorded plates it lands no further off than the geometry estimate.`,
+      readyOff: (preset: string) => `${preset} is ready: on recorded plates it lands no further off than the geometry estimate.`,
+      noPreset: 'Add a preset for any printer first: the public form picks no printer, so it estimates with that one.',
+      fewPrints: (preset: string, prints: number, needed: number) =>
+        `${preset} is measured on ${prints} of the ${needed} recorded prints it needs before it prices public quotes. Until then the form prices from geometry.`,
+      lessAccurate: (preset: string, measure: string) =>
+        `${preset} lands further off on ${measure} than the geometry estimate does on the same prints, so the form keeps pricing from geometry.`,
+      noComparison: (preset: string, measure: string) =>
+        `${preset} has no geometry estimate of ${measure} on its recorded prints to compare with, so it does not price public quotes yet.`,
+      measures: { minutes: 'print time', material: 'filament' },
+    },
     failures: {
       unsupported_model: 'model not supported',
       invalid_preset: 'preset not valid',

@@ -334,7 +334,8 @@ export function HomePage() {
               <Point title="Compare printers">See the same job priced across every printer that could run it.</Point>
               <Point title="Take requests from anyone">
                 Open a public request form on its own link or embedded on your website. Visitors upload a model, see an estimate if you show
-                prices, and the request lands in your queue.
+                prices, and the request lands in your queue. An optional slicer worker can price that estimate from a real slice once its
+                figures prove as close as geometry on your recorded plates. It only estimates: it never slices what you print.
               </Point>
             </ul>
             <figure>

@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Readable } from 'node:stream'
+import { Readable, Transform, pipeline } from 'node:stream'
 import { Server, type DataStore, type Upload } from '@tus/server'
 import { z } from 'zod'
 import { app } from './app'
@@ -104,6 +104,52 @@ async function measure(store: DataStore, upload: Upload, context: FormContext) {
     logger.error({ err: error, event: 'guest_upload_failed', outcome: 'error', status: 422 }, 'guest upload could not be measured')
     throw new GuestUploadError(422, messages.unreadable)
   }
+  // A measured upload is quoted from geometry without its slicer estimate, so failing to ask for one fails nothing else.
+  await context.service.requestGuestEstimate(upload.id).catch((error: unknown) => {
+    // A database error carries its bound values, the upload's ID among them, so only its code is logged.
+    const code = (error as { code?: unknown }).code
+    logger.warn(
+      { event: 'guest_estimate_request_failed', outcome: 'error', ...(typeof code === 'string' && { code }) },
+      'guest upload estimate not requested',
+    )
+  })
+}
+
+/**
+ * A visitor's finished upload, streamed as a slicer worker estimating it for the public quote fetches it, so a large
+ * model is never held in memory whole, and cut off past the size it declared. Undefined once the tus upload is gone, never
+ * finished, or cannot be opened; the error, which names the stored path, is left out.
+ */
+export async function finishedGuestUpload(store: DataStore, uploadId: string) {
+  const upload = await store.getUpload(uploadId).catch(() => undefined)
+  if (!upload?.size || upload.offset !== upload.size) return undefined
+  const size = upload.size
+  let source: Readable
+  if (upload.storage?.type === 'file' && upload.storage.path) {
+    const file = await fs.promises.open(upload.storage.path).catch(() => undefined)
+    if (!file) return undefined
+    source = file.createReadStream()
+  } else {
+    const readable = store as DataStore & { read?: (id: string) => Promise<Readable> | Readable }
+    if (!readable.read) return undefined
+    const stored = await Promise.resolve()
+      .then(() => readable.read!(upload.id))
+      .catch(() => undefined)
+    if (!stored) return undefined
+    source = stored
+  }
+  let length = 0
+  const limited = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      length += chunk.byteLength
+      if (length > size) done(new GuestUploadError(413, 'upload is larger than it declared'))
+      else done(null, chunk)
+    },
+  })
+  // The pipeline destroys the stored stream once the response is cancelled, fails, or passes the declared size, so a
+  // worker that disconnects mid-download holds no file or storage connection open.
+  pipeline(source, limited, () => {})
+  return { size, stream: Readable.toWeb(limited) as ReadableStream }
 }
 
 function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<ReturnType<typeof app>>, 'uploadDatastore' | 'uploadLocker'>) {

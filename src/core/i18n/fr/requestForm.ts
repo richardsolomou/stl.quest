@@ -94,6 +94,11 @@ export const requestForm: typeof en = {
     minimumApplied: (price: string) => `Inclut la commande minimum de ${price}.`,
     defaultNote: (workspace: string) => `Estimation, prix final confirmé par ${workspace}.`,
     quoting: 'Calcul du prix…',
+    slicing: 'Découpage de votre modèle pour un prix plus juste…',
+    sources: {
+      slicer: 'Calculé à partir d’une estimation du slicer pour votre modèle.',
+      slicer_unavailable: 'Calculé à partir de la taille et de la forme de votre modèle, faute d’estimation du slicer prête.',
+    },
     rateLimited: (seconds: number) => `Trop d’estimations d’affilée. Réessayez dans ${seconds} secondes.`,
     noEstimate: 'Ce modèle n’a pas de volume fermé, il ne peut donc pas être estimé.',
     failed: 'Impossible d’obtenir une estimation. Réessayez.',

@@ -1708,6 +1708,25 @@ export const settings: typeof en = {
       spread: (median: string, p90: string) => `${median} % · ${p90} %`,
       hint: 'Wie weit Schätzungen von den erfassten Platten abweichen: die Hälfte innerhalb der ersten Zahl, 9 von 10 innerhalb der zweiten. Die Geometrie-Schätzung jedes Drucks ist ohne die eigenen Platten dieser Anfrage kalibriert, wie bei neuen Aufträgen.',
     },
+    quotes: {
+      title: 'Öffentliche Preise',
+      description: (seconds: number) =>
+        `Preise im öffentlichen Anfrageformular aus der Schätzung des Workers für das STL- oder OBJ-Modell jedes Besuchers berechnen, mit der ersten Voreinstellung für jeden Drucker. Das Formular wartet bis zu ${seconds} Sekunden auf den Worker, rechnet danach aus Größe und Form des Modells und sagt, was es verwendet hat.`,
+      toggle: 'Öffentliche Preise aus Slicer-Schätzungen berechnen',
+      ready: (preset: string) =>
+        `${preset} berechnet öffentliche Preise: Auf erfassten Platten liegt sie nicht weiter daneben als die Geometrie-Schätzung.`,
+      readyOff: (preset: string) =>
+        `${preset} ist bereit: Auf erfassten Platten liegt sie nicht weiter daneben als die Geometrie-Schätzung.`,
+      noPreset:
+        'Fügen Sie zuerst eine Voreinstellung für jeden Drucker hinzu: Das öffentliche Formular wählt keinen Drucker und schätzt deshalb mit dieser.',
+      fewPrints: (preset: string, prints: number, needed: number) =>
+        `${preset} ist an ${prints} von ${needed} erfassten Drucken gemessen, die sie braucht, bevor sie öffentliche Preise berechnet. Bis dahin rechnet das Formular aus der Geometrie.`,
+      lessAccurate: (preset: string, measure: string) =>
+        `${preset} liegt bei ${measure} weiter daneben als die Geometrie-Schätzung auf denselben Drucken, deshalb rechnet das Formular weiter aus der Geometrie.`,
+      noComparison: (preset: string, measure: string) =>
+        `Für ${preset} fehlt auf den erfassten Drucken eine Geometrie-Schätzung bei ${measure} zum Vergleich, deshalb berechnet sie noch keine öffentlichen Preise.`,
+      measures: { minutes: 'der Druckzeit', material: 'dem Filament' },
+    },
     failures: {
       unsupported_model: 'Modell nicht unterstützt',
       invalid_preset: 'Voreinstellung ungültig',

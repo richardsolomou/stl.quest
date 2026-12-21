@@ -61,7 +61,40 @@ describe('public request form quote', () => {
       perCopy: expected.suggestedPrice,
       total: expected.suggestedPrice,
       minimumApplied: false,
+      source: 'geometry',
     })
+  })
+
+  it('prices a filament print from the slicer’s time and grams when the worker estimated it', () => {
+    const sliced = { source: 'slicer' as const, minutes: 95, grams: 42 }
+    const expected = roundQuote(
+      priceRequest({ rates, consumables }, { material: 42, materialUnit: 'g', minutes: 95, printType: 'filament', quantity: 1 })!.result,
+      'GBP',
+    )
+
+    expect(quotePublicRequest(workspace, { ...cube, slicer: sliced })).toEqual({
+      currency: 'GBP',
+      perCopy: expected.suggestedPrice,
+      total: expected.suggestedPrice,
+      minimumApplied: false,
+      source: 'slicer',
+    })
+    expect(quotePublicRequest(workspace, { ...cube, slicer: sliced })!.perCopy).not.toBe(quotePublicRequest(workspace, cube)!.perCopy)
+  })
+
+  it('prices from geometry, saying the slicer estimate was unavailable, when the worker did not answer', () => {
+    const geometry = quotePublicRequest(workspace, cube)!
+    expect(quotePublicRequest(workspace, { ...cube, slicer: { source: 'unavailable' } })).toEqual({
+      ...geometry,
+      source: 'slicer_unavailable',
+    })
+  })
+
+  it('never prices a resin print from a slicer estimate', () => {
+    const resin = { ...cube, printType: 'resin' as const }
+    expect(quotePublicRequest(workspace, { ...resin, slicer: { source: 'slicer', minutes: 95, grams: 42 } })).toEqual(
+      quotePublicRequest(workspace, resin),
+    )
   })
 
   it('prices the material the requester chose', () => {

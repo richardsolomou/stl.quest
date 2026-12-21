@@ -486,7 +486,14 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       publicIntake: {
         confirmationTokenHash: `hash-${email}-${tokens++}`,
         ...(quote && {
-          quote: { currency: 'USD' as const, perCopy: quote.total / 2, total: quote.total, minimumApplied: false, quantity: 2 },
+          quote: {
+            currency: 'USD' as const,
+            perCopy: quote.total / 2,
+            total: quote.total,
+            minimumApplied: false,
+            quantity: 2,
+            source: 'geometry' as const,
+          },
         }),
       },
     })
@@ -3500,7 +3507,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 77 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 78 })
     await migrated.close()
   })
 

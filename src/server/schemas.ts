@@ -296,6 +296,9 @@ export const boardSettingsSchema = z
     (value) => value.privateRequests !== undefined || value.autoArchiveDays !== undefined || value.manualPrinterAssignment !== undefined,
   )
 
+/** Whether public quotes may be priced from the slicer worker's estimates. */
+export const slicerQuoteSettingsSchema = z.object({ enabled: z.boolean() })
+
 export const requestFormSettingsSchema = z.object({
   enabled: z.boolean(),
   showPrices: z.boolean(),

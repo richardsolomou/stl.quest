@@ -1705,6 +1705,25 @@ export const settings: typeof en = {
       spread: (median: string, p90: string) => `${median} % · ${p90} %`,
       hint: 'L’écart entre les estimations et ce que les plateaux ont enregistré : la moitié sous le premier chiffre, 9 sur 10 sous le second. L’estimation géométrique de chaque impression est calibrée sans les plateaux de sa propre demande, comme pour un nouveau travail.',
     },
+    quotes: {
+      title: 'Prix publics',
+      description: (seconds: number) =>
+        `Calculer les prix du formulaire de demande public à partir de l’estimation du worker pour le modèle STL ou OBJ de chaque visiteur, avec le premier préréglage pour toute imprimante. Le formulaire attend le worker jusqu’à ${seconds} secondes, puis calcule à partir de la taille et de la forme du modèle, et indique ce qu’il a utilisé.`,
+      toggle: 'Calculer les prix publics à partir des estimations du slicer',
+      ready: (preset: string) =>
+        `${preset} calcule les prix publics : sur les plateaux enregistrés, il ne s’écarte pas plus que l’estimation géométrique.`,
+      readyOff: (preset: string) =>
+        `${preset} est prêt : sur les plateaux enregistrés, il ne s’écarte pas plus que l’estimation géométrique.`,
+      noPreset:
+        'Ajoutez d’abord un préréglage pour toute imprimante : le formulaire public ne choisit aucune imprimante et estime donc avec celui-ci.',
+      fewPrints: (preset: string, prints: number, needed: number) =>
+        `${preset} est mesuré sur ${prints} des ${needed} impressions enregistrées dont il a besoin avant de calculer les prix publics. D’ici là, le formulaire calcule à partir de la géométrie.`,
+      lessAccurate: (preset: string, measure: string) =>
+        `${preset} s’écarte davantage sur ${measure} que l’estimation géométrique sur les mêmes impressions, le formulaire continue donc de calculer à partir de la géométrie.`,
+      noComparison: (preset: string, measure: string) =>
+        `${preset} n’a aucune estimation géométrique de ${measure} sur ses impressions enregistrées à laquelle se comparer, il ne calcule donc pas encore les prix publics.`,
+      measures: { minutes: 'le temps d’impression', material: 'le filament' },
+    },
     failures: {
       unsupported_model: 'modèle non pris en charge',
       invalid_preset: 'préréglage non valide',
