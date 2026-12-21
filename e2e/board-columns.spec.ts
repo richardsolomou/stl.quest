@@ -97,6 +97,8 @@ test('sets printer stations two-up once the printing column is 30rem wide', asyn
     .getByLabel('Name', { exact: true })
     .fill(printer)
   await page.getByRole('dialog', { name: printer }).getByRole('button', { name: 'Done' }).click()
+  // The printer must be stored before the board loads, or the board can still show one station.
+  await expect(page.getByRole('button', { name: `Edit ${printer}` })).toBeVisible()
 
   await page.goto('/')
   const stations = zone(page, 'in_progress').locator('[data-station]')
