@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   accountDeletionWorkspaces,
+  isWorkspaceRole,
   leavesNoSuperAdmin,
   MAX_WORKSPACE_NAME_LENGTH,
   personalWorkspaceName,
   truncateWorkspaceName,
+  workspaceAccess,
   workspaceSlug,
 } from './workspaces'
 import { messagesFor } from './i18n'
@@ -76,5 +78,24 @@ describe('super admin succession', () => {
 
   it('never blocks an account that is not a super admin', () => {
     expect(leavesNoSuperAdmin(false, { accounts: 2, superAdmins: 0 })).toBe(false)
+  })
+})
+
+describe('workspace roles', () => {
+  it('gives owners and admins admin rights, members requester rights, and any other stored role no admin rights', () => {
+    expect(workspaceAccess('owner')).toBe('admin')
+    expect(workspaceAccess('admin')).toBe('admin')
+    expect(workspaceAccess('member')).toBe('requester')
+    expect(workspaceAccess('admin,member')).toBe('requester')
+    expect(workspaceAccess('auditor')).toBe('requester')
+    expect(workspaceAccess('')).toBe('requester')
+    expect(workspaceAccess(undefined)).toBe('requester')
+  })
+
+  it('knows only the roles this release stores', () => {
+    expect(['owner', 'admin', 'member'].every(isWorkspaceRole)).toBe(true)
+    expect(isWorkspaceRole('admin,member')).toBe(false)
+    expect(isWorkspaceRole('Admin')).toBe(false)
+    expect(isWorkspaceRole(undefined)).toBe(false)
   })
 })

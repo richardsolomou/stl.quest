@@ -247,7 +247,7 @@ export async function emailWebhookSwitchedOff(input: {
   const repository = await input.repository.scoped(input.workspaceId)
   const endpoint = (await repository.listWebhookEndpoints()).find(({ id }) => id === input.endpointId)
   if (!workspace || !endpoint) return 0
-  const admins = (await repository.listUsers()).filter((user) => user.workspaceRole === 'owner' || user.workspaceRole === 'admin')
+  const admins = (await repository.listUsers()).filter((user) => user.role === 'admin')
   return await sendWebhookSwitchedOffEmails({
     mailer: await workspaceMailer(repository, input.email, input.hosted),
     branding: await readEmailBranding(repository),
