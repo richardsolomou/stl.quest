@@ -6159,9 +6159,9 @@ export class DrizzleRepository implements Repository {
         .set({
           fileName: operation.payload.fileName,
           filePath: operation.payload.destinationPath,
-          modelRevision: sql`${requests.modelRevision} + 1`,
           updatedAt: now,
-          ...(replacing ? derived : {}),
+          // Only a replacement starts a new revision: a first model is what the request's earlier plates printed.
+          ...(replacing ? { ...derived, modelRevision: sql`${requests.modelRevision} + 1` } : {}),
         })
         .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, operation.payload.requestId)))
         .run()
@@ -6239,7 +6239,6 @@ export class DrizzleRepository implements Repository {
         .set({
           fileName: operation.payload.fileName,
           filePath: operation.payload.destinationPath,
-          modelRevision: sql`${requests.modelRevision} + 1`,
           updatedAt: Date.now(),
         })
         .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, operation.payload.requestId), isNull(requests.filePath)))

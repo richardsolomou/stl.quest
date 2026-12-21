@@ -4786,6 +4786,22 @@ describe('STLQuestService crash recovery', () => {
           expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'default', prints: 4 })
         })
 
+        it('keeps counting a recorded plate once a request that had only a link gets its first model', async () => {
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const linked = await repository.createRequest({
+            name: 'Linked model',
+            quantity: 1,
+            ownerUserId: requester.id,
+            sourceUrl: 'https://example.com/model',
+          })
+          await repository.updateRequest(linked, { printerId: fdm.id })
+          await recordAt120GramsPerHour(linked)
+
+          await replaceModel(linked)
+
+          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'calibrated', prints: 5 })
+        })
+
         it('leaves out a plate built before its print’s model was replaced, though recorded after', async () => {
           for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
           const replaced = await squarePrint()
