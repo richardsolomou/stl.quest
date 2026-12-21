@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.48.1
+
+### Patch Changes
+
+- 613ae0f: Compare a public quote preset with the geometry estimate only on the recorded prints both measured, so that a preset reaches the floor of 5 prints, and prices public quotes, only once that many prints compare the two.
+
 ## 2.48.0
 
 ### Minor Changes
