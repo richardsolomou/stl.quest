@@ -45,6 +45,13 @@ test('lays every stage out side by side on a desktop board, scrolls when they do
   expect(await zone(page, 'todo').evaluate((lane) => lane.parentElement!.scrollWidth > lane.parentElement!.clientWidth)).toBe(true)
   const narrowed = await Promise.all(stages.map(async (status) => (await zone(page, status).boundingBox())!))
   for (const box of narrowed) expect(Math.abs(box.y - narrowed[0].y)).toBeLessThan(2)
+  // A sideways wheel over the board, as a trackpad sends, scrolls it to Ready.
+  await page.mouse.move(700, 600)
+  await page.mouse.wheel(2000, 0)
+  await expect
+    .poll(async () => (await zone(page, 'done').boundingBox())!.x + (await zone(page, 'done').boundingBox())!.width)
+    .toBeLessThanOrEqual(1440)
+  await zone(page, 'todo').evaluate((lane) => lane.parentElement!.scrollTo({ left: 0 }))
   await screenshot(page, 'board-columns-laptop')
 
   // Below 1200px of board the stages go back to one swipeable lane each, indexed by the stage jump bar.
