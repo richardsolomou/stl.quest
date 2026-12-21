@@ -4786,8 +4786,8 @@ describe('STLQuestService crash recovery', () => {
           expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'default', prints: 4 })
         })
 
-        it('keeps counting a recorded plate once a request that had only a link gets its first model', async () => {
-          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+        /** A request with only a link to its model, recorded on a plate of its own. */
+        async function recordedLinkedPrint() {
           const linked = await repository.createRequest({
             name: 'Linked model',
             quantity: 1,
@@ -4796,9 +4796,32 @@ describe('STLQuestService crash recovery', () => {
           })
           await repository.updateRequest(linked, { printerId: fdm.id })
           await recordAt120GramsPerHour(linked)
+          return linked
+        }
+
+        it('keeps counting a recorded plate once a request that had only a link gets its first model', async () => {
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const linked = await recordedLinkedPrint()
 
           await replaceModel(linked)
 
+          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'calibrated', prints: 5 })
+        })
+
+        it('keeps counting a recorded plate once a request that had only a link gets a copied model', async () => {
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const linked = await recordedLinkedPrint()
+          const payload: CopyModelOperation = {
+            kind: 'copyModel',
+            requestId: linked,
+            sourceRequestId: await squarePrint(),
+            sourcePath: 'todo/model.stl',
+            destinationPath: `models/${linked}__model.stl`,
+            fileName: 'model.stl',
+          }
+          await repository.beginOperation('copy-linked-model', payload, Date.now())
+
+          expect(await repository.completeCopyModelOperation('copy-linked-model', payload)).toBe(true)
           expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'calibrated', prints: 5 })
         })
 
