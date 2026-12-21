@@ -899,6 +899,37 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect((await repository.getRequest(id))?.meshPath).toBeUndefined()
   })
 
+  it('records nothing of a pass over a model file the request no longer holds, and sends its stage back to pending', async () => {
+    const id = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'part.stp',
+      filePath: 'todo/part.stp',
+      quantity: 1,
+      ownerUserId: 'maker',
+    })
+    await repository.startAssetGeneration(id, ['geometry', 'thumbnail', 'preview'])
+    // A pass that read `part.step` before `part.stp` replaced it, whose mesh key the two share.
+    await repository.setModelDimensions(id, { widthMm: 20, depthMm: 20, heightMm: 20 }, 7000, 2400, ['thumbnail'], 'todo/part.step')
+    await repository.finishAssetGeneration(id, 'geometry', { status: 'ready', path: 'meshes/part.stl' }, 'todo/part.step')
+    const stale = await repository.getRequest(id)
+    await repository.setModelDimensions(id, { widthMm: 40, depthMm: 40, heightMm: 15 }, 9000, 3000, ['thumbnail'], 'todo/part.stp')
+    await repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/part.png' }, 'todo/part.stp')
+
+    expect({
+      stale: { meshPath: stale?.meshPath, modelDimensions: stale?.modelDimensions },
+      own: await repository.getRequest(id),
+      jobs: (await repository.assetGenerationJobs(id)).map((job) => [job.stage, job.status]),
+    }).toEqual({
+      stale: { meshPath: undefined, modelDimensions: undefined },
+      own: expect.objectContaining({ modelDimensions: { widthMm: 40, depthMm: 40, heightMm: 15 }, thumbnailPath: 'thumbnails/part.png' }),
+      jobs: [
+        ['geometry', 'pending'],
+        ['preview', 'running'],
+        ['thumbnail', 'ready'],
+      ],
+    })
+  })
+
   it('records a pass’s model dimensions only until one of its stages is back to pending', async () => {
     const id = await repository.createRequest({
       name: 'Bracket',

@@ -682,7 +682,8 @@ interface RepositoryShape {
   queueAssetGeneration(id: string): void
   requeueAssetGeneration(id: string, stages: AssetGenerationStage[]): void
   startAssetGeneration(id: string, stages: AssetGenerationStage[]): void
-  finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome): void
+  /** Given the model file the pass read, it records nothing once the request holds another. */
+  finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome, sourcePath?: string): void
   listAssetGenerationJobs(stage?: AssetGenerationStage): AssetGenerationJob[]
   assetGenerationJobs(id: string): AssetGenerationJob[]
   requeueInterruptedAssetGeneration(): void
@@ -692,7 +693,8 @@ interface RepositoryShape {
   requeueStorageFailedAssetGeneration(requestIds?: string[]): void
   /**
    * Records a model's measurements. Given the stages a generation pass started, it writes nothing once any of them is back
-   * to pending, as a model replaced mid-pass leaves them, so a pass over the old model can't describe the new one.
+   * to pending, as a model replaced mid-pass leaves them, so a pass over the old model can't describe the new one. Given
+   * the model file the pass read, it writes nothing once the request holds another.
    */
   setModelDimensions(
     id: string,
@@ -700,6 +702,7 @@ interface RepositoryShape {
     volumeMm3?: number,
     surfaceAreaMm2?: number,
     pass?: AssetGenerationStage[],
+    sourcePath?: string,
   ): void
   completeAssetGeneration(id: string, generated: { thumbnailPath?: string; previewPath?: string }): void
   recordSourceImagePath(id: string, path: string | null): void
