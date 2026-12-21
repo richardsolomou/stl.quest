@@ -76,3 +76,23 @@ services:
   #     # Optional with SPOOLMAN_URL: what each Bambuddy print charged to which spool; see docs/bambuddy.md.
   #     BAMBUDDY_URL: http://bambuddy:8000
   #     BAMBUDDY_API_KEY: ${BAMBUDDY_API_KEY:-}
+
+  # Optional: estimates each open request's print time and filament with OrcaSlicer and the
+  # quoting presets you approve under Settings → Slicer estimates. It only estimates and never
+  # talks to a printer. Create a Slicer worker token under Settings → API; see slicer-worker/README.md.
+  # stlquest-slicer-worker:
+  #   image: ghcr.io/richardsolomou/stl.quest-slicer-worker:latest
+  #   restart: unless-stopped
+  #   read_only: true
+  #   tmpfs:
+  #     - /tmp
+  #   cap_drop:
+  #     - ALL
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   mem_limit: 3g
+  #   cpus: 2
+  #   environment:
+  #     STLQUEST_URL: http://stlquest:3000
+  #     STLQUEST_ALLOW_HTTP: 'true'
+  #     STLQUEST_TOKEN: ${STLQUEST_SLICER_TOKEN:-}
