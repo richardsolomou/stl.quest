@@ -698,9 +698,7 @@ export function Board({
         invite={isAdmin ? empty.invite : undefined}
       />
     ),
-    up_next: (
-      <EmptyRail hint={empty.upNext[role]} nudge={isAdmin && entriesOf('todo').length > 0 ? empty.upNextNudge : undefined} stacked={wide} />
-    ),
+    up_next: <EmptyRail hint={empty.upNext[role]} nudge={isAdmin && entriesOf('todo').length > 0 ? empty.upNextNudge : undefined} />,
     in_progress: (
       <EmptyStations
         fleet={stations.length > 0}
@@ -708,11 +706,11 @@ export function Board({
         action={isAdmin && stations.length === 0 ? <AddPrintersLink label={empty.addPrinters} /> : undefined}
       />
     ),
-    post_processing: <EmptyShelf hint={empty.finishing[printTypeCopy(printTypes)]} folded={wide} />,
+    post_processing: <EmptyShelf hint={empty.finishing[printTypeCopy(printTypes)]} />,
     done: <EmptyShelf hint={empty.ready[role]} />,
   }
 
-  const zone = (status: StatusId, layout: ZoneLayout, detail?: string, className?: string) => {
+  const zone = (status: StatusId, layout: ZoneLayout, detail?: string) => {
     const definition = workflow.statuses.find((candidate) => candidate.id === status)
     if (!definition) return null
     return (
@@ -720,7 +718,6 @@ export function Board({
         status={status}
         layout={layout}
         detail={detail}
-        className={className}
         empty={emptyZones[status]}
         entries={entriesOf(status)}
         stations={layout === 'stations' || advanceTargets.get(status) === 'in_progress' ? stations : undefined}
@@ -879,28 +876,21 @@ export function Board({
     >
       <StageJumpBar
         lanes={lanesRef}
-        className="@min-[960px]:hidden"
+        className="@min-[1200px]:hidden"
         stages={workflow.statuses.map(({ id }) => ({ id, label: statusText(t, 'label', id), total: totalOf(id) }))}
       />
-      {/* The side columns keep their laptop width and widen only on large screens, so the printers in the centre are never squeezed. */}
+      {/* Every stage stands as its own column in stage order; printing takes half as much again as the others so its stations
+          keep room for their jobs. Each column keeps a readable minimum, and the board scrolls sideways when the five do not
+          fit. Narrow boards swipe one lane at a time. */}
       <div
         ref={lanesCallback}
-        className="grid min-h-0 flex-1 gap-4 p-3 @max-[959px]:snap-x @max-[959px]:snap-mandatory @max-[959px]:scroll-px-3 @max-[959px]:auto-cols-[min(86cqw,24rem)] @max-[959px]:grid-flow-col @max-[959px]:overflow-x-auto @min-[960px]:grid-cols-[minmax(15rem,clamp(17rem,22cqw,21rem))_minmax(22rem,1fr)_minmax(13rem,clamp(15rem,20cqw,19rem))]"
+        className="grid min-h-0 flex-1 gap-4 p-3 @max-[1199px]:snap-x @max-[1199px]:snap-mandatory @max-[1199px]:scroll-px-3 @max-[1199px]:auto-cols-[min(86cqw,24rem)] @max-[1199px]:grid-flow-col @max-[1199px]:overflow-x-auto @min-[1200px]:grid-cols-[minmax(16rem,2fr)_minmax(16rem,2fr)_minmax(22rem,3fr)_minmax(16rem,2fr)_minmax(16rem,2fr)] @min-[1200px]:grid-rows-[minmax(0,1fr)] @min-[1200px]:overflow-x-auto"
       >
-        {/* Up next sits above the queue it is drawn from, sized to what it holds up to half the column, so an empty up next
-            leaves the queue its room; narrow lanes keep stage order. */}
-        <div className="flex min-h-0 min-w-0 flex-col gap-4 @max-[959px]:contents">
-          {zone('todo', 'list', pass.queueDetail(new Set(entriesOf('todo').map(({ request }) => request.id)).size), shrinkingHalf.rest)}
-          {zone('up_next', wide ? 'next' : 'rail', pass.upNextDetail, shrinkingHalf.first)}
-        </div>
-        <div className="app-scrollbar flex min-h-0 min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto overscroll-y-contain @max-[959px]:contents">
-          {zone('in_progress', 'stations', pass.stationsDetail(stations.filter(({ printer }) => printer).length, idlePrinters))}
-        </div>
-        {/* Finishing is sized to what it holds up to half the column, so ready takes the room a quiet finishing stage leaves. */}
-        <div className="flex min-h-0 min-w-0 flex-col gap-4 @max-[959px]:contents">
-          {zone('post_processing', 'shelf', undefined, shrinkingHalf.first)}
-          {zone('done', 'shelf', showRequesters && readyPeople ? pass.shelfDetail(readyPeople) : undefined, shrinkingHalf.rest)}
-        </div>
+        {zone('todo', 'list', pass.queueDetail(new Set(entriesOf('todo').map(({ request }) => request.id)).size))}
+        {zone('up_next', wide ? 'next' : 'rail', pass.upNextDetail)}
+        {zone('in_progress', 'stations', pass.stationsDetail(stations.filter(({ printer }) => printer).length, idlePrinters))}
+        {zone('post_processing', 'shelf')}
+        {zone('done', 'shelf', showRequesters && readyPeople ? pass.shelfDetail(readyPeople) : undefined)}
       </div>
       {selection && selectedEntries.length > 0 && (
         <SelectionBar
@@ -1180,20 +1170,14 @@ function platesOnStations(
   return byPrinter
 }
 
-/** A wide side column's two stages: the first sized to its prints up to half the column, the second taking the rest. */
-const shrinkingHalf = {
-  first: '@min-[960px]:order-1 @min-[960px]:max-h-[calc(50%-0.5rem)] @min-[960px]:flex-[0_1_auto]',
-  rest: '@min-[960px]:order-2 @min-[960px]:flex-1',
-}
-
-/** Whether the board is at least 960px wide, where up next becomes a list beside the printers rather than a lane of tickets. */
+/** Whether the board is at least 1200px wide, where every stage stands as a column and up next becomes a list rather than a lane of tickets. */
 function useWideBoard(lanes: HTMLElement | null) {
   const [wide, setWide] = useState(false)
   useLayoutEffect(() => {
     // The board section is the container the layout's queries measure, so this reads the same width they do.
     const board = lanes?.closest('.board')
     if (!board) return
-    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 960))
+    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 1200))
     observer.observe(board)
     return () => observer.disconnect()
   }, [lanes])
