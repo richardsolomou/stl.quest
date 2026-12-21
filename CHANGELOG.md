@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.44.5
+
+### Patch Changes
+
+- d34191d: Show a member whose stored workspace role this version does not know as a member who needs a role reset, so that the members screen shows the access the server gives them instead of listing them as an admin.
+- 0fefcfe: Reserve a plate build's memory for the triangles and vertices its models hold, so that a dense 3MF, OBJ, or STL opened in a slicer waits for room or fails as too large instead of holding several times its reservation.
+
 ## 2.44.4
 
 ### Patch Changes
