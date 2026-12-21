@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.46.0
+
+### Minor Changes
+
+- b594fc4: Publish the optional slicer worker image, so that open requests get print time and filament estimates from a real slicer engine with your quoting presets, while the files you print stay in your own slicer.
+
+### Patch Changes
+
+- 236fb9c: Show a member whose stored workspace role this version does not know as a member who needs a role reset in the super admin workspace, account, and remove-member dialogs, so that their role badge is no longer empty.
+
 ## 2.45.0
 
 ### Minor Changes
