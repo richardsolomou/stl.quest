@@ -4331,7 +4331,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
     await repository.beginUploadOperation('raced', payload)
     // On PostgreSQL another connection holds the request's row, so both completions are under way before either commits.
-    const blocker = backend === 'postgres' ? postgres(process.env.POSTGRES_TEST_URL!, { max: 2 }) : undefined
+    const blocker = backend === 'postgres' ? postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined }) : undefined
     let release = () => {}
     const held = new Promise<void>((resolve) => (release = resolve))
     const holding = blocker?.begin(async (sql) => {
@@ -4346,13 +4346,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         replay.completeAttachOperation('raced', payload),
       ])
       if (blocker) {
-        for (let waited = 0; waited < 5_000; waited += 20) {
-          const [{ waiting }] = await blocker<{ waiting: number }[]>`
-            SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
-          `
-          if (waiting >= 2) break
-          await new Promise((resolve) => setTimeout(resolve, 20))
-        }
+        await waitForLockWaiters(2)
         release()
         await holding
       }
