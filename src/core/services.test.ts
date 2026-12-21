@@ -4748,6 +4748,129 @@ describe('STLQuestService crash recovery', () => {
           expect(listed.automaticEstimatedPrintMinutes).toBeCloseTo((listed.automaticEstimatedMaterial! / 60) * 60)
         })
 
+        /** Uploads another model in place of the request's, as an operator does after it printed. */
+        async function replaceModel(requestId: string, contents = 'solid replacement') {
+          const uploadId = `replacement-upload-${(uploads += 1)}`
+          const part = staging.uploadPart(uploadId)
+          await fs.promises.writeFile(part, contents)
+          await repository.createUploadSession(uploadId, admin.id, Date.now() + 60_000, contents.length)
+          await service.attachModel(uploadId, part, requestId, 'model.stl', admin)
+          // The asset worker measures the new model, which is smaller than the one that printed.
+          await repository.setModelDimensions(requestId, { widthMm: 50, depthMm: 50, heightMm: 10 }, 25_000, 6_000)
+        }
+
+        it('leaves out a recorded plate once its print’s model is replaced', async () => {
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const replaced = await squarePrint()
+          await recordAt120GramsPerHour(replaced)
+          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'calibrated', prints: 5 })
+
+          await replaceModel(replaced)
+          const report = await service.calibrationReport()
+
+          expect(report.printers[0]).toMatchObject({ source: 'default', prints: 4 })
+          expect(report.error.calibrated.prints).toBe(4)
+        })
+
+        it('leaves out a recorded plate once its print’s model is replaced under the same file name', async () => {
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const replaced = await squarePrint()
+          await replaceModel(replaced, 'solid original')
+          await recordAt120GramsPerHour(replaced)
+          const original = (await repository.getRequest(replaced))!.filePath
+          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'calibrated', prints: 5 })
+
+          await replaceModel(replaced)
+
+          expect((await repository.getRequest(replaced))!.filePath).toBe(original)
+          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'default', prints: 4 })
+        })
+
+        /** A request with only a link to its model, recorded on a plate of its own. */
+        async function recordedLinkedPrint() {
+          const linked = await repository.createRequest({
+            name: 'Linked model',
+            quantity: 1,
+            ownerUserId: requester.id,
+            sourceUrl: 'https://example.com/model',
+          })
+          await repository.updateRequest(linked, { printerId: fdm.id })
+          await recordAt120GramsPerHour(linked)
+          return linked
+        }
+
+        it('keeps counting a recorded plate once a request that had only a link gets a copied model', async () => {
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const linked = await recordedLinkedPrint()
+          const payload: CopyModelOperation = {
+            kind: 'copyModel',
+            requestId: linked,
+            sourceRequestId: await squarePrint(),
+            sourcePath: 'todo/model.stl',
+            destinationPath: `models/${linked}__model.stl`,
+            fileName: 'model.stl',
+          }
+          await repository.beginOperation('copy-linked-model', payload, Date.now())
+
+          expect(await repository.completeCopyModelOperation('copy-linked-model', payload)).toBe(true)
+          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'calibrated', prints: 5 })
+        })
+
+        it('leaves out a plate built before its print’s model was replaced, though recorded after', async () => {
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const replaced = await squarePrint()
+          const { id } = await plate(replaced)
+
+          await replaceModel(replaced)
+          await service.recordPlate(measured(id, [{ requestId: replaced, amount: 50 }], 25), admin)
+
+          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'default', prints: 4 })
+        })
+
+        it('counts a plate built after its print’s model was replaced', async () => {
+          for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
+          const replaced = await squarePrint()
+
+          await replaceModel(replaced)
+          await recordAt120GramsPerHour(replaced)
+
+          expect((await service.calibrationReport()).printers[0]).toMatchObject({ source: 'calibrated', prints: 5 })
+        })
+
+        it('stops comparing a preset’s estimate of a replaced model with the plate the earlier model recorded', async () => {
+          const worker: Identity = { ...admin, role: 'requester', estimateWorker: true }
+          const [preset] = await service.createInventoryItem(
+            'quotingPresets',
+            {
+              id: 'pla',
+              name: 'X1C PLA',
+              engine: 'orcaslicer',
+              profiles: { machine: '{"printer_model":"X1C"}', process: '{"layer_height":"0.2"}', filament: '{"filament_type":["PLA"]}' },
+              digest: '',
+            },
+            admin,
+          )
+          async function slice() {
+            const claimed = await service.claimEstimate(worker)
+            await service.completeEstimate(
+              claimed!.job.id,
+              { seconds: 1_500, grams: 50, engineVersion: '2.5.4', presetDigest: preset.digest },
+              worker,
+            )
+          }
+          const replaced = await squarePrint()
+          await slice()
+          await recordAt120GramsPerHour(replaced)
+          expect((await service.slicerEstimateReport(admin)).presets[0].accuracy.slicer.prints).toBe(1)
+
+          await replaceModel(replaced)
+          await slice()
+          const [report] = (await service.slicerEstimateReport(admin)).presets
+
+          expect(report.estimated).toBe(1)
+          expect(report.accuracy).toEqual({ slicer: { prints: 0 }, geometry: { prints: 0 } })
+        })
+
         it('captures the printer count once a recording calibrates a printer, and no figures', async () => {
           for (let index = 0; index < 4; index++) await recordAt120GramsPerHour(await squarePrint())
           const fifth = await squarePrint()
