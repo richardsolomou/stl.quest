@@ -14,7 +14,7 @@ test('lays every stage out side by side on a desktop board, scrolls when they do
 }) => {
   await page.setViewportSize({ width: 1920, height: 900 })
   await enterAdminWorkspace(page)
-  await expect(zone(page, 'up_next')).toHaveAttribute('data-layout', 'next')
+  await expect(zone(page, 'done')).toBeVisible()
 
   // The five stages read left to right in stage order on one row, all inside the viewport, with printing the widest.
   const boxes = await Promise.all(stages.map(async (status) => (await zone(page, status).boundingBox())!))
@@ -38,12 +38,11 @@ test('lays every stage out side by side on a desktop board, scrolls when they do
   expect(await zone(page, 'todo').evaluate((lane) => lane.parentElement!.scrollWidth > lane.parentElement!.clientWidth)).toBe(true)
   const narrowed = await Promise.all(stages.map(async (status) => (await zone(page, status).boundingBox())!))
   for (const box of narrowed) expect(Math.abs(box.y - narrowed[0].y)).toBeLessThan(2)
-  await expect(zone(page, 'up_next')).toHaveAttribute('data-layout', 'next')
   await screenshot(page, 'board-columns-laptop')
 
-  // Below 1200px of board the stages go back to one swipeable lane each, with up next as its rail of tickets.
+  // Below 1200px of board the stages go back to one swipeable lane each, indexed by the stage jump bar.
   await page.setViewportSize({ width: 1100, height: 900 })
-  await expect(zone(page, 'up_next')).toHaveAttribute('data-layout', 'rail')
+  await expect(page.locator('.board > nav')).toBeVisible()
   const ready = (await zone(page, 'done').boundingBox())!
   expect(ready.x).toBeGreaterThan(1100)
   await screenshot(page, 'board-columns-lanes')
@@ -51,7 +50,6 @@ test('lays every stage out side by side on a desktop board, scrolls when they do
 
 async function screenshot(page: Page, name: string) {
   if (!captureScreenshots) return
-  await page.waitForTimeout(400)
   const directory = path.join(process.cwd(), 'test-results/manual-inspection')
   await fs.mkdir(directory, { recursive: true })
   await page.screenshot({ path: path.join(directory, `${name}.png`) })
