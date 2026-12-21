@@ -24,6 +24,7 @@ import {
   assetGenerationCoverage,
   assetGenerationMemoryMultiplier,
   assetGenerationReservation,
+  plateBuildReservation,
   TESSELLATION_MESH_HEAP_MB,
 } from '../../core/uploadLimits'
 import { generateVisualAssets, type GeneratedAssets, type VisualAssetWants } from './pipeline'
@@ -34,6 +35,7 @@ import { isRetryableStorageError } from '../../adapters/retryableError'
 import { isAssetMissing } from '../../adapters/missingFile'
 
 type WorkerConfig = { path: string; execArgv?: string[]; timeoutMs?: number }
+type BuiltPlateObject = ReturnType<typeof writePlateObject>
 type SourceMemory = { filePath: string; bytes: number; reservation: number }
 type AssetQueueOptions = {
   concurrency?: number
@@ -702,14 +704,23 @@ export class AssetGenerationQueue {
     const limit = this.sourceLimit(fileName)
     if (size > limit) throw new SourceTooLargeError(limit, size)
     // A measurement makes no preview, so it reserves none of the preview's encoding.
-    let reservation = assetGenerationReservation(fileName, size, false)
+    return await this.reservingAgain(assetGenerationReservation(fileName, size, false), (held) =>
+      this.measureWithin(fileName, size, read, held),
+    )
+  }
+
+  /**
+   * Runs a pass that reads its file once it holds `held` bytes of the budget, starting with `reservation`. A pass refused
+   * with `MeshDemandRefused` runs again, reading its file again, for what its triangles hold, or fails as too large when
+   * that is more than the whole budget.
+   */
+  private async reservingAgain<T>(reservation: number, pass: (held: number) => Promise<T>): Promise<T> {
     for (;;) {
       try {
-        return await this.measureWithin(fileName, size, read, Math.min(reservation, this.sourceBytes.limit))
+        return await pass(Math.min(reservation, this.sourceBytes.limit))
       } catch (error) {
         if (!(error instanceof MeshDemandRefused)) throw error
         if (error.bytes > this.sourceBytes.limit) throw meshOverBudget(error, this.sourceBytes.limit)
-        // The file is read again for the larger reservation, which is what its triangles hold.
         reservation = error.bytes
       }
     }
@@ -767,14 +778,21 @@ export class AssetGenerationQueue {
 
   /**
    * Converts the model at `path` and appends it to a plate's model XML, off the request thread and within the same
-   * deadline and memory budget as visual assets, so a plate build can't stall or exhaust the server. A slicer waits on
-   * the build, so its wait for room in the budget is bounded and fails as `AssetMemoryBusyError`, before the read.
+   * deadline and memory budget as visual assets, so a plate build can't stall or exhaust the server. It reserves what
+   * its model can hold (see `plateBuildReservation`), and a build whose parse or mesh tells it holds more runs again for
+   * that, as a measurement does, having written nothing. A slicer waits on the build, so each wait for room in the budget
+   * is bounded and fails as `AssetMemoryBusyError`, before the read.
    */
   async writePlateObject(path: string, object: PlateObject, xmlPath: string): Promise<PlateFootprint> {
     const limit = this.sourceLimit(path)
     const size = (await this.assets.stat(path))?.size ?? limit
     if (size > limit) throw new SourceTooLargeError(limit, size)
-    const release = await this.withinWait((signal) => this.sourceBytes.acquire(size * ASSET_GENERATION_MEMORY_MULTIPLIER, signal), {
+    return await this.reservingAgain(plateBuildReservation(path, size), (held) => this.plateWithin(path, limit, object, xmlPath, held))
+  }
+
+  /** One plate build of the model at `path` within `held` bytes of the budget, which reads the model once it has them. */
+  private async plateWithin(path: string, limit: number, object: PlateObject, xmlPath: string, held: number) {
+    const release = await this.withinWait((signal) => this.sourceBytes.acquire(held, signal), {
       error: () => new AssetMemoryBusyError(),
       event: 'asset_plate_memory_busy',
       work: 'plate build',
@@ -783,13 +801,16 @@ export class AssetGenerationQueue {
     try {
       const file = await readAll(await this.assets.read(path), limit)
       await setImmediate()
-      if (!this.workerConfig) return writePlateObject(file, object, xmlPath)
-      let footprint: PlateFootprint | undefined
-      await this.inWorker({ mode: 'plate', file, object, xmlPath }, file, (reply: { stage: 'complete' } & PlateFootprint) => {
-        footprint = { width: reply.width, depth: reply.depth }
-      })
-      if (!footprint) throw new Error('asset worker exited without a footprint')
-      return footprint
+      const budget = { reserved: held, limit: this.sourceBytes.limit }
+      let built: BuiltPlateObject | undefined
+      if (!this.workerConfig) built = writePlateObject(file, object, xmlPath, budget)
+      else
+        await this.inWorker({ mode: 'plate', file, object, xmlPath, budget }, file, (reply: { stage: 'complete' } & BuiltPlateObject) => {
+          built = reply
+        })
+      if (!built) throw new Error('asset worker exited without a footprint')
+      logAssetMemory(logger.child({ work: 'plate build' }), built, held)
+      return { width: built.width, depth: built.depth }
     } finally {
       release()
     }

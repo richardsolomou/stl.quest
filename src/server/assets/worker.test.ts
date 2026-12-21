@@ -6,7 +6,9 @@ import { pathToFileURL } from 'node:url'
 import { expect, it } from 'vitest'
 import { slicedFileBomb, slicedPlateFile } from '../../../e2e/fixtures/slicedPlate'
 import { MAX_STEP_TRIANGLES } from '../../core/mesh/step'
-import { ASSET_GENERATION_MEMORY_BUDGET } from '../../core/uploadLimits'
+import { ASSET_GENERATION_MEMORY_BUDGET, plateMeshMaxVertices, platePassBytes } from '../../core/uploadLimits'
+import { gridStl, looseStl } from '../../../e2e/fixtures/denseMesh'
+import { MESH_MEMORY_WARNING_SLACK_BYTES } from './queue'
 
 function gridObj(size: number) {
   const lines: string[] = []
@@ -33,6 +35,9 @@ function gridAsciiStl(size: number) {
 }
 
 const stepJob = { mode: 'visual', wants: { thumbnail: false, preview: false, tessellate: true } }
+
+/** A budget a pass never needs more of: all of it, reserved. */
+const unbounded = { reserved: ASSET_GENERATION_MEMORY_BUDGET, limit: ASSET_GENERATION_MEMORY_BUDGET }
 
 function runWorker(
   file: Uint8Array,
@@ -132,11 +137,13 @@ it('reports a STEP model over the triangle cap as too large, apart from an unrea
 it('converts a large OBJ into a plate object within a heap smaller than the file', async () => {
   const xmlPath = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'plate-worker-')), '3dmodel.model')
   try {
-    await expect(runWorker(gridObj(1000), { mode: 'plate', object: { id: 1, name: 'SQ-1 grid.obj' }, xmlPath })).resolves.toEqual({
+    const job = { mode: 'plate', object: { id: 1, name: 'SQ-1 grid.obj' }, xmlPath, budget: unbounded }
+    await expect(runWorker(gridObj(1000), job)).resolves.toEqual({
       ok: true,
       stage: 'complete',
       width: 100,
       depth: 100,
+      meshMemory: { triangles: 1000 * 1000 * 2, peakBytes: expect.any(Number) },
     })
   } finally {
     await fs.promises.rm(path.dirname(xmlPath), { recursive: true, force: true })
@@ -155,3 +162,38 @@ it('refuses a sliced file that inflates past its limits within a heap far smalle
   const bomb = slicedFileBomb([{ name: 'Metadata/plate_1.gcode', text: 'G1 E1\n'.repeat(1 << 18), repeats: 4096, declaredBytes: 1 << 20 }])
   await expect(runWorker(bomb, { mode: 'sliced' })).resolves.toMatchObject({ ok: false, slicedFile: true })
 })
+
+it('stops a plate build that would hold more than it reserved before it writes', async () => {
+  const xmlPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'stlquest-plate-worker-')), 'plate.model')
+  const refused = gridObj(200)
+  await expect(
+    runWorker(refused, {
+      mode: 'plate',
+      object: { id: 1, name: 'SQ-1 grid.obj' },
+      xmlPath,
+      budget: { reserved: refused.byteLength, limit: ASSET_GENERATION_MEMORY_BUDGET },
+    }),
+  ).resolves.toMatchObject({ ok: false, demand: { triangles: 200 * 200 * 2, bytes: expect.any(Number) } })
+  expect(fs.existsSync(xmlPath)).toBe(false)
+  fs.rmSync(path.dirname(xmlPath), { recursive: true })
+}, 60_000)
+
+it.each([
+  ['triangles that share no corners', () => looseStl(200_000), 200_000],
+  ['a closed surface', () => gridStl(300), 300 * 300 * 2],
+])(
+  'holds a plate build of %s in its own worker inside the warning slack over what its triangles reserve',
+  async (_, make, triangles) => {
+    const xmlPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'stlquest-plate-worker-')), 'plate.model')
+    const file = make()
+    const need = platePassBytes(file.byteLength, { triangles, bytes: 0 }, plateMeshMaxVertices(triangles))
+    const reply = (await runWorker(file, { mode: 'plate', object: { id: 1, name: 'SQ-1 part.stl' }, xmlPath, budget: unbounded })) as {
+      meshMemory: { triangles: number; peakBytes: number }
+    }
+    fs.rmSync(path.dirname(xmlPath), { recursive: true })
+    expect(reply.meshMemory.triangles).toBe(triangles)
+    // A small pass's peak also counts garbage the worker has not collected yet: the slack the queue's warning allows.
+    expect(reply.meshMemory.peakBytes).toBeLessThanOrEqual(need + MESH_MEMORY_WARNING_SLACK_BYTES)
+  },
+  60_000,
+)

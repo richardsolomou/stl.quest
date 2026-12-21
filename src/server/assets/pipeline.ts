@@ -1,12 +1,11 @@
-import { isMainThread } from 'node:worker_threads'
 import { MeshoptSimplifier } from 'meshoptimizer'
-import { type MeshDemandCheck, MeshDemandRefused } from '../../core/mesh/demand'
+import { budgetedNeed, type MeshBudget, type MeshDemandCheck, MeshDemandRefused } from '../../core/mesh/demand'
 import { decodePreviewMesh, encodePreviewMesh, MAX_PREVIEW_TRIANGLES } from '../../core/mesh/previewMesh'
 import { parseModelPositions } from '../../core/mesh/model'
 import { rasterize } from '../../core/mesh/rasterize'
 import { exportBinaryStl } from '../../core/mesh/stl'
 import { encodePng } from './png'
-import { heldBytes, liveBytes, sampleTessellationPeak, type TessellationMemory, tessellateStep } from './step'
+import { passPeak, sampleTessellationPeak, type TessellationMemory, tessellateStep } from './step'
 import type { ModelDimensions } from '../../core/types'
 import { meshGetsPreview, meshPassBytes } from '../../core/uploadLimits'
 
@@ -35,17 +34,11 @@ export type GeneratedAssets = {
  */
 export type MeshMemory = { triangles: number; peakBytes?: number }
 
-/** What a pass's thread was seen holding at most, before its base comes off. */
-type PassPeak = { triangles: number; peakBytes: number }
-
 /**
  * What one visual-asset pass makes. `tessellate` comes from the file's extension, the same rule every reader of the
  * mesh uses, so a file is converted exactly when its STL is what the viewer, slicer links, and plates will read.
  */
 export type VisualAssetWants = { thumbnail: boolean; preview: boolean; tessellate: boolean }
-
-/** What a mesh pass reserved of the asset memory budget, and the whole budget. */
-export type MeshBudget = { reserved: number; limit: number }
 
 /**
  * Makes a model's visual assets. A mesh pass that would hold more than it reserved of the memory budget stops with
@@ -58,11 +51,10 @@ export async function generateVisualAssets(
   budget?: MeshBudget,
 ): Promise<GeneratedAssets> {
   const step = wants.tessellate
-  // What a mesh pass's worker held live before it, so its peak counts only what the pass holds, its file included. On the
-  // main thread a pass shares the heap with requests and other passes, so no reading is its own, and a collection
-  // there would stall every request: its peak is unknown.
-  const live = step || isMainThread ? undefined : liveBytes()
-  const { positions, memory } = step ? await tessellateStep(file) : await meshPositions(file, wants, budget)
+  const peak = step ? undefined : passPeak(file.byteLength)
+  const { positions, memory: tessellation } = peak
+    ? { positions: await meshPositions(file, wants, budget, peak.sample), memory: undefined }
+    : await tessellateStep(file)
   if (wants.thumbnail) {
     const thumbnail = encodePng(rasterize(positions, THUMB_SIZE), THUMB_SIZE, THUMB_SIZE)
     await thumbnailReady?.(thumbnail)
@@ -70,7 +62,7 @@ export async function generateVisualAssets(
   const geometry = meshGeometry(positions)
   // Browsers and slicers cannot read STEP, so its tessellation is kept whole as the STL they open instead.
   const meshStl = step ? exportBinaryStl(positions) : undefined
-  const sample = () => sampleTessellationPeak(memory)
+  const sample = () => (tessellation ? sampleTessellationPeak(tessellation) : peak?.sample())
   sample()
   const previewStl = wants.preview ? await buildPreview(positions, meshStl?.byteLength ?? file.byteLength, sample) : undefined
   return {
@@ -79,14 +71,7 @@ export async function generateVisualAssets(
     modelDimensions: geometry.dimensions,
     modelVolumeMm3: geometry.volumeMm3,
     modelSurfaceAreaMm2: geometry.surfaceAreaMm2,
-    ...(step
-      ? { tessellation: memory as TessellationMemory }
-      : {
-          meshMemory: {
-            triangles: memory.triangles,
-            peakBytes: live === undefined ? undefined : memory.peakBytes - live + file.byteLength,
-          },
-        }),
+    ...(tessellation ? { tessellation } : { meshMemory: { triangles: positions.length / 9, peakBytes: peak?.bytes() } }),
   }
 }
 
@@ -94,18 +79,16 @@ async function meshPositions(
   file: Uint8Array,
   { thumbnail, preview }: VisualAssetWants,
   budget: MeshBudget | undefined,
-): Promise<{ positions: Float32Array; memory: PassPeak }> {
-  let peakBytes = 0
+  sample: () => void,
+): Promise<Float32Array> {
   const check: MeshDemandCheck = (demand) => {
     // A demand comes after each step of a parse that may hold the most, such as a 3MF's XML, so it samples the peak too.
-    peakBytes = Math.max(peakBytes, heldBytes())
+    sample()
     if (!budget) return
-    // A guess asks for no more than the whole budget, so only what the parse surely holds fails it as too large.
     const needs = (withPreview: boolean) => {
       const wants = { thumbnail, preview: withPreview }
-      const sure = meshPassBytes(file.byteLength, demand, wants)
-      if (demand.likely === undefined) return sure
-      return Math.max(sure, Math.min(budget.limit, meshPassBytes(file.byteLength, { ...demand, bytes: demand.likely }, wants)))
+      const likely = demand.likely === undefined ? undefined : meshPassBytes(file.byteLength, { ...demand, bytes: demand.likely }, wants)
+      return budgetedNeed(budget, meshPassBytes(file.byteLength, demand, wants), likely)
     }
     const bytes = needs(preview)
     if (bytes > budget.reserved) throw new MeshDemandRefused(bytes, demand.triangles, needs(false))
@@ -114,7 +97,7 @@ async function meshPositions(
   const triangles = positions.length / 9
   // A format whose parse tells nothing, such as an STL, learns what its preview holds here.
   check({ triangles, bytes: 0 })
-  return { positions, memory: { triangles, peakBytes } }
+  return positions
 }
 
 function meshGeometry(positions: Float32Array): { dimensions: ModelDimensions; volumeMm3?: number; surfaceAreaMm2?: number } {

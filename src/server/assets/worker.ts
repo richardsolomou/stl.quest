@@ -1,9 +1,9 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { errorMessage } from '../../core/error'
-import { MeshDemandRefused } from '../../core/mesh/demand'
+import { type MeshBudget, MeshDemandRefused } from '../../core/mesh/demand'
 import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
 import { readSlicedFile, SlicedFileError } from '../../core/slicedPlate'
-import { generateVisualAssets, type MeshBudget, type VisualAssetWants } from './pipeline'
+import { generateVisualAssets, type VisualAssetWants } from './pipeline'
 import { type PlateObject, writePlateObject } from './plateObject'
 
 // worker_threads entry, bundled separately by `pnpm build` into
@@ -12,7 +12,7 @@ import { type PlateObject, writePlateObject } from './plateObject'
 // pathological mesh cannot stall or crash request handling.
 const job = workerData as
   | { mode: 'visual'; file: Uint8Array; wants: VisualAssetWants; budget?: MeshBudget }
-  | { mode: 'plate'; file: Uint8Array; object: PlateObject; xmlPath: string }
+  | { mode: 'plate'; file: Uint8Array; object: PlateObject; xmlPath: string; budget: MeshBudget }
   | { mode: 'sliced'; file: Uint8Array; stoppedAt?: number }
 
 const fail = (error: unknown) => {
@@ -40,7 +40,11 @@ if (job.mode === 'sliced') {
   }
 } else if (job.mode === 'plate') {
   try {
-    parentPort!.postMessage({ ok: true as const, stage: 'complete' as const, ...writePlateObject(job.file, job.object, job.xmlPath) })
+    parentPort!.postMessage({
+      ok: true as const,
+      stage: 'complete' as const,
+      ...writePlateObject(job.file, job.object, job.xmlPath, job.budget),
+    })
   } catch (error) {
     fail(error)
   }

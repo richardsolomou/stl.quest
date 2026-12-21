@@ -1,5 +1,6 @@
 import { getHeapStatistics, setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
+import { isMainThread } from 'node:worker_threads'
 import { errorMessage } from '../../core/error'
 import { STEP_TESSELLATION, stepPositions } from '../../core/mesh/step'
 import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
@@ -44,6 +45,20 @@ export function liveBytes() {
   if (!collectGarbage) return undefined
   collectGarbage()
   return heldBytes()
+}
+
+/**
+ * The most a mesh file's pass in its own worker is seen holding, over what the worker held live before it, its file
+ * included, as `sample` reads it after each large allocation. Unknown on the main thread, where a pass shares the heap
+ * with requests and other passes, so no reading is its own, and a collection there would stall every request.
+ */
+export function passPeak(fileBytes: number) {
+  const live = isMainThread ? undefined : liveBytes()
+  let peakBytes = 0
+  return {
+    sample: () => void (peakBytes = Math.max(peakBytes, heldBytes())),
+    bytes: () => (live === undefined ? undefined : peakBytes - live + fileBytes),
+  }
 }
 
 /** Raises a pass's peak to what its thread holds now, after an allocation that may have made a new one. */

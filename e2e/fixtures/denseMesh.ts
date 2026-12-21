@@ -1,5 +1,6 @@
 import { strToU8, zipSync } from 'fflate'
 import { encodePreviewMesh } from '../../src/core/mesh/previewMesh'
+import { exportBinaryStl } from '../../src/core/mesh/stl'
 
 /** A wavy `size` × `size` grid: about half a vertex a triangle, as a closed surface has. */
 function grid(size: number) {
@@ -57,4 +58,34 @@ export function gridObj(size: number) {
       text.push(`f ${corner} ${corner + 1} ${corner + size + 2} ${corner + size + 1}\n`)
     }
   return strToU8(text.join(''))
+}
+
+/** A `size` × `size` grid of unit-twentieth squares as a binary STL: about half a vertex a triangle once welded. */
+export function gridStl(size: number): Uint8Array {
+  const positions = new Float32Array(size * size * 2 * 9)
+  let index = 0
+  const corner = (x: number, y: number) => positions.set([x * 0.05, y * 0.05, (x * y) % 3], index++ * 3)
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      for (const [cornerX, cornerY] of [
+        [x, y],
+        [x + 1, y],
+        [x + 1, y + 1],
+        [x, y],
+        [x + 1, y + 1],
+        [x, y + 1],
+      ])
+        corner(cornerX, cornerY)
+    }
+  return exportBinaryStl(positions)
+}
+
+/** Triangles that share no corners as a binary STL, which weld to a vertex a corner, the most a mesh can. */
+export function looseStl(triangles: number): Uint8Array {
+  const positions = new Float32Array(triangles * 9)
+  for (let triangle = 0; triangle < triangles; triangle++) {
+    const [x, y] = [(triangle % 100) * 2, Math.floor(triangle / 100) * 2]
+    positions.set([x, y, 0, x + 1, y, 0, x, y + 1, 1], triangle * 9)
+  }
+  return exportBinaryStl(positions)
 }
