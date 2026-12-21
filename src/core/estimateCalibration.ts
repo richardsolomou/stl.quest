@@ -271,6 +271,8 @@ function calibratedSettings(settings: MaterialEstimateSettings, calibration: Est
 export type ErrorSpread = { median: number; p90: number }
 /** How far estimates land from recorded prints, as fractions of the recorded figure. */
 export type EstimateError = { prints: number; minutes?: ErrorSpread; material?: ErrorSpread }
+/** How far one estimate lands from one recorded print, as fractions of the recorded figure; absent where it has none. */
+export type PrintError = { minutes?: number; material?: number }
 
 /**
  * The median and 90th-percentile relative error of the calibrated estimate against the recorded prints it was fitted
@@ -294,6 +296,16 @@ export function heldOutEstimateError(
   printers: CalibrationPrinter[],
   settings: MaterialEstimateSettings,
 ): EstimateError {
+  return summarizedError(heldOutPrintErrors(prints, measured, printers, settings))
+}
+
+/** The geometry estimate's error on each `measured` print, in its order, as `heldOutEstimateError` sums them up. */
+export function heldOutPrintErrors(
+  prints: RecordedPrint[],
+  measured: RecordedPrint[],
+  printers: CalibrationPrinter[],
+  settings: MaterialEstimateSettings,
+): PrintError[] {
   const all = fitTotals(prints, settings)
   const byRequest = new Map<string, RecordedPrint[]>()
   for (const print of prints) {
@@ -320,20 +332,28 @@ export function heldOutEstimateError(
     }
     return calibration
   }
-  return errorAgainst(measured, (print) => calibratedPrintEstimate(print, settings, heldOut(print)))
+  return printErrors(measured, (print) => calibratedPrintEstimate(print, settings, heldOut(print)))
 }
 
 function errorAgainst(prints: RecordedPrint[], estimateOf: (print: RecordedPrint) => PrintEstimate | undefined): EstimateError {
-  const errors = prints.map((print) => {
+  return summarizedError(printErrors(prints, estimateOf))
+}
+
+function printErrors(prints: RecordedPrint[], estimateOf: (print: RecordedPrint) => PrintEstimate | undefined): PrintError[] {
+  return prints.map((print) => {
     const estimate = estimateOf(print)
     return {
-      minutes: estimate?.minutes === undefined ? undefined : Math.abs(estimate.minutes - print.minutes) / print.minutes,
-      material: estimate?.material === undefined ? undefined : Math.abs(estimate.material - print.amount) / print.amount,
+      ...(estimate?.minutes !== undefined && { minutes: Math.abs(estimate.minutes - print.minutes) / print.minutes }),
+      ...(estimate?.material !== undefined && { material: Math.abs(estimate.material - print.amount) / print.amount }),
     }
   })
+}
+
+/** The spread of each measure over the prints that have an error for it, beside how many prints were measured. */
+export function summarizedError(errors: PrintError[]): EstimateError {
   const minutes = errorSpread(errors.flatMap((error) => (error.minutes === undefined ? [] : [error.minutes])))
   const material = errorSpread(errors.flatMap((error) => (error.material === undefined ? [] : [error.material])))
-  return { prints: prints.length, ...(minutes && { minutes }), ...(material && { material }) }
+  return { prints: errors.length, ...(minutes && { minutes }), ...(material && { material }) }
 }
 
 /** A filament printer's line in Settings → Pricing: the rate its estimates use, and what its plates measured beside a pin. */

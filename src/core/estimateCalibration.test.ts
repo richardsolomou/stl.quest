@@ -5,12 +5,14 @@ import {
   calibrationReport,
   estimateError,
   heldOutEstimateError,
+  heldOutPrintErrors,
   pinnedRateEntry,
   recordedPrints,
   type CalibrationPrinter,
   type PrintGeometry,
   type RecordedPrint,
   type RecordedPlateItem,
+  summarizedError,
 } from './estimateCalibration'
 import type { PlateItem, PlateRecording } from './plates'
 import { automaticPrintEstimate, DEFAULT_MATERIAL_ESTIMATE_SETTINGS, modelMaterial } from './printEstimates'
@@ -319,6 +321,17 @@ describe('held-out estimate error', () => {
 
   it('reports no figures without measured prints', () => {
     expect(heldOutEstimateError(recordedPrints(slicedOn('fast', 120, 10, 6)), [], [fast], settings)).toEqual({ prints: 0 })
+  })
+
+  it('gives each measured print its own error, in order, as the summary sums them up', () => {
+    const prints = recordedPrints(slicedOn('fast', 140, 6, 12))
+    const measured = [prints[4], prints[1], prints[7]]
+
+    const errors = heldOutPrintErrors(prints, measured, [fast], settings)
+
+    expect(errors).toHaveLength(3)
+    expect(errors.map((error, index) => heldOutPrintErrors(prints, [measured[index]], [fast], settings)[0])).toEqual(errors)
+    expect(summarizedError(errors)).toEqual(heldOutEstimateError(prints, measured, [fast], settings))
   })
 })
 

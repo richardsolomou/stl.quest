@@ -197,7 +197,7 @@ describe('presetEstimateReports', () => {
     minutes,
     ...extra,
   })
-  const geometry = (prints: RecordedPrint[]) => ({ prints: prints.length })
+  const geometry = (prints: RecordedPrint[]) => prints.map(() => ({}))
 
   it('measures each preset’s current estimates against the recorded prints of the same requests', () => {
     const [report] = presetEstimateReports(
@@ -280,7 +280,13 @@ describe('presetEstimateReports', () => {
     )
 
     expect(reports).toEqual([
-      { presetId: 'pla', estimated: 0, failed: {}, accuracy: { slicer: { prints: 0 }, geometry: { prints: 0 } } },
+      {
+        presetId: 'pla',
+        estimated: 0,
+        failed: {},
+        accuracy: { slicer: { prints: 0 }, geometry: { prints: 0 } },
+        paired: { minutes: { prints: 0 }, material: { prints: 0 } },
+      },
       {
         presetId: 'petg',
         estimated: 1,
@@ -289,7 +295,35 @@ describe('presetEstimateReports', () => {
           slicer: { prints: 1, minutes: { median: 0.5, p90: 0.5 }, material: { median: 0.5, p90: 0.5 } },
           geometry: { prints: 1 },
         },
+        paired: { minutes: { prints: 0 }, material: { prints: 0 } },
       },
     ])
+  })
+
+  it('pairs both estimates’ medians over the prints the geometry estimate measured, and no others', () => {
+    const [report] = presetEstimateReports(
+      [preset],
+      [{ presetId: 'pla', presetDigest: 'd1', status: 'done', count: 3 }],
+      [
+        job({ requestId: 'r1', seconds: 3000, grams: 15 }),
+        job({ requestId: 'r2', seconds: 1200, grams: 10 }),
+        job({ requestId: 'r3', seconds: 600, grams: 5 }),
+      ],
+      [recorded('r1', 10, 100), recorded('r2', 10, 20), recorded('r3', 5, 10)],
+      // Geometry has a time for the first print only, and filament for the first two.
+      (prints) => prints.map((_print, index) => (index === 0 ? { minutes: 0.1, material: 0.2 } : index === 1 ? { material: 0.3 } : {})),
+    )
+
+    // On its own the slicer is exact on two of the three times, but the one print geometry timed is half off.
+    expect(report.accuracy.slicer.minutes?.median).toBe(0)
+    expect(report.accuracy.geometry).toEqual({
+      prints: 3,
+      minutes: { median: 0.1, p90: 0.1 },
+      material: { median: expect.closeTo(0.25, 9), p90: expect.closeTo(0.29, 9) },
+    })
+    expect(report.paired).toEqual({
+      minutes: { prints: 1, slicer: 0.5, geometry: 0.1 },
+      material: { prints: 2, slicer: 0.25, geometry: expect.closeTo(0.25, 9) },
+    })
   })
 })

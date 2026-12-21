@@ -19,13 +19,20 @@ const boundPrinter: QuotingPreset = { id: 'mk4', name: 'MK4 PLA', printerId: 'mk
 const presets = [boundPrinter, anyPrinter]
 
 const spread = (median: number) => ({ median, p90: median * 3 })
+/** A report of `prints` sliced prints, of which geometry measured `measured`, with these median errors on both. */
 function report(
   presetId: string,
   prints: number,
   slicer: { minutes?: number; material?: number },
   geometry: { minutes?: number; material?: number },
+  measured = prints,
 ): PresetEstimateReport {
+  const paired = (measure: 'minutes' | 'material') =>
+    slicer[measure] === undefined || geometry[measure] === undefined
+      ? { prints: 0 }
+      : { prints: measured, slicer: slicer[measure], geometry: geometry[measure] }
   return {
+    paired: { minutes: paired('minutes'), material: paired('material') },
     presetId,
     estimated: prints,
     failed: {},
@@ -97,22 +104,21 @@ describe('publicQuoteGate', () => {
     expect(publicQuoteGate(presets, [outlier])).toMatchObject({ status: 'ready' })
   })
 
-  it('counts a measure the plates never recorded as too few prints', () => {
-    expect(publicQuoteGate(presets, [report('any', 8, { minutes: 0.05 }, geometry)])).toMatchObject({ status: 'few_prints', prints: 8 })
+  it('compares the medians of the prints both estimates measured, not each estimate’s own', () => {
+    // On all its prints the slicer lands closer than geometry, but on the prints geometry measured it lands further off.
+    const subset = report('any', 8, better, geometry)
+    subset.paired.minutes = { prints: 5, slicer: 0.4, geometry: 0.3 }
+    expect(publicQuoteGate(presets, [subset])).toEqual({ status: 'less_accurate', presetId: 'any', measure: 'minutes' })
   })
 
-  it('waits while geometry has no error on the prints to compare with, however far off the preset lands', () => {
+  it('counts only prints both estimates measured, so a preset waits however far off it lands until geometry measured five', () => {
     const farOff = { minutes: 100, material: 100 }
-    expect(publicQuoteGate(presets, [report('any', 8, farOff, {})])).toEqual({
-      status: 'no_comparison',
-      presetId: 'any',
-      measure: 'minutes',
-    })
-    expect(publicQuoteGate(presets, [report('any', 8, better, { minutes: 0.3 })])).toEqual({
-      status: 'no_comparison',
-      presetId: 'any',
-      measure: 'material',
-    })
+    expect(publicQuoteGate(presets, [report('any', 8, farOff, {})])).toEqual({ status: 'few_prints', presetId: 'any', prints: 0 })
+    expect(publicQuoteGate(presets, [report('any', 8, better, { minutes: 0.3 })])).toMatchObject({ status: 'few_prints', prints: 0 })
+    expect(publicQuoteGate(presets, [report('any', 8, { minutes: 0.05 }, geometry)])).toMatchObject({ status: 'few_prints', prints: 0 })
+    expect(publicQuoteGate(presets, [report('any', 8, farOff, geometry, 1)])).toEqual({ status: 'few_prints', presetId: 'any', prints: 1 })
+    expect(publicQuoteGate(presets, [report('any', 8, better, geometry, 4)])).toMatchObject({ status: 'few_prints', prints: 4 })
+    expect(publicQuoteGate(presets, [report('any', 8, better, geometry, 5)])).toMatchObject({ status: 'ready' })
   })
 })
 
