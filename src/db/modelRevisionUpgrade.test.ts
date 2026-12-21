@@ -138,7 +138,7 @@ describe.each(backends)('upgrading to verified model revisions (%s)', (dialect) 
       recordedPrints(items),
       (prints) => {
         compared.push(...prints.map(({ requestId }) => requestId))
-        return { prints: prints.length }
+        return prints.map(() => ({}))
       },
     )
     expect({
@@ -204,7 +204,7 @@ describe.each(backends)('upgrading to verified model revisions (%s)', (dialect) 
         recordedPrints(await farm.recordedPlateItems(10)),
         (prints) => {
           ids.push(...prints.map(({ requestId }) => requestId))
-          return { prints: prints.length }
+          return prints.map(() => ({}))
         },
       )
       return ids

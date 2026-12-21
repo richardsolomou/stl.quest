@@ -128,7 +128,7 @@ test('a proven preset prices a visitor’s public quote from the worker’s esti
     workerImage ? engineProfiles : defaultProfiles,
   )
   await expect(gate).toHaveAttribute('data-gate', 'few_prints')
-  await expect(gate).toContainText('Public preset is measured on 0 of the 5 recorded prints')
+  await expect(gate).toContainText('Public preset is compared with the geometry estimate on 0 of the 5 recorded prints')
   await atBothWidths(page, 'slicer-quotes-few-prints', gate)
 
   // Five recorded plates of a print the preset estimated, and the estimate landed on each.

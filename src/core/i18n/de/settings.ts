@@ -1720,11 +1720,9 @@ export const settings: typeof en = {
       noPreset:
         'Fügen Sie zuerst eine Voreinstellung für jeden Drucker hinzu: Das öffentliche Formular wählt keinen Drucker und schätzt deshalb mit dieser.',
       fewPrints: (preset: string, prints: number, needed: number) =>
-        `${preset} ist an ${prints} von ${needed} erfassten Drucken gemessen, die sie braucht, bevor sie öffentliche Preise berechnet. Bis dahin rechnet das Formular aus der Geometrie.`,
+        `${preset} ist erst an ${prints} von ${needed} erfassten Drucken mit der Geometrie-Schätzung verglichen, die sie braucht, bevor sie öffentliche Preise berechnet. Bis dahin rechnet das Formular aus der Geometrie.`,
       lessAccurate: (preset: string, measure: string) =>
         `${preset} liegt bei ${measure} weiter daneben als die Geometrie-Schätzung auf denselben Drucken, deshalb rechnet das Formular weiter aus der Geometrie.`,
-      noComparison: (preset: string, measure: string) =>
-        `Für ${preset} fehlt auf den erfassten Drucken eine Geometrie-Schätzung bei ${measure} zum Vergleich, deshalb berechnet sie noch keine öffentlichen Preise.`,
       measures: { minutes: 'der Druckzeit', material: 'dem Filament' },
     },
     failures: {

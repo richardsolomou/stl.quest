@@ -1,6 +1,6 @@
 import { API_TOKEN_USE_RESOLUTION_MS } from './apiTokens'
 import { isTessellatedFormat, meshKey, modelFormat } from './assetKeys'
-import { errorSpread, type EstimateError, type RecordedPrint } from './estimateCalibration'
+import { errorSpread, summarizedError, type EstimateError, type PrintError, type RecordedPrint } from './estimateCalibration'
 import { quotingPresetFor, type QuotingPreset } from './quotingPresets'
 import type { PrintType } from './types'
 
@@ -231,13 +231,22 @@ export type PresetEstimateReport = {
    * of each print is calibrated without its own request's plates.
    */
   accuracy: { slicer: EstimateError; geometry: EstimateError }
+  /**
+   * The median error of each estimate over the same prints: those of the measured ones the geometry estimate has a
+   * figure for, by measure. The accuracy beside it shows each estimate on every print it measured, so the two medians
+   * there can come from different prints; these cannot.
+   */
+  paired: Record<'minutes' | 'material', PairedError>
 }
+
+/** Both estimates' median errors over `prints` prints that each measured; without a print, neither median. */
+export type PairedError = { prints: number; slicer?: number; geometry?: number }
 
 /**
  * Each preset's estimates for its current profiles, and their error against recorded plates: every recorded filament
  * print (per copy, see `recordedPrints`) whose request the preset estimated, its time against the slicer's seconds and
- * its material against the slicer's grams. `geometryError` measures the geometry estimate on the same prints, each as
- * on new work (see `heldOutEstimateError`).
+ * its material against the slicer's grams. `geometryErrors` measures the geometry estimate on each of the same prints,
+ * in their order, as on new work (see `heldOutPrintErrors`).
  * Estimates made with a preset's earlier profiles are left out, as they say nothing of how it slices now.
  * A print counts only beside an estimate of the model revision it printed, and only when that revision is verified: a
  * plate stored before the revision rose on every model change can share it with a model it never printed.
@@ -247,7 +256,7 @@ export function presetEstimateReports(
   counts: EstimateJobCount[],
   jobs: EstimateJob[],
   prints: RecordedPrint[],
-  geometryError: (prints: RecordedPrint[]) => EstimateError,
+  geometryErrors: (prints: RecordedPrint[]) => PrintError[],
 ): PresetEstimateReport[] {
   const jobByRequest = new Map(jobs.map((job) => [job.requestId, job]))
   return presets.map((preset) => {
@@ -271,16 +280,31 @@ export function presetEstimateReports(
         job.grams !== undefined
       return sliced ? [{ print, minutes: job.seconds! / 60, grams: job.grams! }] : []
     })
-    const minutes = errorSpread(compared.map(({ print, minutes: estimated }) => Math.abs(estimated - print.minutes) / print.minutes))
-    const material = errorSpread(compared.map(({ print, grams }) => Math.abs(grams - print.amount) / print.amount))
+    const slicer: PrintError[] = compared.map(({ print, minutes, grams }) => ({
+      minutes: Math.abs(minutes - print.minutes) / print.minutes,
+      material: Math.abs(grams - print.amount) / print.amount,
+    }))
+    const geometry = geometryErrors(compared.map(({ print }) => print))
+    const paired = (measure: keyof PrintError): PairedError => {
+      const pairs = slicer.flatMap((error, index) => {
+        const sliced = error[measure]
+        const measured = geometry[index]?.[measure]
+        return sliced === undefined || measured === undefined ? [] : [{ sliced, measured }]
+      })
+      const sliced = errorSpread(pairs.map((pair) => pair.sliced))?.median
+      const measured = errorSpread(pairs.map((pair) => pair.measured))?.median
+      return {
+        prints: pairs.length,
+        ...(sliced !== undefined && { slicer: sliced }),
+        ...(measured !== undefined && { geometry: measured }),
+      }
+    }
     return {
       presetId: preset.id,
       estimated: own.filter(({ status }) => status === 'done').reduce((total, { count }) => total + count, 0),
       failed,
-      accuracy: {
-        slicer: { prints: compared.length, ...(minutes && { minutes }), ...(material && { material }) },
-        geometry: geometryError(compared.map(({ print }) => print)),
-      },
+      accuracy: { slicer: summarizedError(slicer), geometry: summarizedError(geometry) },
+      paired: { minutes: paired('minutes'), material: paired('material') },
     }
   })
 }
