@@ -117,7 +117,7 @@ function AccountDetails({ account, hosted }: { account: AdminAccountDetails; hos
                   <p className="truncate font-medium">{workspace.name}</p>
                   <p className="truncate text-xs text-muted-foreground">{workspace.slug}</p>
                 </div>
-                <WorkspaceRoleBadges role={workspace.role} className="shrink-0 justify-end" />
+                <WorkspaceRoleBadges role={workspace.role} className="justify-end" />
               </div>
             ))}
           </div>

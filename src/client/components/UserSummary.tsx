@@ -13,13 +13,13 @@ export function UserSummary({
   needsRoleReset?: boolean
 }) {
   return (
-    <div className="ph-no-capture flex items-center gap-3 rounded-lg border p-3">
+    <div className="ph-no-capture flex min-w-0 items-center gap-3 rounded-lg border p-3">
       <UserAvatar name={user.name} image={user.image} />
       <div className="min-w-0">
         <p className="font-medium">{user.name}</p>
         <ProtectedEmail email={user.email} className="block text-sm text-muted-foreground" />
       </div>
-      <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
+      <span className="ml-auto flex flex-col items-end gap-1">
         <Badge variant="secondary">{role}</Badge>
         {needsRoleReset && <RoleResetBadge />}
       </span>
