@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Badge } from '@/components/ui/badge'
 import { SOCIAL_AUTH_PROVIDER_NAMES, SOCIAL_AUTH_PROVIDERS, type SocialAuthProvider } from '../../../core/auth'
 import type { Messages } from '../../../core/i18n'
 import type { Account } from '../../../core/types'
@@ -12,6 +11,7 @@ import { adminAccountQuery } from '../../queries'
 import { DialogShell } from '../DialogShell'
 import { QueryState } from '../QueryState'
 import { UserSummary } from '../UserSummary'
+import { WorkspaceRoleBadges } from '../WorkspaceRoleBadges'
 import { roleLabel } from './SuperAdminAccessDialogs'
 
 export function SuperAdminUserDetailDialog({ user, hosted, onDone }: { user: Account; hosted: boolean; onDone: () => void }) {
@@ -117,7 +117,7 @@ function AccountDetails({ account, hosted }: { account: AdminAccountDetails; hos
                   <p className="truncate font-medium">{workspace.name}</p>
                   <p className="truncate text-xs text-muted-foreground">{workspace.slug}</p>
                 </div>
-                <Badge variant="secondary">{t.superAdmin.workspaceRoles[workspace.role]}</Badge>
+                <WorkspaceRoleBadges role={workspace.role} className="shrink-0 justify-end" />
               </div>
             ))}
           </div>

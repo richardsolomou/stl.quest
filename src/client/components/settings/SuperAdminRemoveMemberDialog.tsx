@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import type { AdminWorkspaceMember } from '../../../core/admin'
+import { isWorkspaceRole, shownWorkspaceRole } from '../../../core/workspaces'
 import { removeAdminWorkspaceMember } from '../../../server/fns'
 import { useI18n } from '../../i18n'
 import { ConfirmDialog } from '../ConfirmDialog'
@@ -32,7 +33,9 @@ export function SuperAdminRemoveMemberDialog({
       open
       title={copy.actions.remove}
       description={copy.remove.description}
-      details={<UserSummary user={member} role={t.superAdmin.workspaceRoles[member.role]} />}
+      details={
+        <UserSummary user={member} role={copy.roles[shownWorkspaceRole(member.role)]} needsRoleReset={!isWorkspaceRole(member.role)} />
+      }
       confirmLabel={copy.actions.remove}
       destructive
       pending={mutation.isPending}

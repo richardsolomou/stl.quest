@@ -1,8 +1,17 @@
 import { Badge } from '@/components/ui/badge'
 import { ProtectedEmail } from './ProtectedEmail'
 import { UserAvatar } from './UserAvatar'
+import { RoleResetBadge } from './WorkspaceRoleBadges'
 
-export function UserSummary({ user, role }: { user: { name: string; email: string; image?: string }; role: string }) {
+export function UserSummary({
+  user,
+  role,
+  needsRoleReset = false,
+}: {
+  user: { name: string; email: string; image?: string }
+  role: string
+  needsRoleReset?: boolean
+}) {
   return (
     <div className="ph-no-capture flex items-center gap-3 rounded-lg border p-3">
       <UserAvatar name={user.name} image={user.image} />
@@ -10,9 +19,10 @@ export function UserSummary({ user, role }: { user: { name: string; email: strin
         <p className="font-medium">{user.name}</p>
         <ProtectedEmail email={user.email} className="block text-sm text-muted-foreground" />
       </div>
-      <Badge variant="secondary" className="ml-auto">
-        {role}
-      </Badge>
+      <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
+        <Badge variant="secondary">{role}</Badge>
+        {needsRoleReset && <RoleResetBadge />}
+      </span>
     </div>
   )
 }
