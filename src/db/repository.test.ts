@@ -4327,7 +4327,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect(await repository.getRequest(requestId)).toBeDefined()
   })
 
-  it('starts one model revision for an upload however many completions of it run at once', async () => {
+  it('starts one model revision for an upload however many completions of it run at once, and puts the model on once', async () => {
     const requestId = await repository.createRequest({
       name: 'Bracket',
       fileName: 'bracket.stl',
@@ -4347,6 +4347,20 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     }
     await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
     await repository.beginUploadOperation('raced', payload)
+    // Counts each statement that puts a model on the request, so a completion that repeats the first one's writes shows.
+    if (backend === 'postgres') {
+      await repository.database.run(drizzleSql.raw(`CREATE TABLE model_writes (request_id text NOT NULL)`))
+      await repository.database.run(
+        drizzleSql.raw(
+          `CREATE FUNCTION count_model_writes() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO model_writes VALUES (NEW.id); RETURN NEW; END; $$`,
+        ),
+      )
+      await repository.database.run(
+        drizzleSql.raw(
+          `CREATE TRIGGER count_model_writes AFTER UPDATE OF file_name ON requests FOR EACH ROW EXECUTE FUNCTION count_model_writes()`,
+        ),
+      )
+    }
     // On PostgreSQL another connection holds the request's row, so both completions are under way before either commits.
     const blocker = backend === 'postgres' ? postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined }) : undefined
     let release = () => {}
@@ -4368,10 +4382,19 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         await holding
       }
       expect(await completions).toEqual([requestId, requestId])
+      if (backend === 'postgres') {
+        // The second completion finds the upload complete rather than putting the model on again after the first.
+        expect(await repository.database.all(drizzleSql.raw(`SELECT request_id FROM model_writes`))).toEqual([{ request_id: requestId }])
+      }
     } finally {
       release()
       await blocker?.end()
       await replay.close()
+      if (backend === 'postgres') {
+        await repository.database.run(drizzleSql.raw(`DROP TRIGGER count_model_writes ON requests`))
+        await repository.database.run(drizzleSql.raw(`DROP FUNCTION count_model_writes()`))
+        await repository.database.run(drizzleSql.raw(`DROP TABLE model_writes`))
+      }
     }
 
     expect(
