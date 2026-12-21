@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.46.1
+
+### Patch Changes
+
+- 5ce7ce7: Add the optional slicer worker to `docker-compose.yml`, an Unraid template, and the TrueNAS notes, so that you can run it next to STL Quest with a read-only filesystem, no capabilities, and the memory and CPU it needs.
+
 ## 2.46.0
 
 ### Minor Changes
