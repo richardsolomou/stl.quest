@@ -645,6 +645,12 @@ describe('slicer estimates', () => {
       expect(refusals).toEqual([403, 403, 403, 403])
     })
 
+    it('answers 404 for the estimate of a request that does not exist', async () => {
+      await service.createInventoryItem('quotingPresets', preset(), admin)
+
+      expect(await refusal(service.requestSlicerEstimate('missing', admin))).toBe(404)
+    })
+
     it('keeps each workspace’s estimates to itself', async () => {
       const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
       const requestId = await request('models/a.stl')
