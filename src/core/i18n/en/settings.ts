@@ -1657,7 +1657,7 @@ export const settings = {
       time: 'Print time',
       material: 'Filament',
       spread: (median: string, p90: string) => `${median}% · ${p90}%`,
-      hint: 'How far estimates land from what the plates recorded: half within the first figure, 9 in 10 within the second.',
+      hint: 'How far estimates land from what the plates recorded: half within the first figure, 9 in 10 within the second. The geometry estimate of each print is calibrated without that request’s own plates, as for new work.',
     },
     failures: {
       unsupported_model: 'model not supported',

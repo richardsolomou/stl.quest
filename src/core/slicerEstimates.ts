@@ -204,7 +204,8 @@ export type PresetEstimateReport = {
   failed: Partial<Record<EstimateFailureCode, number>>
   /**
    * How far its estimates land from the recorded plates of the same prints, beside how far the geometry estimate lands
-   * on those prints, so the two are measured on the same work.
+   * on those prints, so the two are measured on the same work. Neither was fitted on those plates: the geometry estimate
+   * of each print is calibrated without its own request's plates.
    */
   accuracy: { slicer: EstimateError; geometry: EstimateError }
 }
@@ -212,7 +213,8 @@ export type PresetEstimateReport = {
 /**
  * Each preset's estimates for its current profiles, and their error against recorded plates: every recorded filament
  * print (per copy, see `recordedPrints`) whose request the preset estimated, its time against the slicer's seconds and
- * its material against the slicer's grams. `geometryError` measures the geometry estimate on the same prints.
+ * its material against the slicer's grams. `geometryError` measures the geometry estimate on the same prints, each as
+ * on new work (see `heldOutEstimateError`).
  * Estimates made with a preset's earlier profiles are left out, as they say nothing of how it slices now.
  */
 export function presetEstimateReports(
