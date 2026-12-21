@@ -5,7 +5,6 @@ import {
   guestClaimId,
   guestEstimateFormat,
   isGuestClaimId,
-  MIN_PUBLIC_QUOTE_PRINTS,
   nextGuestEstimateClaim,
   publicQuoteEstimate,
   publicQuoteGate,
@@ -62,16 +61,16 @@ describe('publicQuoteGate', () => {
     expect(publicQuoteGate([boundPrinter, { ...anyPrinter, archived: true }], [])).toEqual({ status: 'no_preset' })
   })
 
-  it('waits for the minimum of verified prints, however close the first ones came', () => {
+  it('waits for five verified prints, however close the first ones came', () => {
     expect(publicQuoteGate(presets, [])).toEqual({ status: 'few_prints', presetId: 'any', prints: 0 })
-    expect(publicQuoteGate(presets, [report('any', MIN_PUBLIC_QUOTE_PRINTS - 1, better, geometry)])).toEqual({
+    expect(publicQuoteGate(presets, [report('any', 4, better, geometry)])).toEqual({
       status: 'few_prints',
       presetId: 'any',
-      prints: MIN_PUBLIC_QUOTE_PRINTS - 1,
+      prints: 4,
     })
     // Another preset's prints never count for the public one.
     expect(publicQuoteGate(presets, [report('mk4', 50, better, geometry)])).toMatchObject({ status: 'few_prints', prints: 0 })
-    expect(publicQuoteGate(presets, [report('any', MIN_PUBLIC_QUOTE_PRINTS, better, geometry)])).toEqual({
+    expect(publicQuoteGate(presets, [report('any', 5, better, geometry)])).toEqual({
       status: 'ready',
       presetId: 'any',
     })
@@ -162,8 +161,10 @@ describe('publicQuoteEstimate', () => {
     })
   })
 
-  it('waits while the worker may still answer within the wait', () => {
+  it('waits while the worker may still answer within the minute the form waits', () => {
     expect(publicQuoteEstimate(estimate(), presets, requestedAt + 1_000, wait)).toEqual({ source: 'pending' })
+    expect(publicQuoteEstimate(estimate(), presets, requestedAt + 59_999, wait)).toEqual({ source: 'pending' })
+    expect(publicQuoteEstimate(estimate(), presets, requestedAt + 60_000, wait)).toEqual({ source: 'unavailable' })
     const slicing = estimate({ status: 'claimed', leaseExpiresAt: requestedAt + SLICER_QUOTE_WAIT_MS })
     expect(publicQuoteEstimate(slicing, presets, requestedAt + 30_000, wait)).toEqual({ source: 'pending' })
   })

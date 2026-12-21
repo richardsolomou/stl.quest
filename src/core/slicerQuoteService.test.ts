@@ -227,7 +227,10 @@ describe('slicer quotes', () => {
     const failing = await guestUpload()
     await service.requestGuestEstimate(failing)
     const claimed = await service.claimEstimateWork(worker)
-    await service.failGuestEstimate(claimed!.claim.id, { code: 'unsupported_model' }, worker)
+    expect(await service.failGuestEstimate(claimed!.claim.id, { code: 'unsupported_model' }, worker)).toMatchObject({
+      status: 'failed',
+      failureCode: 'unsupported_model',
+    })
     expect(await quote(failing)).toMatchObject({ status: 'quoted', quote: { source: 'slicer_unavailable' } })
 
     const waiting = await guestUpload()

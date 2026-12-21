@@ -160,9 +160,9 @@ test('a proven preset prices a visitor’s public quote from the worker’s esti
     }).toPass()
     const link = (await page.getByText(/\/r\//).first().textContent())!.trim()
 
-    // Earlier specs on the same server leave this address's guest uploads held, up to its cap, so this visitor comes from
-    // an address of its own.
-    const visitor = await browser.newContext({ extraHTTPHeaders: { 'x-forwarded-for': '198.51.100.44' } })
+    // Earlier specs' visitors reach this server through the same proxy address and may still hold its share of uploads.
+    await expireGuestUploads()
+    const visitor = await browser.newContext()
     try {
       // The header may still read Saved from an earlier change, so wait for the page itself.
       await expect.poll(async () => (await visitor.request.get(link)).status()).toBe(200)
@@ -408,6 +408,14 @@ async function screenshot(page: Page, name: string) {
 
 function autosaveStatus(page: Page) {
   return page.getByRole('status').filter({ hasText: /Sav/ })
+}
+
+/** Lets every visitor upload the owner's workspace holds expire, as hours passing would, so a new visitor has its share. */
+async function expireGuestUploads() {
+  await inOwnerWorkspace(
+    ["db.prepare('UPDATE guest_uploads SET expires_at=? WHERE workspace_id=? AND expires_at>?').run(Date.now()-1,workspace.id,Date.now())"],
+    {},
+  )
 }
 
 /**
