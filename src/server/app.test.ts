@@ -1028,17 +1028,8 @@ describe('app initialization', () => {
     process.env.PRINTS_DIR = path.join(temporary, 'prints')
     const { app } = await import('./app')
     const instance = await app()
-    const signUp = async (email: string, name: string) => {
-      const signup = await instance.auth.api.signUpEmail({ body: { email, password: 'password1234', name }, returnHeaders: true })
-      return new Headers({
-        cookie: signup.headers
-          .getSetCookie()
-          .map((cookie) => cookie.split(';')[0])
-          .join('; '),
-      })
-    }
-    const owner = await instance.workspace(await signUp('owner@example.com', 'Owner'))
-    const helperHeaders = await signUp('helper@example.com', 'Helper')
+    const owner = await instance.workspace(await signUp(instance, 'owner@example.com', 'Owner'))
+    const helperHeaders = await signUp(instance, 'helper@example.com', 'Helper')
     const helperId = (await instance.workspace(helperHeaders)).identity.id
     const store = async (role: string) =>
       instance.repository.database
