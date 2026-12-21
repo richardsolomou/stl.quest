@@ -56,6 +56,18 @@ test('lays every stage out side by side on a desktop board, scrolls when they do
   expect(ready.x).toBeGreaterThan(1100)
   await screenshot(page, 'board-columns-lanes')
 
+  // The two layouts meet at exactly 1200px, so a fractional board width just under it, as browser zoom gives, still swipes
+  // lanes rather than falling between them.
+  const lanes = zone(page, 'todo').locator('xpath=..')
+  await page.locator('.board').evaluate((board: HTMLElement) => {
+    board.style.flex = 'none'
+    board.style.width = '1199.5px'
+  })
+  await expect.poll(() => lanes.evaluate((grid) => getComputedStyle(grid).gridAutoFlow)).toBe('column')
+  expect(await lanes.evaluate((grid) => getComputedStyle(grid).overflowX)).toBe('auto')
+  await expect(page.locator('.board > nav')).toBeVisible()
+  await page.locator('.board').evaluate((board: HTMLElement) => board.removeAttribute('style'))
+
   await upNextCard(page).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete' }).click()
   await page
@@ -63,6 +75,45 @@ test('lays every stage out side by side on a desktop board, scrolls when they do
     .getByRole('button', { name: 'Delete copy' })
     .click()
   await expect(upNextCard(page)).toHaveCount(0)
+})
+
+test('sets printer stations two-up once the printing column is 30rem wide', async ({ page }) => {
+  const printer = 'Board columns two-up'
+  await page.setViewportSize({ width: 2560, height: 900 })
+  await enterAdminWorkspace(page)
+  await page.goto('/settings/printers')
+  await page.getByRole('button', { name: 'Add printer', exact: true }).click()
+  await page.getByRole('button', { name: 'Custom printer' }).click()
+  await page
+    .getByRole('dialog', { name: /printer/i })
+    .getByLabel('Name', { exact: true })
+    .fill(printer)
+  await page.getByRole('dialog', { name: printer }).getByRole('button', { name: 'Done' }).click()
+
+  await page.goto('/')
+  const stations = zone(page, 'in_progress').locator('[data-station]')
+  await expect(stations).toHaveCount(2)
+  const rows = async () => {
+    const [first, second] = await Promise.all([stations.nth(0).boundingBox(), stations.nth(1).boundingBox()])
+    return Math.abs(first!.y - second!.y) < 2 ? 'two-up' : 'stacked'
+  }
+  // At 2560 the printing column is wider than 30rem, so its two stations share a row.
+  expect((await zone(page, 'in_progress').boundingBox())!.width).toBeGreaterThan(30 * 18)
+  await expect.poll(rows).toBe('two-up')
+  // At 1920 it is narrower than 30rem, so they stack.
+  await page.setViewportSize({ width: 1920, height: 900 })
+  expect((await zone(page, 'in_progress').boundingBox())!.width).toBeLessThan(30 * 18)
+  await expect.poll(rows).toBe('stacked')
+
+  // The specs after this one share the server and expect one printer.
+  await page.goto('/settings/printers')
+  await page.getByRole('button', { name: `Edit ${printer}` }).click()
+  await page.getByRole('dialog', { name: printer }).getByRole('button', { name: 'Archive', exact: true }).click()
+  await page
+    .getByRole('alertdialog', { name: `Archive “${printer}”?` })
+    .getByRole('button', { name: 'Archive printer' })
+    .click()
+  await expect(page.getByText('Archived printers', { exact: true })).toBeVisible()
 })
 
 /** Adds a print and drags it from the queue to up next. */

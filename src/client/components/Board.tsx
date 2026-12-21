@@ -884,7 +884,7 @@ export function Board({
           fit. Narrow boards swipe one lane at a time. */}
       <div
         ref={lanesCallback}
-        className="grid min-h-0 flex-1 gap-4 p-3 @max-[1199px]:snap-x @max-[1199px]:snap-mandatory @max-[1199px]:scroll-px-3 @max-[1199px]:auto-cols-[min(86cqw,24rem)] @max-[1199px]:grid-flow-col @max-[1199px]:overflow-x-auto @min-[1200px]:grid-cols-[minmax(16rem,2fr)_minmax(16rem,2fr)_minmax(22rem,3fr)_minmax(16rem,2fr)_minmax(16rem,2fr)] @min-[1200px]:grid-rows-[minmax(0,1fr)] @min-[1200px]:overflow-x-auto"
+        className="grid min-h-0 flex-1 gap-4 p-3 @max-[1200px]:snap-x @max-[1200px]:snap-mandatory @max-[1200px]:scroll-px-3 @max-[1200px]:auto-cols-[min(86cqw,24rem)] @max-[1200px]:grid-flow-col @max-[1200px]:overflow-x-auto @min-[1200px]:grid-cols-[minmax(16rem,2fr)_minmax(16rem,2fr)_minmax(22rem,3fr)_minmax(16rem,2fr)_minmax(16rem,2fr)] @min-[1200px]:grid-rows-[minmax(0,1fr)] @min-[1200px]:overflow-x-auto"
       >
         {zone('todo', 'list', pass.queueDetail(new Set(entriesOf('todo').map(({ request }) => request.id)).size))}
         {zone('up_next', wide ? 'next' : 'rail', pass.upNextDetail)}
