@@ -2,19 +2,26 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures/test'
+import { boxStl } from './fixtures/stl'
 import { enterAdminWorkspace } from './fixtures/workspace'
 
 const captureScreenshots = process.env.CAPTURE_E2E_SCREENSHOTS === '1'
 const stages = ['todo', 'up_next', 'in_progress', 'post_processing', 'done']
 
+const next = 'board-columns-next'
+
 const zone = (page: Page, status: string) => page.locator(`.column-lane[data-status="${status}"]`)
+const upNextCard = (page: Page) => zone(page, 'up_next').locator(`button.card[data-request-name="${next}"]`)
 
 test('lays every stage out side by side on a desktop board, scrolls when they do not fit, and swipes lanes below 1200px', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1920, height: 900 })
   await enterAdminWorkspace(page)
-  await expect(zone(page, 'done')).toBeVisible()
+  await addToUpNext(page)
+  // On the desktop board up next is a list whose first row fires next, with its name in the row's plain face.
+  await expect(upNextCard(page)).toContainText('Fires next')
+  expect(await upNextCard(page).innerText()).toContain(next)
 
   // The five stages read left to right in stage order on one row, all inside the viewport, with printing the widest.
   const boxes = await Promise.all(stages.map(async (status) => (await zone(page, status).boundingBox())!))
@@ -43,10 +50,36 @@ test('lays every stage out side by side on a desktop board, scrolls when they do
   // Below 1200px of board the stages go back to one swipeable lane each, indexed by the stage jump bar.
   await page.setViewportSize({ width: 1100, height: 900 })
   await expect(page.locator('.board > nav')).toBeVisible()
+  // The narrow lane hangs up next as a rail whose lead ticket sets its name in the uppercase display face.
+  await expect.poll(() => upNextCard(page).innerText()).toContain(next.toUpperCase())
   const ready = (await zone(page, 'done').boundingBox())!
   expect(ready.x).toBeGreaterThan(1100)
   await screenshot(page, 'board-columns-lanes')
+
+  await upNextCard(page).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
+  await page
+    .getByRole('alertdialog', { name: `Delete 1 copy of “${next}”?` })
+    .getByRole('button', { name: 'Delete copy' })
+    .click()
+  await expect(upNextCard(page)).toHaveCount(0)
 })
+
+/** Adds a print and drags it from the queue to up next. */
+async function addToUpNext(page: Page) {
+  await page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add a print' })
+  await dialog.getByRole('button', { name: 'Upload files' }).click()
+  await dialog.locator('input[type=file]').setInputFiles({ name: `${next}.stl`, mimeType: 'model/stl', buffer: boxStl(next, 8, 8, 8) })
+  await dialog.getByLabel('Name').fill(next)
+  await dialog.getByRole('button', { name: 'Add 1 print' }).click()
+  const queued = zone(page, 'todo').locator(`button.card[data-request-name="${next}"]`)
+  await expect(queued).toBeVisible({ timeout: 30_000 })
+  const target = zone(page, 'up_next').locator('.column-body')
+  const box = (await target.boundingBox())!
+  await queued.dragTo(target, { targetPosition: { x: box.width / 2, y: box.height / 2 } })
+  await expect(upNextCard(page)).toBeVisible()
+}
 
 async function screenshot(page: Page, name: string) {
   if (!captureScreenshots) return
