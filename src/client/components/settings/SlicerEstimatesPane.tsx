@@ -29,7 +29,7 @@ import { useI18n } from '../../i18n'
 import { createId } from '../../id'
 import { useInventory } from '../../inventory'
 import { matchesListSearch, showsListSearch } from '../../listSearch'
-import { apiTokensQuery, printersQuery, quotingPresetsQuery, slicerEstimateReportQuery } from '../../queries'
+import { printersQuery, quotingPresetsQuery, slicerEstimateReportQuery, slicerWorkerTokensQuery } from '../../queries'
 import { useAutosave } from '../../useAutosave'
 import { useNow } from '../../useNow'
 import { useWorkspaceSlug } from '../../workspace'
@@ -85,7 +85,7 @@ function newPreset(): QuotingPreset {
 function WorkerSection() {
   const { t, locale } = useI18n()
   const copy = t.settings.slicerEstimates.worker
-  const tokens = useQuery(apiTokensQuery(useWorkspaceSlug())).data?.tokens.filter(({ scope }) => scope === 'estimate')
+  const tokens = useQuery(slicerWorkerTokensQuery(useWorkspaceSlug())).data?.tokens.filter(({ scope }) => scope === 'estimate')
   const now = useNow()
   return (
     <SettingsSection title={copy.title} description={copy.description(Math.round(WORKER_SEEN_WINDOW_MS / 60_000))}>

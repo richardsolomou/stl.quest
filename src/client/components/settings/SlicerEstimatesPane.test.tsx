@@ -10,9 +10,27 @@ import type { PrinterProfile } from '../../../core/types'
 import { apiTokensQuery, printersQuery, quotingPresetsQuery, slicerEstimateReportQuery } from '../../queries'
 import { SlicerEstimatesPane } from './SlicerEstimatesPane'
 
-const { createInventoryItem } = vi.hoisted(() => ({
-  createInventoryItem: vi.fn(async ({ data }: { data: { item: unknown } }) => ({ items: [data.item] })),
-}))
+const server = vi.hoisted(() => {
+  // What the server holds, so each save answers with the list it now has, as the real one does.
+  const stored = { items: [] as { id: string; archived?: boolean }[] }
+  const save = ({ data }: { data: { item: { id: string } } }) => {
+    stored.items = stored.items.some(({ id }) => id === data.item.id)
+      ? stored.items.map((item) => (item.id === data.item.id ? data.item : item))
+      : [...stored.items, data.item]
+    return { items: stored.items }
+  }
+  return {
+    stored,
+    createInventoryItem: vi.fn(async (input: { data: { item: { id: string } } }) => save(input)),
+    updateInventoryItem: vi.fn(async (input: { data: { item: { id: string } } }) => save(input)),
+    setInventoryItemArchived: vi.fn(async ({ data }: { data: { id: string; archived: boolean } }) => {
+      stored.items = stored.items.map((item) => (item.id === data.id ? { ...item, archived: data.archived } : item))
+      return { items: stored.items }
+    }),
+    getApiTokens: vi.fn(),
+  }
+})
+const { createInventoryItem, updateInventoryItem, setInventoryItemArchived, getApiTokens } = server
 vi.mock('@tanstack/react-start', () => ({ useServerFn: <T,>(fn: T) => fn }))
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ params, children, className }: { params: { section: string }; children: ReactNode; className?: string }) => (
@@ -22,10 +40,11 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }))
 vi.mock('../../../server/fns', () => ({
-  createInventoryItem,
-  updateInventoryItem: vi.fn(),
-  setInventoryItemArchived: vi.fn(),
+  createInventoryItem: server.createInventoryItem,
+  updateInventoryItem: server.updateInventoryItem,
+  setInventoryItemArchived: server.setInventoryItemArchived,
   deleteInventoryItem: vi.fn(),
+  getApiTokens: server.getApiTokens,
 }))
 vi.mock('../../workspace', () => ({ useWorkspaceSlug: () => 'home' }))
 
@@ -74,11 +93,13 @@ let root: Root | undefined
 afterEach(async () => {
   await act(async () => root?.unmount())
   root = undefined
-  createInventoryItem.mockClear()
+  vi.clearAllMocks()
+  vi.useRealTimers()
 })
 
 async function renderPane(data: { presets?: QuotingPreset[]; tokens?: ApiToken[] } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  server.stored.items = data.presets ?? presets
   queryClient.setQueryData(quotingPresetsQuery('home').queryKey, { quotingPresets: data.presets ?? presets })
   queryClient.setQueryData(slicerEstimateReportQuery('home').queryKey, { presets: reports })
   queryClient.setQueryData(printersQuery('home').queryKey, { profiles: printers, runs: [] } as never)
@@ -97,6 +118,13 @@ async function renderPane(data: { presets?: QuotingPreset[]; tokens?: ApiToken[]
 }
 
 const text = (element: Element | null) => element?.textContent?.replace(/\s+/g, ' ').trim()
+const button = (scope: ParentNode, label: string) =>
+  [...scope.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim() === label)!
+async function type(input: HTMLInputElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+  await act(async () => void input.dispatchEvent(new Event('input', { bubbles: true })))
+}
+const activeRows = (container: Element) => [...container.querySelectorAll('[data-quoting-presets] li')].map(text)
 
 describe('SlicerEstimatesPane', () => {
   it('lists each Slicer worker token with when its worker last called, and leaves other tokens out', async () => {
@@ -109,6 +137,19 @@ describe('SlicerEstimatesPane', () => {
       'New workerNever connectedNot connected',
     ])
     expect(container.querySelector('a[href="/settings/api"]')?.textContent).toBe('Manage tokens in API settings')
+  })
+
+  it('shows a worker as connected once it calls in, without the page being opened again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    const idle = token({ id: 'garage', name: 'Garage worker' })
+    getApiTokens.mockResolvedValue({ tokens: [{ ...idle, lastUsedAt: Date.now() }], apiUrl: 'https://prints.example.com/api/v1' })
+    const container = await renderPane({ tokens: [idle] })
+    expect(text(container.querySelector('[data-slicer-workers] li'))).toBe('Garage workerNever connectedNot connected')
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+
+    expect(getApiTokens).toHaveBeenCalledWith({ data: { workspaceSlug: 'home' } })
+    expect(text(container.querySelector('[data-slicer-workers] li'))).toBe('Garage workerLast seen this minuteConnected')
   })
 
   it('points to API settings to make a token when there is none', async () => {
@@ -143,10 +184,38 @@ describe('SlicerEstimatesPane', () => {
     expect(text(dialog.querySelector('[data-testid="quoting-preset-machine-state"]'))).toBe('MK4 0.4')
   })
 
+  it('saves an edited preset, archives it from its dialog, and restores an archived one', async () => {
+    const container = await renderPane()
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit MK4 PLA"]')!.click())
+    await type(document.querySelector<HTMLInputElement>('#quoting-preset-name')!, ' MK4 PLA fine ')
+    await act(async () => button(document.querySelector('[role="dialog"]')!, 'Done').click())
+
+    expect(updateInventoryItem).toHaveBeenCalledWith({
+      data: expect.objectContaining({ inventory: 'quotingPresets', item: expect.objectContaining({ id: 'mk4', name: 'MK4 PLA fine' }) }),
+    })
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit MK4 PLA fine"]')!.click())
+    expect(document.querySelector<HTMLInputElement>('#quoting-preset-name')!.value).toBe('MK4 PLA fine')
+
+    await act(async () => button(document.querySelector('[role="dialog"]')!, 'Archive').click())
+    expect(setInventoryItemArchived).toHaveBeenCalledWith({
+      data: { workspaceSlug: 'home', inventory: 'quotingPresets', id: 'mk4', archived: true },
+    })
+    expect(activeRows(container).some((row) => row?.startsWith('MK4 PLA fine'))).toBe(false)
+
+    const archived = [...container.querySelectorAll('tr')].find((row) => row.textContent?.includes('Old PETG'))!
+    await act(async () => button(archived, 'Restore').click())
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)))
+    expect(setInventoryItemArchived).toHaveBeenLastCalledWith({
+      data: { workspaceSlug: 'home', inventory: 'quotingPresets', id: 'old', archived: false },
+    })
+    expect(activeRows(container).some((row) => row?.startsWith('Old PETG'))).toBe(true)
+  })
+
   it('creates a new preset only once it has a name and all three profiles, refusing a file that is not a profile', async () => {
     const container = await renderPane({ presets: [] })
     expect(container.textContent).toContain('No presets yet.')
-    await act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Add preset')!.click())
+    await act(async () => button(container, 'Add preset').click())
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('Needs a name, a printer profile, a process profile, and a filament profile to save')
 
@@ -168,7 +237,7 @@ describe('SlicerEstimatesPane', () => {
     const name = dialog.querySelector<HTMLInputElement>('#quoting-preset-name')!
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'MK4 PLA')
     await act(async () => void name.dispatchEvent(new Event('input', { bubbles: true })))
-    await act(async () => [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Done')!.click())
+    await act(async () => button(dialog, 'Done').click())
 
     expect(createInventoryItem).toHaveBeenCalledWith({
       data: expect.objectContaining({

@@ -60,6 +60,7 @@ import {
   getPlates,
   trackedRequest,
 } from '../server/fns'
+import { API_TOKEN_USE_RESOLUTION_MS } from '../core/apiTokens'
 import type { ElectricityPricePreset } from '../core/electricityPresets'
 import type { InventoryKind } from '../core/inventory'
 import type { FilamentPreset } from '../core/filamentPresets'
@@ -225,6 +226,12 @@ export const pendingOrdersQuery = (workspaceSlug: string) =>
 export const apiTokensQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['apiTokens', workspaceSlug], queryFn: () => getApiTokens({ data: { workspaceSlug } }) })
 export type ApiTokensView = Awaited<ReturnType<typeof getApiTokens>>
+/**
+ * The API tokens, read again each time a token's last use can move while a view shows whether a slicer worker is
+ * connected: a worker's calls update it without a workspace event, so realtime alone would leave the view stale.
+ */
+export const slicerWorkerTokensQuery = (workspaceSlug: string) =>
+  queryOptions({ ...apiTokensQuery(workspaceSlug), refetchInterval: API_TOKEN_USE_RESOLUTION_MS })
 export const spoolmanQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['spoolman', workspaceSlug], queryFn: () => getSpoolman({ data: { workspaceSlug } }) })
 export type SpoolmanView = Awaited<ReturnType<typeof getSpoolman>>

@@ -93,7 +93,7 @@ export function quotingPresetFor(request: { printerId?: string }, presets: Quoti
  */
 export function quotingPresetShadowedBy(preset: QuotingPreset, presets: QuotingPreset[]) {
   if (preset.archived) return undefined
-  const first = presets.find((other) => !other.archived && other.printerId === preset.printerId)
+  const first = quotingPresetFor(preset, presets)
   return first && first.id !== preset.id ? first : undefined
 }
 

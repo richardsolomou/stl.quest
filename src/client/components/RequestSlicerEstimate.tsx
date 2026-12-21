@@ -4,7 +4,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { formatEstimateMaterial, formatEstimateTime } from '../../core/printEstimates'
 import { workerConnected } from '../../core/slicerEstimates'
 import { useI18n } from '../i18n'
-import { apiTokensQuery, quotingPresetsQuery, requestSlicerEstimateQuery, slicerEstimateReportQuery } from '../queries'
+import { quotingPresetsQuery, requestSlicerEstimateQuery, slicerEstimateReportQuery, slicerWorkerTokensQuery } from '../queries'
 import { useNow } from '../useNow'
 import { useWorkspaceSlug } from '../workspace'
 import { DetailRow } from './DetailRow'
@@ -21,7 +21,7 @@ export function RequestSlicerEstimate({ requestId }: { requestId: string }) {
   const estimate = useQuery(requestSlicerEstimateQuery(workspaceSlug, requestId)).data
   const presets = useQuery(quotingPresetsQuery(workspaceSlug)).data?.quotingPresets
   const report = useQuery(slicerEstimateReportQuery(workspaceSlug)).data?.presets
-  const tokens = useQuery(apiTokensQuery(workspaceSlug)).data?.tokens
+  const tokens = useQuery(slicerWorkerTokensQuery(workspaceSlug)).data?.tokens
   const now = useNow()
   if (!estimate) return null
   const preset = presets?.find(({ id }) => id === estimate.presetId)

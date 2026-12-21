@@ -520,6 +520,30 @@ describe('slicer estimates', () => {
       ])
     })
 
+    it('measures the geometry estimate on the same recorded prints as the preset, and no others', async () => {
+      const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
+      const sliced = await request('models/sliced.stl', { printerId: 'mk4' })
+      await repository.setModelDimensions(sliced, { widthMm: 20, depthMm: 20, heightMm: 20 }, 8_000, 2_400)
+      await finish(stored.digest, { ...result(stored.digest), seconds: 3_600, grams: 20 })
+      await recordPlate(sliced, 25, 50)
+      const alone = await service.calibrationReport()
+      // A recorded print the preset never estimated: the calibration counts it, the preset's comparison must not.
+      await service.setInventoryItemArchived('quotingPresets', stored.id, true, admin)
+      const unestimated = await request('models/unestimated.stl', { printerId: 'mk4' })
+      await repository.setModelDimensions(unestimated, { widthMm: 40, depthMm: 40, heightMm: 40 }, 30_000, 9_000)
+      await recordPlate(unestimated, 5, 400)
+      await service.setInventoryItemArchived('quotingPresets', stored.id, false, admin)
+
+      const [report] = (await service.slicerEstimateReport(admin)).presets
+
+      expect(alone.error.calibrated).toMatchObject({ prints: 1, minutes: expect.anything(), material: expect.anything() })
+      expect((await service.calibrationReport()).error.calibrated.prints).toBe(2)
+      expect(report.accuracy).toEqual({
+        slicer: { prints: 1, minutes: { median: 0.2, p90: 0.2 }, material: { median: 0.2, p90: 0.2 } },
+        geometry: alone.error.calibrated,
+      })
+    })
+
     it('leaves out estimates made with a preset’s earlier profiles', async () => {
       const [stored] = await service.createInventoryItem('quotingPresets', preset(), admin)
       const sliced = await request('models/sliced.stl', { printerId: 'mk4' })
