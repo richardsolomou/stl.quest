@@ -2317,12 +2317,24 @@ export class DrizzleRepository implements Repository {
 
   /**
    * Records a running stage's outcome. A stage that is no longer running, such as one a model replaced mid-pass sent back
-   * to pending, keeps its state, so a pass over the old model cannot record its assets for the new one.
+   * to pending, keeps its state, so a pass over the old model cannot record its assets for the new one. Given the model
+   * file the pass read, it records nothing once the request holds another, and leaves the stage to the pass that claimed
+   * it for that file.
    */
-  async finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome) {
+  async finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome, sourcePath?: string) {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       const now = Date.now()
+      // An attach writes the request's file and sends its stages back to pending in one transaction, so a stage still
+      // running over another file belongs to a pass that claimed it for that file.
+      if (sourcePath !== undefined) {
+        const current = await tx
+          .select({ filePath: requests.filePath })
+          .from(requests)
+          .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
+          .get()
+        if (current?.filePath !== sourcePath) return
+      }
       const finished = await tx
         .update(assetGenerationJobs)
         .set({
@@ -2446,6 +2458,7 @@ export class DrizzleRepository implements Repository {
     volumeMm3?: number,
     surfaceAreaMm2?: number,
     pass?: AssetGenerationStage[],
+    sourcePath?: string,
   ) {
     const workspaceId = await this.workspace()
     const written = await this.database.transaction(async (tx) => {
@@ -2473,6 +2486,7 @@ export class DrizzleRepository implements Repository {
         .where(
           and(
             request,
+            sourcePath === undefined ? undefined : eq(requests.filePath, sourcePath),
             pass &&
               notExists(
                 tx

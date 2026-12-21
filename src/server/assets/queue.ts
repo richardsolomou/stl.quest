@@ -527,6 +527,14 @@ export class AssetGenerationQueue {
       wants.preview ? 'preview' : undefined,
     ].filter(Boolean) as AssetGenerationStage[]
     await this.repository.startAssetGeneration(requestId, stages)
+    // An upload that lands after the pass read the request sends its stages back to pending, and this claims them. A model
+    // of another format with the same name shares the old one's mesh key, so the pass gives them back and queues the
+    // print again, to run for the new model once this pass ends.
+    if ((await this.repository.getRequest(requestId))?.filePath !== filePath) {
+      await this.repository.requeueAssetGeneration(requestId, stages)
+      this.add(requestId)
+      return
+    }
     if (!(await this.currentStorage())) {
       await this.repository.requeueAssetGeneration(requestId, stages)
       return
@@ -574,7 +582,7 @@ export class AssetGenerationQueue {
           throw new AssetWriteError(error)
         }
         signal?.throwIfAborted()
-        await this.repository.finishAssetGeneration(requestId, 'thumbnail', { status: 'ready', path: thumbnailPath })
+        await this.repository.finishAssetGeneration(requestId, 'thumbnail', { status: 'ready', path: thumbnailPath }, filePath)
         this.publishUpdate()
       })
       signal?.throwIfAborted()
@@ -585,6 +593,7 @@ export class AssetGenerationQueue {
         generated.modelVolumeMm3,
         generated.modelSurfaceAreaMm2,
         stages,
+        filePath,
       )
       if (wants.geometry) {
         const meshPath = generated.meshStl ? meshKey(filePath) : undefined
@@ -603,6 +612,7 @@ export class AssetGenerationQueue {
           generated.modelVolumeMm3 === undefined
             ? { status: 'skipped', path: meshPath, error: 'Model volume could not be calculated from this mesh.' }
             : { status: 'ready', path: meshPath },
+          filePath,
         )
       }
       if (wants.preview) {
@@ -615,9 +625,9 @@ export class AssetGenerationQueue {
             throw new AssetWriteError(error)
           }
           signal?.throwIfAborted()
-          await this.repository.finishAssetGeneration(requestId, 'preview', { status: 'ready', path: previewPath })
+          await this.repository.finishAssetGeneration(requestId, 'preview', { status: 'ready', path: previewPath }, filePath)
         } else {
-          await this.repository.finishAssetGeneration(requestId, 'preview', { status: 'skipped' })
+          await this.repository.finishAssetGeneration(requestId, 'preview', { status: 'skipped' }, filePath)
         }
       }
       this.retryAttempts.delete(requestId)

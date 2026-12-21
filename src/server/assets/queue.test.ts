@@ -3,10 +3,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { BroadcastChannel } from 'node:worker_threads'
+import postgres from 'postgres'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { LocalAssetStore } from '../../adapters/filesystem'
 import { assetMissingError } from '../../adapters/missingFile'
 import { createDatabase } from '../../db'
+import { PostgreSQLBackend } from '../../db/backends/postgres'
 import { DrizzleRepository } from '../../db/repository'
 import { user } from '../../db/schema'
 import type { AppEvent, EventBus, Telemetry } from '../../core/types'
@@ -39,6 +41,7 @@ import { slicedFileBomb, slicedPlateFile } from '../../../e2e/fixtures/slicedPla
 import { denseThreeMf, gridObj, gridStl, looseStl, previewFormatMesh } from '../../../e2e/fixtures/denseMesh'
 import type { MeshDemand } from '../../core/mesh/demand'
 import { parseThreeMf } from '../../core/mesh/threeMf'
+import { nextEstimateClaim } from '../../core/slicerEstimates'
 
 const telemetry: Telemetry = { capture: async () => undefined, exception: async () => undefined }
 
@@ -2442,4 +2445,156 @@ describe('asset generation queue', () => {
     await new Promise((resolve) => setTimeout(resolve, 1_100))
     expect(queue.stats().queued).toBe(0)
   })
+})
+
+const raceBackends = process.env.POSTGRES_TEST_URL ? (['sqlite', 'postgres'] as const) : (['sqlite'] as const)
+
+describe.each(raceBackends)('asset generation queue racing a model replacement (%s)', (dialect) => {
+  let root: string
+  let repository: DrizzleRepository
+
+  async function resetPostgreSQL() {
+    const url = process.env.POSTGRES_TEST_URL!
+    if (!new URL(url).pathname.endsWith('_test')) throw new Error('POSTGRES_TEST_URL must name a database ending in _test')
+    const client = postgres(url, { max: 1, onnotice: () => undefined })
+    try {
+      await client`DROP SCHEMA public CASCADE`
+      await client`DROP SCHEMA IF EXISTS drizzle CASCADE`
+      await client`CREATE SCHEMA public`
+    } finally {
+      await client.end()
+    }
+  }
+
+  beforeEach(async () => {
+    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-assets-'))
+    if (dialect === 'postgres') await resetPostgreSQL()
+    repository = await DrizzleRepository.create(
+      dialect === 'postgres' ? PostgreSQLBackend.open(process.env.POSTGRES_TEST_URL!) : createDatabase(':memory:'),
+    )
+    const now = new Date()
+    await repository.database
+      .insert(user)
+      .values({
+        id: 'owner',
+        name: 'Owner',
+        email: 'owner@example.com',
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+        role: 'requester',
+      })
+      .run()
+  })
+
+  afterEach(async () => {
+    await repository.close()
+    await fs.promises.rm(root, { recursive: true })
+    if (dialect === 'postgres') await resetPostgreSQL()
+  })
+
+  it('publishes nothing of a STEP model replaced by a same-named one after the pass read the request, and converts the new one', async () => {
+    const assets = new LocalAssetStore(root)
+    await assets.initialize()
+    const staging = new UploadStaging(await fs.promises.mkdtemp(path.join(root, 'staging-')))
+    await staging.initialize()
+    const events: EventBus = { publish: () => undefined }
+    const service = new STLQuestService(repository, assets, staging, events, telemetry, { remove: async () => undefined })
+    const queue = new AssetGenerationQueue(repository, assets, events, telemetry)
+    const admin = { id: 'owner', email: 'owner@example.com', name: 'Owner', role: 'admin' as const }
+    const profiles = { machine: '{}', process: '{}', filament: '{}' }
+    await repository.changeInventory('quotingPresets', () => [{ id: 'pla', name: 'PLA', engine: 'orcaslicer', profiles, digest: 'd' }])
+    const id = await repository.createRequest({
+      name: 'Bracket',
+      sourceUrl: 'https://example.com/bracket',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    const attach = async (file: Uint8Array, fileName: string) => {
+      const uploadId = crypto.randomUUID()
+      const part = staging.uploadPart(uploadId)
+      await fs.promises.writeFile(part, file)
+      await repository.createUploadSession(uploadId, 'owner', Date.now() + 60_000, 3)
+      await service.attachModel(uploadId, part, id, fileName, admin)
+    }
+    // Every mesh stored or named describes the model the request held then; the cube is 20 mm wide, the assembly 40 mm.
+    const storedWidth = async (key: string) => {
+      const mesh = new Uint8Array(await new Response((await assets.read(key)).stream).arrayBuffer())
+      const xs = parseStl(mesh).filter((_, index) => index % 3 === 0)
+      return Math.round(Math.max(...xs) - Math.min(...xs))
+    }
+    const stored: number[] = []
+    const write = assets.write.bind(assets)
+    vi.spyOn(assets, 'write').mockImplementation(async (key, body) => {
+      const written = await write(key, body)
+      if (key.startsWith('meshes/')) stored.push(await storedWidth(key))
+      return written
+    })
+    const published: { fileName?: string; meshWidthMm?: number; widthMm?: number }[] = []
+    const finish = repository.finishAssetGeneration.bind(repository)
+    vi.spyOn(repository, 'finishAssetGeneration').mockImplementation(async (...args) => {
+      await finish(...args)
+      const request = (await repository.getRequest(id))!
+      if (!request.meshPath) return
+      published.push({
+        fileName: request.fileName,
+        meshWidthMm: await storedWidth(request.meshPath),
+        widthMm: request.modelDimensions?.widthMm,
+      })
+    })
+    // The second upload reads the request while it has only a link, so it names no model it replaces and leaves the
+    // first in storage. It lands after the pass read the first model's file, and before the pass claims its stages. Its
+    // own enqueue can reach another replica, which can't take the print's lease while this pass holds it, so only this
+    // pass queues the new model.
+    const begin = repository.beginUploadOperation.bind(repository)
+    let readLinkOnly!: () => void
+    const linkOnlyRead = new Promise<void>((resolve) => (readLinkOnly = resolve))
+    let land!: () => void
+    const landing = new Promise<void>((resolve) => (land = resolve))
+    vi.spyOn(repository, 'beginUploadOperation').mockImplementation(async (...args) => {
+      if (args[1].kind === 'attach' && args[1].fileName === 'part.stp') {
+        readLinkOnly()
+        await landing
+      }
+      await begin(...args)
+    })
+    const second = attach(stepFixture('assembly.step'), 'part.stp')
+    await linkOnlyRead
+    const start = repository.startAssetGeneration.bind(repository)
+    vi.spyOn(repository, 'startAssetGeneration').mockImplementationOnce(async (...args) => {
+      land()
+      await second
+      await start(...args)
+    })
+
+    await attach(stepFixture('cube-with-hole.step'), 'part.step')
+    await queue.enqueue(id)
+    await vi.waitFor(
+      async () => expect((await repository.assetGenerationJobs(id)).map((job) => job.status)).toEqual(['ready', 'skipped', 'ready']),
+      { timeout: 30_000 },
+    )
+    await queue.idle()
+    const request = (await repository.getRequest(id))!
+    const now = Date.now()
+    const claimed = await repository.claimEstimateJob(
+      (candidates, presets, printers) =>
+        nextEstimateClaim(candidates, presets, new Map(printers.map((printer) => [printer.id, printer.printType])), now),
+      { id: 'claim', claimedAt: now, leaseExpiresAt: now + 60_000 },
+    )
+
+    // Each distinct mesh the store got and the request named, however many stages wrote or finished.
+    const distinct = <T>(items: T[]) => [...new Set(items.map((item) => JSON.stringify(item)))].map((item) => JSON.parse(item) as T)
+    expect({
+      stored: distinct(stored),
+      published: distinct(published),
+      dimensions: request.modelDimensions,
+      claimed: claimed.job && { modelPath: claimed.job.modelPath, modelRevision: claimed.job.modelRevision },
+    }).toEqual({
+      stored: [40],
+      published: [{ fileName: 'part.stp', meshWidthMm: 40, widthMm: 40 }],
+      dimensions: { widthMm: 40, depthMm: 40, heightMm: 15 },
+      claimed: { modelPath: request.meshPath, modelRevision: 2 },
+    })
+    expect(request.meshPath).toBe(`meshes/${id}__part.stl`)
+  }, 60_000)
 })
