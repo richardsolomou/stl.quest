@@ -7,7 +7,13 @@ export default defineConfig({
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts', 'spoolman-bridge/**/*.test.ts', 'mobile/src/**/*.test.{ts,tsx}'],
+    include: [
+      'src/**/*.test.{ts,tsx}',
+      'scripts/**/*.test.ts',
+      'spoolman-bridge/**/*.test.ts',
+      'slicer-worker/**/*.test.ts',
+      'mobile/src/**/*.test.{ts,tsx}',
+    ],
     pool: 'forks',
     fileParallelism: false,
   },
