@@ -147,10 +147,18 @@ function fitTotals(prints: RecordedPrint[], settings: MaterialEstimateSettings):
   return totals
 }
 
-/** The totals of `all` without those of `part`, which must be summed from a subset of the prints `all` was. */
-function withoutTotals(all: FitTotals, part: FitTotals): FitTotals {
+/**
+ * The totals of `all` without those of `part`, which must be summed from a subset of the prints `all` was, kept only
+ * for the printers in `printerIds`.
+ */
+function withoutTotals(all: FitTotals, part: FitTotals, printerIds: string[]): FitTotals {
   return {
-    printers: new Map([...all.printers].map(([id, total]) => [id, less(total, part.printers.get(id))])),
+    printers: new Map(
+      printerIds.flatMap((id) => {
+        const total = all.printers.get(id)
+        return total ? [[id, less(total, part.printers.get(id))] as const] : []
+      }),
+    ),
     printTypes: new Map([...all.printTypes].map(([printType, total]) => [printType, less(total, part.printTypes.get(printType))])),
   }
 }
@@ -271,17 +279,31 @@ export function heldOutEstimateError(
 ): EstimateError {
   const all = fitTotals(prints, settings)
   const byRequest = new Map<string, RecordedPrint[]>()
-  for (const print of prints) byRequest.set(print.requestId, [...(byRequest.get(print.requestId) ?? []), print])
+  for (const print of prints) {
+    const own = byRequest.get(print.requestId)
+    if (own) own.push(print)
+    else byRequest.set(print.requestId, [print])
+  }
+  const printerById = new Map(printers.map((printer) => [printer.id, printer]))
+  const shares = new Map<string, FitTotals>()
   const calibrations = new Map<string, EstimateCalibration>()
-  const heldOut = (requestId: string) => {
-    let calibration = calibrations.get(requestId)
+  // A print's estimate reads only its own printer's rate and the allowances, so each calibration holds just that printer.
+  const heldOut = ({ requestId, printerId }: RecordedPrint) => {
+    const key = `${requestId}\n${printerId ?? ''}`
+    let calibration = calibrations.get(key)
     if (!calibration) {
-      calibration = calibrationFrom(withoutTotals(all, fitTotals(byRequest.get(requestId) ?? [], settings)), printers)
-      calibrations.set(requestId, calibration)
+      let share = shares.get(requestId)
+      if (!share) {
+        share = fitTotals(byRequest.get(requestId) ?? [], settings)
+        shares.set(requestId, share)
+      }
+      const printer = printerId === undefined ? undefined : printerById.get(printerId)
+      calibration = calibrationFrom(withoutTotals(all, share, printer ? [printer.id] : []), printer ? [printer] : [])
+      calibrations.set(key, calibration)
     }
     return calibration
   }
-  return errorAgainst(measured, (print) => calibratedPrintEstimate(print, settings, heldOut(print.requestId)))
+  return errorAgainst(measured, (print) => calibratedPrintEstimate(print, settings, heldOut(print)))
 }
 
 function errorAgainst(prints: RecordedPrint[], estimateOf: (print: RecordedPrint) => PrintEstimate | undefined): EstimateError {
