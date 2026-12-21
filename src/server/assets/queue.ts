@@ -14,6 +14,7 @@ import type {
   Repository,
   Telemetry,
 } from '../../core/types'
+import { MeshDemandRefused } from '../../core/mesh/demand'
 import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
 import { readSlicedFile, SlicedFileError, type SlicedPlate } from '../../core/slicedPlate'
 import { isTessellatedFormat, meshKey, modelFormat, thumbnailKey } from '../../core/assetKeys'
@@ -455,6 +456,7 @@ export class AssetGenerationQueue {
    * Generating a print's assets reserves its model's share of the memory budget (see `assetGenerationReservation`).
    * An owner can replace the model at any time, under another name or the same one, so a pass reads no more of it than
    * its reservation covers, and a model that has outgrown the reservation sends the job back to measure and reserve again.
+   * So does a mesh whose parse tells it holds more than its size reserved, with what it holds.
    */
   private async processWithinBudget(requestId: string, memory: SourceMemory | undefined, signal?: AbortSignal) {
     let reserved = memory
@@ -468,22 +470,40 @@ export class AssetGenerationQueue {
       }
       const held = Math.min(reserved ? reserved.reservation : Number.POSITIVE_INFINITY, this.sourceBytes.limit)
       const release = await this.sourceBytes.acquire(held)
+      let outcome: 'outgrown' | number | undefined
       try {
         const request = await this.repository.getRequest(requestId)
         if (!request?.filePath) return
-        if ((await this.process(request, request.filePath, held, signal)) !== 'outgrown') return
+        outcome = await this.process(request, request.filePath, held, signal)
+        if (outcome === undefined) return
       } finally {
         release()
       }
       const request = await this.repository.getRequest(requestId)
       if (!request?.filePath) return
       const measured = await this.sourceMemory(requestId, request.filePath)
+      if (typeof outcome === 'number') {
+        // The pass stopped before it held more than it reserved, and the model is the same size or bigger, so it holds at
+        // least as much again.
+        reserved = measured && { ...measured, reservation: Math.max(outcome, measured.reservation) }
+        continue
+      }
       // A size lookup that disagrees with what storage serves would send the job round forever, so it takes the whole budget.
       reserved = measured && reserved && measured.reservation > reserved.reservation ? measured : undefined
     }
   }
 
-  private async process(request: PrintRequest, filePath: string, held: number, signal?: AbortSignal): Promise<'outgrown' | void> {
+  /**
+   * One asset pass of a request's model, within `held` bytes of the budget. It ends `'outgrown'` when the file is larger
+   * than `held` covers, and with the bytes the pass needs when its parse tells it would hold more, so the job reserves
+   * again. Either way its stages go back to pending.
+   */
+  private async process(
+    request: PrintRequest,
+    filePath: string,
+    held: number,
+    signal?: AbortSignal,
+  ): Promise<'outgrown' | number | undefined> {
     const requestId = request.id
     const startedAt = performance.now()
     const log = logger.child({ request_id: requestId })
@@ -543,7 +563,7 @@ export class AssetGenerationQueue {
     try {
       signal?.throwIfAborted()
       const visual = { thumbnail: wants.thumbnail, preview: wants.preview, tessellate: isTessellatedFormat(modelFormat(filePath)) }
-      const generated = await this.runPipeline(file, visual, { signal }, async (thumbnailPng) => {
+      const generated = await this.runPipeline(file, visual, { signal, reservedBytes: held }, async (thumbnailPng) => {
         signal?.throwIfAborted()
         const thumbnailPath = thumbnailKey(filePath, 'image/png')
         try {
@@ -625,12 +645,34 @@ export class AssetGenerationQueue {
           this.telemetry.exception(error.cause, { action: 'assets_write', print_type: printType })
           await this.fail(requestId, running, error.cause, 'storage')
         }
-      } else if (error instanceof MeshTooLargeError) {
+      } else if (error instanceof MeshDemandRefused && error.withoutPreview <= this.sourceBytes.limit) {
+        // A preview that alone takes the pass over the whole budget fails, and the rest runs again without it.
+        const previewFits = error.bytes <= this.sourceBytes.limit
+        if (!previewFits) await this.fail(requestId, ['preview'], meshOverBudget(error, this.sourceBytes.limit, 'preview'), 'too_large')
+        const needed = previewFits ? error.bytes : error.withoutPreview
+        log.info(
+          {
+            event: 'asset_mesh_memory_reserving_again',
+            triangles: error.triangles,
+            reserved_bytes: held,
+            needed_bytes: needed,
+            preview_over_budget: !previewFits,
+          },
+          'mesh asset pass reserving again for what its triangles hold',
+        )
+        await this.repository.requeueAssetGeneration(
+          requestId,
+          running.filter((stage) => previewFits || stage !== 'preview'),
+        )
+        this.publishUpdate()
+        return needed
+      } else if (error instanceof MeshTooLargeError || error instanceof MeshDemandRefused) {
+        const tooLarge = error instanceof MeshDemandRefused ? meshOverBudget(error, this.sourceBytes.limit) : error
         log.warn(
-          { err: error, event: 'asset_generation_mesh_too_large', model_format: modelFormat(filePath) },
+          { err: tooLarge, event: 'asset_generation_mesh_too_large', model_format: modelFormat(filePath) },
           'model too complex to process',
         )
-        await this.fail(requestId, running, error, 'too_large')
+        await this.fail(requestId, running, tooLarge, 'too_large')
       } else if (error instanceof InvalidMeshError) {
         // Malformed or truncated mesh input is a bad upload, not a server fault: record a
         // controlled failure so retries stop, and do not report it to error tracking.
@@ -659,10 +701,24 @@ export class AssetGenerationQueue {
   ): Promise<Pick<GeneratedAssets, 'modelDimensions' | 'modelVolumeMm3' | 'modelSurfaceAreaMm2'>> {
     const limit = this.sourceLimit(fileName)
     if (size > limit) throw new SourceTooLargeError(limit, size)
-    // A visitor waits on this, so each of its waits, for memory and then for another workspace's conversion, is bounded.
     // A measurement makes no preview, so it reserves none of the preview's encoding.
-    const reservation = assetGenerationReservation(fileName, size, false)
-    const release = await this.withinWait((signal) => this.sourceBytes.acquire(reservation, signal), {
+    let reservation = assetGenerationReservation(fileName, size, false)
+    for (;;) {
+      try {
+        return await this.measureWithin(fileName, size, read, Math.min(reservation, this.sourceBytes.limit))
+      } catch (error) {
+        if (!(error instanceof MeshDemandRefused)) throw error
+        if (error.bytes > this.sourceBytes.limit) throw meshOverBudget(error, this.sourceBytes.limit)
+        // The file is read again for the larger reservation, which is what its triangles hold.
+        reservation = error.bytes
+      }
+    }
+  }
+
+  /** One measurement pass within `held` bytes of the budget, which reads the file once it has them. */
+  private async measureWithin(fileName: string, size: number, read: () => Promise<Uint8Array>, held: number) {
+    // A visitor waits on this, so each of its waits, for memory and then for another workspace's conversion, is bounded.
+    const release = await this.withinWait((signal) => this.sourceBytes.acquire(held, signal), {
       error: () => new AssetMemoryBusyError(),
       event: 'asset_measure_memory_busy',
       work: 'model measurement',
@@ -677,10 +733,10 @@ export class AssetGenerationQueue {
           const generated = await this.runPipeline(
             file,
             { thumbnail: false, preview: false, tessellate: isTessellatedFormat(modelFormat(fileName)) },
-            { wait: signal },
+            { wait: signal, reservedBytes: held },
             () => undefined,
           )
-          logAssetMemory(logger, generated, Math.min(reservation, this.sourceBytes.limit))
+          logAssetMemory(logger, generated, held)
           const { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 } = generated
           return { modelDimensions, modelVolumeMm3, modelSurfaceAreaMm2 }
         },
@@ -792,10 +848,10 @@ export class AssetGenerationQueue {
   private async runPipeline(
     file: Uint8Array,
     wants: VisualAssetWants,
-    { wait, signal }: { wait?: AbortSignal; signal?: AbortSignal },
+    { wait, signal, reservedBytes }: { wait?: AbortSignal; signal?: AbortSignal; reservedBytes: number },
     thumbnailReady: (thumbnail: Uint8Array) => void | Promise<void>,
   ): Promise<GeneratedAssets & { slotWaitMs?: number }> {
-    if (!wants.tessellate) return await this.generate(file, wants, thumbnailReady)
+    if (!wants.tessellate) return await this.generate(file, wants, reservedBytes, thumbnailReady)
     const waitStarted = performance.now()
     const release = await tessellations.acquire(this, wait && signal ? AbortSignal.any([wait, signal]) : (wait ?? signal))
     const slotWaitMs = Math.round(performance.now() - waitStarted)
@@ -811,7 +867,7 @@ export class AssetGenerationQueue {
     }
     let generated: GeneratedAssets
     try {
-      generated = await this.generate(file, wants, startSave)
+      generated = await this.generate(file, wants, reservedBytes, startSave)
     } catch (error) {
       release()
       await Promise.allSettled(saves)
@@ -825,12 +881,14 @@ export class AssetGenerationQueue {
   private async generate(
     file: Uint8Array,
     wants: VisualAssetWants,
+    reservedBytes: number,
     thumbnailReady: (thumbnail: Uint8Array) => void | Promise<void>,
   ): Promise<GeneratedAssets> {
-    if (!this.workerConfig) return generateVisualAssets(file, wants, thumbnailReady)
+    const budget = { reserved: reservedBytes, limit: this.sourceBytes.limit }
+    if (!this.workerConfig) return generateVisualAssets(file, wants, thumbnailReady, budget)
     let result: GeneratedAssets | undefined
     await this.inWorker(
-      { mode: 'visual', file, wants },
+      { mode: 'visual', file, wants, budget },
       file,
       async (reply: { stage: 'thumbnail'; thumbnailPng: Uint8Array } | ({ stage: 'complete' } & GeneratedAssets)) => {
         if (reply.stage === 'thumbnail') await thumbnailReady(reply.thumbnailPng)
@@ -871,16 +929,25 @@ export class AssetGenerationQueue {
         (
           reply:
             | ({ ok: true } & Reply)
-            | { ok: false; message: string; invalidMesh?: boolean; meshTooLarge?: boolean; slicedFile?: boolean },
+            | {
+                ok: false
+                message: string
+                invalidMesh?: boolean
+                meshTooLarge?: boolean
+                slicedFile?: boolean
+                demand?: { bytes: number; triangles: number; withoutPreview: number }
+              },
         ) => {
           if (!reply.ok) {
-            failure ??= reply.meshTooLarge
-              ? new MeshTooLargeError(reply.message)
-              : reply.invalidMesh
-                ? new InvalidMeshError(reply.message)
-                : reply.slicedFile
-                  ? new SlicedFileError(reply.message)
-                  : new Error(reply.message)
+            failure ??= reply.demand
+              ? new MeshDemandRefused(reply.demand.bytes, reply.demand.triangles, reply.demand.withoutPreview)
+              : reply.meshTooLarge
+                ? new MeshTooLargeError(reply.message)
+                : reply.invalidMesh
+                  ? new InvalidMeshError(reply.message)
+                  : reply.slicedFile
+                    ? new SlicedFileError(reply.message)
+                    : new Error(reply.message)
             return
           }
           handled = handled
@@ -1005,6 +1072,21 @@ class AssetWriteError extends Error {
   constructor(readonly cause: unknown) {
     super(errorMessage(cause, String(cause)))
   }
+}
+
+/** A mesh, or its preview, whose triangles hold more than the whole memory budget, which no reservation can cover. */
+function meshOverBudget(error: MeshDemandRefused, limit: number, part: 'model' | 'preview' = 'model') {
+  const bytes = part === 'model' ? error.withoutPreview : error.bytes
+  const needs =
+    part === 'preview'
+      ? `a preview of the model’s ${error.triangles} triangles needs`
+      : error.triangles
+        ? `model’s ${error.triangles} triangles need`
+        : 'model needs'
+  return new MeshTooLargeError(
+    `${needs} ${Math.ceil(bytes / 1024 / 1024)} MiB, more than the ${Math.floor(limit / 1024 / 1024)} MiB asset memory budget`,
+    { cause: error },
+  )
 }
 
 /** A quote, a request form's upload, a plate build, or a sliced file waited longer than it may for room in the asset memory budget. */

@@ -10,11 +10,13 @@ import { createDatabase } from '../../db'
 import { DrizzleRepository } from '../../db/repository'
 import { user } from '../../db/schema'
 import type { AppEvent, EventBus, Telemetry } from '../../core/types'
-import { exportBinaryStl, parseStl } from '../../core/mesh/stl'
+import { exportBinaryStl, MeshTooLargeError, parseStl } from '../../core/mesh/stl'
+import { thumbnailKey } from '../../core/assetKeys'
 import {
   ASSET_GENERATION_MEMORY_MULTIPLIER,
   assetGenerationReservation,
   MAX_UPLOAD_BYTES,
+  meshPassBytes,
   TESSELLATION_MESH_HEAP_MB,
 } from '../../core/uploadLimits'
 import {
@@ -32,6 +34,9 @@ import { SlicedFileError } from '../../core/slicedPlate'
 import { logger } from '../logger'
 import { currentRequestId, withRequestContext } from '../requestContext'
 import { slicedFileBomb, slicedPlateFile } from '../../../e2e/fixtures/slicedPlate'
+import { denseThreeMf, previewFormatMesh } from '../../../e2e/fixtures/denseMesh'
+import type { MeshDemand } from '../../core/mesh/demand'
+import { parseThreeMf } from '../../core/mesh/threeMf'
 
 const telemetry: Telemetry = { capture: async () => undefined, exception: async () => undefined }
 
@@ -955,6 +960,175 @@ describe('asset generation queue', () => {
       }),
       'mesh asset pass held more memory than it reserved',
     )
+  })
+
+  describe('a mesh denser than its size reserves', () => {
+    const dense = [
+      ['a 3MF placing its grid many times', 'dense.3mf', () => denseThreeMf(40, 160), 3200 * 160],
+      ['a .stl holding the preview format', 'model.stl', () => previewFormatMesh(460), 460 * 460 * 2],
+    ] as const
+
+    function spyLogs() {
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined)
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+      onTestFinished(() => {
+        info.mockRestore()
+        warn.mockRestore()
+      })
+      // The memory events' fields other than the event are counts.
+      const logged = (event: string) =>
+        info.mock.calls
+          .map(([fields]) => fields as unknown as Record<string, unknown>)
+          .filter((fields) => fields.event === event) as Record<string, number>[]
+      return { logged, warn }
+    }
+
+    it.each(dense)(
+      'reserves again for %s, holding what its triangles need, and draws its thumbnail once',
+      async (_, name, make, triangles) => {
+        const { logged } = spyLogs()
+        const file = await make()
+        const id = await requestWithFile(file, name)
+        const write = vi.spyOn(assets, 'write')
+        onTestFinished(() => write.mockRestore())
+
+        await queue.enqueue(id)
+        await queue.idle()
+
+        const again = logged('asset_mesh_memory_reserving_again')
+        expect(again.length).toBeGreaterThan(0)
+        expect(again[0].reserved_bytes).toBe(assetGenerationReservation(name, file.byteLength))
+        for (const [index, round] of again.entries()) {
+          expect(round.needed_bytes).toBeGreaterThan(round.reserved_bytes)
+          if (index) expect(round.reserved_bytes).toBe(again[index - 1].needed_bytes)
+        }
+        expect(again.at(-1)!.triangles).toBe(triangles)
+        expect(logged('asset_mesh_memory')).toStrictEqual([
+          expect.objectContaining({ triangles, reserved_bytes: again.at(-1)!.needed_bytes }),
+        ])
+        for (const job of await repository.assetGenerationJobs(id)) expect(job).toMatchObject({ status: 'ready' })
+        const { filePath } = (await repository.getRequest(id))!
+        expect(write.mock.calls.filter(([key]) => key === thumbnailKey(filePath!, 'image/png'))).toHaveLength(1)
+      },
+    )
+
+    it.each(dense)('fails %s whose triangles need more than the whole budget as too large', async (_, name, make, triangles) => {
+      const { warn } = spyLogs()
+      const file = await make()
+      // A budget its size fits, short of what its triangles hold even without a preview.
+      queue = new AssetGenerationQueue(repository, assets, events, telemetry, {
+        sourceByteBudget: meshPassBytes(file.byteLength, { triangles, bytes: 0 }, { thumbnail: true, preview: false }) - 1,
+      })
+      const id = await requestWithFile(file, name)
+
+      await queue.enqueue(id)
+      await queue.idle()
+
+      const jobs = await repository.assetGenerationJobs(id)
+      expect(jobs).toHaveLength(3)
+      for (const job of jobs)
+        expect(job).toMatchObject({
+          status: 'failed',
+          failureKind: 'too_large',
+          error: expect.stringMatching(/^model(’s \d+ triangles need| needs) \d+ MiB, more than the \d+ MiB asset memory budget$/),
+        })
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ event: 'asset_generation_mesh_too_large' }),
+        'model too complex to process',
+      )
+    })
+
+    it.each(dense)(
+      'fails only the preview of %s when the preview alone takes it over the whole budget',
+      async (_, name, make, triangles) => {
+        const { logged } = spyLogs()
+        const file = await make()
+        // A budget that holds the model's own pass, but not its preview's too.
+        const budget = meshPassBytes(file.byteLength, { triangles, bytes: 0 }, { thumbnail: true, preview: true }) - 1
+        queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
+        const id = await requestWithFile(file, name)
+
+        await queue.enqueue(id)
+        await queue.idle()
+
+        const jobs = await repository.assetGenerationJobs(id)
+        expect(jobs).toContainEqual(
+          expect.objectContaining({
+            stage: 'preview',
+            status: 'failed',
+            failureKind: 'too_large',
+            error: expect.stringMatching(
+              new RegExp(`^a preview of the model’s ${triangles} triangles needs \\d+ MiB, more than the \\d+ MiB`),
+            ),
+          }),
+        )
+        expect(jobs.filter((job) => job.stage !== 'preview')).toStrictEqual([
+          expect.objectContaining({ status: 'ready' }),
+          expect.objectContaining({ status: 'ready' }),
+        ])
+        expect(logged('asset_mesh_memory_reserving_again').at(-1)).toMatchObject({ preview_over_budget: true })
+        expect(logged('asset_mesh_memory')).toStrictEqual([expect.objectContaining({ triangles })])
+        expect(logged('asset_mesh_memory')[0].reserved_bytes).toBeLessThanOrEqual(budget)
+      },
+    )
+
+    it.each(dense)('measures %s by reading it again for what its triangles need', async (_, name, make, triangles) => {
+      const { logged } = spyLogs()
+      const file = await make()
+      const read = vi.fn(async () => file.slice())
+
+      expect(await queue.measureModel(name, file.byteLength, read)).toMatchObject({ modelDimensions: expect.any(Object) })
+      expect(read.mock.calls.length).toBeGreaterThan(1)
+      expect(logged('asset_mesh_memory')).toStrictEqual([expect.objectContaining({ triangles, reserved_bytes: expect.any(Number) })])
+      expect(logged('asset_mesh_memory')[0].reserved_bytes).toBeGreaterThan(assetGenerationReservation(name, file.byteLength, false))
+    })
+
+    it.each(dense)('refuses to measure %s whose triangles need more than the whole budget', async (_, name, make, triangles) => {
+      const file = await make()
+      const budget = meshPassBytes(file.byteLength, { triangles, bytes: 0 }, { thumbnail: false, preview: false }) - 1
+      queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
+      expect(assetGenerationReservation(name, file.byteLength, false)).toBeLessThan(budget)
+
+      await expect(queue.measureModel(name, file.byteLength, async () => file.slice())).rejects.toBeInstanceOf(MeshTooLargeError)
+    })
+
+    it('measures a 3MF whose guess before inflating is over the whole budget, when what it holds fits', async () => {
+      const { logged } = spyLogs()
+      // Long vertex tags, so the guess of a tag every 40 inflated bytes asks for more than its counted tags hold.
+      const file = denseThreeMf(200, 1, 15)
+      const demands: MeshDemand[] = []
+      parseThreeMf(file, (demand) => void demands.push(demand))
+      const needs = (demand: MeshDemand) => meshPassBytes(file.byteLength, demand, { thumbnail: false, preview: false })
+      const held = Math.max(...demands.map(needs))
+      const guessed = needs({ ...demands[0], bytes: demands[0].likely! })
+      expect(guessed).toBeGreaterThan(held + 4 * 1024 * 1024)
+      const budget = held + 1024 * 1024
+      queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
+      const read = vi.fn(async () => file.slice())
+
+      expect(await queue.measureModel('long.3mf', file.byteLength, read)).toMatchObject({ modelDimensions: expect.any(Object) })
+      // Refused once at the guess, which asks for the whole budget, and measured there.
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(logged('asset_mesh_memory')).toStrictEqual([expect.objectContaining({ triangles: 80_000, reserved_bytes: budget })])
+    })
+
+    it('reserves again for a mesh its worker refused, with what the worker says it needs', async () => {
+      const { logged } = spyLogs()
+      const file = triangleStl()
+      const needed = 64 * 1024 * 1024
+      const worker = path.join(root, 'refusing-worker.mjs')
+      await fs.promises.writeFile(
+        worker,
+        `import { parentPort, workerData } from 'node:worker_threads'
+        if (workerData.budget.reserved < ${needed}) parentPort.postMessage({ ok: false, message: 'needs more', demand: { bytes: ${needed}, triangles: 7, withoutPreview: ${needed} } })
+        else parentPort.postMessage({ ok: true, stage: 'complete', modelDimensions: { widthMm: 1, depthMm: 1, heightMm: 1 }, meshMemory: { triangles: 7, peakBytes: 1 } })`,
+      )
+      queue = new AssetGenerationQueue(repository, assets, events, telemetry, { workerConfig: { path: worker } })
+
+      await queue.measureModel('part.stl', file.byteLength, async () => file.slice())
+
+      expect(logged('asset_mesh_memory')).toStrictEqual([expect.objectContaining({ triangles: 7, reserved_bytes: needed })])
+    })
   })
 
   /**

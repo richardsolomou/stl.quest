@@ -1,11 +1,12 @@
 import { isTessellatedFormat, modelFormat } from './assetKeys'
+import type { MeshDemand } from './mesh/demand'
 import { MAX_STEP_TRIANGLES } from './mesh/step'
 
 export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 /**
  * A mesh's reservation per byte. A binary STL takes 50 bytes a triangle, and its pass holds the file, a 36-byte
  * triangle, and its preview's simplification (see `PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE`). A 3MF or OBJ can hold
- * more triangles a byte, so its pass may hold more than this covers.
+ * more triangles a byte, so its pass learns what it holds from its parse and reserves again (see `meshPassBytes`).
  */
 export const ASSET_GENERATION_MEMORY_MULTIPLIER = 4
 export const ASSET_GENERATION_MEMORY_BUDGET = MAX_UPLOAD_BYTES * ASSET_GENERATION_MEMORY_MULTIPLIER
@@ -45,6 +46,27 @@ export const PREVIEW_ENCODING_BYTES = 160 * 1024 * 1024
 export const PREVIEW_MIN_BYTES = 12 * 1024 * 1024
 export const PREVIEW_MIN_TRIANGLES = 400_000
 
+/** Whether a mesh's pass builds it a preview, by its file's size and its triangles. */
+export function meshGetsPreview(fileBytes: number, triangles: number) {
+  return fileBytes > PREVIEW_MIN_BYTES || triangles > PREVIEW_MIN_TRIANGLES
+}
+
+/**
+ * What a mesh file's pass holds at its peak, once its parse has told what it holds (see `MeshDemand`): the parse's own
+ * peak, or the file and its 36-byte triangles with the most one later step adds, whichever is more. A thumbnail
+ * projects a copy of the triangles straight after the parse, before the parse's garbage is collected, so the copy adds
+ * to the parse's peak too. It is free again before a preview's simplification and encoding. A pass learns its
+ * triangles only from its content, which may hold many more a byte than its format's reservation covers, or be another
+ * format than its name says.
+ */
+export function meshPassBytes(fileBytes: number, demand: MeshDemand, { thumbnail, preview }: { thumbnail: boolean; preview: boolean }) {
+  const triangles = demand.triangles * 36
+  const previewing = preview && meshGetsPreview(fileBytes, demand.triangles)
+  const simplification = previewing ? demand.triangles * PREVIEW_SIMPLIFICATION_BYTES_PER_TRIANGLE + PREVIEW_ENCODING_BYTES : 0
+  const thumbnailCopy = thumbnail ? triangles : 0
+  return Math.max(demand.bytes + thumbnailCopy, fileBytes + triangles + Math.max(thumbnailCopy, simplification))
+}
+
 /**
  * Whether a mesh file may get a preview, before it is read: one over the size, or one of a format dense enough to hold
  * more triangles than that in less. An STL takes at least 50 bytes a triangle, too many to.
@@ -69,10 +91,11 @@ export function assetGenerationMemoryMultiplier(filePath: string) {
 }
 
 /**
- * How much of the generation memory budget a model's asset pass reserves. A mesh reserves its size times its format's
- * multiplier, since its parse and its preview's simplification grow with the file, and the preview's encoding at its
- * cap. A CAD model's mesh grows with the part rather than the file, so it reserves the bound on what a conversion and
- * its preview can hold, plus the file. A pass that makes no preview, such as a measurement, reserves none of it.
+ * How much of the generation memory budget a model's asset pass reserves before it is read. A mesh reserves its size
+ * times its format's multiplier, since its parse and its preview's simplification grow with the file, and the preview's
+ * encoding at its cap. A mesh whose parse tells it holds more reserves again (see `meshPassBytes`). A CAD model's mesh
+ * grows with the part rather than the file, so it reserves the bound on what a conversion and its preview can hold, plus
+ * the file. A pass that makes no preview, such as a measurement, reserves none of it.
  */
 export function assetGenerationReservation(filePath: string, bytes: number, preview = true) {
   if (isTessellatedFormat(modelFormat(filePath))) return TESSELLATION_BOUND_BYTES + (preview ? TESSELLATION_PREVIEW_BYTES : 0) + bytes
