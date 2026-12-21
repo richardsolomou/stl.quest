@@ -14,7 +14,7 @@ import { Spinner } from '@/components/ui/spinner'
 import type { Locale, Messages } from '../../../core/i18n'
 import type { Identity, MemberRequestVisibility, WorkspaceRole } from '../../../core/types'
 import type { MemberRequestVisibilityChoice } from '../../../core/visibility'
-import { isWorkspaceRole, workspaceAccess } from '../../../core/workspaces'
+import { isWorkspaceRole, shownWorkspaceRole, workspaceAccess } from '../../../core/workspaces'
 import { removeWorkspaceMember, updateMemberRequestVisibility, updateWorkspaceMemberRole } from '../../../server/fns'
 import { boardQuery, sessionQuery, usersQuery } from '../../queries'
 import { invalidateQueries, retryQueries } from '../../queryState'
@@ -26,6 +26,7 @@ import { QueryState } from '../QueryState'
 import { ProtectedEmail } from '../ProtectedEmail'
 import { UserTableIdentity, userEmailColumnMeta } from '../UserTableIdentity'
 import { UserSummary } from '../UserSummary'
+import { RoleResetBadge } from '../WorkspaceRoleBadges'
 import { PageHeader, SettingsPage, SettingsTableSection } from './SettingsLayout'
 import { InviteDialog, PendingInvites } from './WorkspaceInvites'
 import { SuperAdminAddMemberForm } from './SuperAdminAddMemberForm'
@@ -138,17 +139,7 @@ type WorkspaceAccess = 'admin' | 'member'
 const memberAccess = (user: WorkspaceMember): WorkspaceAccess => (workspaceAccess(user.workspaceRole) === 'admin' ? 'admin' : 'member')
 /** A stored role this release does not know grants only member access until someone picks a role for them again. */
 const needsRoleReset = (user: WorkspaceMember) => !isWorkspaceRole(user.workspaceRole)
-const workspaceRoleLabel = (copy: MembersCopy, user: WorkspaceMember) =>
-  copy.roles[isWorkspaceRole(user.workspaceRole) ? user.workspaceRole : 'member']
-
-function RoleResetBadge({ copy, className }: { copy: MembersCopy; className?: string }) {
-  return (
-    <Badge variant="outline" className={className}>
-      <TriangleAlert />
-      {copy.table.needsReset}
-    </Badge>
-  )
-}
+const workspaceRoleLabel = (copy: MembersCopy, user: WorkspaceMember) => copy.roles[shownWorkspaceRole(user.workspaceRole)]
 
 function userColumns({
   me,
@@ -167,7 +158,7 @@ function userColumns({
       cell: ({ row }) => (
         <UserTableIdentity name={row.original.name} email={row.original.email} image={row.original.image}>
           {/* The role column is hidden at this width, so the reset marker moves under the name. */}
-          {needsRoleReset(row.original) && <RoleResetBadge copy={copy} className="mt-1 @sm:hidden" />}
+          {needsRoleReset(row.original) && <RoleResetBadge className="mt-1 @sm:hidden" />}
         </UserTableIdentity>
       ),
     }),
@@ -182,7 +173,7 @@ function userColumns({
       cell: ({ row, getValue }) => (
         <span className="flex flex-wrap items-center gap-1">
           <Badge variant="secondary">{copy.roles[getValue()]}</Badge>
-          {needsRoleReset(row.original) && <RoleResetBadge copy={copy} />}
+          {needsRoleReset(row.original) && <RoleResetBadge />}
         </span>
       ),
       meta: { className: '@max-sm:hidden' },

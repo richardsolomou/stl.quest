@@ -5,11 +5,13 @@ import {
   leavesNoSuperAdmin,
   MAX_WORKSPACE_NAME_LENGTH,
   personalWorkspaceName,
+  shownWorkspaceRole,
   truncateWorkspaceName,
   workspaceAccess,
   workspaceSlug,
 } from './workspaces'
 import { messagesFor } from './i18n'
+import { WORKSPACE_ROLES } from './types'
 
 const en = messagesFor('en').common
 
@@ -97,5 +99,12 @@ describe('workspace roles', () => {
     expect(isWorkspaceRole('admin,member')).toBe(false)
     expect(isWorkspaceRole('Admin')).toBe(false)
     expect(isWorkspaceRole(undefined)).toBe(false)
+  })
+
+  it('shows a stored role this release does not know as the member access it gets', () => {
+    expect(WORKSPACE_ROLES.map(shownWorkspaceRole)).toEqual(['owner', 'admin', 'member'])
+    expect(shownWorkspaceRole('admin,member')).toBe('member')
+    expect(shownWorkspaceRole('Admin')).toBe('member')
+    expect(shownWorkspaceRole(undefined)).toBe('member')
   })
 })

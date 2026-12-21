@@ -73,3 +73,9 @@ export function isWorkspaceRole(role: unknown): role is WorkspaceRole {
 export function workspaceAccess(role: unknown): Role {
   return role === 'owner' || role === 'admin' ? 'admin' : 'requester'
 }
+
+/** The role to show for a stored one: a role this release does not know shows as the role whose access it gets. */
+export function shownWorkspaceRole(role: unknown): WorkspaceRole {
+  if (isWorkspaceRole(role)) return role
+  return workspaceAccess(role) === 'admin' ? 'admin' : 'member'
+}

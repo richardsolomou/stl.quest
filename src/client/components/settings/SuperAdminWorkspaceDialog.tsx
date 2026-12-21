@@ -15,6 +15,7 @@ import { adminWorkspaceQuery, sessionQuery } from '../../queries'
 import { DialogShell } from '../DialogShell'
 import { ProtectedEmail } from '../ProtectedEmail'
 import { QueryState } from '../QueryState'
+import { WorkspaceRoleBadges } from '../WorkspaceRoleBadges'
 import { SuperAdminAddMemberForm } from './SuperAdminAddMemberForm'
 import { SuperAdminRemoveMemberDialog } from './SuperAdminRemoveMemberDialog'
 
@@ -122,7 +123,7 @@ function WorkspaceDetails({ workspace }: { workspace: AdminWorkspaceDetails }) {
                 <ProtectedEmail email={member.email} className="truncate text-xs text-muted-foreground" />
               </div>
               <div className="flex shrink-0 items-center justify-between gap-2">
-                <Badge variant="secondary">{t.superAdmin.workspaceRoles[member.role]}</Badge>
+                <WorkspaceRoleBadges role={member.role} />
                 {identity?.superAdmin && member.role !== 'owner' && member.id !== identity.id && (
                   <Button
                     type="button"
