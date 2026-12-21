@@ -899,7 +899,9 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect((await repository.getRequest(id))?.meshPath).toBeUndefined()
   })
 
-  it('records nothing of a pass over a model file the request no longer holds, and sends its stage back to pending', async () => {
+  it('records nothing of a pass over a model file the request no longer holds, and leaves its stage to the pass for the new one', async () => {
+    // Another print that still holds the old file's name, so a check that read it would let the stale pass through.
+    await repository.createRequest({ name: 'Other', fileName: 'part.step', filePath: 'todo/part.step', quantity: 1, ownerUserId: 'maker' })
     const id = await repository.createRequest({
       name: 'Bracket',
       fileName: 'part.stp',
@@ -914,6 +916,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const stale = await repository.getRequest(id)
     await repository.setModelDimensions(id, { widthMm: 40, depthMm: 40, heightMm: 15 }, 9000, 3000, ['thumbnail'], 'todo/part.stp')
     await repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/part.png' }, 'todo/part.stp')
+    await repository.finishAssetGeneration(id, 'geometry', { status: 'ready', path: 'meshes/part.stl' }, 'todo/part.stp')
 
     expect({
       stale: { meshPath: stale?.meshPath, modelDimensions: stale?.modelDimensions },
@@ -921,9 +924,13 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       jobs: (await repository.assetGenerationJobs(id)).map((job) => [job.stage, job.status]),
     }).toEqual({
       stale: { meshPath: undefined, modelDimensions: undefined },
-      own: expect.objectContaining({ modelDimensions: { widthMm: 40, depthMm: 40, heightMm: 15 }, thumbnailPath: 'thumbnails/part.png' }),
+      own: expect.objectContaining({
+        modelDimensions: { widthMm: 40, depthMm: 40, heightMm: 15 },
+        thumbnailPath: 'thumbnails/part.png',
+        meshPath: 'meshes/part.stl',
+      }),
       jobs: [
-        ['geometry', 'pending'],
+        ['geometry', 'ready'],
         ['preview', 'running'],
         ['thumbnail', 'ready'],
       ],

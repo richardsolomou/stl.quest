@@ -682,7 +682,7 @@ interface RepositoryShape {
   queueAssetGeneration(id: string): void
   requeueAssetGeneration(id: string, stages: AssetGenerationStage[]): void
   startAssetGeneration(id: string, stages: AssetGenerationStage[]): void
-  /** Given the model file the pass read, it records nothing once the request holds another. */
+  /** Given the model file the pass read, it records nothing, and leaves the stage as it is, once the request holds another. */
   finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome, sourcePath?: string): void
   listAssetGenerationJobs(stage?: AssetGenerationStage): AssetGenerationJob[]
   assetGenerationJobs(id: string): AssetGenerationJob[]

@@ -2318,34 +2318,22 @@ export class DrizzleRepository implements Repository {
   /**
    * Records a running stage's outcome. A stage that is no longer running, such as one a model replaced mid-pass sent back
    * to pending, keeps its state, so a pass over the old model cannot record its assets for the new one. Given the model
-   * file the pass read, it records nothing once the request holds another, and sends the stage back to pending for it.
+   * file the pass read, it records nothing once the request holds another, and leaves the stage to the pass that claimed
+   * it for that file.
    */
   async finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome, sourcePath?: string) {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       const now = Date.now()
-      const stageJob = and(
-        eq(assetGenerationJobs.workspaceId, workspaceId),
-        eq(assetGenerationJobs.requestId, id),
-        eq(assetGenerationJobs.stage, stage),
-        eq(assetGenerationJobs.status, 'running'),
-      )
-      // An attach writes the request's file and sends its stages back to pending in one transaction, so a file read here
-      // that is still the pass's own leaves the stage running only while no replacement has committed.
+      // An attach writes the request's file and sends its stages back to pending in one transaction, so a stage still
+      // running over another file belongs to a pass that claimed it for that file.
       if (sourcePath !== undefined) {
         const current = await tx
           .select({ filePath: requests.filePath })
           .from(requests)
           .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
           .get()
-        if (current?.filePath !== sourcePath) {
-          await tx
-            .update(assetGenerationJobs)
-            .set({ status: 'pending', error: null, failureKind: null, queuedAt: now, startedAt: null, finishedAt: null })
-            .where(stageJob)
-            .run()
-          return
-        }
+        if (current?.filePath !== sourcePath) return
       }
       const finished = await tx
         .update(assetGenerationJobs)
@@ -2355,7 +2343,14 @@ export class DrizzleRepository implements Repository {
           failureKind: outcome.status === 'failed' ? outcome.failureKind : null,
           finishedAt: now,
         })
-        .where(stageJob)
+        .where(
+          and(
+            eq(assetGenerationJobs.workspaceId, workspaceId),
+            eq(assetGenerationJobs.requestId, id),
+            eq(assetGenerationJobs.stage, stage),
+            eq(assetGenerationJobs.status, 'running'),
+          ),
+        )
         .run()
       if (finished.changes !== 1) return
       if (outcome.status !== 'failed' && outcome.path) {

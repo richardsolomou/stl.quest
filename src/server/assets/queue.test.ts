@@ -2518,15 +2518,17 @@ describe.each(raceBackends)('asset generation queue racing a model replacement (
       await service.attachModel(uploadId, part, id, fileName, admin)
     }
     // Every mesh stored or named describes the model the request held then; the cube is 20 mm wide, the assembly 40 mm.
-    const width = (mesh: Uint8Array) => {
+    const storedWidth = async (key: string) => {
+      const mesh = new Uint8Array(await new Response((await assets.read(key)).stream).arrayBuffer())
       const xs = parseStl(mesh).filter((_, index) => index % 3 === 0)
       return Math.round(Math.max(...xs) - Math.min(...xs))
     }
     const stored: number[] = []
     const write = assets.write.bind(assets)
     vi.spyOn(assets, 'write').mockImplementation(async (key, body) => {
-      if (key.startsWith('meshes/') && body instanceof Uint8Array) stored.push(width(body))
-      return await write(key, body)
+      const written = await write(key, body)
+      if (key.startsWith('meshes/')) stored.push(await storedWidth(key))
+      return written
     })
     const published: { fileName?: string; meshWidthMm?: number; widthMm?: number }[] = []
     const finish = repository.finishAssetGeneration.bind(repository)
@@ -2536,12 +2538,14 @@ describe.each(raceBackends)('asset generation queue racing a model replacement (
       if (!request.meshPath) return
       published.push({
         fileName: request.fileName,
-        meshWidthMm: width(new Uint8Array(await new Response((await assets.read(request.meshPath)).stream).arrayBuffer())),
+        meshWidthMm: await storedWidth(request.meshPath),
         widthMm: request.modelDimensions?.widthMm,
       })
     })
     // The second upload reads the request while it has only a link, so it names no model it replaces and leaves the
-    // first in storage. It lands after the pass read the first model's file, and before the pass claims its stages.
+    // first in storage. It lands after the pass read the first model's file, and before the pass claims its stages. Its
+    // own enqueue can reach another replica, which can't take the print's lease while this pass holds it, so only this
+    // pass queues the new model.
     const begin = repository.beginUploadOperation.bind(repository)
     let readLinkOnly!: () => void
     const linkOnlyRead = new Promise<void>((resolve) => (readLinkOnly = resolve))
@@ -2560,7 +2564,6 @@ describe.each(raceBackends)('asset generation queue racing a model replacement (
     vi.spyOn(repository, 'startAssetGeneration').mockImplementationOnce(async (...args) => {
       land()
       await second
-      await queue.enqueue(id)
       await start(...args)
     })
 
