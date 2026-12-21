@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.46.2
+
+### Patch Changes
+
+- 74d8c24: Leave a recorded plate out of the estimate calibration and every estimate error once its print's model is replaced, so that a new model is never measured against what the old one printed.
+- 4b41829: Measure the geometry estimate beside a quoting preset without the calibration its own plates fitted, so that its error reads as it would on new work rather than better than it is.
+
 ## 2.46.1
 
 ### Patch Changes
