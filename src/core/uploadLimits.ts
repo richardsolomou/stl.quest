@@ -1,7 +1,7 @@
 import { isTessellatedFormat, modelFormat } from './assetKeys'
 import type { MeshDemand } from './mesh/demand'
 import { MAX_STEP_TRIANGLES } from './mesh/step'
-import { BINARY_STL_HEADER_BYTES, BINARY_STL_TRIANGLE_BYTES, maxStlTriangles } from './mesh/stl'
+import { BINARY_STL_HEADER_BYTES, BINARY_STL_TRIANGLE_BYTES, maxBinaryStlTriangles } from './mesh/stl'
 
 export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 /**
@@ -93,13 +93,14 @@ export function plateMeshMaxVertices(triangles: number) {
 }
 
 /**
- * How much of the generation memory budget a plate build reserves before it reads its model. An STL's file bounds its
- * triangles, so it reserves the most its plate mesh can weld to; a 3MF or OBJ reserves what a measurement does, and its
- * parse tells what it holds (see `platePassBytes`).
+ * How much of the generation memory budget a plate build reserves before it reads its model. A binary STL's size bounds
+ * its triangles, so an STL reserves the most its plate mesh can weld to; a text STL packed denser than that is refused
+ * once it parses and read again. A 3MF or OBJ reserves what a measurement does, and its parse tells what it holds (see
+ * `platePassBytes`).
  */
 export function plateBuildReservation(filePath: string, bytes: number) {
   if (modelFormat(filePath) !== 'stl') return assetGenerationReservation(filePath, bytes, false)
-  const triangles = maxStlTriangles(bytes)
+  const triangles = maxBinaryStlTriangles(bytes)
   return platePassBytes(bytes, { triangles, bytes: 0 }, plateMeshMaxVertices(triangles))
 }
 

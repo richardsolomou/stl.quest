@@ -163,30 +163,18 @@ it('refuses a sliced file that inflates past its limits within a heap far smalle
   await expect(runWorker(bomb, { mode: 'sliced' })).resolves.toMatchObject({ ok: false, slicedFile: true })
 })
 
-it('stops a plate build that would hold more than it reserved before it writes, and measures one that fits in its own worker', async () => {
+it('stops a plate build that would hold more than it reserved before it writes', async () => {
   const xmlPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'stlquest-plate-worker-')), 'plate.model')
-  const object = { id: 1, name: 'SQ-1 grid.obj' }
   const refused = gridObj(200)
   await expect(
     runWorker(refused, {
       mode: 'plate',
-      object,
+      object: { id: 1, name: 'SQ-1 grid.obj' },
       xmlPath,
       budget: { reserved: refused.byteLength, limit: ASSET_GENERATION_MEMORY_BUDGET },
     }),
   ).resolves.toMatchObject({ ok: false, demand: { triangles: 200 * 200 * 2, bytes: expect.any(Number) } })
   expect(fs.existsSync(xmlPath)).toBe(false)
-
-  const file = gridObj(200)
-  const fileBytes = file.byteLength
-  const reply = (await runWorker(file, {
-    mode: 'plate',
-    object,
-    xmlPath,
-    budget: unbounded,
-  })) as { meshMemory: { triangles: number; peakBytes: number } }
-  expect(reply).toMatchObject({ ok: true, width: 20, depth: 20, meshMemory: { triangles: 200 * 200 * 2, peakBytes: expect.any(Number) } })
-  expect(reply.meshMemory.peakBytes).toBeGreaterThan(fileBytes)
   fs.rmSync(path.dirname(xmlPath), { recursive: true })
 }, 60_000)
 

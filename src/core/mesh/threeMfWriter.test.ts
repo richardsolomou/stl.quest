@@ -62,19 +62,25 @@ describe('plateMesh', () => {
     expect(performance.now() - started).toBeLessThan(1000)
   })
 
-  it('tells how many vertices it holds before each of its tables grows and before its final copies, and stops when told to', () => {
-    // Triangles sharing no corners, so the vertices outgrow the tables' first sizes.
-    const loose = new Float32Array(5000 * 9)
-    for (let index = 0; index < 5000; index++) loose.set([index * 2, 0, 0, index * 2 + 1, 0, 0, index * 2, 1, 0], index * 9)
+  // Triangles sharing no corners, so the vertices outgrow the tables' first sizes.
+  const looseTriangles = (count: number) => {
+    const loose = new Float32Array(count * 9)
+    for (let index = 0; index < count; index++) loose.set([index * 2, 0, 0, index * 2 + 1, 0, 0, index * 2, 1, 0], index * 9)
+    return loose
+  }
+
+  it('tells how many vertices it holds before each of its tables grows and before its final copies', () => {
     const told: number[] = []
-    const mesh = plateMesh(loose, (vertices) => void told.push(vertices))
+    const mesh = plateMesh(looseTriangles(5000), (vertices) => void told.push(vertices))
     expect(told.length).toBeGreaterThan(2)
     expect(told).toStrictEqual([...told].sort((a, b) => a - b))
     expect(told.at(-1)).toBe(mesh.vertices.length / 3)
+  })
 
+  it('stops when what it tells of its vertices throws', () => {
     const stop = new Error('stop')
     expect(() =>
-      plateMesh(loose, (vertices) => {
+      plateMesh(looseTriangles(5000), (vertices) => {
         if (vertices > 2000) throw stop
       }),
     ).toThrow(stop)

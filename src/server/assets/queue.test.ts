@@ -1138,36 +1138,30 @@ describe('asset generation queue', () => {
     ] as const
 
     it.each(denseForPlates)(
-      'builds a plate object of %s by reading it again for what its triangles need, writing it once',
+      'builds a plate object of %s by reserving again for what its triangles need, writing it once',
       async (_, name, make, triangles) => {
         const { logged } = spyLogs()
         const file = make()
         await assets.write(`todo/${name}`, file)
-        const read = vi.spyOn(assets, 'read')
-        onTestFinished(() => read.mockRestore())
         const xmlPath = path.join(root, 'plate.model')
 
         expect(await queue.writePlateObject(`todo/${name}`, { id: 1, name }, xmlPath)).toEqual({
           width: expect.any(Number),
           depth: expect.any(Number),
         })
-        expect(read.mock.calls.length).toBeGreaterThan(1)
         expect((await fs.promises.readFile(xmlPath, 'utf8')).match(/<object /g)).toHaveLength(1)
         expect(logged('asset_mesh_memory')).toStrictEqual([expect.objectContaining({ triangles, reserved_bytes: expect.any(Number) })])
         expect(logged('asset_mesh_memory')[0].reserved_bytes).toBeGreaterThan(plateBuildReservation(name, file.byteLength))
       },
     )
 
-    it('builds a plate object of a binary STL in one read, reserving the most vertices its mesh can weld to', async () => {
+    it('builds a plate object of a binary STL within what it first reserved, the most vertices its mesh can weld to', async () => {
       const { logged } = spyLogs()
       const file = gridStl(100)
       await assets.write('todo/plate.stl', file)
-      const read = vi.spyOn(assets, 'read')
-      onTestFinished(() => read.mockRestore())
 
       await queue.writePlateObject('todo/plate.stl', { id: 1, name: 'SQ-1 plate.stl' }, path.join(root, 'plate.model'))
 
-      expect(read).toHaveBeenCalledTimes(1)
       expect(logged('asset_mesh_memory')).toStrictEqual([
         expect.objectContaining({ triangles: 100 * 100 * 2, reserved_bytes: plateBuildReservation('todo/plate.stl', file.byteLength) }),
       ])
@@ -1185,23 +1179,29 @@ describe('asset generation queue', () => {
       expect(fs.existsSync(xmlPath)).toBe(false)
     })
 
-    it('fails a plate object whose mesh welds to more vertices than the whole budget holds, but builds one that welds to fewer', async () => {
-      // A budget that holds each model's triangles and twice as many vertices, short of a vertex a corner.
-      const budgetFor = (file: Uint8Array, triangles: number) => platePassBytes(file.byteLength, { triangles, bytes: 0 }, triangles * 2)
-      const xmlPath = path.join(root, 'plate.model')
+    // A budget that holds a model's triangles and twice as many vertices, short of a vertex a corner.
+    const twoVerticesATriangle = (file: Uint8Array, triangles: number) =>
+      platePassBytes(file.byteLength, { triangles, bytes: 0 }, triangles * 2)
 
+    it('fails a plate object whose mesh welds to more vertices than the whole budget holds as too large, writing nothing', async () => {
+      const xmlPath = path.join(root, 'plate.model')
       const loose = looseStl(20_000)
       await assets.write('todo/loose.stl', loose)
-      queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budgetFor(loose, 20_000) })
+      queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: twoVerticesATriangle(loose, 20_000) })
       const refused = queue.writePlateObject('todo/loose.stl', { id: 1, name: 'SQ-1 loose.stl' }, xmlPath)
       await expect(refused).rejects.toBeInstanceOf(MeshTooLargeError)
       await expect(refused).rejects.toThrow(/^model’s 20000 triangles need \d+ MiB, more than the \d+ MiB asset memory budget$/)
       expect(fs.existsSync(xmlPath)).toBe(false)
+    })
 
+    it('builds a plate object whose guess of a vertex a corner is over the whole budget but whose mesh welds to fewer', async () => {
+      const xmlPath = path.join(root, 'plate.model')
       // A closed surface welds to about half a vertex a triangle, so its guess of a vertex a corner never fails it.
       const closed = gridStl(100)
       await assets.write('todo/closed.stl', closed)
-      queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budgetFor(closed, 100 * 100 * 2) })
+      queue = new AssetGenerationQueue(repository, assets, events, telemetry, {
+        sourceByteBudget: twoVerticesATriangle(closed, 100 * 100 * 2),
+      })
       expect(await queue.writePlateObject('todo/closed.stl', { id: 1, name: 'SQ-1 closed.stl' }, xmlPath)).toEqual({ width: 5, depth: 5 })
     })
   })

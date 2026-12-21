@@ -19,12 +19,12 @@ export class MeshTooLargeError extends InvalidMeshError {
   }
 }
 
-/** A binary STL's header, its triangle count included, and its bytes a triangle: the densest an STL can be. */
+/** A binary STL's header, its triangle count included, and its bytes a triangle. */
 export const BINARY_STL_HEADER_BYTES = 84
 export const BINARY_STL_TRIANGLE_BYTES = 50
 
-/** The most triangles an STL file of this size can hold. */
-export function maxStlTriangles(bytes: number) {
+/** The most triangles a binary STL of this size can hold. A text STL can pack its facets tighter. */
+export function maxBinaryStlTriangles(bytes: number) {
   return Math.max(0, Math.floor((bytes - BINARY_STL_HEADER_BYTES) / BINARY_STL_TRIANGLE_BYTES))
 }
 
