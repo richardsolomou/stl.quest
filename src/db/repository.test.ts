@@ -148,6 +148,54 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     }
   })
 
+  it('reads the estimate rows of more requests than one statement binds, and counts each preset digest’s rows by outcome', async () => {
+    const profiles = { machine: '{}', process: '{}', filament: '{}' }
+    await repository.changeInventory('quotingPresets', () => [{ id: 'pla', name: 'PLA', engine: 'orcaslicer', profiles, digest: 'd' }])
+    const now = Date.now()
+    const choose: Parameters<DrizzleRepository['claimEstimateJob']>[0] = (candidates, presets, printers) =>
+      nextEstimateClaim(candidates, presets, new Map(printers.map((printer) => [printer.id, printer.printType])), now)
+    const estimated: string[] = []
+    for (const outcome of ['done', 'failed', 'claimed'] as const) {
+      estimated.push(
+        await repository.createRequest({
+          name: outcome,
+          fileName: 'a.stl',
+          filePath: `models/${outcome}.stl`,
+          quantity: 1,
+          ownerUserId: 'maker',
+        }),
+      )
+      await repository.claimEstimateJob(choose, { id: outcome, claimedAt: now, leaseExpiresAt: now + 60_000 })
+      if (outcome === 'done')
+        await repository.finishEstimateJob(outcome, () => ({
+          status: 'done',
+          seconds: 60,
+          grams: 2,
+          engineVersion: '2.5.4',
+          completedAt: now,
+        }))
+      if (outcome === 'failed')
+        await repository.finishEstimateJob(outcome, () => ({ status: 'failed', failureCode: 'timeout', completedAt: now }))
+    }
+    const unknown = Array.from({ length: 1_200 }, (_, index) => `missing-${index}`)
+
+    const jobs = await repository.estimateJobsFor([...unknown.slice(0, 600), ...estimated, ...unknown.slice(600), estimated[0]])
+    const counts = await repository.estimateJobCounts()
+
+    expect(jobs.map(({ id, requestId }) => ({ id, requestId })).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: 'claimed', requestId: estimated[2] },
+      { id: 'done', requestId: estimated[0] },
+      { id: 'failed', requestId: estimated[1] },
+    ])
+    expect(counts.sort((a, b) => a.status.localeCompare(b.status))).toEqual([
+      { presetId: 'pla', presetDigest: 'd', status: 'claimed', count: 1 },
+      { presetId: 'pla', presetDigest: 'd', status: 'done', count: 1 },
+      { presetId: 'pla', presetDigest: 'd', status: 'failed', failureCode: 'timeout', count: 1 },
+    ])
+    const otherRepository = await repository.scoped((await repository.createWorkspace({ id: 'maker' }, 'Other')).id)
+    expect([await otherRepository.estimateJobsFor(estimated), await otherRepository.estimateJobCounts()]).toEqual([[], []])
+  })
+
   it('gives up more exhausted claims at once than either database binds in one statement', async () => {
     const profiles = { machine: '{}', process: '{}', filament: '{}' }
     await repository.changeInventory('quotingPresets', () => [{ id: 'pla', name: 'PLA', engine: 'orcaslicer', profiles, digest: 'd' }])

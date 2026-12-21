@@ -6,6 +6,7 @@ import { DetailRow } from './DetailRow'
 import { PrintTypeBadge } from './PrintType'
 import { PrintEstimateDetails } from './PrintEstimate'
 import { RequestCostEstimate } from './RequestCostEstimate'
+import { RequestSlicerEstimate } from './RequestSlicerEstimate'
 import { RequestMaterialDetail } from './RequestMaterial'
 import { RequestActualCost } from './RequestActualCost'
 import { RequestCharge } from './RequestCharge'
@@ -115,6 +116,7 @@ export function RequestDetails({
           </DetailRow>
         )}
         <PrintEstimateDetails request={request} />
+        {showCost && <RequestSlicerEstimate requestId={request.id} />}
         {showCost && (
           <>
             <RequestCostEstimate request={request} />

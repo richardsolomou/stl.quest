@@ -3,6 +3,8 @@ import type { PublicQuoteRequest } from '../core/requestForm'
 import {
   getBoardSettings,
   getEstimateCalibration,
+  getRequestSlicerEstimate,
+  getSlicerEstimateReport,
   getPriceCalculatorSettings,
   getPublicModel,
   getPublicRequestForm,
@@ -58,6 +60,7 @@ import {
   getPlates,
   trackedRequest,
 } from '../server/fns'
+import { API_TOKEN_USE_RESOLUTION_MS } from '../core/apiTokens'
 import type { ElectricityPricePreset } from '../core/electricityPresets'
 import type { InventoryKind } from '../core/inventory'
 import type { FilamentPreset } from '../core/filamentPresets'
@@ -223,6 +226,12 @@ export const pendingOrdersQuery = (workspaceSlug: string) =>
 export const apiTokensQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['apiTokens', workspaceSlug], queryFn: () => getApiTokens({ data: { workspaceSlug } }) })
 export type ApiTokensView = Awaited<ReturnType<typeof getApiTokens>>
+/**
+ * The API tokens, read again each time a token's last use can move while a view shows whether a slicer worker is
+ * connected: a worker's calls update it without a workspace event, so realtime alone would leave the view stale.
+ */
+export const slicerWorkerTokensQuery = (workspaceSlug: string) =>
+  queryOptions({ ...apiTokensQuery(workspaceSlug), refetchInterval: API_TOKEN_USE_RESOLUTION_MS })
 export const spoolmanQuery = (workspaceSlug: string) =>
   queryOptions({ queryKey: ['spoolman', workspaceSlug], queryFn: () => getSpoolman({ data: { workspaceSlug } }) })
 export type SpoolmanView = Awaited<ReturnType<typeof getSpoolman>>
@@ -292,6 +301,20 @@ export const publicQuoteQuery = (workspaceSlug: string, input: PublicQuoteReques
     staleTime: (query) => (query.state.data?.status === 'rate-limited' ? 0 : Infinity),
     refetchInterval: (query) => (query.state.data?.status === 'rate-limited' ? query.state.data.retryAfterSeconds * 1000 : false),
     retry: false,
+  })
+export const slicerEstimateReportQuery = (workspaceSlug: string) =>
+  queryOptions({
+    queryKey: ['slicer-estimate-report', workspaceSlug],
+    queryFn: () => getSlicerEstimateReport({ data: { workspaceSlug } }),
+  })
+// A claim and a lease running out publish no workspace event, so an open request reads its estimate again while it waits.
+export const slicerEstimateRefetchInterval = (query: { state: { data?: { status: string } | null } }) =>
+  query.state.data?.status === 'waiting' || query.state.data?.status === 'slicing' ? API_TOKEN_USE_RESOLUTION_MS : false
+export const requestSlicerEstimateQuery = (workspaceSlug: string, id: string) =>
+  queryOptions({
+    queryKey: ['request-slicer-estimate', workspaceSlug, id],
+    queryFn: () => getRequestSlicerEstimate({ data: { workspaceSlug, id } }),
+    refetchInterval: slicerEstimateRefetchInterval,
   })
 export const estimateCalibrationQuery = (workspaceSlug: string) =>
   queryOptions({
@@ -368,6 +391,13 @@ function prefetchSettingsSection(queryClient: QueryClient, section: SettingsSect
       ]
     case 'pricing':
       return [prefetch(priceCalculatorSettingsQuery(workspaceSlug)), prefetch(estimateCalibrationQuery(workspaceSlug))]
+    case 'slicer-estimates':
+      return [
+        prefetch(quotingPresetsQuery(workspaceSlug)),
+        prefetch(slicerEstimateReportQuery(workspaceSlug)),
+        prefetch(printersQuery(workspaceSlug)),
+        prefetch(apiTokensQuery(workspaceSlug)),
+      ]
     case 'request-form':
       return [prefetch(requestFormSettingsQuery(workspaceSlug)), prefetch(requestFormCaptchaQuery(workspaceSlug))]
     case 'users':

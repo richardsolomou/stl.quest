@@ -136,6 +136,7 @@ import {
   calibratedPrinters,
   calibrateEstimates,
   calibrationReport,
+  estimateError,
   recordedPrints,
   type EstimateCalibration,
 } from './estimateCalibration'
@@ -157,6 +158,8 @@ import {
   estimateIsCurrent,
   estimateTarget,
   nextEstimateClaim,
+  presetEstimateReports,
+  requestSlicerEstimate,
   type EstimateFailure,
   type EstimateJob,
   type EstimateResult,
@@ -4203,6 +4206,52 @@ export class STLQuestService {
     const settings = await this.rates()
     const consumables = await this.consumables()
     return calibrationReport(await this.recordedPrints(consumables), await this.repository.listInventory('printers'), settings)
+  }
+
+  /**
+   * Each quoting preset's estimates for its current profiles, and how far they land from the recorded plates of the same
+   * prints beside the geometry estimate on those prints (see `presetEstimateReports`). Admin-only, as presets are.
+   */
+  async slicerEstimateReport(identity: Identity) {
+    this.requireAdmin(identity)
+    const settings = await this.rates()
+    const consumables = await this.consumables()
+    const printers = await this.repository.listInventory('printers')
+    const prints = await this.recordedPrints(consumables)
+    const calibration = calibrateEstimates(prints, printers, settings)
+    const filament = prints.filter(({ printType }) => printType === 'filament')
+    const jobs = await this.repository.estimateJobsFor(filament.map(({ requestId }) => requestId))
+    return {
+      presets: presetEstimateReports(
+        await this.repository.listInventory('quotingPresets'),
+        await this.repository.estimateJobCounts(),
+        jobs,
+        filament,
+        (compared) => estimateError(compared, settings, calibration),
+      ),
+    }
+  }
+
+  /** Where one request's slicer estimate stands (see `requestSlicerEstimate`), or null when nothing estimates it. */
+  async requestSlicerEstimate(id: string, identity: Identity) {
+    this.requireAdmin(identity)
+    const request = await this.requiredRequest(id)
+    const [job] = await this.repository.estimateJobsFor([id])
+    const printers = await this.repository.listInventory('printers')
+    const estimate = requestSlicerEstimate(
+      {
+        filePath: request.filePath,
+        meshPath: request.meshPath,
+        printerId: request.printerId,
+        requestedPrintType: request.requestedPrintType,
+        archived: request.archivedAt !== undefined,
+      },
+      job,
+      await this.repository.listInventory('quotingPresets'),
+      new Map(printers.map((printer) => [printer.id, printer.printType])),
+      Date.now(),
+    )
+    return estimate ?? null
   }
 
   /** The prints recorded plates measured for themselves, each in the density of the filament it names. */

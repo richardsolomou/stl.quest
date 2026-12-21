@@ -73,7 +73,13 @@ import { automaticallyAssignedPrinter, outstandingCopies } from '../core/printer
 import { normalizeBoardConfig } from '../core/visibility'
 import { activeItems, type InventoryItems, type InventoryKind, type UsageInventoryKind } from '../core/inventory'
 import type { QuotingPreset } from '../core/quotingPresets'
-import { ESTIMATE_CANDIDATE_LIMIT, type EstimateCandidate, type EstimateClaim, type EstimateJob } from '../core/slicerEstimates'
+import {
+  ESTIMATE_CANDIDATE_LIMIT,
+  type EstimateCandidate,
+  type EstimateClaim,
+  type EstimateJob,
+  type EstimateJobCount,
+} from '../core/slicerEstimates'
 import type { Consumable } from '../core/consumables'
 import type { Store } from '../core/stores'
 import { deletedItemKind, keepsDeletedName, NO_REFERENCES, withoutSupply, type InventoryReferences } from '../core/inventoryDeletion'
@@ -221,6 +227,8 @@ const USAGE_INSERT_BATCH = 500
 const STORE_LINES_PER_STATEMENT = 500
 /** Estimate claims given up per statement, for the same limit: a scan gathers them from every page it reads. */
 const ABANDONED_CLAIMS_PER_STATEMENT = 500
+/** Requests whose estimate rows are read per statement, for the same limit. */
+const ESTIMATE_JOBS_PER_READ = 500
 /** The usage-event column that names an item of each kind. */
 const usageInventoryFields = { printers: 'printerId', equipment: 'equipmentId', consumables: 'consumableId' } as const
 const UNRECORDED_PLATE = {
@@ -4076,6 +4084,45 @@ export class DrizzleRepository implements Repository {
         .returning()
       return stored && estimateJob(stored)
     })
+  }
+
+  /** The estimate rows of the named requests, read in batches well under either dialect's limit on bound parameters. */
+  async estimateJobsFor(requestIds: string[]) {
+    const workspaceId = await this.workspace()
+    const unique = [...new Set(requestIds)]
+    const jobs: EstimateJob[] = []
+    for (let start = 0; start < unique.length; start += ESTIMATE_JOBS_PER_READ) {
+      const rows = await this.database
+        .select()
+        .from(estimateJobs)
+        .where(
+          and(
+            eq(estimateJobs.workspaceId, workspaceId),
+            inArray(estimateJobs.requestId, unique.slice(start, start + ESTIMATE_JOBS_PER_READ)),
+          ),
+        )
+        .all()
+      jobs.push(...rows.map(estimateJob))
+    }
+    return jobs
+  }
+
+  /** How many estimate rows each preset digest has, by status and failure. */
+  async estimateJobCounts(): Promise<EstimateJobCount[]> {
+    const workspaceId = await this.workspace()
+    const rows = await this.database
+      .select({
+        presetId: estimateJobs.presetId,
+        presetDigest: estimateJobs.presetDigest,
+        status: estimateJobs.status,
+        failureCode: estimateJobs.failureCode,
+        count: count(),
+      })
+      .from(estimateJobs)
+      .where(eq(estimateJobs.workspaceId, workspaceId))
+      .groupBy(estimateJobs.presetId, estimateJobs.presetDigest, estimateJobs.status, estimateJobs.failureCode)
+      .all()
+    return rows.map(({ failureCode, ...row }) => ({ ...row, ...(failureCode !== null && { failureCode }) }))
   }
 
   /** A claimed request as it stands, with what a new claim would weigh it against. */
