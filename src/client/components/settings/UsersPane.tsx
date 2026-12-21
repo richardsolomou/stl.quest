@@ -285,7 +285,7 @@ function ChangeRoleDialog({ user, onDone }: { user: WorkspaceMember; onDone: () 
       {needsRoleReset(user) && (
         <p className="flex gap-2 text-sm text-muted-foreground">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-          <span className="ph-no-capture">{copy.role.unknownStored(user.workspaceRole ?? '')}</span>
+          <span className="ph-no-capture min-w-0 wrap-anywhere">{copy.role.unknownStored(user.workspaceRole ?? '')}</span>
         </p>
       )}
       <Field>
