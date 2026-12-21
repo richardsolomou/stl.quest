@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.47.1
+
+### Patch Changes
+
+- 2fca277: Generate a model's mesh, thumbnail and dimensions only from the file the print still has, so that an upload that replaces it mid-pass never gets the old model's assets or estimate.
+
 ## 2.47.0
 
 ### Minor Changes
