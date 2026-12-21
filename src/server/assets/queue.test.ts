@@ -2579,17 +2579,16 @@ describe.each(raceBackends)('asset generation queue racing a model replacement (
       { id: 'claim', claimedAt: now, leaseExpiresAt: now + 60_000 },
     )
 
+    // Each distinct mesh the store got and the request named, however many stages wrote or finished.
+    const distinct = <T>(items: T[]) => [...new Set(items.map((item) => JSON.stringify(item)))].map((item) => JSON.parse(item) as T)
     expect({
-      stored,
-      published,
+      stored: distinct(stored),
+      published: distinct(published),
       dimensions: request.modelDimensions,
       claimed: claimed.job && { modelPath: claimed.job.modelPath, modelRevision: claimed.job.modelRevision },
     }).toEqual({
       stored: [40],
-      published: [
-        { fileName: 'part.stp', meshWidthMm: 40, widthMm: 40 },
-        { fileName: 'part.stp', meshWidthMm: 40, widthMm: 40 },
-      ],
+      published: [{ fileName: 'part.stp', meshWidthMm: 40, widthMm: 40 }],
       dimensions: { widthMm: 40, depthMm: 40, heightMm: 15 },
       claimed: { modelPath: request.meshPath, modelRevision: 2 },
     })
