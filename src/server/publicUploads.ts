@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { Readable } from 'node:stream'
+import { Readable, Transform, pipeline } from 'node:stream'
 import { Server, type DataStore, type Upload } from '@tus/server'
 import { z } from 'zod'
 import { app } from './app'
@@ -132,21 +132,24 @@ export async function finishedGuestUpload(store: DataStore, uploadId: string) {
   } else {
     const readable = store as DataStore & { read?: (id: string) => Promise<Readable> | Readable }
     if (!readable.read) return undefined
-    source = await readable.read(upload.id)
+    const stored = await Promise.resolve()
+      .then(() => readable.read!(upload.id))
+      .catch(() => undefined)
+    if (!stored) return undefined
+    source = stored
   }
-  async function* bounded() {
-    let length = 0
-    try {
-      for await (const chunk of source) {
-        length += (chunk as Buffer).byteLength
-        if (length > size) throw new GuestUploadError(413, 'upload is larger than it declared')
-        yield chunk as Buffer
-      }
-    } finally {
-      source.destroy()
-    }
-  }
-  return { size, stream: Readable.toWeb(Readable.from(bounded())) as ReadableStream }
+  let length = 0
+  const limited = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      length += chunk.byteLength
+      if (length > size) done(new GuestUploadError(413, 'upload is larger than it declared'))
+      else done(null, chunk)
+    },
+  })
+  // The pipeline destroys the stored stream once the response is cancelled, fails, or passes the declared size, so a
+  // worker that disconnects mid-download holds no file or storage connection open.
+  pipeline(source, limited, () => {})
+  return { size, stream: Readable.toWeb(limited) as ReadableStream }
 }
 
 function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<ReturnType<typeof app>>, 'uploadDatastore' | 'uploadLocker'>) {

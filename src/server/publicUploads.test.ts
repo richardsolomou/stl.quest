@@ -508,3 +508,52 @@ describe('public form uploads', { timeout: 30_000 }, () => {
     })
   })
 })
+
+describe('a visitor’s finished upload as a slicer worker fetches it', () => {
+  /** A remote store whose upload of `size` bytes reads as `source`, as an S3 store does. */
+  function remoteStore(size: number, read: () => Promise<import('node:stream').Readable>) {
+    return { getUpload: async () => ({ id: 'up', size, offset: size, storage: { type: 's3' } }), read } as never
+  }
+
+  it('lets go of the stored stream once the worker stops reading, even mid-chunk', async () => {
+    const { Readable } = await import('node:stream')
+    const { finishedGuestUpload } = await import('./publicUploads')
+    // A storage connection that sends one chunk and then stalls, as a slow S3 read does.
+    const source = new Readable({ read() {} })
+    source.push(Buffer.from('solid'))
+    const upload = await finishedGuestUpload(
+      remoteStore(10, async () => source),
+      'up',
+    )
+    const reader = upload!.stream.getReader()
+
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe('solid')
+    const stalled = reader.read()
+    await reader.cancel()
+    await stalled
+    await vi.waitFor(() => expect(source.destroyed).toBe(true))
+  })
+
+  it('cuts the download off past the size the upload declared', async () => {
+    const { Readable } = await import('node:stream')
+    const { finishedGuestUpload } = await import('./publicUploads')
+    const source = Readable.from([Buffer.alloc(6), Buffer.alloc(6)])
+    const upload = await finishedGuestUpload(
+      remoteStore(10, async () => source),
+      'up',
+    )
+
+    await expect(new Response(upload!.stream).arrayBuffer()).rejects.toThrow()
+    expect(source.destroyed).toBe(true)
+  })
+
+  it('answers a stored upload that cannot be read as gone, with nothing thrown for the route to log', async () => {
+    const { finishedGuestUpload } = await import('./publicUploads')
+    const upload = await finishedGuestUpload(
+      remoteStore(10, async () => Promise.reject(new Error('read failed for /stored/path'))),
+      'up',
+    )
+
+    expect(upload).toBeUndefined()
+  })
+})

@@ -160,7 +160,9 @@ test('a proven preset prices a visitor’s public quote from the worker’s esti
     }).toPass()
     const link = (await page.getByText(/\/r\//).first().textContent())!.trim()
 
-    const visitor = await browser.newContext()
+    // Earlier specs on the same server leave this address's guest uploads held, up to its cap, so this visitor comes from
+    // an address of its own.
+    const visitor = await browser.newContext({ extraHTTPHeaders: { 'x-forwarded-for': '198.51.100.44' } })
     try {
       // The header may still read Saved from an earlier change, so wait for the page itself.
       await expect.poll(async () => (await visitor.request.get(link)).status()).toBe(200)
