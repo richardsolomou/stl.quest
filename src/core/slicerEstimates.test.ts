@@ -52,8 +52,12 @@ describe('estimateModelPath', () => {
     expect([
       estimateModelPath({ filePath: 'a/model.STL' }),
       estimateModelPath({ filePath: 'a/model.obj' }),
-      estimateModelPath({ filePath: 'a/part.step', meshPath: 'a/part.mesh.stl' }),
-    ]).toEqual(['a/model.STL', 'a/model.obj', 'a/part.mesh.stl'])
+      estimateModelPath({ filePath: 'a/part.step', meshPath: 'meshes/part.stl' }),
+    ]).toEqual(['a/model.STL', 'a/model.obj', 'meshes/part.stl'])
+  })
+
+  it('slices no mesh tessellated from another CAD model than the one the request has', () => {
+    expect(estimateModelPath({ filePath: 'a/second.step', meshPath: 'meshes/first.stl' })).toBeUndefined()
   })
 
   it('leaves out 3MF, a CAD model not tessellated yet, and a request without a model', () => {
