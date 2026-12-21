@@ -4516,6 +4516,63 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     })
   })
 
+  it('slices no mesh of the first model once a second upload that raced it is put on, and slices the new one once it is ready', async () => {
+    const profiles = { machine: '{}', process: '{}', filament: '{}' }
+    await repository.changeInventory('quotingPresets', () => [{ id: 'pla', name: 'PLA', engine: 'orcaslicer', profiles, digest: 'd' }])
+    const requestId = await repository.createRequest({
+      name: 'Linked',
+      sourceUrl: 'https://example.com/bracket',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    // Both uploads read the request while it had only a link, so neither names a model it replaces.
+    const attach = async (name: string) => {
+      const payload = {
+        kind: 'attach' as const,
+        uploadId: `${name}-upload`,
+        ownerId: 'owner',
+        requestId,
+        partPath: `uploads/${name}-upload.part`,
+        destinationPath: `todo/${name}.step`,
+        fileName: `${name}.step`,
+      }
+      await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
+      await repository.beginUploadOperation(name, payload)
+      await repository.completeAttachOperation(name, payload)
+    }
+    const setMesh = async (meshPath: string) =>
+      await repository.database.update(requests).set({ meshPath }).where(eq(requests.id, requestId)).run()
+    const now = Date.now()
+    const choose: Parameters<DrizzleRepository['claimEstimateJob']>[0] = (candidates, presets, printers) =>
+      nextEstimateClaim(candidates, presets, new Map(printers.map((printer) => [printer.id, printer.printType])), now)
+    const lease = { claimedAt: now, leaseExpiresAt: now + 60_000 }
+
+    await attach('first')
+    // The asset worker tessellates the first model.
+    await setMesh('meshes/first.stl')
+    await attach('second')
+    const replaced = await repository.database
+      .select({ meshPath: requests.meshPath, modelRevision: requests.modelRevision })
+      .from(requests)
+      .where(eq(requests.id, requestId))
+      .get()
+    // Were the first model's mesh still on the request, it would not be the second model's.
+    await setMesh('meshes/first.stl')
+    const beforeMesh = await repository.claimEstimateJob(choose, { id: 'stale-mesh', ...lease })
+    await setMesh('meshes/second.stl')
+    const claimed = await repository.claimEstimateJob(choose, { id: 'own-mesh', ...lease })
+
+    expect({
+      replaced,
+      beforeMesh,
+      claimed: claimed.job && { modelPath: claimed.job.modelPath, modelRevision: claimed.job.modelRevision },
+    }).toEqual({
+      replaced: { meshPath: null, modelRevision: 2 },
+      beforeMesh: { abandoned: 0 },
+      claimed: { modelPath: 'meshes/second.stl', modelRevision: 2 },
+    })
+  })
+
   it('keeps the model revision when a write puts the file name back without a model', async () => {
     const requestId = await repository.createRequest({
       name: 'Bracket',

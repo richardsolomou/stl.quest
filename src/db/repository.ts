@@ -4162,7 +4162,7 @@ export class DrizzleRepository implements Repository {
     }
   }
 
-  /** How many estimate rows each preset digest has, by status and failure. */
+  /** How many estimate rows each preset digest has, by status and failure, leaving out rows of no known model revision. */
   async estimateJobCounts(): Promise<EstimateJobCount[]> {
     const workspaceId = await this.workspace()
     const rows = await this.database
@@ -4174,7 +4174,7 @@ export class DrizzleRepository implements Repository {
         count: count(),
       })
       .from(estimateJobs)
-      .where(eq(estimateJobs.workspaceId, workspaceId))
+      .where(and(eq(estimateJobs.workspaceId, workspaceId), ne(estimateJobs.modelRevision, -1)))
       .groupBy(estimateJobs.presetId, estimateJobs.presetDigest, estimateJobs.status, estimateJobs.failureCode)
       .all()
     return rows.map(({ failureCode, ...row }) => ({ ...row, ...(failureCode !== null && { failureCode }) }))
@@ -6168,8 +6168,14 @@ export class DrizzleRepository implements Repository {
       if (completed) return completed
       const now = Date.now()
       // A replacement invalidates everything derived from the old mesh, so the request drops back to the
-      // state a fresh upload starts in and every generation stage is queued again.
-      const replacing = operation.payload.replaced !== undefined
+      // state a fresh upload starts in and every generation stage is queued again. An upload that read the request
+      // before another upload put a model on it carries no replacement, yet replaces that model here.
+      const current = await tx
+        .select({ filePath: requests.filePath })
+        .from(requests)
+        .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, operation.payload.requestId)))
+        .get()
+      const replacing = operation.payload.replaced !== undefined || !!current?.filePath
       const derived = {
         thumbnailPath: null,
         previewPath: null,

@@ -1,5 +1,5 @@
 import { API_TOKEN_USE_RESOLUTION_MS } from './apiTokens'
-import { isTessellatedFormat, modelFormat } from './assetKeys'
+import { isTessellatedFormat, meshKey, modelFormat } from './assetKeys'
 import { errorSpread, type EstimateError, type RecordedPrint } from './estimateCalibration'
 import { quotingPresetFor, type QuotingPreset } from './quotingPresets'
 import type { PrintType } from './types'
@@ -71,11 +71,15 @@ export type EstimateCandidate = {
   job?: EstimateJob
 }
 
-/** The asset a worker slices for a request: an STL or OBJ as uploaded, or a CAD model's tessellated STL. */
+/**
+ * The asset a worker slices for a request: an STL or OBJ as uploaded, or a CAD model's tessellated STL once it is the
+ * mesh of the model the request has now. A mesh kept from another file, as a request whose model was put on twice at once
+ * could have been left with, is never sliced for it.
+ */
 export function estimateModelPath(request: { filePath?: string; meshPath?: string }) {
   if (!request.filePath) return undefined
   const format = modelFormat(request.filePath)
-  if (isTessellatedFormat(format)) return request.meshPath
+  if (isTessellatedFormat(format)) return request.meshPath === meshKey(request.filePath) ? request.meshPath : undefined
   return format && SLICED_FORMATS.has(format) ? request.filePath : undefined
 }
 

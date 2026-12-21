@@ -108,6 +108,8 @@ describe.each(backends)('upgrading to verified model revisions (%s)', (dialect) 
       ownerUserId: 'maker',
     })
     const upgraded = await farm.estimateJobsFor(['copied', 'raced'])
+    // The admin counters count only estimates of a known model revision.
+    const counted = await farm.estimateJobCounts()
     // This release slices every model again, and records a plate of the one made after the upgrade.
     await sliceEverything(farm)
     await farm.createPlate({ id: 'plate-fresh', otherStuff: false, items: [{ requestId: fresh, copies: 1 }], createdAt: 3 })
@@ -144,6 +146,7 @@ describe.each(backends)('upgrading to verified model revisions (%s)', (dialect) 
       upgraded: upgraded
         .map(({ requestId, modelRevision }) => ({ requestId, modelRevision }))
         .sort((a, b) => a.requestId.localeCompare(b.requestId)),
+      counted,
       // The geometry fit reads every plate as the release before did.
       geometry: items
         .map(({ requestId, modelRevisionVerified }) => ({ requestId, modelRevisionVerified }))
@@ -155,6 +158,7 @@ describe.each(backends)('upgrading to verified model revisions (%s)', (dialect) 
         { requestId: 'copied', modelRevision: -1 },
         { requestId: 'raced', modelRevision: -1 },
       ],
+      counted: [],
       geometry: [
         { requestId: 'copied', modelRevisionVerified: false },
         { requestId: 'raced', modelRevisionVerified: false },
@@ -162,6 +166,64 @@ describe.each(backends)('upgrading to verified model revisions (%s)', (dialect) 
       ].sort((a, b) => a.requestId.localeCompare(b.requestId)),
       slicer: 1,
       compared: [fresh],
+    })
+  })
+
+  it('slices no mesh the release before kept from another model, and pairs a new plate once the model’s own mesh is ready', async () => {
+    await released()
+    // Two uploads that raced onto a request with only a link left it with the second model and the first one's mesh.
+    await backend.database.run(sql`
+      INSERT INTO requests (id, workspace_id, name, quantity, owner_user_id, tracking_token, created_at, updated_at, file_name, file_path, mesh_path, model_revision)
+      VALUES ('raced', 'farm', 'raced', 1, 'maker', 'token-raced', 1, 1, 'second.step', 'todo/second.step', 'meshes/first.stl', 2)
+    `)
+    await backend.initialize({ info: () => undefined, warn: () => undefined })
+    const farm = await repository.scoped('farm')
+    // This release prints the request and records the plate.
+    await farm.createPlate({ id: 'plate-raced', otherStuff: false, items: [{ requestId: 'raced', copies: 1 }], createdAt: 3 })
+    await farm.recordPlate('plate-raced', 4, () => ({
+      recording: {
+        transactionId: 'tx-raced',
+        source: 'file',
+        unit: 'g',
+        minutes: 60,
+        overheadAmount: 0,
+        otherAmount: 0,
+        method: 'measured',
+        recordedAt: 4,
+      },
+      items: [{ requestId: 'raced', copies: 1, amount: 20, minutes: 60 }],
+      events: [],
+      superseded: [],
+    }))
+    const compared = async () => {
+      const ids: string[] = []
+      presetEstimateReports(
+        await farm.listInventory('quotingPresets'),
+        await farm.estimateJobCounts(),
+        await farm.estimateJobsFor(['raced']),
+        recordedPrints(await farm.recordedPlateItems(10)),
+        (prints) => {
+          ids.push(...prints.map(({ requestId }) => requestId))
+          return { prints: prints.length }
+        },
+      )
+      return ids
+    }
+
+    await sliceEverything(farm)
+    const staleMesh = { jobs: (await farm.estimateJobsFor(['raced'])).length, compared: await compared() }
+    // The asset worker tessellates the model the request has.
+    await backend.database.run(sql`UPDATE requests SET mesh_path = 'meshes/second.stl' WHERE id = 'raced'`)
+    await sliceEverything(farm)
+
+    expect({
+      staleMesh,
+      jobs: (await farm.estimateJobsFor(['raced'])).map(({ modelPath, modelRevision }) => ({ modelPath, modelRevision })),
+      compared: await compared(),
+    }).toEqual({
+      staleMesh: { jobs: 0, compared: [] },
+      jobs: [{ modelPath: 'meshes/second.stl', modelRevision: 2 }],
+      compared: ['raced'],
     })
   })
 
