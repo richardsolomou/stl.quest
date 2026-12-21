@@ -6157,6 +6157,9 @@ export class DrizzleRepository implements Repository {
 
   async completeAttachOperation(id: string, payload: AttachOperation) {
     return await this.database.transaction(async (tx) => {
+      // A live completion and a start-up replay of the same upload can run at once. Under the lock the second reads the
+      // upload the first completed, rather than putting the model on again and starting another model revision.
+      await this.lockWorkspace(tx, await this.workspace())
       const operation = await this.operationForCompletion(tx, id, 'attach')
       if (!operation) throw new Error('attach operation is missing')
       const normalizedPayload = JSON.parse(JSON.stringify(payload)) as AttachOperation
