@@ -62,6 +62,24 @@ describe('plateMesh', () => {
     expect(performance.now() - started).toBeLessThan(1000)
   })
 
+  it('tells how many vertices it holds before each of its tables grows and before its final copies, and stops when told to', () => {
+    // Triangles sharing no corners, so the vertices outgrow the tables' first sizes.
+    const loose = new Float32Array(5000 * 9)
+    for (let index = 0; index < 5000; index++) loose.set([index * 2, 0, 0, index * 2 + 1, 0, 0, index * 2, 1, 0], index * 9)
+    const told: number[] = []
+    const mesh = plateMesh(loose, (vertices) => void told.push(vertices))
+    expect(told.length).toBeGreaterThan(2)
+    expect(told).toStrictEqual([...told].sort((a, b) => a - b))
+    expect(told.at(-1)).toBe(mesh.vertices.length / 3)
+
+    const stop = new Error('stop')
+    expect(() =>
+      plateMesh(loose, (vertices) => {
+        if (vertices > 2000) throw stop
+      }),
+    ).toThrow(stop)
+  })
+
   it('treats negative zero as zero', () => {
     const signed = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, -0, 0, 0, 0, 1, 0, 1, 0, 0])
     expect(plateMesh(signed).vertices.length / 3).toBe(3)

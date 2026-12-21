@@ -6,6 +6,9 @@ import {
   assetGenerationCoverage,
   assetGenerationReservation,
   meshPassBytes,
+  plateBuildReservation,
+  plateMeshMaxVertices,
+  platePassBytes,
   PREVIEW_ENCODING_BYTES,
   PREVIEW_MIN_BYTES,
   PREVIEW_MIN_TRIANGLES,
@@ -99,4 +102,16 @@ it('covers with a model’s reservation every byte the reservation was made for,
   }
   // Less than a CAD model's bound covers none of it.
   expect(assetGenerationCoverage('part.step', 64 * MB)).toBe(0)
+})
+
+it('reserves for a plate build of an STL the most its triangles can weld to, and for a 3MF or OBJ what a measurement does', () => {
+  // A binary STL's 84-byte header and 50 bytes a triangle bound its triangles.
+  for (const triangles of [1000, 500_000, 5_000_000]) {
+    const bytes = 84 + triangles * 50
+    expect(plateBuildReservation('todo/part.stl', bytes)).toBe(
+      platePassBytes(bytes, { triangles, bytes: 0 }, plateMeshMaxVertices(triangles)),
+    )
+  }
+  for (const name of ['todo/part.3mf', 'todo/part.obj'])
+    expect(plateBuildReservation(name, 10 * MB)).toBe(assetGenerationReservation(name, 10 * MB, false))
 })

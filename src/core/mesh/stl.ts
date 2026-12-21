@@ -19,6 +19,15 @@ export class MeshTooLargeError extends InvalidMeshError {
   }
 }
 
+/** A binary STL's header, its triangle count included, and its bytes a triangle: the densest an STL can be. */
+export const BINARY_STL_HEADER_BYTES = 84
+export const BINARY_STL_TRIANGLE_BYTES = 50
+
+/** The most triangles an STL file of this size can hold. */
+export function maxStlTriangles(bytes: number) {
+  return Math.max(0, Math.floor((bytes - BINARY_STL_HEADER_BYTES) / BINARY_STL_TRIANGLE_BYTES))
+}
+
 export function parseStl(file: Uint8Array): Float32Array {
   const binary = parseBinaryPositions(file)
   if (binary) return binary
@@ -46,16 +55,16 @@ export function parseStl(file: Uint8Array): Float32Array {
 // Reject a file that the loader would read as binary when its header declares more triangles
 // than the file holds.
 export function assertBinaryStlFits(file: Uint8Array): void {
-  if (file.byteLength < 84 || isAsciiStl(file)) return
+  if (file.byteLength < BINARY_STL_HEADER_BYTES || isAsciiStl(file)) return
   const triangleCount = new DataView(file.buffer, file.byteOffset, file.byteLength).getUint32(80, true)
-  if (84 + triangleCount * 50 > file.byteLength) throw truncatedBinary()
+  if (BINARY_STL_HEADER_BYTES + triangleCount * BINARY_STL_TRIANGLE_BYTES > file.byteLength) throw truncatedBinary()
 }
 
 function parseBinaryPositions(file: Uint8Array): Float32Array | undefined {
-  if (file.byteLength < 84) return undefined
+  if (file.byteLength < BINARY_STL_HEADER_BYTES) return undefined
   const view = new DataView(file.buffer, file.byteOffset, file.byteLength)
   const triangleCount = view.getUint32(80, true)
-  const expected = 84 + triangleCount * 50
+  const expected = BINARY_STL_HEADER_BYTES + triangleCount * BINARY_STL_TRIANGLE_BYTES
   if (expected !== file.byteLength) {
     // The header declares more triangle data than the buffer holds, yet the bytes are
     // binary rather than text: a truncated or corrupt binary STL. Fail with a controlled error
@@ -73,7 +82,7 @@ function parseBinaryPositions(file: Uint8Array): Float32Array | undefined {
   let maxY = -Infinity
   let maxZ = -Infinity
   for (let triangle = 0; triangle < triangleCount; triangle++) {
-    let source = 84 + triangle * 50 + 12
+    let source = BINARY_STL_HEADER_BYTES + triangle * BINARY_STL_TRIANGLE_BYTES + 12
     let target = triangle * 9
     for (let vertex = 0; vertex < 3; vertex++) {
       const x = view.getFloat32(source, true)
@@ -123,7 +132,7 @@ function keyword(text: string, anchor: string) {
 
 // Same test as STLLoader: a text STL whose size doesn't match a binary header names its solid within the first bytes.
 function isAsciiStl(file: Uint8Array) {
-  if (file.byteLength < 84) return false
+  if (file.byteLength < BINARY_STL_HEADER_BYTES) return false
   for (let offset = 0; offset < 5; offset++) if (startsWith(file, SOLID.bytes, offset)) return true
   return false
 }
