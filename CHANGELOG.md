@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.47.0
+
+### Minor Changes
+
+- a0ea44d: Show every stage as its own column side by side on a desktop board, so that empty stages keep their place and the whole workflow reads left to right without stages stacked under one another.
+
 ## 2.46.3
 
 ### Patch Changes
