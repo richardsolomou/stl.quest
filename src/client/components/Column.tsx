@@ -59,7 +59,6 @@ const shelfItemKey = (item: ShelfItem) => (item.type === 'entry' ? item.entry.ke
 export function Column({
   status,
   layout,
-  className,
   detail,
   empty,
   total,
@@ -106,8 +105,6 @@ export function Column({
 }: {
   status: StatusId
   layout: ZoneLayout
-  /** Placement on the board's grid. */
-  className?: string
   detail?: ReactNode
   /** What the stage shows while it holds nothing, saying what lands there; filtered boards show a plain line instead. */
   empty?: ReactNode
@@ -362,23 +359,14 @@ export function Column({
   return (
     <div
       ref={laneRef}
-      className={cn(
-        'column-lane zone flex min-h-0 min-w-0 snap-start flex-col',
-        (layout === 'rail' || layout === 'stations') && '@min-[960px]:flex-none',
-        className,
-      )}
+      className="column-lane zone flex min-h-0 min-w-0 snap-start flex-col"
       data-status={status}
       data-stage={status}
       data-layout={layout}
     >
-      <header
-        className={cn(
-          'flex min-w-0 items-center gap-2 pb-2',
-          // The rail and stations share the centre column's scroll, so each heading pins until its own zone scrolls past.
-          (layout === 'rail' || layout === 'stations') &&
-            '@min-[960px]:sticky @min-[960px]:top-0 @min-[960px]:z-10 @min-[960px]:bg-background',
-        )}
-      >
+      {/* The heading reserves the same thin scrollbar gutter as the body below it, so both share a right edge; the padding pulled
+          back by the negative margin keeps the focus ring inside the clip. */}
+      <header className="app-scrollbar -mt-1 -ml-1 flex min-w-0 items-center gap-2 overflow-hidden [scrollbar-gutter:stable] px-1 pt-1 pb-2">
         <h2 className="shrink-0">
           <button
             type="button"
@@ -405,10 +393,8 @@ export function Column({
           'column-body app-scrollbar relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain [scrollbar-gutter:stable] rounded-lg transition-[background-color]',
           layout !== 'rail' && layout !== 'stations' && 'virtualized px-1',
           layout === 'rail' &&
-            'gap-3 px-1 pb-2 @min-[960px]:flex-row @min-[960px]:flex-wrap @min-[960px]:items-start @min-[960px]:gap-x-4 @min-[960px]:gap-y-8 @min-[960px]:px-3 @min-[960px]:pt-6 @min-[960px]:pb-4',
-          layout === 'stations' && 'gap-3 p-0.5',
-          // On the wide pass the centre column scrolls the rail and the stations together, so neither scrolls on its own.
-          (layout === 'rail' || layout === 'stations') && '@min-[960px]:overflow-visible',
+            'gap-3 px-1 pb-2 @min-[1200px]:flex-row @min-[1200px]:flex-wrap @min-[1200px]:items-start @min-[1200px]:gap-x-4 @min-[1200px]:gap-y-8 @min-[1200px]:px-3 @min-[1200px]:pt-6 @min-[1200px]:pb-4',
+          layout === 'stations' && '@container/stations gap-3 p-0.5',
           isOver && 'bg-(--stage)/10 outline-2 -outline-offset-2 outline-(--stage) outline-dashed',
         )}
       >
@@ -456,8 +442,8 @@ export function Column({
               className={cn(
                 railStretch,
                 index === 0
-                  ? '@min-[960px]:max-w-[16rem] @min-[960px]:flex-[1_1_13rem]'
-                  : '@min-[960px]:max-w-[11rem] @min-[960px]:flex-[1_1_9.5rem]',
+                  ? '@min-[1200px]:max-w-[16rem] @min-[1200px]:flex-[1_1_13rem]'
+                  : '@min-[1200px]:max-w-[11rem] @min-[1200px]:flex-[1_1_9.5rem]',
               )}
             >
               {renderCard(entry, index === 0 ? 'lead' : 'ticket', index + 1)}
@@ -486,8 +472,8 @@ export function Column({
           </div>
         )}
         {layout === 'stations' && stations && stations.length > 0 && (
-          // Two printers or more sit two to a row on a wide pass; a lone printer takes the whole column and lays its jobs out across it.
-          <div className={cn('grid items-start gap-3', stations.length > 1 && '@min-[1300px]:grid-cols-2')}>
+          // Two printers or more sit two to a row once the printing column itself is wide; a lone printer takes the whole column.
+          <div className={cn('grid items-start gap-3', stations.length > 1 && '@min-[30rem]/stations:grid-cols-2')}>
             {stations.map((station) => {
               const copies = station.entries.reduce((sum, entry) => sum + entry.count, 0)
               const name = station.printer?.name ?? pass.unassigned

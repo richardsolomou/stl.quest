@@ -12,9 +12,9 @@ export const config = {
   workDirectory: path.join(captureDirectory, '.work'),
 }
 
-// The viewport is the board at a common laptop size; `scale` delivers it at the README's display width, and `speed`
-// compresses the still gaps Playwright leaves around each action.
-export const scene = { width: 1440, height: 900, scale: '1200:-1', speed: 1.3 } as const
+// The viewport is the narrowest common desktop size that fits all five board columns without scrolling sideways; `scale`
+// delivers it at the README's display width, and `speed` compresses the still gaps Playwright leaves around each action.
+export const scene = { width: 1680, height: 1050, scale: '1200:-1', speed: 1.3 } as const
 
 export async function signIn(page: Page, settle = 4_000) {
   await page.goto(config.baseUrl, { waitUntil: 'networkidle' })

@@ -394,7 +394,7 @@ export function RequestCard({
           />
           <span
             aria-hidden="true"
-            className="absolute -top-3 left-1/2 hidden h-4 w-8 -translate-x-1/2 rounded-[3px] border border-foreground/25 bg-rail @min-[960px]:block"
+            className="absolute -top-3 left-1/2 hidden h-4 w-8 -translate-x-1/2 rounded-[3px] border border-foreground/25 bg-rail @min-[1200px]:block"
           />
           <span className="flex flex-col">
             {/* The thumbnail floats so the name flows around it, and a word too long to sit beside it drops below whole. The
