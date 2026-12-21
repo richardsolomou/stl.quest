@@ -1717,11 +1717,9 @@ export const settings: typeof en = {
       noPreset:
         'Ajoutez d’abord un préréglage pour toute imprimante : le formulaire public ne choisit aucune imprimante et estime donc avec celui-ci.',
       fewPrints: (preset: string, prints: number, needed: number) =>
-        `${preset} est mesuré sur ${prints} des ${needed} impressions enregistrées dont il a besoin avant de calculer les prix publics. D’ici là, le formulaire calcule à partir de la géométrie.`,
+        `${preset} est comparé à l’estimation géométrique sur ${prints} des ${needed} impressions enregistrées dont il a besoin avant de calculer les prix publics. D’ici là, le formulaire calcule à partir de la géométrie.`,
       lessAccurate: (preset: string, measure: string) =>
         `${preset} s’écarte davantage sur ${measure} que l’estimation géométrique sur les mêmes impressions, le formulaire continue donc de calculer à partir de la géométrie.`,
-      noComparison: (preset: string, measure: string) =>
-        `${preset} n’a aucune estimation géométrique de ${measure} sur ses impressions enregistrées à laquelle se comparer, il ne calcule donc pas encore les prix publics.`,
       measures: { minutes: 'le temps d’impression', material: 'le filament' },
     },
     failures: {

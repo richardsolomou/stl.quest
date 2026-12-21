@@ -26,6 +26,7 @@ const report = {
     slicer: { prints: 3, minutes: { median: 0.06, p90: 0.12 }, material: { median: 0.03, p90: 0.08 } },
     geometry: { prints: 3, minutes: { median: 0.31, p90: 0.6 }, material: { median: 0.12, p90: 0.2 } },
   },
+  paired: { minutes: { prints: 3, slicer: 0.06, geometry: 0.31 }, material: { prints: 3, slicer: 0.03, geometry: 0.12 } },
 }
 
 /** A read that failed, as the query cache holds it once its fetch gave up. */

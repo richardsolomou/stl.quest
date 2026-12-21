@@ -81,8 +81,15 @@ const reports: PresetEstimateReport[] = [
       slicer: { prints: 5, minutes: { median: 0.06, p90: 0.12 }, material: { median: 0.03, p90: 0.08 } },
       geometry: { prints: 5, minutes: { median: 0.31, p90: 0.6 }, material: { median: 0.12, p90: 0.2 } },
     },
+    paired: { minutes: { prints: 5, slicer: 0.06, geometry: 0.31 }, material: { prints: 5, slicer: 0.03, geometry: 0.12 } },
   },
-  { presetId: 'any', estimated: 0, failed: {}, accuracy: { slicer: { prints: 0 }, geometry: { prints: 0 } } },
+  {
+    presetId: 'any',
+    estimated: 0,
+    failed: {},
+    accuracy: { slicer: { prints: 0 }, geometry: { prints: 0 } },
+    paired: { minutes: { prints: 0 }, material: { prints: 0 } },
+  },
 ]
 const fewPrints: PublicQuoteGate = { status: 'few_prints', presetId: 'any', prints: 0 }
 const token = (extra: Partial<ApiToken>): ApiToken => ({
@@ -218,13 +225,10 @@ describe('SlicerEstimatesPane', () => {
       'Add a preset for any printer first: the public form picks no printer, so it estimates with that one.',
     )
     expect(await gateLine({ enabled: true, gate: { status: 'few_prints', presetId: 'any', prints: 3 } })).toBe(
-      'Any PLA is measured on 3 of the 5 recorded prints it needs before it prices public quotes. Until then the form prices from geometry.',
+      'Any PLA is compared with the geometry estimate on 3 of the 5 recorded prints it needs before it prices public quotes. Until then the form prices from geometry.',
     )
     expect(await gateLine({ enabled: true, gate: { status: 'less_accurate', presetId: 'any', measure: 'material' } })).toBe(
       'Any PLA lands further off on filament than the geometry estimate does on the same prints, so the form keeps pricing from geometry.',
-    )
-    expect(await gateLine({ enabled: true, gate: { status: 'no_comparison', presetId: 'any', measure: 'minutes' } })).toBe(
-      'Any PLA has no geometry estimate of print time on its recorded prints to compare with, so it does not price public quotes yet.',
     )
     expect(await gateLine({ enabled: false, gate: { status: 'ready', presetId: 'any' } })).toBe(
       'Any PLA is ready: on recorded plates it lands no further off than the geometry estimate.',

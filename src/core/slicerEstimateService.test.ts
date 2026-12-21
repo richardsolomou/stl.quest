@@ -519,6 +519,8 @@ describe('slicer estimates', () => {
             slicer: { prints: 1, minutes: { median: 0.2, p90: 0.2 }, material: { median: 0.2, p90: 0.2 } },
             geometry: expect.objectContaining({ prints: 1 }),
           },
+          // The model was never measured, so geometry has no figure for the print to pair with.
+          paired: { minutes: { prints: 0 }, material: { prints: 0 } },
         },
       ])
     })
@@ -558,6 +560,11 @@ describe('slicer estimates', () => {
       expect(report.accuracy).toEqual({
         slicer: { prints: 1, minutes: { median: 0.2, p90: 0.2 }, material: { median: 0.2, p90: 0.2 } },
         geometry: alone.error.calibrated,
+      })
+      // The one print both measured pairs the two medians.
+      expect(report.paired).toEqual({
+        minutes: { prints: 1, slicer: 0.2, geometry: alone.error.calibrated.minutes!.median },
+        material: { prints: 1, slicer: 0.2, geometry: alone.error.calibrated.material!.median },
       })
     })
 

@@ -136,7 +136,7 @@ import {
   calibratedPrinters,
   calibrateEstimates,
   calibrationReport,
-  heldOutEstimateError,
+  heldOutPrintErrors,
   recordedPrints,
   type EstimateCalibration,
 } from './estimateCalibration'
@@ -4396,7 +4396,7 @@ export class STLQuestService {
       await this.repository.estimateJobCounts(),
       jobs,
       filament,
-      (compared) => heldOutEstimateError(prints, compared, printers, settings),
+      (compared) => heldOutPrintErrors(prints, compared, printers, settings),
     )
   }
 
