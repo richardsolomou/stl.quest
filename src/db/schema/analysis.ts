@@ -48,6 +48,8 @@ export const estimateJobs = sqliteTable(
     presetId: text('preset_id').notNull(),
     presetDigest: text('preset_digest').notNull(),
     modelPath: text('model_path').notNull(),
+    /** The request's model revision at the claim: the estimate describes that model, and is stale once the request has another. */
+    modelRevision: integer('model_revision').notNull().default(0),
     status: text({ enum: ['claimed', 'done', 'failed'] }).notNull(),
     attempts: integer().notNull(),
     claimedAt: integer('claimed_at').notNull(),

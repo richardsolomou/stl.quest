@@ -2401,8 +2401,7 @@ export class STLQuestService {
     if (job.leaseExpiresAt <= Date.now()) throw new Response(this.text.api.estimateLeaseExpired, { status: 409 })
     const printTypes = new Map(current.printers.map((printer) => [printer.id, printer.printType]))
     const target = current.request && estimateTarget(current.request, current.presets, printTypes)
-    if (!target || !estimateIsCurrent(job, target.preset, target.modelPath))
-      throw new Response(this.text.api.estimateStale, { status: 409 })
+    if (!target || !estimateIsCurrent(job, target)) throw new Response(this.text.api.estimateStale, { status: 409 })
     return target.preset
   }
 
@@ -4234,18 +4233,12 @@ export class STLQuestService {
   /** Where one request's slicer estimate stands (see `requestSlicerEstimate`), or null when nothing estimates it. */
   async requestSlicerEstimate(id: string, identity: Identity) {
     this.requireAdmin(identity)
-    const request = await this.requiredRequest(id)
-    const [job] = await this.repository.estimateJobsFor([id])
+    const read = await this.repository.requestEstimate(id)
+    if (!read) throw new Response(this.text.access.notFound, { status: 404 })
     const printers = await this.repository.listInventory('printers')
     const estimate = requestSlicerEstimate(
-      {
-        filePath: request.filePath,
-        meshPath: request.meshPath,
-        printerId: request.printerId,
-        requestedPrintType: request.requestedPrintType,
-        archived: request.archivedAt !== undefined,
-      },
-      job,
+      read.request,
+      read.job,
       await this.repository.listInventory('quotingPresets'),
       new Map(printers.map((printer) => [printer.id, printer.printType])),
       Date.now(),

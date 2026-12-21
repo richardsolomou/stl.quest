@@ -32,6 +32,12 @@ Commit the generated files under both `drizzle/` and `drizzle-postgres/`.
 
 SQLite migrations run with foreign keys disabled, then `PRAGMA foreign_key_check` verifies the result. Before applying pending SQLite migrations at startup, STL Quest creates a backup automatically. For risky changes, test an upgrade against a copy of an existing `data-dev` database, never the original.
 
+## Triggers
+
+drizzle-kit neither generates nor tracks triggers, so a trigger is SQL added by hand to a migration in each dialect. A SQLite migration that rebuilds a table drops its triggers; recreate them in that migration.
+
+- `requests_model_revision` raises `requests.model_revision` on every statement that writes `file_name`, since only putting a model on a request writes it. Plates and slicer estimates count only against the revision they were made from, so the raise must hold for every writer, older releases included. Never write `file_name` without changing the model; lock a request row by writing another column to itself.
+
 ## Repository methods
 
 Every repository method that reads or writes workspace-owned data must filter through `this.workspace()`. The `Repository` interface in `src/core/types.ts` intentionally has no workspace parameter. Workspace callers receive a repository already limited by `DrizzleRepository.scoped(workspaceId)`; bootstrap and deployment-wide methods remain global.

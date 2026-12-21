@@ -42,7 +42,11 @@ export const requests = sqliteTable(
     modelHeightMm: real('model_height_mm'),
     modelVolumeMm3: real('model_volume_mm3'),
     modelSurfaceAreaMm2: real('model_surface_area_mm2'),
-    /** Rises with each model uploaded to the request, so a plate item can tell whether it printed the one it has now. */
+    /**
+     * Rises with each model the request gets, uploaded or copied, first or replacing, so a plate item or estimate can tell
+     * whether it describes the one it has now. The `requests_model_revision` trigger raises it on every write of
+     * `file_name`, whichever release makes it.
+     */
     modelRevision: integer('model_revision').notNull().default(0),
     estimatedMaterialOverride: real('estimated_material_override'),
     estimatedPrintMinutesOverride: real('estimated_print_minutes_override'),

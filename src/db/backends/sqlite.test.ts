@@ -12,7 +12,51 @@ describe('SQLiteBackend', () => {
     expect({
       foreignKeys: (await backend.database.get<{ foreign_keys: number }>(sql`PRAGMA foreign_keys`))?.foreign_keys,
       migrations: (await backend.database.get<{ count: number }>(sql`SELECT count(*) count FROM __drizzle_migrations`))?.count,
-    }).toEqual({ foreignKeys: 1, migrations: 76 })
+    }).toEqual({ foreignKeys: 1, migrations: 77 })
+    backend.close()
+  })
+
+  it('keeps the estimates and model revisions the release before wrote, and counts that release’s model writes', async () => {
+    const backend = new SQLiteBackend(createDatabase(':memory:'))
+    await backend.migrateSchema('plate_model_revision')
+    // Raw SQL, as the release before estimate revisions stored them: one request replaced once, one never.
+    await backend.database.run(sql`INSERT INTO organization (id, name, slug, "createdAt") VALUES ('farm', 'Farm', 'farm', '2026-12-01')`)
+    await backend.database.run(sql`
+      INSERT INTO requests (id, workspace_id, name, quantity, tracking_token, created_at, updated_at, contact_name, contact_email, file_name, file_path, model_revision)
+      VALUES
+        ('replaced', 'farm', 'Replaced', 1, 'token-replaced', 1, 1, 'Ada', 'ada@example.com', 'a.stl', 'todo/a.stl', 1),
+        ('original', 'farm', 'Original', 1, 'token-original', 1, 1, 'Ada', 'ada@example.com', 'b.stl', 'todo/b.stl', 0)
+    `)
+    await backend.database.run(sql`
+      INSERT INTO quoting_presets (workspace_id, id, position, name, engine, machine_profile, process_profile, filament_profile, digest, created_at, updated_at)
+      VALUES ('farm', 'pla', 0, 'PLA', 'orcaslicer', '{}', '{}', '{}', 'd', 1, 1)
+    `)
+    await backend.database.run(sql`
+      INSERT INTO estimate_jobs (workspace_id, id, request_id, preset_id, preset_digest, model_path, status, attempts, claimed_at, lease_expires_at, seconds, grams)
+      VALUES
+        ('farm', 'job-replaced', 'replaced', 'pla', 'd', 'todo/a.stl', 'done', 1, 2, 3, 600, 5),
+        ('farm', 'job-original', 'original', 'pla', 'd', 'todo/b.stl', 'done', 1, 2, 3, 600, 5)
+    `)
+
+    await backend.migrateSchema()
+    // That release, run again after a rollback: it replaces a model and moves another between stages.
+    await backend.database.run(sql`UPDATE requests SET file_name = 'b.stl', file_path = 'todo/b.stl', updated_at = 4 WHERE id = 'original'`)
+    await backend.database.run(sql`UPDATE requests SET file_path = 'done/a.stl', updated_at = 4 WHERE id = 'replaced'`)
+
+    expect({
+      // Each estimate reads as made for the first revision, so the replaced request's is sliced again.
+      jobs: await backend.database.all(sql`SELECT id, model_revision FROM estimate_jobs ORDER BY id`),
+      requests: await backend.database.all(sql`SELECT id, model_revision FROM requests ORDER BY id`),
+    }).toEqual({
+      jobs: [
+        { id: 'job-original', model_revision: 0 },
+        { id: 'job-replaced', model_revision: 0 },
+      ],
+      requests: [
+        { id: 'original', model_revision: 1 },
+        { id: 'replaced', model_revision: 1 },
+      ],
+    })
     backend.close()
   })
 

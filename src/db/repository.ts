@@ -2452,10 +2452,11 @@ export class DrizzleRepository implements Repository {
       const request = and(eq(requests.workspaceId, workspaceId), eq(requests.id, id))
       // The jobs check runs as its own statement once this holds the request row, so it reads a replacement that committed
       // while this waited; Postgres re-checks only the locked row itself, not a subquery, when a waiting update resumes.
+      // It writes `updated_at` to itself, never `file_name`, whose write starts a new model revision.
       if (pass)
         await tx
           .update(requests)
-          .set({ fileName: sql`${requests.fileName}` })
+          .set({ updatedAt: sql`${requests.updatedAt}` })
           .where(request)
           .run()
       return await tx
@@ -3386,6 +3387,7 @@ export class DrizzleRepository implements Repository {
         otherAmount: plates.otherAmount,
         plateMinutes: plates.minutes,
         requestId: plateItems.requestId,
+        modelRevision: plateItems.modelRevision,
         copies: plateItems.copies,
         amount: plateItems.amount,
         minutes: plateItems.minutes,
@@ -4005,14 +4007,16 @@ export class DrizzleRepository implements Repository {
           .where(and(eq(estimateJobs.workspaceId, workspaceId), inArray(estimateJobs.id, batch), eq(estimateJobs.status, 'claimed')))
           .run()
       if (!chosen.claim) return { abandoned: chosen.abandoned.length }
-      const { requestId, presetId, presetDigest, modelPath, attempts } = chosen.claim
+      const { requestId, presetId, presetDigest, modelPath, modelRevision, attempts } = chosen.claim
       await tx
         .delete(estimateJobs)
         .where(and(eq(estimateJobs.workspaceId, workspaceId), eq(estimateJobs.requestId, requestId)))
         .run()
+      // The revision was read under the workspace lock, which a model's attach also takes, so it names the model at
+      // `modelPath` now; an attach that follows deletes this claim.
       const [row] = await tx
         .insert(estimateJobs)
-        .values({ workspaceId, requestId, presetId, presetDigest, modelPath, status: 'claimed', attempts, ...claim })
+        .values({ workspaceId, requestId, presetId, presetDigest, modelPath, modelRevision, status: 'claimed', attempts, ...claim })
         .returning()
       return {
         job: estimateJob(row),
@@ -4136,6 +4140,21 @@ export class DrizzleRepository implements Repository {
       jobs.push(...rows.map(estimateJob))
     }
     return jobs
+  }
+
+  async requestEstimate(id: string) {
+    const workspaceId = await this.workspace()
+    const row = await this.database
+      .select({ ...estimateRequestColumns, archivedAt: requests.archivedAt, job: estimateJobs })
+      .from(requests)
+      .leftJoin(estimateJobs, and(eq(estimateJobs.workspaceId, requests.workspaceId), eq(estimateJobs.requestId, requests.id)))
+      .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
+      .get()
+    if (!row) return undefined
+    return {
+      request: { ...estimateRequest(row), archived: row.archivedAt !== null },
+      ...(row.job && { job: estimateJob(row.job) }),
+    }
   }
 
   /** How many estimate rows each preset digest has, by status and failure. */
@@ -6133,6 +6152,10 @@ export class DrizzleRepository implements Repository {
 
   async completeAttachOperation(id: string, payload: AttachOperation) {
     return await this.database.transaction(async (tx) => {
+      // A live completion and a start-up replay of the same upload can run at once. Under the lock the second reads the
+      // upload the first completed, rather than putting the model on again and starting another model revision. The
+      // lock also keeps an estimate claim from reading the request between the model and its revision.
+      await this.lockWorkspace(tx, await this.workspace())
       const operation = await this.operationForCompletion(tx, id, 'attach')
       if (!operation) throw new Error('attach operation is missing')
       const normalizedPayload = JSON.parse(JSON.stringify(payload)) as AttachOperation
@@ -6157,11 +6180,9 @@ export class DrizzleRepository implements Repository {
       await tx
         .update(requests)
         .set({
+          // Writing the file name starts a new model revision (the `requests_model_revision` trigger), the first model's too.
           fileName: operation.payload.fileName,
           filePath: operation.payload.destinationPath,
-          // Every uploaded model starts a new revision. Telling a first model from a replacement here would trust the
-          // request as it was read before the upload, which a second upload of the same request can have changed.
-          modelRevision: sql`${requests.modelRevision} + 1`,
           updatedAt: now,
           ...(replacing ? derived : {}),
         })
@@ -6235,7 +6256,9 @@ export class DrizzleRepository implements Repository {
       const normalizedPayload = JSON.parse(JSON.stringify(payload)) as CopyModelOperation
       if (!isDeepStrictEqual(normalizedPayload, operation.payload)) throw new Error('operation payload mismatch')
       const workspaceId = await this.workspace()
-      // A request that got a model meanwhile keeps it; the copy is then left for the caller to remove.
+      // A request that got a model meanwhile keeps it; the copy is then left for the caller to remove. Writing the file
+      // name starts a new model revision (the `requests_model_revision` trigger), so plates recorded while the request
+      // had only a link stop counting against a model they may not have printed.
       const copied = await tx
         .update(requests)
         .set({

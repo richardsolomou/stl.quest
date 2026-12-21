@@ -50,7 +50,15 @@ export const CALIBRATION_HISTORY_LIMIT = 2_000
 export type PrintGeometry = EstimateGeometry & { densityGramsPerCm3?: number }
 
 /** One print recorded on a plate with figures of its own, per copy, beside the geometry its estimate reads. */
-export type RecordedPrint = PrintGeometry & { requestId: string; printerId?: string; printType: PrintType; amount: number; minutes: number }
+export type RecordedPrint = PrintGeometry & {
+  requestId: string
+  /** The request's model revision the print's plate was built from, which is the request's revision still. */
+  modelRevision: number
+  printerId?: string
+  printType: PrintType
+  amount: number
+  minutes: number
+}
 
 /** Where an estimate's print time came from: the printer's recorded plates, an operator's pinned rate, or the default curve. */
 export type EstimateTimeSource = 'calibrated' | 'pinned' | 'default'
@@ -75,6 +83,8 @@ export type RecordedPlateItem = PrintGeometry & {
   /** The plate's whole run time, which a print had to itself when it was alone on the plate. */
   plateMinutes?: number
   requestId: string
+  /** The model revision the plate was built from; the repository reads only items whose request still has it. */
+  modelRevision: number
   copies: number
   amount?: number
   minutes?: number
