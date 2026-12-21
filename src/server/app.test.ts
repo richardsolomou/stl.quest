@@ -444,16 +444,6 @@ describe('app initialization', () => {
     expect(() => resolveAuthUrl()).toThrow('BASE_PATH')
   })
 
-  it('gives owners and admins admin rights, members requester rights, and any other workspace role no admin rights', async () => {
-    const { identityRole } = await import('./app')
-
-    expect(identityRole('owner')).toBe('admin')
-    expect(identityRole('admin')).toBe('admin')
-    expect(identityRole('member')).toBe('requester')
-    expect(identityRole('auditor' as 'member')).toBe('requester')
-    expect(identityRole('' as 'member')).toBe('requester')
-  })
-
   it('does not initialize workspace storage until the workspace is accessed', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-lazy-'))
     process.env.DATA_DIR = path.join(temporary, 'data')
@@ -1030,6 +1020,40 @@ describe('app initialization', () => {
     })
     await expect(instance.setActiveWorkspace(secondaryWorkspace.id, outsiderHeaders)).rejects.toMatchObject({ status: 404 })
     await expect(instance.workspace(outsiderHeaders, secondaryWorkspace.slug)).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('gives a session and a slicer link only the rights the stored workspace role grants', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-workspace-roles-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const owner = await instance.workspace(await signUp(instance, 'owner@example.com', 'Owner'))
+    const helperHeaders = await signUp(instance, 'helper@example.com', 'Helper')
+    const helperId = (await instance.workspace(helperHeaders)).identity.id
+    const store = async (role: string) =>
+      instance.repository.database
+        .update(member)
+        .set({ role: role as 'member' })
+        .where(and(eq(member.organizationId, owner.workspace.id), eq(member.userId, helperId)))
+        .run()
+    const rights = async () => {
+      const [, , , payload, signature] = instance
+        .signSlicerLink({ workspaceId: owner.workspace.id, userId: helperId, requestId: 'request-1' })
+        .split('/')
+      return {
+        session: (await instance.workspace(helperHeaders, owner.workspace.slug)).identity.role,
+        slicerLink: (await instance.slicerLinkWorkspace(payload, signature))?.identity.role,
+      }
+    }
+
+    // Test mode makes every account an owner of the test workspace, so each case stores the helper's role itself.
+    await store('member')
+    expect(await rights()).toEqual({ session: 'requester', slicerLink: 'requester' })
+    await store('admin,member')
+    expect(await rights()).toEqual({ session: 'requester', slicerLink: 'requester' })
+    await store('admin')
+    expect(await rights()).toEqual({ session: 'admin', slicerLink: 'admin' })
   })
 
   it('keeps a workspace last-active date after the member switches to another workspace', async () => {

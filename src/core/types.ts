@@ -39,7 +39,8 @@ import type { NewWebhookEndpoint, WebhookDeliveryLogEntry, WebhookEndpoint, Webh
 
 export type Role = 'admin' | 'requester'
 export type AccountRole = 'super_admin' | 'requester'
-export type WorkspaceRole = 'owner' | 'admin' | 'member'
+export const WORKSPACE_ROLES = ['owner', 'admin', 'member'] as const
+export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number]
 export type AssignableWorkspaceRole = Exclude<WorkspaceRole, 'owner'>
 export const PRINT_TYPES = ['resin', 'filament'] as const
 export type PrintType = (typeof PRINT_TYPES)[number]

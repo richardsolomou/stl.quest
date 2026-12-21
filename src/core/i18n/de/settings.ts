@@ -134,6 +134,7 @@ export const settings: typeof en = {
       setForThem: '(individuell festgelegt)',
       lastActive: 'Zuletzt aktiv',
       unknown: 'Unbekannt',
+      needsReset: 'Zurücksetzen nötig',
       actions: 'Aktionen',
       you: 'Sie',
     },
@@ -150,6 +151,8 @@ export const settings: typeof en = {
       help: 'Administratoren des Arbeitsbereichs können Mitglieder, Einstellungen und alle Druckanfragen in diesem Arbeitsbereich verwalten.',
       notSaved: 'Die Rolle wurde nicht geändert',
       notSavedHint: 'Ein Arbeitsbereich muss mindestens einen Eigentümer behalten, und nur ein Eigentümer kann diese Rolle übertragen.',
+      unknownStored: (role: string) =>
+        `Die gespeicherte Rolle „${role}“ kennt diese Version nicht, daher hat diese Person Mitgliedsrechte. Wählen und speichern Sie eine Rolle, um sie zurückzusetzen.`,
     },
     visibility: {
       title: 'Sichtbarkeit der Anfragen ändern',
