@@ -1,5 +1,5 @@
 import type { Messages } from './i18n'
-import type { Role, WorkspaceRole } from './types'
+import { WORKSPACE_ROLES, type Role, type WorkspaceRole } from './types'
 
 export function workspaceSlug(name: string) {
   const slug = name
@@ -61,11 +61,9 @@ export function leavesNoSuperAdmin(superAdmin: boolean, others: { accounts: numb
   return superAdmin && others.superAdmins === 0 && others.accounts > 0
 }
 
-const WORKSPACE_ROLES: readonly string[] = ['owner', 'admin', 'member'] satisfies readonly WorkspaceRole[]
-
 /** Whether a stored workspace role is one this release knows. Another release, or a hand edit, can store any other text. */
 export function isWorkspaceRole(role: unknown): role is WorkspaceRole {
-  return typeof role === 'string' && WORKSPACE_ROLES.includes(role)
+  return (WORKSPACE_ROLES as readonly unknown[]).includes(role)
 }
 
 /**

@@ -139,7 +139,16 @@ const memberAccess = (user: WorkspaceMember): WorkspaceAccess => (workspaceAcces
 /** A stored role this release does not know grants only member access until someone picks a role for them again. */
 const needsRoleReset = (user: WorkspaceMember) => !isWorkspaceRole(user.workspaceRole)
 const workspaceRoleLabel = (copy: MembersCopy, user: WorkspaceMember) =>
-  isWorkspaceRole(user.workspaceRole) ? copy.roles[user.workspaceRole] : copy.roles[memberAccess(user)]
+  copy.roles[isWorkspaceRole(user.workspaceRole) ? user.workspaceRole : 'member']
+
+function RoleResetBadge({ copy, className }: { copy: MembersCopy; className?: string }) {
+  return (
+    <Badge variant="outline" className={className}>
+      <TriangleAlert />
+      {copy.table.needsReset}
+    </Badge>
+  )
+}
 
 function userColumns({
   me,
@@ -155,7 +164,12 @@ function userColumns({
   return columnHelper.columns([
     columnHelper.accessor('name', {
       header: copy.table.name,
-      cell: ({ row }) => <UserTableIdentity name={row.original.name} email={row.original.email} image={row.original.image} />,
+      cell: ({ row }) => (
+        <UserTableIdentity name={row.original.name} email={row.original.email} image={row.original.image}>
+          {/* The role column is hidden at this width, so the reset marker moves under the name. */}
+          {needsRoleReset(row.original) && <RoleResetBadge copy={copy} className="mt-1 @sm:hidden" />}
+        </UserTableIdentity>
+      ),
     }),
     columnHelper.accessor('email', {
       header: copy.table.email,
@@ -168,12 +182,7 @@ function userColumns({
       cell: ({ row, getValue }) => (
         <span className="flex flex-wrap items-center gap-1">
           <Badge variant="secondary">{copy.roles[getValue()]}</Badge>
-          {needsRoleReset(row.original) && (
-            <Badge variant="outline">
-              <TriangleAlert />
-              {copy.table.needsReset}
-            </Badge>
-          )}
+          {needsRoleReset(row.original) && <RoleResetBadge copy={copy} />}
         </span>
       ),
       meta: { className: '@max-sm:hidden' },

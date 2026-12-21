@@ -108,7 +108,8 @@ async function render() {
 
 const row = (name: string) =>
   [...container.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('td')?.textContent?.includes(name)) as HTMLElement
-const roleCell = (name: string) => row(name).querySelectorAll('td')[2] as HTMLElement
+const roleColumn = () => [...container.querySelectorAll('thead th')].findIndex((th) => th.textContent?.includes('Role'))
+const roleCell = (name: string) => row(name).querySelectorAll('td')[roleColumn()] as HTMLElement
 const click = (element: Element | null | undefined) => act(async () => (element as HTMLElement).click())
 const button = (scope: Element, text: string) => [...scope.querySelectorAll('button')].find((element) => element.textContent === text)
 
@@ -127,7 +128,9 @@ describe('UsersPane roles', () => {
     await render()
 
     expect(roleCell('Di').textContent).toContain('Needs reset')
-    for (const name of ['Ada', 'Bo', 'Cy']) expect(roleCell(name).textContent).not.toContain('Needs reset')
+    // The role column is hidden on a narrow table, so the name cell carries the marker there.
+    expect(row('Di').querySelector('td')?.textContent).toContain('Needs reset')
+    for (const name of ['Ada', 'Bo', 'Cy']) expect(row(name).textContent).not.toContain('Needs reset')
   })
 
   it.each(['admin', 'member'] as const)('lets an owner reset an unknown stored role to %s', async (role) => {
