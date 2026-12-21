@@ -64,6 +64,8 @@ export const requests = pgTable(
     modelHeightMm: real('model_height_mm'),
     modelVolumeMm3: real('model_volume_mm3'),
     modelSurfaceAreaMm2: real('model_surface_area_mm2'),
+    /** Counts the models the request has had, so a plate item can tell whether it printed the one it has now. */
+    modelRevision: integer('model_revision').notNull().default(0),
     estimatedMaterialOverride: real('estimated_material_override'),
     estimatedPrintMinutesOverride: real('estimated_print_minutes_override'),
     archivedAt: bigint('archived_at', { mode: 'number' }),
@@ -471,6 +473,8 @@ export const plateItems = pgTable(
     copies: integer().notNull(),
     amount: doublePrecision(),
     minutes: doublePrecision(),
+    /** The request's model revision when the plate was built: its figures describe that model, not a later one. */
+    modelRevision: integer('model_revision').notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.plateId, table.requestId] }),

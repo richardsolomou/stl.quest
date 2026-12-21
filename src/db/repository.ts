@@ -3397,7 +3397,15 @@ export class DrizzleRepository implements Repository {
       .from(plateItems)
       .innerJoin(plates, and(eq(plates.workspaceId, plateItems.workspaceId), eq(plates.id, plateItems.plateId)))
       .innerJoin(requests, and(eq(requests.workspaceId, plateItems.workspaceId), eq(requests.id, plateItems.requestId)))
-      .where(and(eq(plateItems.workspaceId, workspaceId), inArray(plateItems.plateId, recentPlates)))
+      // A print counts only while its request still has the model it printed: a later model's geometry and slicer
+      // estimate say nothing of the earlier one's figures.
+      .where(
+        and(
+          eq(plateItems.workspaceId, workspaceId),
+          inArray(plateItems.plateId, recentPlates),
+          eq(plateItems.modelRevision, requests.modelRevision),
+        ),
+      )
       .all()
     return rows.flatMap(
       ({
@@ -3488,9 +3496,32 @@ export class DrizzleRepository implements Repository {
           updatedAt: plate.createdAt,
         })
         .run()
+      // Each item keeps the model revision it was built from, so its recorded figures stop counting once the model changes.
+      const revisions = await tx
+        .select({ id: requests.id, modelRevision: requests.modelRevision })
+        .from(requests)
+        .where(
+          and(
+            eq(requests.workspaceId, workspaceId),
+            inArray(
+              requests.id,
+              plate.items.map(({ requestId }) => requestId),
+            ),
+          ),
+        )
+        .all()
+      const revisionOf = new Map(revisions.map(({ id, modelRevision }) => [id, modelRevision]))
       await tx
         .insert(plateItems)
-        .values(plate.items.map(({ requestId, copies }) => ({ workspaceId, plateId: plate.id, requestId, copies })))
+        .values(
+          plate.items.map(({ requestId, copies }) => ({
+            workspaceId,
+            plateId: plate.id,
+            requestId,
+            copies,
+            modelRevision: revisionOf.get(requestId) ?? 0,
+          })),
+        )
         .run()
       await this.moveCards(tx, moves, 'invalid move')
       // A running plate's prints print on its printer, so the board shows them on its station. Assigned after the
@@ -6128,6 +6159,7 @@ export class DrizzleRepository implements Repository {
         .set({
           fileName: operation.payload.fileName,
           filePath: operation.payload.destinationPath,
+          modelRevision: sql`${requests.modelRevision} + 1`,
           updatedAt: now,
           ...(replacing ? derived : {}),
         })
@@ -6204,7 +6236,12 @@ export class DrizzleRepository implements Repository {
       // A request that got a model meanwhile keeps it; the copy is then left for the caller to remove.
       const copied = await tx
         .update(requests)
-        .set({ fileName: operation.payload.fileName, filePath: operation.payload.destinationPath, updatedAt: Date.now() })
+        .set({
+          fileName: operation.payload.fileName,
+          filePath: operation.payload.destinationPath,
+          modelRevision: sql`${requests.modelRevision} + 1`,
+          updatedAt: Date.now(),
+        })
         .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, operation.payload.requestId), isNull(requests.filePath)))
         .run()
       if (copied.changes > 0) await this.recordRequestEvent(tx, 'request.updated', operation.payload.requestId)

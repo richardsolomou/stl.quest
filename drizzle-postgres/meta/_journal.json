@@ -414,6 +414,13 @@
       "when": 1797781838997,
       "tag": "0059_slicer_estimates",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797821611067,
+      "tag": "0060_plate_model_revision",
+      "breakpoints": true
     }
   ]
 }
