@@ -228,6 +228,7 @@ describe('SlicerEstimatesPane', () => {
   })
 
   it('shows the public quote preset’s error beside the geometry estimate, and saves the opt-in as it changes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const container = await renderPane({ quotes: { enabled: false, gate: { status: 'ready', presetId: 'mk4' } } })
     const section = container.querySelector('#slicer-quotes')!.closest('fieldset')!
     expect(text(section.querySelector('[data-testid="quoting-preset-accuracy"]'))).toContain(
@@ -235,11 +236,11 @@ describe('SlicerEstimatesPane', () => {
     )
 
     await act(async () => container.querySelector<HTMLButtonElement>('#slicer-quotes')!.click())
+    // Past the autosave's pause, on a fake clock.
+    await act(() => vi.advanceTimersByTimeAsync(1_000))
 
-    await vi.waitFor(() => expect(saveSlicerQuoteSettings).toHaveBeenCalledWith({ data: { workspaceSlug: 'home', enabled: true } }))
-    await vi.waitFor(() =>
-      expect(text(container.querySelector('[data-testid="slicer-quotes-gate"]'))).toMatch(/^MK4 PLA prices public quotes/),
-    )
+    expect(saveSlicerQuoteSettings).toHaveBeenCalledWith({ data: { workspaceSlug: 'home', enabled: true } })
+    expect(text(container.querySelector('[data-testid="slicer-quotes-gate"]'))).toMatch(/^MK4 PLA prices public quotes/)
   })
 
   it('points to API settings to make a token when there is none', async () => {

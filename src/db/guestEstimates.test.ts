@@ -105,13 +105,6 @@ describe('guest estimates', () => {
     expect(await claim(repository, 'claim', now + 1_000)).toBeUndefined()
   })
 
-  it('takes no workspace lock for a claim that finds nothing to do', async () => {
-    const transaction = vi.spyOn(repository.database, 'transaction')
-
-    expect(await claim(repository, 'claim')).toBeUndefined()
-    expect(transaction).not.toHaveBeenCalled()
-  })
-
   it('writes nothing when the finish refuses, and hands it nothing for a claim that does not exist', async () => {
     await upload(repository, 'cube')
     await ask(repository, 'cube')

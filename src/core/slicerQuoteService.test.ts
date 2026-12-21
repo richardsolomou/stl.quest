@@ -237,6 +237,29 @@ describe('slicer quotes', () => {
     expect(await service.claimEstimateWork(worker)).toBeUndefined()
   })
 
+  it('takes a claimed upload back from the worker once slicer quotes go off or the form closes', async () => {
+    await provePreset(MIN_PUBLIC_QUOTE_PRINTS)
+    await service.saveSlicerQuoteSettings({ enabled: true }, admin)
+    const switchedOff = await guestUpload()
+    await service.requestGuestEstimate(switchedOff)
+    const first = await service.claimEstimateWork(worker)
+    await service.saveSlicerQuoteSettings({ enabled: false }, admin)
+    expect(await refusal(service.guestEstimateUpload(first!.claim.id, worker))).toBe(409)
+    expect(await refusal(service.completeGuestEstimate(first!.claim.id, result(stored.digest), worker))).toBe(409)
+
+    await service.saveSlicerQuoteSettings({ enabled: true }, admin)
+    const closed = await guestUpload()
+    await service.requestGuestEstimate(closed)
+    const second = await service.claimEstimateWork(worker)
+    expect(second?.claim.id).toMatch(/^guest-/)
+    await repository.setSetting(REQUEST_FORM_SETTING, { ...open, showPrices: false })
+    expect(await refusal(service.guestEstimateUpload(second!.claim.id, worker))).toBe(409)
+    expect(await refusal(service.failGuestEstimate(second!.claim.id, { code: 'engine_error' }, worker))).toBe(409)
+    await repository.setSetting(REQUEST_FORM_SETTING, open)
+    // With prices back while its lease still runs, the claim holds again.
+    expect(await refusal(service.guestEstimateUpload(second!.claim.id, worker))).toBe(200)
+  })
+
   it('refuses a result sliced with other profiles, and one for a preset that changed since the claim', async () => {
     await provePreset(MIN_PUBLIC_QUOTE_PRINTS)
     await service.saveSlicerQuoteSettings({ enabled: true }, admin)

@@ -2385,7 +2385,7 @@ export class STLQuestService {
    */
   async claimGuestEstimate(identity: Identity): Promise<{ claim: WorkerClaim; preset: QuotingPreset } | undefined> {
     requireEstimateWorker(identity, this.text.access.forbidden)
-    if (!(await this.slicerQuoteSettingsStored()).enabled) return undefined
+    if (!(await this.guestEstimatesOpen())) return undefined
     const now = Date.now()
     const claimed = await this.repository.claimGuestEstimate((estimates, presets) => nextGuestEstimateClaim(estimates, presets, now), {
       id: guestClaimId(),
@@ -2403,6 +2403,7 @@ export class STLQuestService {
     requireEstimateWorker(identity, this.text.access.forbidden)
     const held = await this.repository.guestEstimateClaim(claimId, Date.now())
     this.heldGuestEstimateClaim(held?.estimate, held ?? { presets: [] })
+    await this.requireGuestEstimatesOpen()
     return held!.estimate.uploadId
   }
 
@@ -2428,11 +2429,24 @@ export class STLQuestService {
   }
 
   private async finishGuestEstimate(claimId: string, outcome: (estimate: GuestEstimate) => EstimateOutcome) {
+    await this.requireGuestEstimatesOpen()
     const stored = await this.repository.finishGuestEstimate(claimId, Date.now(), (estimate, current) =>
       outcome(this.heldGuestEstimateClaim(estimate, current)),
     )
     if (!stored) throw new Response(this.text.api.estimateJobNotFound, { status: 404 })
     return { ...stored, id: claimId }
+  }
+
+  /**
+   * Whether visitors' uploads may go to the slicer worker now: slicer quotes are on and the public form is open with its
+   * prices. Read at the claim, the download, and the outcome, so turning either off takes back a claim already made.
+   */
+  private async guestEstimatesOpen() {
+    return (await this.slicerQuoteSettingsStored()).enabled && Boolean((await openRequestForm(this.repository))?.quotes)
+  }
+
+  private async requireGuestEstimatesOpen() {
+    if (!(await this.guestEstimatesOpen())) throw new Response(this.text.api.estimateStale, { status: 409 })
   }
 
   /**
@@ -4397,9 +4411,7 @@ export class STLQuestService {
    * form asks for again and again never weighs every recorded print. False when nothing was asked for.
    */
   async requestGuestEstimate(uploadId: string, now = Date.now()) {
-    if (!(await this.slicerQuoteSettingsStored()).enabled) return false
-    const form = await openRequestForm(this.repository)
-    if (!form?.quotes || !(await storedWorkspacePrintTypes(this.repository)).includes('filament')) return false
+    if (!(await this.guestEstimatesOpen()) || !(await storedWorkspacePrintTypes(this.repository)).includes('filament')) return false
     const upload = await this.measuredGuestUpload(uploadId, now)
     if (!upload || upload.measurement.volumeMm3 === undefined || !guestEstimateFormat(upload.fileName)) return false
     const presets = await this.repository.listInventory('quotingPresets')

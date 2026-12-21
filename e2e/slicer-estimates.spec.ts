@@ -86,36 +86,9 @@ test('the slicer worker image estimates a print with its engine and posts the es
     model: stl(benchmark()),
     worker: 'Image worker',
   })
-  // As an operator exports them from the engine: named for themselves, inheriting the engine's own presets.
   await page.goto('/settings/slicer-estimates')
-  await addQuotingPreset(page, 'Worker preset', 'Worker printer', {
-    machine: { type: 'machine', name: 'Quote A1', from: 'User', inherits: 'Bambu Lab A1 0.4 nozzle' },
-    process: { type: 'process', name: 'Quote 0.20', from: 'User', inherits: '0.20mm Standard @BBL A1', post_process: ['/bin/false'] },
-    filament: { type: 'filament', name: 'Quote PLA', from: 'User', inherits: 'Generic PLA @BBL A1' },
-  })
-  const { stdout } = await execFileAsync('docker', [
-    'run',
-    '-d',
-    '--network',
-    'host',
-    '--read-only',
-    '--tmpfs',
-    '/tmp',
-    '--cap-drop',
-    'ALL',
-    '--security-opt',
-    'no-new-privileges',
-    '--memory',
-    '3g',
-    '-e',
-    `STLQUEST_URL=http://127.0.0.1:${e2ePort}`,
-    '-e',
-    `STLQUEST_TOKEN=${token}`,
-    '-e',
-    'POLL_SECONDS=2',
-    workerImage!,
-  ])
-  const container = stdout.trim()
+  await addQuotingPreset(page, 'Worker preset', 'Worker printer', engineProfiles)
+  const container = await startWorker(token)
   try {
     await expect.poll(() => storedEstimate('worker-benchmark'), { timeout: 240_000 }).toMatchObject({ status: 'done' })
     // The research measured 2,430 s and 24.89 g for this model with these presets.
@@ -124,9 +97,7 @@ test('the slicer worker image estimates a print with its engine and posts the es
     expect(Math.abs(estimate.grams! - 24.89)).toBeLessThan(24.89 * 0.05)
     expect(estimate.engineVersion).toBe('2.5.4')
   } finally {
-    const { stdout: logs } = await execFileAsync('docker', ['logs', container])
-    console.log(logs)
-    await execFileAsync('docker', ['rm', '-f', container])
+    await stopWorker(container)
   }
 })
 
@@ -134,7 +105,7 @@ test('a proven preset prices a visitor’s public quote from the worker’s esti
   page,
   browser,
 }) => {
-  test.setTimeout(180_000)
+  test.setTimeout(240_000)
   await page.setViewportSize({ width: 1280, height: 800 })
   await enterAdminWorkspace(page)
   const token = await printToEstimate(page, {
@@ -149,7 +120,13 @@ test('a proven preset prices a visitor’s public quote from the worker’s esti
   await page.goto('/settings/slicer-estimates')
   const gate = page.getByTestId('slicer-quotes-gate')
   await expect(gate).toHaveAttribute('data-gate', 'no_preset')
-  await addQuotingPreset(page, 'Public preset', 'Any filament printer without its own preset')
+  // With the worker image, the engine slices with the profiles an operator exports; without it, the test is the worker.
+  await addQuotingPreset(
+    page,
+    'Public preset',
+    'Any filament printer without its own preset',
+    workerImage ? engineProfiles : defaultProfiles,
+  )
   await expect(gate).toHaveAttribute('data-gate', 'few_prints')
   await expect(gate).toContainText('Public preset is measured on 0 of the 5 recorded prints')
   await atBothWidths(page, 'slicer-quotes-few-prints', gate)
@@ -197,18 +174,27 @@ test('a proven preset prices a visitor’s public quote from the worker’s esti
       await expect(form.getByTestId('public-quote-slicing')).toHaveText('Slicing your model for a closer price…')
       await atBothWidths(form, 'public-quote-slicing')
 
-      // The worker takes the visitor's upload ahead of any request and estimates it as uploaded.
-      const job = await claim(page, worker)
-      expect(job.id).toMatch(/^guest-/)
-      expect(job.preset.name).toBe('Public preset')
-      expect(Buffer.from(await (await page.request.get(job.model.url, { headers: worker })).body()).equals(model)).toBe(true)
-      const stored = await page.request.post(`/api/v1/estimate-jobs/${job.id}/result`, {
-        headers: worker,
-        data: { seconds: 5400, grams: 30, engineVersion: '2.3.1', presetDigest: job.preset.digest },
-      })
-      expect(stored.status()).toBe(200)
+      // The worker takes the visitor's upload ahead of any request and estimates it as uploaded, within the form's wait.
       const source = estimate.getByTestId('public-quote-source')
-      await expect(source).toHaveAttribute('data-source', 'slicer')
+      if (workerImage) {
+        const container = await startWorker(token)
+        try {
+          await expect(source).toHaveAttribute('data-source', 'slicer', { timeout: 70_000 })
+        } finally {
+          await stopWorker(container)
+        }
+      } else {
+        const job = await claim(page, worker)
+        expect(job.id).toMatch(/^guest-/)
+        expect(job.preset.name).toBe('Public preset')
+        expect(Buffer.from(await (await page.request.get(job.model.url, { headers: worker })).body()).equals(model)).toBe(true)
+        const stored = await page.request.post(`/api/v1/estimate-jobs/${job.id}/result`, {
+          headers: worker,
+          data: { seconds: 5400, grams: 30, engineVersion: '2.3.1', presetDigest: job.preset.digest },
+        })
+        expect(stored.status()).toBe(200)
+        await expect(source).toHaveAttribute('data-source', 'slicer')
+      }
       await expect(source).toHaveText('Priced from a slicer estimate of your model.')
       await expect(estimate.getByTestId('public-quote-total')).toBeVisible()
       await atBothWidths(form, 'public-quote-slicer')
@@ -316,6 +302,46 @@ type Profiles = Record<'machine' | 'process' | 'filament', Record<string, unknow
 
 const defaultProfiles: Profiles = { machine: { printer_model: 'E2E' }, process: { layer_height: '0.2' }, filament: {} }
 
+/** As an operator exports them from the engine: named for themselves, inheriting the engine's own presets. */
+const engineProfiles: Profiles = {
+  machine: { type: 'machine', name: 'Quote A1', from: 'User', inherits: 'Bambu Lab A1 0.4 nozzle' },
+  process: { type: 'process', name: 'Quote 0.20', from: 'User', inherits: '0.20mm Standard @BBL A1', post_process: ['/bin/false'] },
+  filament: { type: 'filament', name: 'Quote PLA', from: 'User', inherits: 'Generic PLA @BBL A1' },
+}
+
+/** Runs the worker image against this build with `token`, under the limits the deploy guide gives it. */
+async function startWorker(token: string) {
+  const { stdout } = await execFileAsync('docker', [
+    'run',
+    '-d',
+    '--network',
+    'host',
+    '--read-only',
+    '--tmpfs',
+    '/tmp',
+    '--cap-drop',
+    'ALL',
+    '--security-opt',
+    'no-new-privileges',
+    '--memory',
+    '3g',
+    '-e',
+    `STLQUEST_URL=http://127.0.0.1:${e2ePort}`,
+    '-e',
+    `STLQUEST_TOKEN=${token}`,
+    '-e',
+    'POLL_SECONDS=2',
+    workerImage!,
+  ])
+  return stdout.trim()
+}
+
+async function stopWorker(container: string) {
+  const { stdout: logs } = await execFileAsync('docker', ['logs', container])
+  console.log(logs)
+  await execFileAsync('docker', ['rm', '-f', container])
+}
+
 /** Adds a quoting preset through Settings with the three profiles an operator exports from their slicer. */
 async function addQuotingPreset(page: Page, name: string, printerName: string, profiles: Profiles = defaultProfiles) {
   await page.getByRole('button', { name: 'Add preset', exact: true }).click()
@@ -385,16 +411,17 @@ function autosaveStatus(page: Page) {
 /**
  * Records `prints` plates of the request named `requestName`, on its printer and of the model it has now, each taking
  * 40.5 minutes and 24.9 g, and the estimate `presetName` made of it landing on exactly those figures, as a preset proven
- * on recorded prints has. The plates are stored as a release that verifies model revisions stores them. Returns their IDs.
+ * on recorded prints has. The estimate is of the request's current model, so a worker would not estimate it again, and
+ * the plates are stored as a release that verifies model revisions stores them. Returns their IDs.
  */
 async function recordPrintsOf(requestName: string, presetName: string, prints: number) {
   const output = await inOwnerWorkspace(
     [
-      "const request=db.prepare('SELECT id,printer_id AS printerId,model_revision AS revision FROM requests WHERE workspace_id=? AND name=?').get(workspace.id,input.requestName)",
+      "const request=db.prepare('SELECT id,printer_id AS printerId,file_path AS filePath,model_revision AS revision FROM requests WHERE workspace_id=? AND name=?').get(workspace.id,input.requestName)",
       "const preset=db.prepare('SELECT id,digest FROM quoting_presets WHERE workspace_id=? AND name=? AND archived_at IS NULL').get(workspace.id,input.presetName)",
       'const now=Date.now()',
       "db.prepare('DELETE FROM estimate_jobs WHERE workspace_id=? AND request_id=?').run(workspace.id,request.id)",
-      "db.prepare(\"INSERT INTO estimate_jobs (workspace_id,id,request_id,preset_id,preset_digest,model_path,model_revision,status,attempts,claimed_at,lease_expires_at,seconds,grams,engine_version,completed_at) VALUES (?,?,?,?,?,'e2e',?,'done',1,?,?,2430,24.9,'2.3.1',?)\").run(workspace.id,crypto.randomUUID(),request.id,preset.id,preset.digest,request.revision,now,now,now)",
+      "db.prepare(\"INSERT INTO estimate_jobs (workspace_id,id,request_id,preset_id,preset_digest,model_path,model_revision,status,attempts,claimed_at,lease_expires_at,seconds,grams,engine_version,completed_at) VALUES (?,?,?,?,?,?,?,'done',1,?,?,2430,24.9,'2.3.1',?)\").run(workspace.id,crypto.randomUUID(),request.id,preset.id,preset.digest,request.filePath,request.revision,now,now,now)",
       "let number=db.prepare('SELECT COALESCE(MAX(number),0) AS top FROM plates WHERE workspace_id=?').get(workspace.id).top",
       "const plate=db.prepare(\"INSERT INTO plates (id,workspace_id,number,printer_id,source,method,unit,minutes,other_amount,recorded_at,created_at,updated_at) VALUES (?,?,?,?,'totals','measured','g',40.5,0,?,?,?)\")",
       "const item=db.prepare('INSERT INTO plate_items (workspace_id,plate_id,request_id,copies,amount,minutes,model_revision,model_revision_verified) VALUES (?,?,?,1,24.9,40.5,?,1)')",

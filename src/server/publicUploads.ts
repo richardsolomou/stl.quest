@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Readable } from 'node:stream'
+import { Readable } from 'node:stream'
 import { Server, type DataStore, type Upload } from '@tus/server'
 import { z } from 'zod'
 import { app } from './app'
@@ -106,18 +106,47 @@ async function measure(store: DataStore, upload: Upload, context: FormContext) {
   }
   // A measured upload is quoted from geometry without its slicer estimate, so failing to ask for one fails nothing else.
   await context.service.requestGuestEstimate(upload.id).catch((error: unknown) => {
-    logger.warn({ err: error, event: 'guest_estimate_request_failed', outcome: 'error' }, 'guest upload estimate not requested')
+    // A database error carries its bound values, the upload's ID among them, so only its code is logged.
+    const code = (error as { code?: unknown }).code
+    logger.warn(
+      { event: 'guest_estimate_request_failed', outcome: 'error', ...(typeof code === 'string' && { code }) },
+      'guest upload estimate not requested',
+    )
   })
 }
 
 /**
- * The bytes of a visitor's finished upload, as a slicer worker estimating it for the public quote fetches them; undefined
- * once the tus upload is gone or never finished.
+ * A visitor's finished upload, streamed as a slicer worker estimating it for the public quote fetches it, so a large
+ * model is never held in memory whole, and cut off past the size it declared. Undefined once the tus upload is gone, never
+ * finished, or cannot be opened; the error, which names the stored path, is left out.
  */
 export async function finishedGuestUpload(store: DataStore, uploadId: string) {
   const upload = await store.getUpload(uploadId).catch(() => undefined)
   if (!upload?.size || upload.offset !== upload.size) return undefined
-  return await readUpload(store, upload, upload.size)
+  const size = upload.size
+  let source: Readable
+  if (upload.storage?.type === 'file' && upload.storage.path) {
+    const file = await fs.promises.open(upload.storage.path).catch(() => undefined)
+    if (!file) return undefined
+    source = file.createReadStream()
+  } else {
+    const readable = store as DataStore & { read?: (id: string) => Promise<Readable> | Readable }
+    if (!readable.read) return undefined
+    source = await readable.read(upload.id)
+  }
+  async function* bounded() {
+    let length = 0
+    try {
+      for await (const chunk of source) {
+        length += (chunk as Buffer).byteLength
+        if (length > size) throw new GuestUploadError(413, 'upload is larger than it declared')
+        yield chunk as Buffer
+      }
+    } finally {
+      source.destroy()
+    }
+  }
+  return { size, stream: Readable.toWeb(Readable.from(bounded())) as ReadableStream }
 }
 
 function serverFor({ uploadDatastore: store, uploadLocker }: Pick<Awaited<ReturnType<typeof app>>, 'uploadDatastore' | 'uploadLocker'>) {

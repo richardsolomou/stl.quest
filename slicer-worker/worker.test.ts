@@ -153,6 +153,20 @@ describe('claim', () => {
     }
   })
 
+  it('keeps a third of a short lease for the outcome, so a visitor’s upload still has time to slice', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.parse('2026-12-20T12:00:00Z'))
+      // A public quote's claim ends when the form stops waiting: here, 45 s after STL Quest answered.
+      const lease = { ...claimed, id: 'guest-1', leaseExpiresAt: '2026-12-20T12:00:45.000Z' }
+      const answered = stlQuest(() => Response.json(lease, { status: 201, headers: { date: 'Sun, 20 Dec 2026 12:00:00 GMT' } }))
+      // 44 s once the Date header's whole seconds are taken off, a third of it kept for the outcome, in whole milliseconds.
+      expect((await claim(config, answered.fetcher))?.deadlineMs).toBe(Date.parse('2026-12-20T12:00:44Z') - 14_667)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('never ends the job after the lease when the claim is slow to arrive', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {

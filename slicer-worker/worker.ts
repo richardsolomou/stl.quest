@@ -168,10 +168,11 @@ export async function claim(config: Config, fetcher: typeof fetch = fetch): Prom
   // STL Quest stamped its Date header after this request left, so what was left of the lease then, counted from the
   // send rather than the receipt, never ends the lease later here than it ends there. The header counts whole seconds.
   const leaseEnd = Number.isFinite(serverNow) ? sentAt + (leaseExpiresAt - serverNow) - 1_000 : leaseExpiresAt
-  return {
-    ...claimed,
-    deadlineMs: (Number.isFinite(leaseEnd) ? Math.min(leaseEnd, sentAt + LEASE_MS) : sentAt + LEASE_MS) - REQUEST_TIMEOUT_MS,
-  }
+  const end = Number.isFinite(leaseEnd) ? Math.min(leaseEnd, sentAt + LEASE_MS) : sentAt + LEASE_MS
+  // A minute is kept for posting the outcome, or a third of a short lease, such as a visitor's upload for a public
+  // quote gets, so the slice still has the rest.
+  // Whole milliseconds, as the engine's timeout takes no fraction.
+  return { ...claimed, deadlineMs: end - Math.min(REQUEST_TIMEOUT_MS, Math.ceil((end - sentAt) / 3)) }
 }
 
 /**

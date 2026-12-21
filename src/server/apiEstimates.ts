@@ -52,9 +52,9 @@ export const claimEstimateJob = apiRoute(
 export const getEstimateModel = apiRoute('GET /api/v1/estimate-jobs/{id}/model', 'estimate', async (context, { request, params }) => {
   if (isGuestClaimId(params.id)) {
     const uploadId = await context.service.guestEstimateUpload(params.id, context.identity)
-    const bytes = await finishedGuestUpload((await app()).uploadDatastore, uploadId)
-    if (!bytes) return apiError('not_found', serverMessages().server.api.estimateJobNotFound)
-    return new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'private, no-store' } })
+    const upload = await finishedGuestUpload((await app()).uploadDatastore, uploadId)
+    if (!upload) return apiError('not_found', serverMessages().server.api.estimateJobNotFound)
+    return assetResponse(request, upload, new Headers({ 'Content-Type': 'application/octet-stream', 'Cache-Control': 'private, no-store' }))
   }
   const modelPath = await context.service.estimateModel(params.id, context.identity)
   let asset: { stream: ReadableStream; size: number }
