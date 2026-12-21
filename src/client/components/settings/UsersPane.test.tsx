@@ -139,10 +139,10 @@ describe('UsersPane roles', () => {
     await press(opened.querySelector('[aria-label="Role for Di"]'))
     await press(byText('[role="option"]', option))
     await press(byText('button', 'Change role', opened))
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
-
-    expect(dialog()).toBeNull()
-    expect(roleCell('Di').textContent).toBe(shown)
+    await vi.waitFor(() => {
+      expect(dialog()).toBeNull()
+      expect(roleCell('Di').textContent).toBe(shown)
+    })
     expect(row('Di').textContent).not.toContain('Needs reset')
   })
 
