@@ -900,7 +900,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     })
     await repository.startAssetGeneration(id, ['geometry'])
     await repository.requeueAssetGeneration(id, ['geometry'])
-    await repository.finishAssetGeneration(id, 'geometry', { status: 'ready', path: 'meshes/old.stl' })
+    expect(await repository.finishAssetGeneration(id, 'geometry', { status: 'ready', path: 'meshes/old.stl' })).toBe(false)
 
     expect(await repository.assetGenerationJobs(id)).toContainEqual(expect.objectContaining({ stage: 'geometry', status: 'pending' }))
     expect((await repository.getRequest(id))?.meshPath).toBeUndefined()
@@ -919,17 +919,26 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     await repository.startAssetGeneration(id, ['geometry', 'thumbnail', 'preview'])
     // A pass that read `part.step` before `part.stp` replaced it, whose mesh key the two share.
     await repository.setModelDimensions(id, { widthMm: 20, depthMm: 20, heightMm: 20 }, 7000, 2400, ['thumbnail'], 'todo/part.step')
-    await repository.finishAssetGeneration(id, 'geometry', { status: 'ready', path: 'meshes/part.stl' }, 'todo/part.step')
+    const staleRecorded = await repository.finishAssetGeneration(
+      id,
+      'geometry',
+      { status: 'ready', path: 'meshes/part.stl' },
+      'todo/part.step',
+    )
     const stale = await repository.getRequest(id)
     await repository.setModelDimensions(id, { widthMm: 40, depthMm: 40, heightMm: 15 }, 9000, 3000, ['thumbnail'], 'todo/part.stp')
-    await repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/part.png' }, 'todo/part.stp')
-    await repository.finishAssetGeneration(id, 'geometry', { status: 'ready', path: 'meshes/part.stl' }, 'todo/part.stp')
+    const ownRecorded = [
+      await repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/part.png' }, 'todo/part.stp'),
+      await repository.finishAssetGeneration(id, 'geometry', { status: 'ready', path: 'meshes/part.stl' }, 'todo/part.stp'),
+    ]
 
     expect({
+      recorded: { stale: staleRecorded, own: ownRecorded },
       stale: { meshPath: stale?.meshPath, modelDimensions: stale?.modelDimensions },
       own: await repository.getRequest(id),
       jobs: (await repository.assetGenerationJobs(id)).map((job) => [job.stage, job.status]),
     }).toEqual({
+      recorded: { stale: false, own: [true, true] },
       stale: { meshPath: undefined, modelDimensions: undefined },
       own: expect.objectContaining({
         modelDimensions: { widthMm: 40, depthMm: 40, heightMm: 15 },
@@ -4505,7 +4514,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         release()
         await holding
       }
-      expect(await completions).toEqual([requestId, requestId])
+      expect((await completions).map((completion) => completion.requestId)).toEqual([requestId, requestId])
       if (backend === 'postgres') {
         // The second completion finds the upload complete rather than putting the model on again after the first.
         expect(await repository.database.all(drizzleSql.raw(`SELECT request_id FROM model_writes`))).toEqual([{ request_id: requestId }])
@@ -4575,7 +4584,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         await waitForLockWaiters(1)
         release()
         await completing
-        expect(await current).toBe(requestId)
+        expect((await current).requestId).toBe(requestId)
       } finally {
         release()
         await older.end()
@@ -4637,6 +4646,43 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       afterCopy: 1,
       kept: false,
       final: 1,
+    })
+  })
+
+  it('hands back the files it takes off the request that the upload never named, except those the new model’s pass writes', async () => {
+    const requestId = await repository.createRequest({
+      name: 'Bracket',
+      fileName: 'old.stl',
+      filePath: 'todo/old.stl',
+      quantity: 1,
+      ownerUserId: 'owner',
+    })
+    const payload = {
+      kind: 'attach' as const,
+      uploadId: 'late-upload',
+      ownerId: 'owner',
+      requestId,
+      partPath: 'uploads/late-upload.part',
+      destinationPath: 'todo/new.stl',
+      fileName: 'new.stl',
+      // The upload read the request while it held only its model.
+      replaced: [{ originalPath: 'todo/old.stl', trashPath: 'trash/late/old.stl' }],
+    }
+    await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
+    await repository.beginUploadOperation('late', payload)
+    // A pass recorded these after the upload read the request; the preview shares the new model's key.
+    await repository.database
+      .update(requests)
+      .set({ thumbnailPath: 'thumbnails/old.png', meshPath: 'meshes/old.stl', previewPath: 'previews/new.phm' })
+      .where(eq(requests.id, requestId))
+      .run()
+
+    expect({
+      completed: await repository.completeAttachOperation('late', payload),
+      replayed: await repository.completeAttachOperation('late', payload),
+    }).toEqual({
+      completed: { requestId, unreplaced: ['meshes/old.stl', 'thumbnails/old.png'] },
+      replayed: { requestId, unreplaced: [] },
     })
   })
 

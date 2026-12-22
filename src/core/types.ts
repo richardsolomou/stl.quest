@@ -683,8 +683,11 @@ interface RepositoryShape {
   queueAssetGeneration(id: string): void
   requeueAssetGeneration(id: string, stages: AssetGenerationStage[]): void
   startAssetGeneration(id: string, stages: AssetGenerationStage[]): void
-  /** Given the model file the pass read, it records nothing, and leaves the stage as it is, once the request holds another. */
-  finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome, sourcePath?: string): void
+  /**
+   * Given the model file the pass read, it records nothing, and leaves the stage as it is, once the request holds another.
+   * True when it recorded the outcome; a pass whose outcome went unrecorded owns the file it wrote.
+   */
+  finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome, sourcePath?: string): boolean
   listAssetGenerationJobs(stage?: AssetGenerationStage): AssetGenerationJob[]
   assetGenerationJobs(id: string): AssetGenerationJob[]
   requeueInterruptedAssetGeneration(): void
@@ -950,7 +953,8 @@ interface RepositoryShape {
   ): void
   completeDeleteOperation(id: string, requestId: string): void
   completeUploadOperation(id: string, payload: UploadOperation): string
-  completeAttachOperation(id: string, payload: AttachOperation): string
+  /** Also names what it took off the request that the upload never moved aside, which nothing names once it commits. */
+  completeAttachOperation(id: string, payload: AttachOperation): { requestId: string; unreplaced: string[] }
   completeRepeatOperation(id: string, payload: RepeatOperation): string
   /** Puts the copied model on the request unless it has one by now; false when it had. */
   completeCopyModelOperation(id: string, payload: CopyModelOperation): boolean

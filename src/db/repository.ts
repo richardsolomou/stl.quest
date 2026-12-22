@@ -95,7 +95,7 @@ import type {
   StoreProductLink,
   StoreProductView,
 } from '../core/storeOrders'
-import { QuantityEditRefused } from '../core/request'
+import { QuantityEditRefused, requestAssetPaths, requestKeepsAsset } from '../core/request'
 import {
   PUBLIC_SUBMISSION_WINDOW_MS,
   type GuestUpload,
@@ -2325,6 +2325,7 @@ export class DrizzleRepository implements Repository {
    */
   async finishAssetGeneration(id: string, stage: AssetGenerationStage, outcome: AssetGenerationOutcome, sourcePath?: string) {
     const workspaceId = await this.workspace()
+    let recorded = false
     await this.database.transaction(async (tx) => {
       const now = Date.now()
       // The request before its stages, as `completeAttachOperation` says. The no-op write leaves `file_name`, and so the
@@ -2360,6 +2361,7 @@ export class DrizzleRepository implements Repository {
         )
         .run()
       if (finished.changes !== 1) return
+      recorded = true
       if (outcome.status !== 'failed' && outcome.path) {
         await tx
           .update(requests)
@@ -2386,6 +2388,7 @@ export class DrizzleRepository implements Repository {
           .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
           .run()
     })
+    return recorded
   }
 
   async listAssetGenerationJobs(stage?: AssetGenerationStage) {
@@ -6339,17 +6342,38 @@ export class DrizzleRepository implements Repository {
       const normalizedPayload = JSON.parse(JSON.stringify(payload)) as AttachOperation
       if (!isDeepStrictEqual(normalizedPayload, operation.payload)) throw new Error('operation payload mismatch')
       const completed = await this.getCompletedUploadFrom(tx, operation.payload.uploadId, operation.payload.ownerId)
-      if (completed) return completed
+      if (completed) return { requestId: completed, unreplaced: [] }
       const now = Date.now()
+      const request = and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, operation.payload.requestId))
+      // Held from here, so the files read below are the ones the write clears, even one a pass records meanwhile. The
+      // no-op write leaves `file_name`, and so the model revision, alone.
+      await tx
+        .update(requests)
+        .set({ updatedAt: sql`${requests.updatedAt}` })
+        .where(request)
+        .run()
       // A replacement invalidates everything derived from the old mesh, so the request drops back to the
       // state a fresh upload starts in and every generation stage is queued again. An upload that read the request
       // before another upload put a model on it carries no replacement, yet replaces that model here.
       const current = await tx
-        .select({ filePath: requests.filePath })
+        .select({
+          filePath: requests.filePath,
+          thumbnailPath: requests.thumbnailPath,
+          previewPath: requests.previewPath,
+          meshPath: requests.meshPath,
+        })
         .from(requests)
-        .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, operation.payload.requestId)))
+        .where(request)
         .get()
       const replacing = operation.payload.replaced !== undefined || !!current?.filePath
+      // What the request names now and the upload read too late to move aside, bar a key the new model's pass writes.
+      const named = new Set(operation.payload.replaced?.map((asset) => asset.originalPath))
+      const unreplaced = requestAssetPaths({
+        filePath: current?.filePath ?? undefined,
+        thumbnailPath: current?.thumbnailPath ?? undefined,
+        previewPath: current?.previewPath ?? undefined,
+        meshPath: current?.meshPath ?? undefined,
+      }).filter((path) => !named.has(path) && !requestKeepsAsset({ filePath: operation.payload.destinationPath }, path))
       const derived = {
         thumbnailPath: null,
         previewPath: null,
@@ -6372,7 +6396,7 @@ export class DrizzleRepository implements Repository {
           updatedAt: now,
           ...(replacing ? derived : {}),
         })
-        .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, operation.payload.requestId)))
+        .where(request)
         .run()
       if (replacing) {
         // A replacement under the same file name keeps the model's key, so its estimate, and any claim out on the old
@@ -6409,7 +6433,7 @@ export class DrizzleRepository implements Repository {
         .where(and(eq(operations.workspaceId, await this.workspace()), eq(operations.id, id)))
         .run()
       await this.recordRequestEvent(tx, 'request.updated', operation.payload.requestId)
-      return operation.payload.requestId
+      return { requestId: operation.payload.requestId, unreplaced }
     })
   }
 

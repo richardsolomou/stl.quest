@@ -1853,7 +1853,9 @@ export class STLQuestService {
         }
         await this.repository.markOperationAssetsMoved(operation.id)
       }
-      const id = await this.repository.completeAttachOperation(operation.id, operation.payload)
+      const { requestId: id, unreplaced } = await this.repository.completeAttachOperation(operation.id, operation.payload)
+      // A model or generated file that landed after the upload read the request: nothing names it now.
+      await Promise.allSettled(unreplaced.map((path) => this.assets.remove(path)))
       await this.completeOnboardingTask(operation.payload.ownerId, 'upload')
       const purged = await Promise.allSettled(replaced.map((asset) => this.assets.purgeTrash(asset.trashPath)))
       if (purged.every((result) => result.status === 'fulfilled')) await this.repository.finishOperation(operation.id)

@@ -27,6 +27,7 @@ import { USAGE_TRACKING_SETTING } from './usageTracking'
 import { layeredPlateFile, slicedPlateFile } from '../../e2e/fixtures/slicedPlate'
 import { MAX_COVER_BYTES } from './coverImage'
 import { QuantityEditRefused } from './request'
+import { thumbnailKey } from './assetKeys'
 import { readSlicedFile } from './slicedPlate'
 
 const capture = vi.fn(async () => undefined)
@@ -1825,6 +1826,47 @@ describe('STLQuestService crash recovery', () => {
       replaced: true,
       model_format: 'stl',
     })
+  })
+
+  it('removes a generated file a pass recorded after a replacement read the request', async () => {
+    const requestId = await printWithModel('bracket.stl')
+    const original = (await repository.getRequest(requestId))!.filePath!
+    const thumbnail = thumbnailKey(original, 'image/png')
+    await repository.queueAssetGeneration(requestId)
+    await repository.startAssetGeneration(requestId, ['thumbnail'])
+    const begin = repository.beginUploadOperation.bind(repository)
+    vi.spyOn(repository, 'beginUploadOperation').mockImplementationOnce(async (...args) => {
+      // The pass over the old model finishes its thumbnail between the replacement's read and its swap.
+      await assets.write(thumbnail, new TextEncoder().encode('png'))
+      expect(await repository.finishAssetGeneration(requestId, 'thumbnail', { status: 'ready', path: thumbnail }, original)).toBe(true)
+      await begin(...args)
+    })
+
+    await upload(requestId, 'bracket-v2.stl', 'revised')
+
+    expect((await repository.getRequest(requestId))!.thumbnailPath).toBeUndefined()
+    expect(await assets.exists(thumbnail)).toBe(false)
+    expect(await assets.exists(original)).toBe(false)
+  })
+
+  it('removes the model another upload put on while a replacement for a link-only request was in flight', async () => {
+    const requestId = await service.createLinkedRequest(
+      { name: 'Bracket', quantity: 1, sourceUrl: 'https://makerworld.com/models/bracket', requestedPrintType: 'filament' },
+      requester,
+    )
+    const begin = repository.beginUploadOperation.bind(repository)
+    vi.spyOn(repository, 'beginUploadOperation').mockImplementationOnce(async (...args) => {
+      // The first upload lands after the second read the request while it had only a link.
+      await upload(requestId, 'first.stl', 'first')
+      await begin(...args)
+    })
+
+    await upload(requestId, 'second.stl', 'second')
+
+    const first = assets.createPath(requestId, 'first.stl')
+    const attached = (await repository.getRequest(requestId))!
+    expect(await readAsset(attached.filePath!)).toBe('second')
+    expect(await assets.exists(first)).toBe(false)
   })
 
   it('overwrites the stored model when a replacement keeps the same file name', async () => {

@@ -555,6 +555,34 @@ describe('asset generation queue', () => {
     read.mockRestore()
   }, 30_000)
 
+  it('leaves no files behind from a pass over a model replaced under another name while it ran', async () => {
+    const id = await requestWithFile(sphereStl(10))
+    const oldModel = (await repository.getRequest(id))!.filePath!
+    const originalRead = assets.read.bind(assets)
+    let replaced!: () => void
+    const replacing = new Promise<void>((resolve) => (replaced = resolve))
+    let reading!: () => void
+    const passReading = new Promise<void>((resolve) => (reading = resolve))
+    const read = vi.spyOn(assets, 'read').mockImplementationOnce(async (key) => {
+      const asset = await originalRead(key)
+      reading()
+      await replacing
+      return asset
+    })
+
+    await queue.enqueue(id)
+    await passReading
+    await replaceModel(id, sphereStl(20), 'replacement.stl')
+    replaced()
+    await queue.idle()
+    read.mockRestore()
+
+    // The pass wrote the old model's thumbnail and preview after the replacement cleared them, and recorded neither.
+    expect(await assets.exists(thumbnailKey(oldModel, 'image/png'))).toBe(false)
+    expect(await assets.exists(assets.previewPath(oldModel))).toBe(false)
+    expect(await repository.getRequest(id)).toMatchObject({ thumbnailPath: undefined, previewPath: undefined })
+  })
+
   it('keeps no dimensions from the old model when the model replaced while its pass ran fails to convert', async () => {
     const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'bracket.step')
     const originalRead = assets.read.bind(assets)
@@ -2546,17 +2574,18 @@ describe.each(raceBackends)('asset generation queue racing a model replacement (
     const published: { fileName?: string; meshWidthMm?: number; widthMm?: number }[] = []
     const finish = repository.finishAssetGeneration.bind(repository)
     vi.spyOn(repository, 'finishAssetGeneration').mockImplementation(async (...args) => {
-      await finish(...args)
+      const recorded = await finish(...args)
       const request = (await repository.getRequest(id))!
-      if (!request.meshPath) return
-      published.push({
-        fileName: request.fileName,
-        meshWidthMm: await storedWidth(request.meshPath),
-        widthMm: request.modelDimensions?.widthMm,
-      })
+      if (request.meshPath)
+        published.push({
+          fileName: request.fileName,
+          meshWidthMm: await storedWidth(request.meshPath),
+          widthMm: request.modelDimensions?.widthMm,
+        })
+      return recorded
     })
-    // The second upload reads the request while it has only a link, so it names no model it replaces and leaves the
-    // first in storage. It lands after the pass read the first model's file, and before the pass claims its stages. Its
+    // The second upload reads the request while it has only a link, so it names no model it replaces; it removes the
+    // first once it commits. It lands after the pass read the first model's file, and before the pass claims its stages. Its
     // own enqueue can reach another replica, which can't take the print's lease while this pass holds it, so only this
     // pass queues the new model.
     const begin = repository.beginUploadOperation.bind(repository)
