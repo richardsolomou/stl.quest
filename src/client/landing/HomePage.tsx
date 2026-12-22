@@ -19,7 +19,6 @@ import {
   PackageMinus,
   Printer,
   Scale,
-  Server,
   Store,
   Timer,
   Truck,
@@ -29,10 +28,9 @@ import {
 } from 'lucide-react'
 import { writeClipboard } from '@/client/components/useCopied'
 import { ButtonLink, Button } from '@/components/ui/button'
-import { LATEST_DOCUMENTATION_URL } from '@/client/sourceCode'
 import { MODEL_FORMATS } from '@/core/assetKeys'
 import { storagePlans } from '@/core/plans'
-import { workflow, type StatusId } from '@/core/workflow'
+import { workflow } from '@/core/workflow'
 import { cn } from '@/lib/utils'
 import { STORE_BADGE_CREDITS, StoreBadges } from '@/client/components/StoreBadges'
 import { androidBeta } from '@/contracts/appLinks'
@@ -56,15 +54,6 @@ const sections = [
   ['#features', 'Features', 'features'],
   ['#run', 'Plans', 'run_it'],
 ] as const
-
-/** What happens in each stage, keyed by the workflow's own stage IDs so the legend follows the board's order and names. */
-const stageNotes: Record<StatusId, string> = {
-  todo: 'Requests wait in a fair order: round robin between requesters, oldest first, requester priority, or yours.',
-  up_next: 'Tickets hang in firing order, each naming the printer it goes to.',
-  in_progress: 'Grouped by printer. An idle printer is flagged with the next job that fits it.',
-  post_processing: 'Washing, curing, and support removal: whatever happens after the plate.',
-  done: 'Grouped by who is collecting, so a pickup is one glance.',
-}
 
 const copyLabels = {
   idle: 'Copy the Docker command',
@@ -169,18 +158,15 @@ function OptionalTag() {
   )
 }
 
+/** The catalogues that ship with the app, each with its icon. */
 const catalogues = [
-  ['Printers', Printer, 'Resin and filament machines with their print type, build volume, and a photo.'],
-  ['Filaments', Cylinder, 'Every product and colour in SpoolmanDB, picked as a swatch.'],
-  ['Resins', Droplet, 'Manufacturer resins with their type and density.'],
-  ['Equipment', WashingMachine, 'Wash, cure, drying, and other kit, with its power draw.'],
-  [
-    'Wear parts',
-    Cog,
-    'Tanks, films, screens, nozzles, plates, filters, belts, and cutters for each printer model, with sourced lifespans.',
-  ],
-  ['Supplies', Package, 'Wash fluids, gloves, glue, desiccant, and lubricant, with the ones your equipment’s maker names first.'],
-  ['Electricity', Zap, 'Household prices by country, so running costs start from a real figure.'],
+  ['Printers', Printer],
+  ['Filaments', Cylinder],
+  ['Resins', Droplet],
+  ['Equipment', WashingMachine],
+  ['Wear parts', Cog],
+  ['Supplies', Package],
+  ['Electricity prices', Zap],
 ] as const
 
 /** An icon for each job STL Quest leaves to other tools, keyed by the job's name in `OUTSIDE_THE_PRODUCT`. */
@@ -345,14 +331,6 @@ export function HomePage() {
               Every stage has its own column, read left to right. A request for six is six copies, and each copy moves on its own: press the
               button and watch one ride the rail.
             </SectionHead>
-            <ol className="mt-10 grid gap-x-3 gap-y-6 sm:grid-cols-2 lg:grid-cols-5">
-              {workflow.statuses.map(({ id, label }) => (
-                <li key={id} data-stage={id} className="border-t-[6px] border-(--stage) pt-3">
-                  <h3 className="font-heading text-[1.2rem] leading-none font-bold uppercase">{label}</h3>
-                  <p className="mt-2 text-[0.9rem] leading-relaxed text-muted-foreground">{stageNotes[id]}</p>
-                </li>
-              ))}
-            </ol>
             <div id="copies" className="mt-8">
               <CopyDemo />
               <p className="mt-3 text-[0.95rem] leading-relaxed text-muted-foreground">
@@ -378,11 +356,10 @@ export function HomePage() {
                     </p>
                     <ul className="mt-5 space-y-4">
                       <Point title="Rough quote in seconds" icon={Timer}>
-                        Material and print time from the slicer, plates and hands-on minutes from you. Every rate shows what it costs per
-                        hour, plate, or millilitre.
+                        Slicer totals plus your plates and hands-on minutes, with every rate shown.
                       </Point>
                       <Point title="A batch at once" icon={Layers}>
-                        Select prints on the board and choose Estimate price to quote them together, each on its assigned printer.
+                        Quote several prints from the board together, each on its printer.
                       </Point>
                       <Point title="Compare printers" icon={Scale}>
                         See the same job priced across every printer that could run it.
@@ -432,13 +409,18 @@ export function HomePage() {
                   <div>
                     <p className="max-w-[40rem] text-[0.95rem] leading-relaxed text-muted-foreground">
                       Printers, materials, and equipment come from catalogues that ship with the app, so you choose a product instead of
-                      typing its specs. The only figures you type are the prices you paid.
+                      typing its specs: every SpoolmanDB filament by colour, wear parts with sourced lifespans, and electricity prices by
+                      country. The only figures you type are the prices you paid.
                     </p>
-                    <ul className="mt-5 grid gap-x-6 gap-y-4 sm:grid-cols-2">
-                      {catalogues.map(([name, icon, description]) => (
-                        <Point key={name} title={name} icon={icon}>
-                          {description}
-                        </Point>
+                    <ul className="mt-5 flex flex-wrap gap-2">
+                      {catalogues.map(([name, Icon]) => (
+                        <li
+                          key={name}
+                          className="inline-flex items-center gap-2 rounded-[3px] border border-border bg-background px-2.5 py-1.5 text-sm font-medium"
+                        >
+                          <Icon className="size-4 text-muted-foreground" aria-hidden />
+                          {name}
+                        </li>
                       ))}
                     </ul>
                   </div>
@@ -467,17 +449,16 @@ export function HomePage() {
                     </p>
                     <ul className="mt-5 space-y-4">
                       <Point title="Asked at the step" icon={ClipboardCheck}>
-                        Moving prints into Printing or Finishing opens a short sheet: what did you use? Prefilled, skippable, undoable.
+                        Moving a print on asks what it used: prefilled, skippable, undoable.
                       </Point>
                       <Point title="Stock and reorder levels" icon={PackageMinus}>
                         Resin, filament, and supplies count down as they are used.
                       </Point>
                       <Point title="Wear and lifespan" icon={Gauge}>
-                        Tanks, films, and nozzles show how close they are to due, with Replaced beside them, and each printer its print
-                        hours against its lifespan.
+                        Tanks, films, and nozzles show how close they are to due.
                       </Point>
                       <Point title="Spend" icon={Coins}>
-                        What prints cost at the prices you paid then, including failed runs and waste.
+                        What prints cost at the prices you paid, failed runs included.
                       </Point>
                     </ul>
                   </div>
@@ -505,7 +486,7 @@ export function HomePage() {
               STL Quest keeps the queue: who asked for what, which printer it is on, and how far along it is. Model files live where you
               choose.
             </SectionHead>
-            <div className="mt-10 grid items-start gap-x-10 gap-y-10 md:grid-cols-2">
+            <div className="mt-10 grid items-start gap-x-10 gap-y-10 md:grid-cols-2 lg:grid-cols-3">
               <div>
                 <SpecHead icon={Cloud}>Hosted storage plans</SpecHead>
                 <table className="mt-3 w-full text-[0.95rem]">
@@ -525,29 +506,6 @@ export function HomePage() {
                 <p className="mt-3 text-[0.95rem] leading-relaxed text-muted-foreground">
                   Storage for model files, shared across the workspaces you own. A workspace can connect storage you manage instead.
                 </p>
-              </div>
-              <div>
-                <SpecHead icon={Server}>On your own server</SpecHead>
-                <p className="mt-3 text-[0.95rem] leading-relaxed text-muted-foreground">
-                  No plans: files live wherever you put them. One Docker container, with the{' '}
-                  <a
-                    className="text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-                    href="#docker"
-                  >
-                    command above
-                  </a>
-                  , Docker Compose, or an app in the {truenas[1]} and {unraid[1]} catalogues. SQLite or PostgreSQL.
-                </p>
-                <ButtonLink
-                  className="mt-4"
-                  variant="outline"
-                  href={`${LATEST_DOCUMENTATION_URL}/deployment.md`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackLink('deployment_guide', 'run_it')}
-                >
-                  Deployment guide <ExternalLinkIcon />
-                </ButtonLink>
               </div>
               <div>
                 <SpecHead icon={HardDrive}>Storage</SpecHead>
@@ -580,22 +538,28 @@ export function HomePage() {
           </div>
         </section>
 
-        <section id="boundary" aria-labelledby="boundary-title" className="border-t border-border py-14 sm:py-20">
-          <div className={column}>
-            <SectionHead id="boundary" title="What it leaves to other tools">
-              STL Quest runs the queue. The jobs around it stay with the tools that already do them well.
-            </SectionHead>
-            <ul className="mt-10 grid gap-3 sm:grid-cols-2 xl:grid-cols-5 [&>li:last-child]:max-xl:sm:col-span-2">
-              {OUTSIDE_THE_PRODUCT.map(({ job, instead }) => (
-                <li key={job} className="rounded-[3px] border border-dashed border-foreground/30 px-4 py-3">
-                  <IconTile
-                    icon={outsideIcons[job]}
-                    className="mb-3 bg-transparent text-muted-foreground border border-dashed border-foreground/30"
-                  />
-                  <h3 className="font-heading text-lg leading-none font-bold text-muted-foreground uppercase">{job}</h3>
-                  <p className="mt-2 text-[0.9rem] leading-relaxed text-muted-foreground">{instead}</p>
-                </li>
-              ))}
+        <section id="boundary" aria-labelledby="boundary-title" className="border-t border-border py-10 sm:py-12">
+          <div className={cn(column, 'grid items-center gap-5 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]')}>
+            <div>
+              <h2 id="boundary-title" className="font-heading text-[1.35rem] leading-none font-bold uppercase">
+                Left to other tools
+              </h2>
+              <p className="mt-2 text-[0.95rem] leading-relaxed text-muted-foreground">STL Quest runs the queue, and nothing around it.</p>
+            </div>
+            <ul className="flex flex-wrap gap-2">
+              {OUTSIDE_THE_PRODUCT.map(({ job, instead }) => {
+                const Icon = outsideIcons[job]
+                return (
+                  <li
+                    key={job}
+                    title={instead}
+                    className="inline-flex items-center gap-2 rounded-[3px] border border-dashed border-foreground/30 px-2.5 py-1.5 text-sm text-muted-foreground"
+                  >
+                    <Icon className="size-4" aria-hidden />
+                    {job}
+                  </li>
+                )
+              })}
             </ul>
           </div>
         </section>
