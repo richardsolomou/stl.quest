@@ -20,6 +20,8 @@ Explain STL Quest well enough for the right person to start using it, and honest
 
 ## Positioning
 
+**Three ways in, side by side.** The first viewport offers a hosted workspace, the Docker command, and the phone app as three tickets on one rail. The App Store badge links straight to the store; Google Play joins them once its closed test has a testers' group to point at, and opens the joining steps rather than a store page.
+
 **Ownership is the hook.** The headline says the queue is the visitor's to run, and the self-hosting path (the Docker command) sits in the first viewport as a working action. The hosted service is the convenience path and carries the page's one red button, because it is the one action the page can complete for the visitor.
 
 **Per-copy tracking is the durable claim**, shown rather than stated: the real board, and an interactive ticket whose copies move stage by stage.
@@ -40,7 +42,7 @@ Explain STL Quest well enough for the right person to start using it, and honest
 - **No claim may outrun the product.** Everything on the page has to be true of the shipped application, including for the hosted path. "Your files stay yours" has to stay compatible with included hosted storage, and usage tracking is described as off until an admin turns it on.
 - **Facts come from `src/core`:** the five stages and their order (`workflow`), the hosted plans and their storage (`storagePlans`), the model formats (`MODEL_FORMATS`), and the cloud storage providers. Prose that describes a stage is keyed by the stage's ID.
 - **Fonts use `font-display: optional` and are preloaded** by `landingHead`, through `src/client/landing/landing.css`, which only the landing routes load. This trades a small chance of falling back for a guarantee of no layout shift.
-- The site sends anonymous analytics, web vitals, errors, heatmaps, and session replays to PostHog, configured through Vite environment variables. Landing events are limited to `website_link_clicked` and `docker_command_copy_completed` (see `docs/telemetry.md`).
+- The site sends anonymous analytics, web vitals, errors, heatmaps, and session replays to PostHog, configured through Vite environment variables. Landing events are limited to `website_link_clicked`, `docker_command_copy_completed`, and `app_link_opened` (see `docs/telemetry.md`).
 - It ships in the application image and deploys with it. Images are self-hosted; the Content Security Policy needs no landing-specific sources.
 - The repository's toolchain and gates apply; `src/client/landing/*.test.ts` covers the head, sitemap, `llms.txt`, and when the landing shows, and the hosted e2e spec enters through the landing page.
 

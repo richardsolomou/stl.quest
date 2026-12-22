@@ -21,6 +21,11 @@ test('shares included storage across three hosted workspaces and enforces the ow
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'The 3D-print queue you run yourself' })).toBeVisible()
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(220, 223, 221)')
+  await expect(page.getByRole('main').getByRole('link', { name: 'Download on the App Store' })).toHaveAttribute(
+    'href',
+    'https://apps.apple.com/app/stl-quest/id6849779639',
+  )
+  await screenshot(page, 'hosted-landing', true)
   await page.getByRole('main').getByRole('link', { name: 'Create a free workspace' }).first().click()
   await expect(page).toHaveURL('/sign-in?signup=true')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(220, 223, 221)')
@@ -41,6 +46,14 @@ test('shares included storage across three hosted workspaces and enforces the ow
   await page.getByRole('button', { name: 'Use included storage' }).click()
   await expect(page.getByRole('heading', { name: 'Add the printers you own' })).toBeVisible()
   await page.getByRole('button', { name: 'Skip for now' }).click()
+  const appStrip = page.getByRole('complementary', { name: /STL Quest is also an app for your phone/ })
+  await expect(appStrip.getByRole('link', { name: 'Download on the App Store' })).toBeVisible()
+  await screenshot(page, 'hosted-board-app-strip')
+  await appStrip.getByRole('button', { name: 'Not now' }).click()
+  await expect(appStrip).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' })).toBeVisible()
+  await expect(appStrip).toHaveCount(0)
   const storageIndicator = page.getByRole('button', { name: '1.0 GB storage available' })
   await expect(storageIndicator).toBeVisible()
   await storageIndicator.click()
@@ -231,6 +244,8 @@ test.describe('inside the native app', () => {
     await page.getByLabel('Password').press('Enter')
     await page.getByRole('button', { name: 'Use included storage' }).click()
     await page.getByRole('button', { name: 'Skip for now' }).click()
+    await expect(page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Download on the App Store' })).toHaveCount(0)
 
     // The allowance a user bought on the web still shows; only the way to buy more goes.
     await page.getByRole('button', { name: '1.0 GB storage available' }).click()

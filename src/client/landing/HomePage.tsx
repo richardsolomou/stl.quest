@@ -8,6 +8,8 @@ import { MODEL_FORMATS } from '@/core/assetKeys'
 import { storagePlans } from '@/core/plans'
 import { workflow, type StatusId } from '@/core/workflow'
 import { cn } from '@/lib/utils'
+import { STORE_BADGE_CREDITS, StoreBadges } from '@/client/components/StoreBadges'
+import { androidBeta } from '@/contracts/appLinks'
 import { CopyDemo } from './CopyDemo'
 import { NasMark } from './NasMarks'
 import { Shot } from './Shot'
@@ -26,7 +28,7 @@ const dockerCommand = [
 const sections = [
   ['#board', 'How it works', 'how_it_works'],
   ['#costs', 'Costs', 'costs'],
-  ['#run', 'Run it', 'run_it'],
+  ['#run', 'Plans', 'run_it'],
 ] as const
 
 /** What happens in each stage, keyed by the workflow's own stage IDs so the legend follows the board's order and names. */
@@ -145,33 +147,42 @@ export function HomePage() {
       <SiteBar sections={sections} />
 
       <main id="main">
-        <section aria-labelledby="top-title" className="pt-7 pb-12 sm:pt-14 sm:pb-16">
+        <section aria-labelledby="top-title" className="pt-9 pb-12 sm:pt-14 sm:pb-16">
+          <div className={column}>
+            <h1
+              id="top-title"
+              className="max-w-[18ch] font-heading text-[2.4rem] leading-[0.95] font-bold tracking-[-0.01em] text-balance uppercase sm:text-[3.6rem] xl:text-[4.25rem]"
+            >
+              The <span className="whitespace-nowrap">3D-print</span> queue you run yourself
+            </h1>
+            <p className="mt-4 max-w-[40rem] leading-normal text-muted-foreground sm:mt-5 sm:text-xl">
+              Take requests from the people you print for, decide what prints next and on which printer, and follow every copy from {first}{' '}
+              to {last}.
+            </p>
+            <p className="mt-5 flex gap-[3px] sm:mt-6" aria-hidden="true">
+              {workflow.statuses.map(({ id }) => (
+                <span key={id} data-stage={id} className="size-2 rounded-[2px] bg-(--stage)" />
+              ))}
+            </p>
+          </div>
+
           <div
             className={cn(
               column,
-              'grid grid-cols-[minmax(0,1fr)] items-start gap-x-6 gap-y-10 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]',
+              'mt-10 grid grid-cols-[minmax(0,1fr)] items-stretch gap-x-6 gap-y-10 sm:mt-12 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]',
             )}
           >
             <HungTicket bar="up_next">
-              <h1
-                id="top-title"
-                className="font-heading text-[2.2rem] leading-[0.95] font-bold tracking-[-0.01em] text-balance uppercase sm:text-[3.6rem] xl:text-[4.25rem]"
-              >
-                The <span className="whitespace-nowrap">3D-print</span> queue you run yourself
-              </h1>
-              <p className="mt-4 max-w-[34rem] leading-normal text-ticket-muted sm:mt-5 sm:text-xl">
-                Take requests from the people you print for, decide what prints next and on which printer, and follow every copy from{' '}
-                {first} to {last}.
+              <h2 className="font-heading text-[1.6rem] leading-none font-bold uppercase">Start in your browser</h2>
+              <p className="mt-3 text-[0.95rem] leading-relaxed text-ticket-muted">
+                A free workspace at stl.quest with storage for your models included. Nothing to install.
               </p>
-              <p className="mt-5 flex gap-[3px] sm:mt-6" aria-hidden="true">
-                {workflow.statuses.map(({ id }) => (
-                  <span key={id} data-stage={id} className="size-2 rounded-[2px] bg-(--stage)" />
-                ))}
-              </p>
-              <Perforation className="mt-3" />
+              <div className="mt-auto pt-5">
+                <Perforation />
+              </div>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
                 <p className="font-mono text-[11px] text-ticket-muted uppercase">Free · AGPL-3.0</p>
-                <ButtonLink size="xl" href={SIGN_UP_PATH} onClick={() => trackLink('create_workspace', 'hero')}>
+                <ButtonLink size="lg" href={SIGN_UP_PATH} onClick={() => trackLink('create_workspace', 'hero')}>
                   Create a free workspace
                 </ButtonLink>
               </div>
@@ -212,6 +223,18 @@ export function HomePage() {
                   </li>
                 ))}
               </ul>
+            </HungTicket>
+
+            <HungTicket bar="ink" id="apps" className="md:col-span-2 xl:col-span-1" style={{ '--settle-delay': '180ms' } as CSSProperties}>
+              <h2 className="font-heading text-[1.6rem] leading-none font-bold uppercase">Take it with you</h2>
+              <p className="mt-3 text-[0.95rem] leading-relaxed text-ticket-muted">
+                Your stl.quest workspace as an app for iPhone and iPad{androidBeta ? ', with Android in beta' : ''}: the board, your
+                requests, and quotes, signed in to the same account.
+              </p>
+              <div className="mt-auto pt-5">
+                <Perforation />
+              </div>
+              <StoreBadges location="landing_hero" className="mt-4" />
             </HungTicket>
           </div>
         </section>
@@ -260,23 +283,19 @@ export function HomePage() {
               </li>
             ))}
           </ol>
-        </section>
-
-        <SpecLine
-          id="copies"
-          title="Track the copy, not the request"
-          purpose={
-            <>
-              <p>
-                A request for six is six copies. Start three, finish two, hand one over: each copy sits in its own stage, and the board
-                draws every one as a cell in that stage&rsquo;s colour.
+          <div id="copies" className={cn(column, 'mt-14 grid gap-x-12 gap-y-6 lg:grid-cols-[15rem_1fr]')}>
+            <header>
+              <h3 className="font-heading text-[1.5rem] leading-none font-bold text-balance uppercase">Track the copy, not the request</h3>
+              <p className="mt-4 text-[0.95rem] leading-relaxed text-muted-foreground">
+                A request for six is six copies. Each copy sits in its own stage, and requesters see the same cells under My requests, so
+                nobody has to ask whether theirs is done.
               </p>
-              <p>Requesters see the same cells under My requests, so nobody has to ask whether theirs is done.</p>
-            </>
-          }
-        >
-          <CopyDemo />
-        </SpecLine>
+            </header>
+            <div className="min-w-0">
+              <CopyDemo />
+            </div>
+          </div>
+        </section>
 
         <SpecLine
           id="catalogues"
@@ -391,76 +410,61 @@ export function HomePage() {
 
         <SpecLine
           id="run"
-          title="Run it your way"
+          title="Your files stay yours"
           purpose={
             <>
-              <p>The same application either way, and your files stay yours.</p>
               <p>
                 STL Quest keeps the queue: who asked for what, which printer it is on, and how far along it is. Model files live where you
                 choose.
               </p>
+              <p>On your own server there are no plans. At stl.quest, storage is included, or a workspace connects storage you manage.</p>
             </>
           }
         >
-          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-x-6 gap-y-10 md:grid-cols-2">
-            <HungTicket bar="ink">
-              <h3 className="font-heading text-[1.4rem] leading-none font-bold uppercase">On your own server</h3>
-              <ul className="mt-4 space-y-2 text-[0.95rem] leading-relaxed text-ticket-muted">
-                <li>
-                  One Docker container, with the{' '}
-                  <a
-                    className="text-ticket-foreground underline decoration-ticket-foreground/30 underline-offset-4 hover:decoration-ticket-foreground"
-                    href="#docker"
-                  >
-                    command at the top
-                  </a>
-                  , or Docker Compose.
-                </li>
-                <li>
-                  An app in the {truenas[1]} and {unraid[1]} catalogues.
-                </li>
-                <li>No plans: files live wherever you put them.</li>
-              </ul>
-              <Perforation className="mt-5" />
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <p className="font-mono text-[11px] text-ticket-muted uppercase">SQLite or PostgreSQL</p>
-                <ButtonLink
-                  variant="outline"
-                  href={`${LATEST_DOCUMENTATION_URL}/deployment.md`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackLink('deployment_guide', 'run_it')}
-                >
-                  Deployment guide <ExternalLinkIcon />
-                </ButtonLink>
-              </div>
-            </HungTicket>
-            <HungTicket bar="up_next">
-              <h3 className="font-heading text-[1.4rem] leading-none font-bold uppercase">Hosted at stl.quest</h3>
+          <div className="grid items-start gap-x-8 gap-y-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div>
+              <h3 className="font-semibold">Hosted storage plans</h3>
               <table className="mt-3 w-full text-[0.95rem]">
                 <caption className="sr-only">Hosted storage plans</caption>
-                <tbody className="divide-y divide-ticket-foreground/15">
+                <tbody className="divide-y divide-border border-y border-border">
                   {Object.values(storagePlans).map((plan) => (
                     <tr key={plan.name}>
                       <th scope="row" className="py-2 text-left font-semibold">
                         {plan.name}
                       </th>
-                      <td className="py-2 font-mono text-[0.8rem] text-ticket-muted">{gigabytes.format(plan.quotaBytes / 1e9)}</td>
+                      <td className="py-2 font-mono text-[0.8rem] text-muted-foreground">{gigabytes.format(plan.quotaBytes / 1e9)}</td>
                       <td className="py-2 text-right font-mono text-[0.8rem]">${plan.monthlyPrice}/month</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <p className="mt-2 text-sm leading-relaxed text-ticket-muted">
-                Storage for model files, shared across the workspaces you own. A workspace can connect storage you manage instead.
+              <p className="mt-3 text-[0.95rem] leading-relaxed text-muted-foreground">
+                Storage for model files, shared across the workspaces you own.
               </p>
-              <Perforation className="mt-5" />
-              <div className="mt-4 flex justify-end">
-                <ButtonLink variant="outline" href={SIGN_UP_PATH} onClick={() => trackLink('create_workspace', 'run_it')}>
-                  Create a free workspace
-                </ButtonLink>
-              </div>
-            </HungTicket>
+            </div>
+            <div>
+              <h3 className="font-semibold">On your own server</h3>
+              <p className="mt-3 text-[0.95rem] leading-relaxed text-muted-foreground">
+                One Docker container, with the{' '}
+                <a
+                  className="text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
+                  href="#docker"
+                >
+                  command at the top
+                </a>
+                , Docker Compose, or an app in the {truenas[1]} and {unraid[1]} catalogues. SQLite or PostgreSQL.
+              </p>
+              <ButtonLink
+                className="mt-4"
+                variant="outline"
+                href={`${LATEST_DOCUMENTATION_URL}/deployment.md`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => trackLink('deployment_guide', 'run_it')}
+              >
+                Deployment guide <ExternalLinkIcon />
+              </ButtonLink>
+            </div>
           </div>
           <div className="mt-10 grid gap-6 sm:grid-cols-2">
             <div>
@@ -530,6 +534,7 @@ export function HomePage() {
         </section>
       </main>
 
+      <p className={cn(column, 'pt-6 text-[11px] leading-snug text-muted-foreground')}>{STORE_BADGE_CREDITS}</p>
       <SiteFooter />
     </>
   )
