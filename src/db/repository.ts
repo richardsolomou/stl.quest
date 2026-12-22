@@ -2267,13 +2267,12 @@ export class DrizzleRepository implements Repository {
         ...(!request.previewPath ? ([{ workspaceId, requestId: id, stage: 'preview', status: 'pending', queuedAt: now }] as const) : []),
       ]
       if (jobs.length) {
-        // The request before its stages, the order every write to both takes (see `completeAttachOperation`).
+        await tx.insert(assetGenerationJobs).values(jobs).onConflictDoNothing().run()
         await tx
           .update(requests)
           .set({ assetsGeneratedAt: null })
           .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
           .run()
-        await tx.insert(assetGenerationJobs).values(jobs).onConflictDoNothing().run()
       }
     })
   }
@@ -2282,11 +2281,11 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       const now = Date.now()
-      // The request before its stages, the order every write to both takes (see `completeAttachOperation`).
+      // The request before its stages, as `completeAttachOperation` says.
       await tx
         .update(requests)
         .set({ assetsGeneratedAt: null })
-        .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
+        .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
         .run()
       await tx
         .update(assetGenerationJobs)
@@ -2328,10 +2327,9 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       const now = Date.now()
-      // An attach writes the request and then sends its stages back to pending, so this holds the request's row before
-      // it writes a stage: taking them the other way round, each could wait on the other. The no-op write leaves
-      // `file_name`, and so the model revision, alone. It re-checks the file once an attach it waited for commits, and a
-      // stage still running over another file belongs to a pass that claimed it for that file.
+      // The request before its stages, as `completeAttachOperation` says. The no-op write leaves `file_name`, and so the
+      // model revision, alone. It re-checks the file once an attach it waited for commits, and a stage still running over
+      // another file belongs to a pass that claimed it for that file.
       const held = await tx
         .update(requests)
         .set({ updatedAt: sql`${requests.updatedAt}` })
@@ -6363,6 +6361,8 @@ export class DrizzleRepository implements Repository {
         modelVolumeMm3: null,
         modelSurfaceAreaMm2: null,
       }
+      // A transaction that changes both a request and its existing stages writes the request first, as this one does, so
+      // the two cannot each hold a row the other waits for.
       await tx
         .update(requests)
         .set({
