@@ -25,10 +25,29 @@ test('shares included storage across three hosted workspaces and enforces the ow
     'href',
     'https://apps.apple.com/app/stl-quest/id6849779639',
   )
-  await screenshot(page, 'hosted-landing', true)
-  await page.setViewportSize({ width: 390, height: 844 })
-  await screenshot(page, 'hosted-landing-phone', true)
-  await page.setViewportSize({ width: 1280, height: 720 })
+  if (captureScreenshots) {
+    // A full-page capture never scrolls, so lazy screenshots further down would stay blank, and an image the theme
+    // or width just revealed may not be decoded yet.
+    const settleImages = () =>
+      page.evaluate(() =>
+        Promise.all(
+          [...document.querySelectorAll('img')].map((image) => {
+            image.loading = 'eager'
+            return image.checkVisibility() ? image.decode().catch(() => undefined) : undefined
+          }),
+        ),
+      )
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await settleImages()
+      await screenshot(page, `hosted-landing-${scheme}`, true)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await settleImages()
+      await screenshot(page, `hosted-landing-${scheme}-phone`, true)
+      await page.setViewportSize({ width: 1280, height: 720 })
+    }
+    await page.emulateMedia({ colorScheme: 'light' })
+  }
   await page.getByRole('main').getByRole('link', { name: 'Create a free workspace' }).first().click()
   await expect(page).toHaveURL('/sign-in?signup=true')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(220, 223, 221)')
