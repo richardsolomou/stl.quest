@@ -234,7 +234,7 @@ The application's palette, read live from `src/theme.css`; this file names the v
 
 - **Brushed Steel** (`{colors.brushed-steel}`; night `{colors.night-steel}`): The page ground and the site bar.
 - **Steel Plate** (`{colors.steel-plate}`; night `{colors.night-plate}`): Evidence plates: the copy-ticket frame, the catalogue list, spec chips.
-- **Steel Recess** (`{colors.steel-recess}`): Hover fill for outline and ghost controls.
+- **Steel Recess** (`{colors.steel-recess}`): Hover fill for outline and ghost controls, and the icon tile.
 - **Steel Rule** (`{colors.steel-rule}`; night `{colors.night-rule}`): Section rules between spec lines, plate and screenshot outlines, point dividers.
 - **Steel Input** (`{colors.steel-input}`) and **Field White** (`{colors.field-white}`): The outline button's stroke and fill.
 - **Popover Paper** (`{colors.popover-paper}`): The narrow-width navigation sheet.
@@ -348,9 +348,13 @@ An `.on-shell` ink plate holding the Docker command in Command mono with a ghost
 
 Five columns in board order, each under a 6px top bar in its stage colour, an Oswald stage label, and a purpose note keyed by stage ID.
 
+### Icon Tile
+
+A 2rem `{rounded.paper}` square in Steel Recess (`bg-muted`) holding a 1rem lucide icon, beside each feature point and each heading in the files section. It is decorative (`aria-hidden`): the heading beside it carries the meaning. The jobs left to other tools carry the same tile drawn as a dashed outline, so they read as absent rather than offered.
+
 ### Themed Screenshot
 
-`Shot.tsx` renders both captures into the markup; `landing.css` hides the other theme's with `display: none`, so its lazy image is never fetched. Wide captures add a 1200px `srcset` copy. Frames are a `{rounded.plate}` Steel Rule outline, flat. Images are `public/landing-{board,phone,quote,filament,spend}-{light,dark}.webp` (board also `-1200`): real screenshots of the running application in the demo print-farm workspace (`scripts/seedPowerUser.ts`), captured 2026-11-20 with Chrome DevTools at 2x and converted with cwebp. `public/social-card.png` is a crop of the light board capture. Each carries alt text describing what it shows.
+`Shot.tsx` renders both captures into the markup; `landing.css` hides the other theme's with `display: none`, so its lazy image is never fetched. Wide captures add a 1200px `srcset` copy. Frames are a `{rounded.plate}` Steel Rule outline, flat. Images are `public/landing-{board,phone,quote,filament,spend}-{light,dark}.webp` (board also `-1200`): real screenshots of the running application in the demo print-farm workspace (`scripts/seedPowerUser.ts`), captured 2026-11-20 with Chrome DevTools at 2x and converted with cwebp. `landing-form-{light,dark}.webp` is the demo workspace's public request form after a visitor uploads a model, captured 2026-12-22 at 2x with Playwright, cropped below the estimate, and converted with sharp. `public/social-card.png` is a crop of the light board capture. Each carries alt text describing what it shows.
 
 ### Demo Caption
 

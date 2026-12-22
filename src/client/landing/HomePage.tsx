@@ -1,6 +1,32 @@
 import { usePostHog } from '@posthog/react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
-import { Check, CircleAlert, Copy } from 'lucide-react'
+import {
+  Box,
+  Check,
+  CircleAlert,
+  ClipboardCheck,
+  Cloud,
+  Cog,
+  Coins,
+  Copy,
+  CreditCard,
+  Cylinder,
+  Droplet,
+  Gauge,
+  HardDrive,
+  Layers,
+  Package,
+  PackageMinus,
+  Printer,
+  Scale,
+  Server,
+  Store,
+  Timer,
+  Truck,
+  WashingMachine,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react'
 import { writeClipboard } from '@/client/components/useCopied'
 import { ButtonLink, Button } from '@/components/ui/button'
 import { LATEST_DOCUMENTATION_URL } from '@/client/sourceCode'
@@ -97,12 +123,34 @@ function Feature({ title, className, children }: { title: string; className?: st
   )
 }
 
-function Point({ title, children }: { title: string; children: ReactNode }) {
+/** A small steel tile holding a point's icon. Decorative: the heading beside it carries the meaning. */
+function IconTile({ icon: Icon, className }: { icon: LucideIcon; className?: string }) {
   return (
-    <li className="border-t border-border pt-3">
-      <h4 className="font-semibold">{title}</h4>
-      <p className="mt-1 text-[0.95rem] leading-relaxed text-muted-foreground">{children}</p>
+    <span className={cn('grid size-8 shrink-0 place-items-center rounded-[3px] bg-muted text-foreground', className)} aria-hidden>
+      <Icon className="size-4" />
+    </span>
+  )
+}
+
+function Point({ title, icon, children }: { title: string; icon: LucideIcon; children: ReactNode }) {
+  return (
+    <li className="flex gap-3 border-t border-border pt-3">
+      <IconTile icon={icon} />
+      <div className="min-w-0">
+        <h4 className="font-semibold">{title}</h4>
+        <p className="mt-1 text-[0.95rem] leading-relaxed text-muted-foreground">{children}</p>
+      </div>
     </li>
+  )
+}
+
+/** A heading in the files section, led by its icon. */
+function SpecHead({ icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <h3 className="flex items-center gap-3 font-semibold">
+      <IconTile icon={icon} />
+      {children}
+    </h3>
   )
 }
 
@@ -122,14 +170,27 @@ function OptionalTag() {
 }
 
 const catalogues = [
-  ['Printers', 'Resin and filament machines with their print type, build volume, and a photo.'],
-  ['Filaments', 'Every product and colour in SpoolmanDB, picked as a swatch.'],
-  ['Resins', 'Manufacturer resins with their type and density.'],
-  ['Equipment', 'Wash, cure, drying, and other kit, with its power draw.'],
-  ['Wear parts', 'Tanks, films, screens, nozzles, plates, filters, belts, and cutters for each printer model, with sourced lifespans.'],
-  ['Supplies', 'Wash fluids, gloves, glue, desiccant, and lubricant, with the ones your equipment’s maker names first.'],
-  ['Electricity', 'Household prices by country, so running costs start from a real figure.'],
+  ['Printers', Printer, 'Resin and filament machines with their print type, build volume, and a photo.'],
+  ['Filaments', Cylinder, 'Every product and colour in SpoolmanDB, picked as a swatch.'],
+  ['Resins', Droplet, 'Manufacturer resins with their type and density.'],
+  ['Equipment', WashingMachine, 'Wash, cure, drying, and other kit, with its power draw.'],
+  [
+    'Wear parts',
+    Cog,
+    'Tanks, films, screens, nozzles, plates, filters, belts, and cutters for each printer model, with sourced lifespans.',
+  ],
+  ['Supplies', Package, 'Wash fluids, gloves, glue, desiccant, and lubricant, with the ones your equipment’s maker names first.'],
+  ['Electricity', Zap, 'Household prices by country, so running costs start from a real figure.'],
 ] as const
+
+/** An icon for each job STL Quest leaves to other tools, keyed by the job's name in `OUTSIDE_THE_PRODUCT`. */
+const outsideIcons: Record<(typeof OUTSIDE_THE_PRODUCT)[number]['job'], LucideIcon> = {
+  Slicing: Layers,
+  'Printer control': Printer,
+  Payments: CreditCard,
+  Shipping: Truck,
+  Marketplace: Store,
+}
 
 export function HomePage() {
   const trackLink = useTrackLink()
@@ -316,14 +377,16 @@ export function HomePage() {
                       electricity, and time cost.
                     </p>
                     <ul className="mt-5 space-y-4">
-                      <Point title="Rough quote in seconds">
+                      <Point title="Rough quote in seconds" icon={Timer}>
                         Material and print time from the slicer, plates and hands-on minutes from you. Every rate shows what it costs per
                         hour, plate, or millilitre.
                       </Point>
-                      <Point title="A batch at once">
+                      <Point title="A batch at once" icon={Layers}>
                         Select prints on the board and choose Estimate price to quote them together, each on its assigned printer.
                       </Point>
-                      <Point title="Compare printers">See the same job priced across every printer that could run it.</Point>
+                      <Point title="Compare printers" icon={Scale}>
+                        See the same job priced across every printer that could run it.
+                      </Point>
                     </ul>
                   </div>
                   <figure>
@@ -350,6 +413,18 @@ export function HomePage() {
                   An optional slicer worker can price that estimate from a real slice once its figures prove as close as geometry on your
                   recorded plates. It only estimates: it never slices what you print.
                 </p>
+                <figure id="request-form" className="mt-6">
+                  <div className="overflow-hidden rounded-lg border border-border">
+                    <Shot
+                      name="form"
+                      width={800}
+                      height={1157}
+                      sizes="(min-width: 1024px) 20rem, 100vw"
+                      alt="The public request form for Northside Print Works: an uploaded model measured at 40 × 30 × 20 mm, Formlabs Grey V5 resin, one copy, and an estimate of €9.56."
+                    />
+                  </div>
+                  <DemoCaption>What a visitor sees after uploading a model</DemoCaption>
+                </figure>
               </Feature>
 
               <Feature title="Pick it from a catalogue" className="lg:col-span-6">
@@ -360,8 +435,8 @@ export function HomePage() {
                       typing its specs. The only figures you type are the prices you paid.
                     </p>
                     <ul className="mt-5 grid gap-x-6 gap-y-4 sm:grid-cols-2">
-                      {catalogues.map(([name, description]) => (
-                        <Point key={name} title={name}>
+                      {catalogues.map(([name, icon, description]) => (
+                        <Point key={name} title={name} icon={icon}>
                           {description}
                         </Point>
                       ))}
@@ -391,15 +466,19 @@ export function HomePage() {
                       spend count themselves.
                     </p>
                     <ul className="mt-5 space-y-4">
-                      <Point title="Asked at the step">
+                      <Point title="Asked at the step" icon={ClipboardCheck}>
                         Moving prints into Printing or Finishing opens a short sheet: what did you use? Prefilled, skippable, undoable.
                       </Point>
-                      <Point title="Stock and reorder levels">Resin, filament, and supplies count down as they are used.</Point>
-                      <Point title="Wear and lifespan">
+                      <Point title="Stock and reorder levels" icon={PackageMinus}>
+                        Resin, filament, and supplies count down as they are used.
+                      </Point>
+                      <Point title="Wear and lifespan" icon={Gauge}>
                         Tanks, films, and nozzles show how close they are to due, with Replaced beside them, and each printer its print
                         hours against its lifespan.
                       </Point>
-                      <Point title="Spend">What prints cost at the prices you paid then, including failed runs and waste.</Point>
+                      <Point title="Spend" icon={Coins}>
+                        What prints cost at the prices you paid then, including failed runs and waste.
+                      </Point>
                     </ul>
                   </div>
                   <figure>
@@ -428,7 +507,7 @@ export function HomePage() {
             </SectionHead>
             <div className="mt-12 grid items-start gap-x-10 gap-y-10 md:grid-cols-2">
               <div>
-                <h3 className="font-semibold">Hosted storage plans</h3>
+                <SpecHead icon={Cloud}>Hosted storage plans</SpecHead>
                 <table className="mt-3 w-full text-[0.95rem]">
                   <caption className="sr-only">Hosted storage plans</caption>
                   <tbody className="divide-y divide-border border-y border-border">
@@ -448,7 +527,7 @@ export function HomePage() {
                 </p>
               </div>
               <div>
-                <h3 className="font-semibold">On your own server</h3>
+                <SpecHead icon={Server}>On your own server</SpecHead>
                 <p className="mt-3 text-[0.95rem] leading-relaxed text-muted-foreground">
                   No plans: files live wherever you put them. One Docker container, with the{' '}
                   <a
@@ -471,7 +550,7 @@ export function HomePage() {
                 </ButtonLink>
               </div>
               <div>
-                <h3 className="font-semibold">Storage</h3>
+                <SpecHead icon={HardDrive}>Storage</SpecHead>
                 <ul className="mt-3 flex flex-wrap gap-1.5">
                   {STORAGE_PROVIDERS.map((provider) => (
                     <li key={provider} className="rounded-[3px] border border-border bg-card px-2 py-1 font-mono text-xs">
@@ -484,7 +563,7 @@ export function HomePage() {
                 </p>
               </div>
               <div>
-                <h3 className="font-semibold">Models</h3>
+                <SpecHead icon={Box}>Models</SpecHead>
                 <ul className="mt-3 flex flex-wrap gap-1.5">
                   {MODEL_FORMATS.map((format) => (
                     <li key={format} className="rounded-[3px] border border-border bg-card px-2 py-1 font-mono text-xs uppercase">
@@ -509,6 +588,10 @@ export function HomePage() {
             <ul className="mt-12 grid gap-3 sm:grid-cols-2 xl:grid-cols-5 [&>li:last-child]:max-xl:sm:col-span-2">
               {OUTSIDE_THE_PRODUCT.map(({ job, instead }) => (
                 <li key={job} className="rounded-[3px] border border-dashed border-foreground/30 px-4 py-3">
+                  <IconTile
+                    icon={outsideIcons[job]}
+                    className="mb-3 bg-transparent text-muted-foreground border border-dashed border-foreground/30"
+                  />
                   <h3 className="font-heading text-lg leading-none font-bold text-muted-foreground uppercase">{job}</h3>
                   <p className="mt-2 text-[0.9rem] leading-relaxed text-muted-foreground">{instead}</p>
                 </li>
