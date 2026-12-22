@@ -40,7 +40,7 @@ export class QuotaAssetStore implements AssetStore {
 
   constructor(
     private readonly store: AssetStore,
-    private readonly lockId: string,
+    lockId: string,
     private readonly repository: Pick<
       Repository,
       | 'reconcileManagedStorageUsage'
@@ -49,7 +49,7 @@ export class QuotaAssetStore implements AssetStore {
       | 'beginManagedUploadFinalize'
       | 'finishManagedUploadFinalize'
     >,
-    private readonly locker?: WorkLocker,
+    locker?: WorkLocker,
     private readonly quotaBytes: () => Promise<number> = async () => MANAGED_STORAGE_QUOTA_BYTES,
   ) {
     this.gate = new WorkGate(`managed-storage:${lockId}`, locker, (active) =>
