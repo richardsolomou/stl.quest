@@ -1030,6 +1030,77 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     },
   )
 
+  describe.runIf(backend === 'postgres')('a model attached while a stage write waits for its request', () => {
+    /** Starts an attach that holds the request row, runs `write` until it waits, then lets the attach send the stages back to pending and commit. */
+    async function writeDuringAttach(id: string, write: () => Promise<unknown>) {
+      const attaching = postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined })
+      const watching = postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined })
+      try {
+        let proceed!: () => void
+        const writeWaits = new Promise<void>((resolve) => (proceed = resolve))
+        let attached!: () => void
+        const holdsRequest = new Promise<void>((resolve) => (attached = resolve))
+        // Attaching writes the request's model first, then sends its stages back to pending, in one transaction.
+        const attach = attaching.begin(async (tx) => {
+          await tx`UPDATE requests SET file_path = 'todo/replacement.stl', thumbnail_path = NULL, updated_at = updated_at WHERE id = ${id}`
+          attached()
+          await writeWaits
+          await tx`UPDATE asset_generation_jobs SET status = 'pending', started_at = NULL, finished_at = NULL WHERE request_id = ${id}`
+        })
+        await holdsRequest
+        const writing = write()
+        await vi.waitFor(async () => {
+          const [waiting] = await watching`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`
+          expect(waiting.n).toBeGreaterThan(0)
+        })
+        proceed()
+        await Promise.all([attach, writing])
+      } finally {
+        await attaching.end()
+        await watching.end()
+      }
+    }
+
+    async function generating() {
+      const id = await repository.createRequest({
+        name: 'Bracket',
+        fileName: 'bracket.stl',
+        filePath: 'todo/bracket.stl',
+        quantity: 1,
+        ownerUserId: 'maker',
+      })
+      await repository.startAssetGeneration(id, ['geometry', 'thumbnail', 'preview'])
+      return id
+    }
+
+    it('records no finished stage from the pass over the old model', async () => {
+      const id = await generating()
+      await writeDuringAttach(id, () =>
+        repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' }, 'todo/bracket.stl'),
+      )
+
+      expect((await repository.getRequest(id))?.thumbnailPath).toBeUndefined()
+      expect((await repository.assetGenerationJobs(id)).map(({ status }) => status)).toEqual(['pending', 'pending', 'pending'])
+    })
+
+    it('records no stage the pass finished without naming its model', async () => {
+      const id = await generating()
+      await writeDuringAttach(id, () =>
+        repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' }),
+      )
+
+      expect((await repository.getRequest(id))?.thumbnailPath).toBeUndefined()
+      expect((await repository.assetGenerationJobs(id)).map(({ status }) => status)).toEqual(['pending', 'pending', 'pending'])
+    })
+
+    it('requeues a retried stage alongside the attach', async () => {
+      const id = await generating()
+      await writeDuringAttach(id, () => repository.requeueAssetGeneration(id, ['thumbnail']))
+
+      expect((await repository.assetGenerationJobs(id)).map(({ status }) => status)).toEqual(['pending', 'pending', 'pending'])
+    })
+  })
+
   it('requeues failed stages by failure kind, not by their error text', async () => {
     const id = await repository.createRequest({
       name: 'Failures',

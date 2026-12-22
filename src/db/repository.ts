@@ -2267,6 +2267,7 @@ export class DrizzleRepository implements Repository {
         ...(!request.previewPath ? ([{ workspaceId, requestId: id, stage: 'preview', status: 'pending', queuedAt: now }] as const) : []),
       ]
       if (jobs.length) {
+        await this.lockRequestForStages(tx, workspaceId, id)
         await tx.insert(assetGenerationJobs).values(jobs).onConflictDoNothing().run()
         await tx
           .update(requests)
@@ -2281,6 +2282,7 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       const now = Date.now()
+      await this.lockRequestForStages(tx, workspaceId, id)
       await tx
         .update(assetGenerationJobs)
         .set({ status: 'pending', error: null, failureKind: null, queuedAt: now, startedAt: null, finishedAt: null })
@@ -2298,6 +2300,20 @@ export class DrizzleRepository implements Repository {
         .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
         .run()
     })
+  }
+
+  /**
+   * Takes the request's row lock ahead of its asset generation stages. Attaching a model writes the request and then
+   * its stages, so every transaction that writes both locks them in that order; one that took a stage first could wait
+   * on the attach while the attach waited on it. The no-op write sets `updated_at` to itself, never `file_name`, whose
+   * write starts a new model revision (the `requests_model_revision` trigger).
+   */
+  private async lockRequestForStages(tx: DatabaseExecutor, workspaceId: string, id: string) {
+    await tx
+      .update(requests)
+      .set({ updatedAt: sql`${requests.updatedAt}` })
+      .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
+      .run()
   }
 
   async startAssetGeneration(id: string, stages: AssetGenerationStage[]) {
@@ -2326,6 +2342,7 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       const now = Date.now()
+      await this.lockRequestForStages(tx, workspaceId, id)
       // An attach writes the request's file and sends its stages back to pending in one transaction, so a stage still
       // running over another file belongs to a pass that claimed it for that file.
       if (sourcePath !== undefined) {
@@ -2466,14 +2483,7 @@ export class DrizzleRepository implements Repository {
       const request = and(eq(requests.workspaceId, workspaceId), eq(requests.id, id))
       // The jobs check runs as its own statement once this holds the request row, so it reads a replacement that committed
       // while this waited; Postgres re-checks only the locked row itself, not a subquery, when a waiting update resumes.
-      // It writes `updated_at` to itself, never `file_name`, whose write while an attach is under way starts a new model
-      // revision (the `requests_model_revision` trigger).
-      if (pass)
-        await tx
-          .update(requests)
-          .set({ updatedAt: sql`${requests.updatedAt}` })
-          .where(request)
-          .run()
+      if (pass) await this.lockRequestForStages(tx, workspaceId, id)
       return await tx
         .update(requests)
         .set({
