@@ -2,11 +2,11 @@
  * What a mesh parse is about to hold, told before it allocates for the mesh: the most triangles it can return, and the
  * bytes it holds at its peak, its file included, as far as it knows yet. A parse that learns more as it goes, such as a
  * 3MF's, tells again before each step that grows, and never holds more than its last demand said. A format whose file
- * bounds both, such as an STL, tells nothing. A parse that can only guess yet what it will hold, such as a 3MF before it
- * is inflated, tells the guess as `likely`, so a pass that reserves again reserves for it rather than once for each step.
- * Only `bytes` is sure, so only it fails a pass as too large.
+ * bounds both, such as an STL, tells nothing. A parse that can only guess yet what its later steps will hold, such as a
+ * 3MF before it is inflated, tells the guess as `likely`, its triangles and its peak, so a pass that reserves again
+ * reserves for them rather than once for each step. Only `bytes` is sure, so only it fails a pass as too large.
  */
-export type MeshDemand = { triangles: number; bytes: number; likely?: number }
+export type MeshDemand = { triangles: number; bytes: number; likely?: { triangles: number; bytes: number } }
 
 /** Told each demand as a parse learns it. It throws `MeshDemandRefused` to stop a parse that would hold too much. */
 export type MeshDemandCheck = (demand: MeshDemand) => void
