@@ -72,10 +72,10 @@ export function requestAssetPaths(request: {
 export function requestKeepsAsset(request: Parameters<typeof requestAssetPaths>[0] | undefined, key: string) {
   if (!request) return false
   if (requestAssetPaths(request).includes(key)) return true
-  return (
-    !!request.filePath &&
-    [thumbnailKey(request.filePath, 'image/png'), meshKey(request.filePath), previewKey(request.filePath)].includes(key)
-  )
+  if (!request.filePath) return false
+  // Only a CAD model's pass tessellates a mesh.
+  const mesh = isTessellatedFormat(modelFormat(request.filePath)) ? [meshKey(request.filePath)] : []
+  return [thumbnailKey(request.filePath, 'image/png'), previewKey(request.filePath), ...mesh].includes(key)
 }
 
 /**

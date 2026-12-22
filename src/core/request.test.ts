@@ -52,6 +52,8 @@ it('keeps a file the request records or a pass over its model writes, and gives 
   ).toHaveLength(5)
   expect(['thumbnails/a__old.png', 'meshes/a__old.stl', 'previews/a__old.phm'].some((key) => requestKeepsAsset(request, key))).toBe(false)
   expect(requestKeepsAsset(undefined, 'thumbnails/a__part.png')).toBe(false)
+  // Only a CAD model gets a tessellated mesh, so a mesh left by the STEP model an STL of the same name replaced goes.
+  expect(requestKeepsAsset({ filePath: 'models/a__part.stl' }, 'meshes/a__part.stl')).toBe(false)
 })
 
 describe('requestMeshState', () => {
