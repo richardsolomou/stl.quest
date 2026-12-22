@@ -25,6 +25,16 @@ test('shares included storage across three hosted workspaces and enforces the ow
     'href',
     'https://apps.apple.com/app/stl-quest/id6849779639',
   )
+  // The Android closed test only admits its testers' group, so Google Play opens the steps to join it.
+  await page.getByRole('main').getByRole('button', { name: 'Get it on Google Play' }).first().click()
+  const beta = page.getByRole('dialog', { name: 'Join the Android beta' })
+  await expect(beta.getByRole('link', { name: /Open group/ })).toHaveAttribute(
+    'href',
+    'https://groups.google.com/g/stl-quest-android-beta/about',
+  )
+  await expect(beta.getByRole('link', { name: /Opt in/ })).toHaveAttribute('href', 'https://play.google.com/apps/testing/quest.stl')
+  await page.keyboard.press('Escape')
+  await expect(beta).toBeHidden()
   if (captureScreenshots) {
     // A full-page capture never scrolls, so lazy screenshots further down would stay blank, and an image the theme
     // (once the page's script flips `data-theme`) or width just revealed may not be decoded yet.

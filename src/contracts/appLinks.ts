@@ -43,4 +43,7 @@ export const googlePlayUrl = `https://play.google.com/store/apps/details?id=${mo
  * Google Play admits only the members of the closed test's testers' group, so the badge walks through joining it first.
  * Without a group to join, the site shows no Google Play badge at all.
  */
-export const androidBeta: { group: string; optIn: string } | null = null
+export const androidBeta: { group: string; optIn: string } | null = {
+  group: 'https://groups.google.com/g/stl-quest-android-beta/about',
+  optIn: 'https://play.google.com/apps/testing/quest.stl',
+}
