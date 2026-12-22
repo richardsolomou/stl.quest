@@ -104,11 +104,11 @@ function SectionHead({ id, title, children }: { id: string; title: string; child
     <header className="max-w-[44rem]">
       <h2
         id={`${id}-title`}
-        className="font-heading text-[2.4rem] leading-[0.95] font-bold tracking-[-0.01em] text-balance uppercase sm:text-[3.4rem]"
+        className="font-heading text-[2rem] leading-[0.95] font-bold tracking-[-0.01em] text-balance uppercase sm:text-[2.6rem]"
       >
         {title}
       </h2>
-      <p className="mt-4 text-lg leading-normal text-muted-foreground">{children}</p>
+      <p className="mt-3 text-base leading-normal text-muted-foreground sm:text-lg">{children}</p>
     </header>
   )
 }
@@ -116,8 +116,8 @@ function SectionHead({ id, title, children }: { id: string; title: string; child
 /** One tile of the feature grid: a heading, what it does, and its evidence. */
 function Feature({ title, className, children }: { title: string; className?: string; children: ReactNode }) {
   return (
-    <article className={cn('flex min-w-0 flex-col rounded-lg border border-border bg-card p-5 sm:p-7', className)}>
-      <h3 className="font-heading text-[1.6rem] leading-none font-bold text-balance uppercase sm:text-[1.9rem]">{title}</h3>
+    <article className={cn('flex min-w-0 flex-col rounded-lg border border-border bg-card p-5 sm:p-6', className)}>
+      <h3 className="font-heading text-[1.35rem] leading-none font-bold text-balance uppercase sm:text-[1.55rem]">{title}</h3>
       {children}
     </article>
   )
@@ -204,18 +204,18 @@ export function HomePage() {
 
       <main id="main">
         {/* The pass seen from the floor: an ink band whose board breaks out over its rail into the steel below. */}
-        <section aria-labelledby="top-title" className="on-shell relative border-b-[0.375rem] border-rail bg-shell pt-12 sm:pt-20">
+        <section aria-labelledby="top-title" className="on-shell relative border-b-[0.375rem] border-rail bg-shell pt-10 sm:pt-16">
           <div className={column}>
             <p className="font-mono text-[11px] tracking-[0.06em] text-muted-foreground uppercase">
               Free and open source · AGPL-3.0 · One printer to a print farm
             </p>
             <h1
               id="top-title"
-              className="mt-4 max-w-[14ch] font-heading text-[3rem] leading-[0.88] font-bold tracking-[-0.015em] text-balance uppercase sm:text-[5rem] xl:text-[6.5rem]"
+              className="mt-4 max-w-[18ch] font-heading text-[2.5rem] leading-[0.9] font-bold tracking-[-0.015em] text-balance uppercase sm:text-[3.75rem] xl:text-[4.5rem]"
             >
               The <span className="whitespace-nowrap">3D-print</span> queue you run yourself
             </h1>
-            <p className="mt-6 max-w-[40rem] text-lg leading-normal text-muted-foreground sm:text-xl">
+            <p className="mt-5 max-w-[38rem] text-base leading-normal text-muted-foreground sm:text-lg">
               Take requests from the people you print for, decide what prints next and on which printer, and follow every copy from {first}{' '}
               to {last}.
             </p>
@@ -234,7 +234,7 @@ export function HomePage() {
             </div>
           </div>
 
-          <figure className={cn(column, 'relative z-10 mt-12 -mb-24 sm:mt-16 sm:-mb-40 lg:-mb-56')}>
+          <figure className={cn(column, 'relative z-10 mt-10 -mb-20 sm:mt-12 sm:-mb-32 lg:-mb-44')}>
             <div className="overflow-hidden rounded-lg border border-foreground/15 shadow-[0_30px_80px_-20px_rgb(0_0_0/0.7)] max-sm:hidden">
               <Shot
                 name="board"
@@ -259,10 +259,10 @@ export function HomePage() {
           </figure>
         </section>
 
-        <section id="start" aria-labelledby="start-title" className="pt-36 pb-16 sm:pt-56 sm:pb-24 lg:pt-72">
+        <section id="start" aria-labelledby="start-title" className="pt-28 pb-14 sm:pt-44 sm:pb-20 lg:pt-56">
           <div className={column}>
             <p className="font-mono text-[11px] text-muted-foreground uppercase">A demo print farm · 27 printers · on desktop and phone</p>
-            <h2 id="start-title" className="mt-10 font-heading text-[2rem] leading-none font-bold uppercase sm:text-[2.4rem]">
+            <h2 id="start-title" className="mt-10 font-heading text-[1.75rem] leading-none font-bold uppercase sm:text-[2rem]">
               Three ways in
             </h2>
           </div>
@@ -273,7 +273,7 @@ export function HomePage() {
             )}
           >
             <HungTicket bar="up_next">
-              <h3 className="font-heading text-[1.6rem] leading-none font-bold uppercase">Start in your browser</h3>
+              <h3 className="font-heading text-[1.35rem] leading-none font-bold uppercase">Start in your browser</h3>
               <p className="mt-3 text-[0.95rem] leading-relaxed text-ticket-muted">
                 A free workspace at stl.quest with storage for your models included. Nothing to install.
               </p>
@@ -289,7 +289,7 @@ export function HomePage() {
             </HungTicket>
 
             <HungTicket bar="ink" id="docker" style={{ '--settle-delay': '90ms' } as CSSProperties}>
-              <h3 className="font-heading text-[1.6rem] leading-none font-bold uppercase">Run it yourself</h3>
+              <h3 className="font-heading text-[1.35rem] leading-none font-bold uppercase">Run it yourself</h3>
               <p className="mt-3 mb-4 text-[0.95rem] leading-relaxed text-ticket-muted">
                 One container on your own hardware. SQLite by default, PostgreSQL when you want it.
               </p>
@@ -326,7 +326,7 @@ export function HomePage() {
             </HungTicket>
 
             <HungTicket bar="ink" id="apps" className="md:col-span-2 xl:col-span-1" style={{ '--settle-delay': '180ms' } as CSSProperties}>
-              <h3 className="font-heading text-[1.6rem] leading-none font-bold uppercase">Take it with you</h3>
+              <h3 className="font-heading text-[1.35rem] leading-none font-bold uppercase">Take it with you</h3>
               <p className="mt-3 text-[0.95rem] leading-relaxed text-ticket-muted">
                 Your stl.quest workspace as an app for iPhone and iPad{androidBeta ? ', with Android in beta' : ''}: the board, your
                 requests, and quotes, signed in to the same account.
@@ -339,13 +339,13 @@ export function HomePage() {
           </div>
         </section>
 
-        <section id="board" aria-labelledby="board-title" className="border-t border-border py-16 sm:py-24">
+        <section id="board" aria-labelledby="board-title" className="border-t border-border py-14 sm:py-20">
           <div className={column}>
             <SectionHead id="board" title="One board, five stages">
               Every stage has its own column, read left to right. A request for six is six copies, and each copy moves on its own: press the
               button and watch one ride the rail.
             </SectionHead>
-            <ol className="mt-12 grid gap-x-3 gap-y-6 sm:grid-cols-2 lg:grid-cols-5">
+            <ol className="mt-10 grid gap-x-3 gap-y-6 sm:grid-cols-2 lg:grid-cols-5">
               {workflow.statuses.map(({ id, label }) => (
                 <li key={id} data-stage={id} className="border-t-[6px] border-(--stage) pt-3">
                   <h3 className="font-heading text-[1.2rem] leading-none font-bold uppercase">{label}</h3>
@@ -362,13 +362,13 @@ export function HomePage() {
           </div>
         </section>
 
-        <section id="features" aria-labelledby="features-title" className="border-t border-border bg-muted/40 py-16 sm:py-24">
+        <section id="features" aria-labelledby="features-title" className="border-t border-border bg-muted/40 py-14 sm:py-20">
           <div className={column}>
             <SectionHead id="features" title="Everything around the queue">
               The spreadsheets you keep next to the queue, built in: catalogues, quotes from real costs, and what every print used.
             </SectionHead>
 
-            <div className="mt-12 grid gap-4 lg:grid-cols-6">
+            <div className="mt-10 grid gap-4 lg:grid-cols-6">
               <Feature title="Quote it before you print it" className="lg:col-span-4">
                 <div id="costs" className="mt-4 grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,16rem)]">
                   <div>
@@ -499,13 +499,13 @@ export function HomePage() {
           </div>
         </section>
 
-        <section id="run" aria-labelledby="run-title" className="border-t border-border py-16 sm:py-24">
+        <section id="run" aria-labelledby="run-title" className="border-t border-border py-14 sm:py-20">
           <div className={column}>
             <SectionHead id="run" title="Your files stay yours">
               STL Quest keeps the queue: who asked for what, which printer it is on, and how far along it is. Model files live where you
               choose.
             </SectionHead>
-            <div className="mt-12 grid items-start gap-x-10 gap-y-10 md:grid-cols-2">
+            <div className="mt-10 grid items-start gap-x-10 gap-y-10 md:grid-cols-2">
               <div>
                 <SpecHead icon={Cloud}>Hosted storage plans</SpecHead>
                 <table className="mt-3 w-full text-[0.95rem]">
@@ -580,12 +580,12 @@ export function HomePage() {
           </div>
         </section>
 
-        <section id="boundary" aria-labelledby="boundary-title" className="border-t border-border py-16 sm:py-24">
+        <section id="boundary" aria-labelledby="boundary-title" className="border-t border-border py-14 sm:py-20">
           <div className={column}>
             <SectionHead id="boundary" title="What it leaves to other tools">
               STL Quest runs the queue. The jobs around it stay with the tools that already do them well.
             </SectionHead>
-            <ul className="mt-12 grid gap-3 sm:grid-cols-2 xl:grid-cols-5 [&>li:last-child]:max-xl:sm:col-span-2">
+            <ul className="mt-10 grid gap-3 sm:grid-cols-2 xl:grid-cols-5 [&>li:last-child]:max-xl:sm:col-span-2">
               {OUTSIDE_THE_PRODUCT.map(({ job, instead }) => (
                 <li key={job} className="rounded-[3px] border border-dashed border-foreground/30 px-4 py-3">
                   <IconTile
@@ -600,16 +600,16 @@ export function HomePage() {
           </div>
         </section>
 
-        <section aria-labelledby="close-title" className="on-shell border-t-[0.375rem] border-rail bg-shell py-16 sm:py-28">
+        <section aria-labelledby="close-title" className="on-shell border-t-[0.375rem] border-rail bg-shell py-14 sm:py-20">
           <div className={cn(column, 'grid items-end gap-10 lg:grid-cols-[minmax(0,1fr)_auto]')}>
             <div>
               <h2
                 id="close-title"
-                className="font-heading text-[2.8rem] leading-[0.9] font-bold tracking-[-0.01em] text-balance uppercase sm:text-[4.5rem]"
+                className="font-heading text-[2.2rem] leading-[0.9] font-bold tracking-[-0.01em] text-balance uppercase sm:text-[3.25rem]"
               >
                 One printer or a whole farm
               </h2>
-              <p className="mt-5 max-w-[36rem] text-lg leading-normal text-muted-foreground">
+              <p className="mt-4 max-w-[36rem] text-base leading-normal text-muted-foreground sm:text-lg">
                 The board stays one screen at either end: a handful of requests on one printer, or hundreds of copies across a fleet.
               </p>
             </div>
