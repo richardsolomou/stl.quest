@@ -146,6 +146,7 @@ Server logs sent to PostHog include the severity, message, event, outcome, reque
 | `print_ready_push_opened`         | `switched_workspace`                                                                                                                                                                                 |
 | `website_link_clicked`            | `link`, `location`                                                                                                                                                                                   |
 | `docker_command_copy_completed`   | `success`, `method`                                                                                                                                                                                  |
+| `app_link_opened`                 | `destination`, `location`                                                                                                                                                                            |
 
 `account_created` is only present for password sign-in; `trusted_device` is only present for two-factor sign-in. `workspace_deleted.deleted_by` is `owner` when an owner deleted their workspace and `super_admin` when a super admin deleted it from **Super Admin → Workspaces**. `account_deleted` records a deleted account; `deleted_by` is `self` when a user deleted their own account from **Account settings**, `super_admin` when a super admin deleted another account, and `apple` when Apple reported that the person deleted the Apple Account that was their only way to sign in; `deleted_workspace_count` is the number of workspaces deleted with it because the account was their only member. `user_sign_in_failed` records a rejected password sign-in with an anonymous categorical `reason` of `invalid_credentials`, `rate_limited`, or `error`; `password_reset_requested` records that a reset was requested and carries no email address or other identifier.
 
@@ -182,6 +183,8 @@ STL Quest also records page navigation and the browser, operating system, and sc
 Automatic interaction capture (`$autocapture`) records clicks, form submissions, and field changes as structural events: tag name, CSS classes, and position in the page. Element text content and attribute values are masked, so button labels and `data-*` attributes carrying request or workspace content are never sent. Links are the one exception: their `href` is still captured, the same in-app URLs already sent with page navigation.
 
 `website_link_clicked` and `docker_command_copy_completed` come from the public landing pages that only the hosted service at stl.quest shows to signed-out visitors. `website_link_clicked.link` and `location` are fixed names for the page's own links and where they sit, never a URL.
+
+`app_link_opened` records that someone opened the App Store badge (`destination` `app_store`) or the Android beta steps behind the Google Play badge (`google_play_beta`), on the hosted service only. `location` is `landing_hero` or `landing_close` on the landing page, or `board`, the strip above a signed-in board that the browser hides once dismissed. The app itself shows neither.
 
 The contextual STL Quest is shown to signed-in users. Completed, skipped, and celebrated quest IDs are stored with the user's account and are not sent as person properties.
 

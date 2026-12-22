@@ -21,6 +21,50 @@ test('shares included storage across three hosted workspaces and enforces the ow
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'The 3D-print queue you run yourself' })).toBeVisible()
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(220, 223, 221)')
+  await expect(page.getByRole('main').getByRole('link', { name: 'Download on the App Store' }).first()).toHaveAttribute(
+    'href',
+    'https://apps.apple.com/app/stl-quest/id6849779639',
+  )
+  // The Android closed test only admits its testers' group, so Google Play opens the steps to join it.
+  await page.getByRole('main').getByRole('button', { name: 'Get it on Google Play' }).first().click()
+  const beta = page.getByRole('dialog', { name: 'Join the Android beta' })
+  await expect(beta.getByRole('link', { name: /Open group/ })).toHaveAttribute(
+    'href',
+    'https://groups.google.com/g/stl-quest-android-beta/about',
+  )
+  await expect(beta.getByRole('link', { name: /Opt in/ })).toHaveAttribute('href', 'https://play.google.com/apps/testing/quest.stl')
+  await page.keyboard.press('Escape')
+  await expect(beta).toBeHidden()
+  // On the smallest phone the steps scroll inside the dialog, so its title and Close button stay on screen.
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.getByRole('main').getByRole('button', { name: 'Get it on Google Play' }).first().click()
+  await expect(beta.getByRole('heading', { name: 'Join the Android beta' })).toBeInViewport()
+  await expect(beta.getByRole('button', { name: 'Close' })).toBeInViewport()
+  await screenshot(page, 'hosted-android-beta-phone')
+  await page.keyboard.press('Escape')
+  await expect(beta).toBeHidden()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  if (captureScreenshots) {
+    // A full-page capture never scrolls, so lazy screenshots further down would stay blank, and an image the theme
+    // (once the page's script flips `data-theme`) or width just revealed may not be decoded yet.
+    const settleImages = () =>
+      page.evaluate(() => {
+        const images = [...document.querySelectorAll('img')]
+        for (const image of images) image.loading = 'eager'
+        return Promise.all(images.filter((image) => image.checkVisibility()).map((image) => image.decode().catch(() => undefined)))
+      })
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await expect(page.locator('html')).toHaveAttribute('data-theme', scheme)
+      await settleImages()
+      await screenshot(page, `hosted-landing-${scheme}`, true)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await settleImages()
+      await screenshot(page, `hosted-landing-${scheme}-phone`, true)
+      await page.setViewportSize({ width: 1280, height: 720 })
+    }
+    await page.emulateMedia({ colorScheme: 'light' })
+  }
   await page.getByRole('main').getByRole('link', { name: 'Create a free workspace' }).first().click()
   await expect(page).toHaveURL('/sign-in?signup=true')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(220, 223, 221)')
@@ -41,6 +85,14 @@ test('shares included storage across three hosted workspaces and enforces the ow
   await page.getByRole('button', { name: 'Use included storage' }).click()
   await expect(page.getByRole('heading', { name: 'Add the printers you own' })).toBeVisible()
   await page.getByRole('button', { name: 'Skip for now' }).click()
+  const appStrip = page.getByRole('complementary', { name: /STL Quest is also an app for your phone/ })
+  await expect(appStrip.getByRole('link', { name: 'Download on the App Store' })).toBeVisible()
+  await screenshot(page, 'hosted-board-app-strip')
+  await appStrip.getByRole('button', { name: 'Not now' }).click()
+  await expect(appStrip).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' })).toBeVisible()
+  await expect(appStrip).toHaveCount(0)
   const storageIndicator = page.getByRole('button', { name: '1.0 GB storage available' })
   await expect(storageIndicator).toBeVisible()
   await storageIndicator.click()
@@ -231,6 +283,8 @@ test.describe('inside the native app', () => {
     await page.getByLabel('Password').press('Enter')
     await page.getByRole('button', { name: 'Use included storage' }).click()
     await page.getByRole('button', { name: 'Skip for now' }).click()
+    await expect(page.getByRole('region', { name: 'Board filters' }).getByRole('button', { name: 'Add a print' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Download on the App Store' })).toHaveCount(0)
 
     // The allowance a user bought on the web still shows; only the way to buy more goes.
     await page.getByRole('button', { name: '1.0 GB storage available' }).click()

@@ -29,6 +29,7 @@ overrides:
   'brace-expansion@>=4.0.0 <5.0.12': 5.0.12
   'ws@>=8.0.0 <8.23.0': 8.23.0
   'cross-spawn@>=7.0.0 <7.1.2': 7.1.2
+  'plist@<5.0.1': 5.0.1
 minimumReleaseAgeExclude:
   - 'posthog-*'
   - '@posthog/*'

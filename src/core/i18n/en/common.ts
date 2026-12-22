@@ -28,4 +28,16 @@ export const common = {
   between: (min: string, max: string) => `Enter a number from ${min} to ${max}.`,
   wholeBetween: (min: string, max: string) => `Enter a whole number from ${min} to ${max}.`,
   autosave: { saving: 'Saving…', saved: 'Saved', failed: 'Couldn’t save', retry: 'Retry' },
+  mobileApps: {
+    stripText: 'Take the queue with you: STL Quest is also an app for your phone.',
+    notNow: 'Not now',
+    betaTitle: 'Join the Android beta',
+    betaDescription: 'Three steps, all with the same Google account.',
+    betaSteps: [
+      { title: 'Join the testers’ group', text: 'Sign in to Google first, then choose Join group.', action: 'Open group' },
+      { title: 'Become a tester', text: 'Opt in to the beta on Google Play.', action: 'Opt in' },
+      { title: 'Install STL Quest', text: 'From Google Play, signed in with the same Google account.', action: 'Install' },
+    ],
+    betaStepDone: 'Done',
+  },
 }
