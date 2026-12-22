@@ -1105,7 +1105,7 @@ describe('asset generation queue', () => {
       parseThreeMf(file, (demand) => void demands.push(demand))
       const needs = (demand: MeshDemand) => meshPassBytes(file.byteLength, demand, { thumbnail: false, preview: false })
       const held = Math.max(...demands.map(needs))
-      const guessed = needs({ ...demands[0], bytes: demands[0].likely! })
+      const guessed = needs(demands[0].likely!)
       expect(guessed).toBeGreaterThan(held + 4 * 1024 * 1024)
       const budget = held + 1024 * 1024
       queue = new AssetGenerationQueue(repository, assets, events, telemetry, { sourceByteBudget: budget })
@@ -1157,6 +1157,19 @@ describe('asset generation queue', () => {
         expect(logged('asset_mesh_memory')[0].reserved_bytes).toBeGreaterThan(plateBuildReservation(name, file.byteLength))
       },
     )
+
+    it('builds a plate object of a 3MF grid by reading it twice: to learn its size, then within what its parse guessed', async () => {
+      const { logged } = spyLogs()
+      const file = denseThreeMf(200)
+      await assets.write('todo/grid.3mf', file)
+      const read = vi.spyOn(assets, 'read')
+      onTestFinished(() => read.mockRestore())
+
+      await queue.writePlateObject('todo/grid.3mf', { id: 1, name: 'SQ-1 grid.3mf' }, path.join(root, 'plate.model'))
+
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(logged('asset_mesh_memory')).toStrictEqual([expect.objectContaining({ triangles: 200 * 200 * 2 })])
+    })
 
     it('builds a plate object of a binary STL within what it first reserved, the most vertices its mesh can weld to', async () => {
       const { logged } = spyLogs()

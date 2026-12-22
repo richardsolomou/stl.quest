@@ -87,7 +87,7 @@ async function meshPositions(
     if (!budget) return
     const needs = (withPreview: boolean) => {
       const wants = { thumbnail, preview: withPreview }
-      const likely = demand.likely === undefined ? undefined : meshPassBytes(file.byteLength, { ...demand, bytes: demand.likely }, wants)
+      const likely = demand.likely && meshPassBytes(file.byteLength, demand.likely, wants)
       return budgetedNeed(budget, meshPassBytes(file.byteLength, demand, wants), likely)
     }
     const bytes = needs(preview)

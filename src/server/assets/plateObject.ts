@@ -26,10 +26,8 @@ export function writePlateObject(
     peak.sample()
     const sure = platePassBytes(file.byteLength, demand, vertices ?? 0)
     // Until its mesh grows, a build guesses it welds to a vertex a corner, so a rerun reserves for that at once.
-    const likely =
-      vertices === undefined
-        ? platePassBytes(file.byteLength, { ...demand, bytes: demand.likely ?? demand.bytes }, plateMeshMaxVertices(demand.triangles))
-        : undefined
+    const guess = demand.likely ?? demand
+    const likely = vertices === undefined ? platePassBytes(file.byteLength, guess, plateMeshMaxVertices(guess.triangles)) : undefined
     const bytes = budgetedNeed(budget, sure, likely)
     if (bytes > budget.reserved) throw new MeshDemandRefused(bytes, demand.triangles, bytes)
   }

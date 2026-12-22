@@ -38,44 +38,61 @@ const THREE_MF_PARSER_BYTES = 64 * 1024 * 1024
  * and again for its tags. A part of shorter tags tells more once they are counted.
  */
 const LIKELY_BYTES_PER_TAG = 40
+/**
+ * The most of a mesh's tags that are likely triangles: two in three, on a closed surface of half a vertex a triangle.
+ * A mesh whose corners share fewer vertices holds fewer triangles a tag.
+ */
+const LIKELY_TRIANGLES_PER_TAG = 2 / 3
 
 const MAX_TRIANGLES = 1_000_000
 const MAX_VERTICES = 3_000_000
 
+/** What writing the build holds: the parse, the 36-byte triangles it places, and one placed mesh's vertices in double precision. */
+const writingBytes = (parsed: number, triangles: number, vertices: number) => parsed + triangles * 36 + vertices * 24
+
 /**
  * Parses a 3MF's build into one triangle list. `check` learns what the parse holds three times before it grows: by the
- * model parts' size in the ZIP's directory before they are inflated, guessing their tags; by their tags before the
- * XML parser builds them; and by the triangles the build places, counted through its components, before they are
- * written.
+ * model parts' size in the ZIP's directory before they are inflated; by their tags before the XML parser builds them;
+ * and by the triangles the build places, counted through its components, before they are written. The first two guess
+ * what writing will likely hold, from the tags the parts' size likely holds and then from those counted, so a pass
+ * that reserves again does it once, rather than once for each step.
  */
 export function parseThreeMf(file: Uint8Array, check?: MeshDemandCheck): Float32Array {
   // A part's text may take two bytes a character, beside the inflated bytes it was decoded from.
   const parseBytes = (inflated: number, tags: number) => file.byteLength + inflated * 3 + THREE_MF_PARSER_BYTES + tags * THREE_MF_TAG_BYTES
+  // What writing likely holds once the parse holds `parsed`, if the build places each of `triangles` once and the
+  // rest of the tags are one mesh's vertices.
+  const likelyWriting = (parsed: number, tags: number, triangles: number) => ({
+    triangles,
+    bytes: writingBytes(parsed, triangles, tags - triangles),
+  })
   const archive = stage('unzip', () =>
     readThreeMfArchive(
       file,
       isModelPart,
       check &&
-        ((inflated) =>
+        ((inflated) => {
+          const likelyTags = Math.ceil(inflated / LIKELY_BYTES_PER_TAG)
+          const likelyTriangles = Math.min(MAX_TRIANGLES, Math.ceil(likelyTags * LIKELY_TRIANGLES_PER_TAG))
           check({
             triangles: 0,
             bytes: parseBytes(inflated, 0),
-            likely: parseBytes(inflated, Math.ceil(inflated / LIKELY_BYTES_PER_TAG)),
-          })),
+            likely: likelyWriting(parseBytes(inflated, likelyTags), likelyTags, likelyTriangles),
+          })
+        }),
     ),
   )
   const parts = Object.entries(archive).map(([name, bytes]) => ({ name, bytes, ...stage('xml', () => scanModelXml(bytes)) }))
+  const tags = parts.reduce((total, part) => total + part.tags, 0)
   const parsedBytes = parseBytes(
     parts.reduce((total, part) => total + part.bytes.byteLength, 0),
-    parts.reduce((total, part) => total + part.tags, 0),
+    tags,
   )
-  check?.({
-    triangles: Math.min(
-      MAX_TRIANGLES,
-      parts.reduce((total, part) => total + part.triangles, 0),
-    ),
-    bytes: parsedBytes,
-  })
+  const triangleTags = Math.min(
+    MAX_TRIANGLES,
+    parts.reduce((total, part) => total + part.triangles, 0),
+  )
+  check?.({ triangles: triangleTags, bytes: parsedBytes, likely: likelyWriting(parsedBytes, tags, triangleTags) })
   const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', parseAttributeValue: true })
   const models = new Map<string, { model: XmlNode; objects: Map<string, XmlNode> }>()
   for (const part of parts) {
@@ -141,8 +158,7 @@ export function parseThreeMf(file: Uint8Array, check?: MeshDemandCheck): Float32
     }
 
     const counted = walk(() => undefined)
-    // The triangle list, and one placed mesh's vertices at a time in double precision.
-    check?.({ triangles: counted.triangles, bytes: parsedBytes + counted.triangles * 36 + counted.largestMesh * 24 })
+    check?.({ triangles: counted.triangles, bytes: writingBytes(parsedBytes, counted.triangles, counted.largestMesh) })
     if (!counted.triangles) throw new InvalidMeshError('empty 3MF')
     const positions = new Float32Array(counted.triangles * 9)
     let written = 0

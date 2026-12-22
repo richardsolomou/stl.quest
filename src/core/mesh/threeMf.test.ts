@@ -65,13 +65,26 @@ describe('3MF demand', () => {
     const [inflating, parsing, writing] = demands
     // Before inflating, it surely holds the file and the text, two bytes a character beside the inflated bytes.
     expect(inflating.bytes).toBeGreaterThanOrEqual(file.byteLength + inflated * 3)
-    // It guesses what its tags will hold too, which only counting them tells.
-    expect(inflating.likely).toBeGreaterThan(inflating.bytes)
+    // It guesses what its tags and the triangles among them will hold too, which only counting them tells.
+    expect(inflating.likely!.bytes).toBeGreaterThan(inflating.bytes)
+    expect(inflating.likely!.triangles).toBeGreaterThan(0)
     // Building the XML holds at least the 440 bytes a tag measured, beside what inflating held.
     expect(parsing.bytes).toBeGreaterThanOrEqual(inflating.bytes + tags * 440)
-    expect(parsing.likely).toBeUndefined()
     // Writing holds the 36-byte triangles the build places, and the placed mesh's 441 vertices in double precision.
     expect(writing.bytes).toBeGreaterThanOrEqual(parsing.bytes + 2400 * 36 + 441 * 24)
+    // Once it has counted them, it guesses writing places each triangle once, beside the vertices its other tags hold.
+    expect(parsing.likely).toEqual({ triangles: 800, bytes: expect.any(Number) })
+    expect(parsing.likely!.bytes).toBeGreaterThanOrEqual(parsing.bytes + 800 * 36 + 441 * 24)
+  })
+
+  it('guesses before inflating what writing a closed surface placed once holds, so a pass reserves for it once', () => {
+    const file = denseThreeMf(100)
+    const demands: MeshDemand[] = []
+    parseThreeMf(file, (demand) => void demands.push(demand))
+
+    const [inflating, , writing] = demands
+    expect(inflating.likely!.triangles).toBeGreaterThanOrEqual(writing.triangles)
+    expect(inflating.likely!.bytes).toBeGreaterThanOrEqual(writing.bytes)
   })
 
   it.each([0, 1, 2])('lets a refusal at demand %i through, rather than calling the file invalid', (refusedAt) => {
