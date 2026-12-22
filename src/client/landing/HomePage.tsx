@@ -231,7 +231,7 @@ export function HomePage() {
                 alt="The STL Quest board for a print farm in five columns: the queue, up next in firing order, printers idle and busy, finishing, and prints ready for pickup."
               />
             </div>
-            <div className="mx-auto w-[15rem] overflow-hidden rounded-[1.4rem] border-[5px] border-shell shadow-2xl ring-1 ring-foreground/15 sm:absolute sm:-right-2 sm:-bottom-10 sm:w-[11rem] lg:-right-8 lg:w-[14rem]">
+            <div className="mx-auto w-[15rem] overflow-hidden rounded-[1.4rem] border-[5px] border-shell shadow-2xl ring-1 ring-foreground/15 sm:absolute sm:-right-2 sm:-bottom-10 sm:w-[11rem] lg:w-[14rem] 2xl:-right-8">
               <Shot
                 name="phone"
                 width={600}
