@@ -15,6 +15,8 @@ The optional slicer worker has its own deployment files. When its image, environ
 - the commented `stlquest-slicer-worker` service in `docker-compose.yml` and `STLQUEST_SLICER_TOKEN` in `.env.example`
 - the Slicer worker section of `deploy/truenas/README.md`
 - `deploy/unraid/stlquest-slicer-worker.xml`
+- the Slicer worker section of `docs/deployment.md`, which restates the image and limits
+- the contract check in `.github/workflows/slicer-worker.yml`, which runs the image under the same flags
 
 Add environment variables only for file paths, deployment controls, recovery, or read-only overrides managed by the host. Product configuration belongs in Settings, backed by the `settings` or `deployment_settings` table.
 
