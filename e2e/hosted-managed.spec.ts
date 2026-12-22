@@ -27,18 +27,16 @@ test('shares included storage across three hosted workspaces and enforces the ow
   )
   if (captureScreenshots) {
     // A full-page capture never scrolls, so lazy screenshots further down would stay blank, and an image the theme
-    // or width just revealed may not be decoded yet.
+    // (once the page's script flips `data-theme`) or width just revealed may not be decoded yet.
     const settleImages = () =>
-      page.evaluate(() =>
-        Promise.all(
-          [...document.querySelectorAll('img')].map((image) => {
-            image.loading = 'eager'
-            return image.checkVisibility() ? image.decode().catch(() => undefined) : undefined
-          }),
-        ),
-      )
+      page.evaluate(() => {
+        const images = [...document.querySelectorAll('img')]
+        for (const image of images) image.loading = 'eager'
+        return Promise.all(images.filter((image) => image.checkVisibility()).map((image) => image.decode().catch(() => undefined)))
+      })
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme })
+      await expect(page.locator('html')).toHaveAttribute('data-theme', scheme)
       await settleImages()
       await screenshot(page, `hosted-landing-${scheme}`, true)
       await page.setViewportSize({ width: 390, height: 844 })
