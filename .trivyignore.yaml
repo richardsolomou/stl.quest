@@ -4,8 +4,3 @@ vulnerabilities:
       - pkg:golang/github.com/go-jose/go-jose/v3@v3.0.5
     statement: go-jose v3 has no patched release and reaches Caddy only through smallstep/certificates; the image's Caddy runs a plain HTTP reverse proxy without the TLS, ACME, or PKI apps, so it never parses JWKs.
     expired_at: 2027-01-31
-  - id: GHSA-rjr7-jggh-pgcp
-    purls:
-      - pkg:golang/github.com/go-chi/chi/v5@v5.2.5
-    statement: chi reaches Caddy only through its ACME server module and the build does not link chi's middleware package, which holds RealIP; the image's Caddy runs a plain HTTP reverse proxy without the ACME or PKI apps.
-    expired_at: 2027-01-31
