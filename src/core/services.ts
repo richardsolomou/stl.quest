@@ -1130,13 +1130,6 @@ export class STLQuestService {
     })
   }
 
-  private async groupedCount(requestId: string, status: string) {
-    return (await this.repository.listGroups())
-      .flatMap((group) => group.items)
-      .filter((item) => item.requestId === requestId && item.status === status)
-      .reduce((sum, item) => sum + item.count, 0)
-  }
-
   private async planCopyMove(input: CopyMoveInput, error: string) {
     statusById(input.from)
     statusById(input.to)

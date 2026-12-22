@@ -3,7 +3,6 @@ packages:
   - mobile
 
 allowBuilds:
-  '@posthog/cli': true
   argon2: true
   better-sqlite3: true
   core-js: false

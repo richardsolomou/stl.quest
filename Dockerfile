@@ -21,7 +21,7 @@ COPY catalogs/supplies/catalog.json catalogs/supplies/images.json ./catalogs/sup
 COPY scripts/checkBuiltAssets.ts scripts/posthogSourceMaps.ts scripts/previewModels.ts scripts/seedPreview.ts ./scripts/
 COPY tsconfig.json vite.config.ts ./
 ARG VITE_POSTHOG_PROJECT_TOKEN VITE_POSTHOG_HOST POSTHOG_UPLOAD_SOURCEMAPS POSTHOG_CLI_PROJECT_ID POSTHOG_CLI_HOST
-# posthog-cli reads the commit and repository for the uploaded release from these.
+# hog reads the commit and repository for the uploaded release from these.
 ARG GITHUB_ACTIONS GITHUB_SHA GITHUB_REF_NAME GITHUB_REPOSITORY GITHUB_SERVER_URL
 RUN --mount=type=secret,id=posthog_cli_api_key,env=POSTHOG_CLI_API_KEY pnpm build
 
