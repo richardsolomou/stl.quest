@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.49.1
+
+### Patch Changes
+
+- 3fb057c: Stop a model upload and a finishing thumbnail, preview or mesh of the same print from deadlocking each other on PostgreSQL, so neither write fails when they land together.
+- c82e778: Read a dense 3MF at most twice when building its plate for a slicer, rather than up to four times, so that a plate of a dense 3MF opens about twice as fast.
+
 ## 2.49.0
 
 ### Minor Changes
