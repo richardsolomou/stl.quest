@@ -1093,8 +1093,8 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ['naming the model it read', 'todo/bracket.stl'],
       ['naming no model', undefined],
     ])('records nothing from a pass over the replaced model %s', async (_, sourcePath) => {
-      const id = await writeDuringAttach((id) =>
-        repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' }, sourcePath),
+      const id = await writeDuringAttach((requestId) =>
+        repository.finishAssetGeneration(requestId, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' }, sourcePath),
       )
 
       expect(await repository.getRequest(id)).toMatchObject({ filePath: 'todo/replacement.stl', thumbnailPath: undefined })
@@ -1102,7 +1102,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     })
 
     it('requeues a retried stage beside the attach', async () => {
-      const id = await writeDuringAttach((id) => repository.requeueAssetGeneration(id, ['thumbnail']))
+      const id = await writeDuringAttach((requestId) => repository.requeueAssetGeneration(requestId, ['thumbnail']))
 
       expect(await repository.getRequest(id)).toMatchObject({ filePath: 'todo/replacement.stl' })
       expect(await stages(id)).toEqual(pending)
