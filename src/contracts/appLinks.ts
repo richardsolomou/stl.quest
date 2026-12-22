@@ -32,3 +32,18 @@ export const appLinkPaths: readonly AppLinkPath[] = [
   { prefix: '/api/auth/reset-password/' },
   { path: '/api/auth/verify-email' },
 ]
+
+/** The App Store page, without a country code so it opens in the visitor's own storefront. */
+export const appStoreUrl = 'https://apps.apple.com/app/stl-quest/id6849779639'
+
+/** The Google Play page, which shows the app only to someone who has joined its closed test. */
+export const googlePlayUrl = `https://play.google.com/store/apps/details?id=${mobileAppId}`
+
+/**
+ * Google Play admits only the members of the closed test's testers' group, so the badge walks through joining it first.
+ * Without a group to join, the site shows no Google Play badge at all.
+ */
+export const androidBeta: { group: string; optIn: string } | null = {
+  group: 'https://groups.google.com/g/stl-quest-android-beta/about',
+  optIn: 'https://play.google.com/apps/testing/quest.stl',
+}

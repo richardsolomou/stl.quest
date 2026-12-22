@@ -30,4 +30,20 @@ export const common: typeof en = {
   between: (min: string, max: string) => `Saisissez un nombre entre ${min} et ${max}.`,
   wholeBetween: (min: string, max: string) => `Saisissez un nombre entier entre ${min} et ${max}.`,
   autosave: { saving: 'Enregistrement…', saved: 'Enregistré', failed: 'Échec de l’enregistrement', retry: 'Réessayer' },
+  mobileApps: {
+    stripText: 'Emportez la file avec vous : STL Quest existe aussi en application pour votre téléphone.',
+    notNow: 'Plus tard',
+    betaTitle: 'Rejoindre la bêta Android',
+    betaDescription: 'Trois étapes, toutes avec le même compte Google.',
+    betaSteps: [
+      {
+        title: 'Rejoindre le groupe des testeurs',
+        text: 'Connectez-vous d’abord à Google, puis choisissez Rejoindre le groupe.',
+        action: 'Ouvrir le groupe',
+      },
+      { title: 'Devenir testeur', text: 'Inscrivez-vous à la bêta sur Google Play.', action: 'S’inscrire' },
+      { title: 'Installer STL Quest', text: 'Depuis Google Play, connecté avec le même compte Google.', action: 'Installer' },
+    ],
+    betaStepDone: 'Terminé',
+  },
 }
