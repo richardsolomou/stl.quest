@@ -35,6 +35,15 @@ test('shares included storage across three hosted workspaces and enforces the ow
   await expect(beta.getByRole('link', { name: /Opt in/ })).toHaveAttribute('href', 'https://play.google.com/apps/testing/quest.stl')
   await page.keyboard.press('Escape')
   await expect(beta).toBeHidden()
+  // On the smallest phone the steps scroll inside the dialog, so its title and Close button stay on screen.
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.getByRole('main').getByRole('button', { name: 'Get it on Google Play' }).first().click()
+  await expect(beta.getByRole('heading', { name: 'Join the Android beta' })).toBeInViewport()
+  await expect(beta.getByRole('button', { name: 'Close' })).toBeInViewport()
+  await screenshot(page, 'hosted-android-beta-phone')
+  await page.keyboard.press('Escape')
+  await expect(beta).toBeHidden()
+  await page.setViewportSize({ width: 1280, height: 720 })
   if (captureScreenshots) {
     // A full-page capture never scrolls, so lazy screenshots further down would stay blank, and an image the theme
     // (once the page's script flips `data-theme`) or width just revealed may not be decoded yet.

@@ -4,24 +4,38 @@ import { Button } from '@/components/ui/button'
 import { useI18n } from '../i18n'
 import { StoreBadges } from './StoreBadges'
 
-export const APP_STRIP_DISMISSED_KEY = 'stlquest:app-strip-dismissed'
+const storageKey = 'stlquest:app-strip-dismissed'
+const changeEvent = 'stlquest:app-strip-change'
 
-const listeners = new Set<() => void>()
+/** Set by "Not now", so the strip stays gone for this page even where storage is blocked. */
+let dismissedInPage = false
 
-function subscribe(listener: () => void) {
-  listeners.add(listener)
-  window.addEventListener('storage', listener)
-  return () => {
-    listeners.delete(listener)
-    window.removeEventListener('storage', listener)
+function dismissed() {
+  if (dismissedInPage) return true
+  try {
+    return localStorage.getItem(storageKey) === 'true'
+  } catch {
+    return false
   }
 }
 
-const dismissed = () => localStorage.getItem(APP_STRIP_DISMISSED_KEY) === 'true'
-
 function dismiss() {
-  localStorage.setItem(APP_STRIP_DISMISSED_KEY, 'true')
-  for (const listener of listeners) listener()
+  dismissedInPage = true
+  try {
+    localStorage.setItem(storageKey, 'true')
+  } catch {
+    // Storage is blocked, so the choice cannot outlive this page.
+  }
+  dispatchEvent(new Event(changeEvent))
+}
+
+function subscribe(onChange: () => void) {
+  addEventListener(changeEvent, onChange)
+  addEventListener('storage', onChange)
+  return () => {
+    removeEventListener(changeEvent, onChange)
+    removeEventListener('storage', onChange)
+  }
 }
 
 /**

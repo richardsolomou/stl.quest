@@ -72,9 +72,29 @@ describe('AppStrip', () => {
 
     await click(byText('Not now'))
     expect(host.textContent).toBe('')
+    expect(localStorage.getItem('stlquest:app-strip-dismissed')).toBe('true')
 
     await act(async () => root?.unmount())
     await render(<AppStrip />)
     expect(host.textContent).toBe('')
+  })
+
+  it('still shows, and still dismisses, where the browser blocks storage', async () => {
+    const blocked = () => {
+      throw new DOMException('The operation is insecure.', 'SecurityError')
+    }
+    vi.spyOn(localStorage, 'getItem').mockImplementation(blocked)
+    vi.spyOn(localStorage, 'setItem').mockImplementation(blocked)
+    vi.resetModules()
+    const { AppStrip: FreshStrip } = await import('./AppStrip')
+    try {
+      await render(<FreshStrip />)
+      expect(host.textContent).toContain('STL Quest is also an app for your phone')
+
+      await click(byText('Not now'))
+      expect(host.textContent).toBe('')
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 })

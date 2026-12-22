@@ -225,7 +225,6 @@ export function HomePage() {
               <Shot
                 name="board"
                 wide
-                priority
                 width={2000}
                 height={1250}
                 sizes="(min-width: 1296px) 72rem, 100vw"
@@ -235,7 +234,6 @@ export function HomePage() {
             <div className="mx-auto w-[15rem] overflow-hidden rounded-[1.4rem] border-[5px] border-shell shadow-2xl ring-1 ring-foreground/15 sm:absolute sm:-right-2 sm:-bottom-10 sm:w-[11rem] lg:-right-8 lg:w-[14rem]">
               <Shot
                 name="phone"
-                priority
                 width={600}
                 height={1299}
                 sizes="15rem"
@@ -592,7 +590,7 @@ export function HomePage() {
         </section>
       </main>
 
-      <p className={cn(column, 'pt-6 text-[11px] leading-snug text-muted-foreground')}>{STORE_BADGE_CREDITS}</p>
+      <p className={cn(column, 'py-6 text-[11px] leading-snug text-muted-foreground')}>{STORE_BADGE_CREDITS}</p>
       <SiteFooter />
     </>
   )

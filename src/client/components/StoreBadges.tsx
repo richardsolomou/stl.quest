@@ -67,7 +67,7 @@ export function GooglePlayBeta({ beta, location }: { beta: AndroidBeta; location
       >
         <img src={appPath('/app-badges/google-play.png')} alt="" width={134} height={40} className={badgeImage} />
       </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{copy.betaTitle}</DialogTitle>
           <DialogDescription>{copy.betaDescription}</DialogDescription>
@@ -79,7 +79,7 @@ export function GooglePlayBeta({ beta, location }: { beta: AndroidBeta; location
               <li
                 key={title}
                 data-state={state}
-                className="flex items-center gap-3 rounded-md border border-border p-2.5 data-[state=current]:border-foreground/40 data-[state=current]:bg-muted/60"
+                className="flex flex-wrap items-center gap-3 rounded-md border border-border p-2.5 data-[state=current]:border-foreground/40 data-[state=current]:bg-muted/60"
               >
                 <span
                   aria-hidden="true"
@@ -87,7 +87,7 @@ export function GooglePlayBeta({ beta, location }: { beta: AndroidBeta; location
                 >
                   {state === 'done' ? <Check className="size-4" /> : at + 1}
                 </span>
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 flex-1 basis-36">
                   <span className="block leading-tight font-semibold">
                     {title}
                     {state === 'done' && <span className="sr-only"> ({copy.betaStepDone})</span>}
@@ -96,6 +96,7 @@ export function GooglePlayBeta({ beta, location }: { beta: AndroidBeta; location
                 </span>
                 <ButtonLink
                   size="sm"
+                  className="ml-auto"
                   variant={state === 'current' ? 'default' : 'outline'}
                   href={hrefs[at]}
                   target="_blank"
