@@ -7,6 +7,7 @@ import PQueue from 'p-queue'
 import { errorMessage } from '../../core/error'
 import type {
   AssetGenerationFailureKind,
+  AssetGenerationOutcome,
   AssetGenerationStage,
   AssetStore,
   EventBus,
@@ -18,6 +19,7 @@ import { MeshDemandRefused } from '../../core/mesh/demand'
 import { InvalidMeshError, MeshTooLargeError } from '../../core/mesh/stl'
 import { readSlicedFile, SlicedFileError, type SlicedPlate } from '../../core/slicedPlate'
 import { isTessellatedFormat, meshKey, modelFormat, thumbnailKey } from '../../core/assetKeys'
+import { requestKeepsAsset } from '../../core/request'
 import {
   ASSET_GENERATION_MEMORY_BUDGET,
   ASSET_GENERATION_MEMORY_MULTIPLIER,
@@ -582,7 +584,7 @@ export class AssetGenerationQueue {
           throw new AssetWriteError(error)
         }
         signal?.throwIfAborted()
-        await this.repository.finishAssetGeneration(requestId, 'thumbnail', { status: 'ready', path: thumbnailPath }, filePath)
+        await this.finishWritten(requestId, 'thumbnail', { status: 'ready', path: thumbnailPath }, filePath, log)
         this.publishUpdate()
       })
       signal?.throwIfAborted()
@@ -606,13 +608,14 @@ export class AssetGenerationQueue {
           }
           signal?.throwIfAborted()
         }
-        await this.repository.finishAssetGeneration(
+        await this.finishWritten(
           requestId,
           'geometry',
           generated.modelVolumeMm3 === undefined
             ? { status: 'skipped', path: meshPath, error: 'Model volume could not be calculated from this mesh.' }
             : { status: 'ready', path: meshPath },
           filePath,
+          log,
         )
       }
       if (wants.preview) {
@@ -625,7 +628,7 @@ export class AssetGenerationQueue {
             throw new AssetWriteError(error)
           }
           signal?.throwIfAborted()
-          await this.repository.finishAssetGeneration(requestId, 'preview', { status: 'ready', path: previewPath }, filePath)
+          await this.finishWritten(requestId, 'preview', { status: 'ready', path: previewPath }, filePath, log)
         } else {
           await this.repository.finishAssetGeneration(requestId, 'preview', { status: 'skipped' }, filePath)
         }
@@ -1014,6 +1017,27 @@ export class AssetGenerationQueue {
     this.retryAttempts.set(requestId, attempt)
     this.retryLater(requestId, Math.min(this.retryDelayMs.max, this.retryDelayMs.initial * 2 ** (attempt - 1)))
     return true
+  }
+
+  /**
+   * Records the outcome of a stage that wrote a file. Once the request holds another model the outcome goes unrecorded
+   * and nothing names the file, so the pass removes it; it keeps a key the request's own model shares, which the pass
+   * over that model writes again.
+   */
+  private async finishWritten(
+    requestId: string,
+    stage: AssetGenerationStage,
+    outcome: AssetGenerationOutcome & { status: 'ready' | 'skipped' },
+    filePath: string,
+    log: typeof logger,
+  ) {
+    if (await this.repository.finishAssetGeneration(requestId, stage, outcome, filePath)) return
+    if (!outcome.path || requestKeepsAsset(await this.repository.getRequest(requestId), outcome.path)) return
+    try {
+      await this.assets.remove(outcome.path)
+    } catch (error) {
+      log.warn({ err: error, event: 'asset_unrecorded_remove_failed', stage }, 'could not remove a generated asset nothing records')
+    }
   }
 
   private async fail(requestId: string, stages: AssetGenerationStage[], error: unknown, failureKind: AssetGenerationFailureKind) {

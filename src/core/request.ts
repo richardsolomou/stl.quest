@@ -1,4 +1,4 @@
-import { isTessellatedFormat, modelFormat, stripModelExtension } from './assetKeys'
+import { isTessellatedFormat, meshKey, modelFormat, previewKey, stripModelExtension, thumbnailKey } from './assetKeys'
 
 export const MIN_REQUEST_QUANTITY = 1
 export const MAX_REQUEST_QUANTITY = 50
@@ -62,6 +62,19 @@ export function requestAssetPaths(request: {
 }) {
   return [request.filePath, request.previewPath, request.meshPath, request.thumbnailPath, request.sourceImagePath].filter(
     (value): value is string => !!value,
+  )
+}
+
+/**
+ * Whether a stored file still belongs to the request: one it records, or one a pass over its model writes. A file a pass
+ * wrote for a model the request no longer holds belongs to nothing once that pass's outcome goes unrecorded.
+ */
+export function requestKeepsAsset(request: Parameters<typeof requestAssetPaths>[0] | undefined, key: string) {
+  if (!request) return false
+  if (requestAssetPaths(request).includes(key)) return true
+  return (
+    !!request.filePath &&
+    [thumbnailKey(request.filePath, 'image/png'), meshKey(request.filePath), previewKey(request.filePath)].includes(key)
   )
 }
 

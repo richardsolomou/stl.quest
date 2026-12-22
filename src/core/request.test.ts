@@ -8,6 +8,7 @@ import {
   MAX_REQUEST_SOURCE_URL_LENGTH,
   normalizeRequestQuantity,
   requestAssetPaths,
+  requestKeepsAsset,
   requestMeshFileName,
   requestMeshPath,
   requestMeshState,
@@ -40,6 +41,17 @@ it('returns every stored asset path for a request', () => {
   expect(
     requestAssetPaths({ filePath: 'models/a__part.step', previewPath: 'previews/a__part.phm', meshPath: 'meshes/a__part.stl' }),
   ).toEqual(['models/a__part.step', 'previews/a__part.phm', 'meshes/a__part.stl'])
+})
+
+it('keeps a file the request records or a pass over its model writes, and gives up one left by a model it replaced', () => {
+  const request = { filePath: 'models/a__part.step', thumbnailPath: 'thumbnails/a__part.webp' }
+  expect(
+    ['models/a__part.step', 'thumbnails/a__part.webp', 'thumbnails/a__part.png', 'meshes/a__part.stl', 'previews/a__part.phm'].filter(
+      (key) => requestKeepsAsset(request, key),
+    ),
+  ).toHaveLength(5)
+  expect(['thumbnails/a__old.png', 'meshes/a__old.stl', 'previews/a__old.phm'].some((key) => requestKeepsAsset(request, key))).toBe(false)
+  expect(requestKeepsAsset(undefined, 'thumbnails/a__part.png')).toBe(false)
 })
 
 describe('requestMeshState', () => {
