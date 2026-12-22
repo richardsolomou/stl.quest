@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { canAttachModel } from '../core/request'
 import { AccountMenu } from '../client/components/AccountMenu'
 import { AppShell } from '../client/components/AppShell'
+import { AppStrip } from '../client/components/AppStrip'
 import { Board } from '../client/components/Board'
 import { RequestModal } from '../client/components/RequestModal'
 import { UploadForm } from '../client/components/UploadForm'
@@ -122,7 +123,18 @@ function AuthenticatedHome() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const {
-    data: { identity, workflow, ownRequestsOnly, printers, printersConfigured, printTypes, storageConfigured, storageReady },
+    data: {
+      identity,
+      workflow,
+      ownRequestsOnly,
+      printers,
+      printersConfigured,
+      printTypes,
+      storageConfigured,
+      storageReady,
+      hosted,
+      nativeApp,
+    },
   } = useSuspenseQuery(sessionQuery(workspaceSlug))
   const isAdmin = identity?.role === 'admin'
   const isWorkspaceOwner = identity?.workspaceRole === 'owner'
@@ -240,6 +252,7 @@ function AuthenticatedHome() {
           printersConfigured={printersConfigured}
         />
       )}
+      {hosted && !nativeApp && <AppStrip />}
       {result ? (
         <>
           <BoardFilters

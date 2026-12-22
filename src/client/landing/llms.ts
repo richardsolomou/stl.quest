@@ -1,4 +1,5 @@
 import { LATEST_DOCUMENTATION_URL, REPOSITORY_URL } from '@/client/sourceCode'
+import { appStoreUrl } from '@/contracts/appLinks'
 import { MODEL_FORMATS } from '@/core/assetKeys'
 import { formatBytes } from '@/core/format'
 import { storagePlans } from '@/core/plans'
@@ -49,6 +50,7 @@ STL Quest replaces spreadsheets and chat threads for hobbyists printing for frie
 - [${truenas[1]} SCALE / HexOS app](${truenas[2]})
 - [${unraid[1]} Community Apps](${unraid[2]})
 - [Hosted version](${SITE_ORIGIN}${SIGN_UP_PATH}): create a free workspace without running a server
+- [iPhone and iPad app](${appStoreUrl}): the hosted version as an app on the App Store
 
 ## Common questions
 

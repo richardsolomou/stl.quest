@@ -29,6 +29,10 @@ describe('llmsText', () => {
     expect(llmsText()).toContain('(https://stl.quest/sign-in?signup=true)')
   })
 
+  it('links the App Store app', () => {
+    expect(llmsText()).toContain('[iPhone and iPad app](https://apps.apple.com/app/stl-quest/id6849779639)')
+  })
+
   it('does not claim self-hosted installs are unlimited', () => {
     expect(llmsText()).not.toMatch(/no limits/i)
   })
