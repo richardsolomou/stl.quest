@@ -2281,6 +2281,12 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       const now = Date.now()
+      // The request before its stages, as `completeAttachOperation` says.
+      await tx
+        .update(requests)
+        .set({ assetsGeneratedAt: null })
+        .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
+        .run()
       await tx
         .update(assetGenerationJobs)
         .set({ status: 'pending', error: null, failureKind: null, queuedAt: now, startedAt: null, finishedAt: null })
@@ -2291,11 +2297,6 @@ export class DrizzleRepository implements Repository {
             inArray(assetGenerationJobs.stage, stages),
           ),
         )
-        .run()
-      await tx
-        .update(requests)
-        .set({ assetsGeneratedAt: null })
-        .where(and(eq(requests.workspaceId, await this.workspace()), eq(requests.id, id)))
         .run()
     })
   }
@@ -2326,16 +2327,21 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     await this.database.transaction(async (tx) => {
       const now = Date.now()
-      // An attach writes the request's file and sends its stages back to pending in one transaction, so a stage still
-      // running over another file belongs to a pass that claimed it for that file.
-      if (sourcePath !== undefined) {
-        const current = await tx
-          .select({ filePath: requests.filePath })
-          .from(requests)
-          .where(and(eq(requests.workspaceId, workspaceId), eq(requests.id, id)))
-          .get()
-        if (current?.filePath !== sourcePath) return
-      }
+      // The request before its stages, as `completeAttachOperation` says. The no-op write leaves `file_name`, and so the
+      // model revision, alone. It re-checks the file once an attach it waited for commits, and a stage still running over
+      // another file belongs to a pass that claimed it for that file.
+      const held = await tx
+        .update(requests)
+        .set({ updatedAt: sql`${requests.updatedAt}` })
+        .where(
+          and(
+            eq(requests.workspaceId, workspaceId),
+            eq(requests.id, id),
+            sourcePath === undefined ? undefined : eq(requests.filePath, sourcePath),
+          ),
+        )
+        .run()
+      if (held.changes !== 1) return
       const finished = await tx
         .update(assetGenerationJobs)
         .set({
@@ -6355,6 +6361,8 @@ export class DrizzleRepository implements Repository {
         modelVolumeMm3: null,
         modelSurfaceAreaMm2: null,
       }
+      // A transaction that changes both a request and its existing stages writes the request first, as this one does, so
+      // the two cannot each hold a row the other waits for.
       await tx
         .update(requests)
         .set({
