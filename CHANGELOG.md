@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.49.0
+
+### Minor Changes
+
+- 7ddda35: Redesign the hosted landing page around three ways in, in a browser, on your own server, or on your phone, and offer the App Store app and the Android beta there and above a signed-in board in the browser, so that people find the phone app.
+
+### Patch Changes
+
+- 819d934: Bundle Caddy built with grpc-gateway v2.29.0 and chi v5.4.0, so that the container image clears the CRITICAL-severity advisory CVE-2026-37236 and the HIGH-severity advisory GHSA-rjr7-jggh-pgcp.
+
 ## 2.48.1
 
 ### Patch Changes
