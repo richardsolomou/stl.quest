@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import { useI18n } from '../i18n'
 
 /** Where a badge sits, sent with `app_link_opened` so the landing page and the board can be told apart. */
-export type StoreBadgeLocation = 'landing_hero' | 'board'
+export type StoreBadgeLocation = 'landing_hero' | 'landing_close' | 'board'
 
 type AndroidBeta = NonNullable<typeof androidBeta>
 

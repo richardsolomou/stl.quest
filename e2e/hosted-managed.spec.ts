@@ -21,11 +21,14 @@ test('shares included storage across three hosted workspaces and enforces the ow
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'The 3D-print queue you run yourself' })).toBeVisible()
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(220, 223, 221)')
-  await expect(page.getByRole('main').getByRole('link', { name: 'Download on the App Store' })).toHaveAttribute(
+  await expect(page.getByRole('main').getByRole('link', { name: 'Download on the App Store' }).first()).toHaveAttribute(
     'href',
     'https://apps.apple.com/app/stl-quest/id6849779639',
   )
   await screenshot(page, 'hosted-landing', true)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await screenshot(page, 'hosted-landing-phone', true)
+  await page.setViewportSize({ width: 1280, height: 720 })
   await page.getByRole('main').getByRole('link', { name: 'Create a free workspace' }).first().click()
   await expect(page).toHaveURL('/sign-in?signup=true')
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(220, 223, 221)')

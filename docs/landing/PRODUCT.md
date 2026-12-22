@@ -20,9 +20,9 @@ Explain STL Quest well enough for the right person to start using it, and honest
 
 ## Positioning
 
-**Three ways in, side by side.** The first viewport offers a hosted workspace, the Docker command, and the phone app as three tickets on one rail. The App Store badge links straight to the store; Google Play joins them once its closed test has a testers' group to point at, and opens the joining steps rather than a store page.
+**Three ways in, side by side.** The hero is an ink band with the real board breaking out of it, and right under it a hosted workspace, the Docker command, and the phone app hang as three tickets on one rail. The App Store badge links straight to the store; Google Play joins them once its closed test has a testers' group to point at, and opens the joining steps rather than a store page.
 
-**Ownership is the hook.** The headline says the queue is the visitor's to run, and the self-hosting path (the Docker command) sits in the first viewport as a working action. The hosted service is the convenience path and carries the page's one red button, because it is the one action the page can complete for the visitor.
+**Ownership is the hook.** The headline says the queue is the visitor's to run, and the self-hosting path sits beside the hosted one in the first viewport: Run it yourself jumps to the working Docker command just below the board. The hosted service is the convenience path and carries the page's one red button, because it is the one action the page can complete for the visitor.
 
 **Per-copy tracking is the durable claim**, shown rather than stated: the real board, and an interactive ticket whose copies move stage by stage.
 
@@ -62,7 +62,7 @@ Explain STL Quest well enough for the right person to start using it, and honest
 ## Product Principles
 
 1. **Show it running.** Real screenshots and a ticket the visitor can move do more work than any sentence on the page.
-2. **Lead with ownership.** The first thing a visitor learns is that this is theirs to run, and the command to run it is in the first viewport.
+2. **Lead with ownership.** The first thing a visitor learns is that this is theirs to run, and the way to run it is in the first viewport, one jump from the command.
 3. **Be specific enough to be checkable.** A real command, a real catalogue link, a real licence, a real price beats an adjective.
 4. **Say what it does not do.** The boundary is drawn on the page as empty slots, not left implied.
 5. **The site is a surface of the product, not a separate identity.** When the two could diverge, the application's system wins.

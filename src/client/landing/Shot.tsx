@@ -12,6 +12,7 @@ export function Shot({
   height,
   sizes,
   wide = false,
+  priority = false,
   className,
 }: {
   name: string
@@ -20,6 +21,8 @@ export function Shot({
   height: number
   sizes: string
   wide?: boolean
+  /** Above the fold: fetched at once rather than lazily, as the page's largest paint. */
+  priority?: boolean
   className?: string
 }) {
   return (['light', 'dark'] as const).map((theme) => {
@@ -34,7 +37,8 @@ export function Shot({
         width={width}
         height={height}
         alt={alt}
-        loading="lazy"
+        loading={priority ? 'eager' : 'lazy'}
+        fetchPriority={priority ? 'high' : undefined}
         decoding="async"
       />
     )

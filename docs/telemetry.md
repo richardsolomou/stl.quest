@@ -184,7 +184,7 @@ Automatic interaction capture (`$autocapture`) records clicks, form submissions,
 
 `website_link_clicked` and `docker_command_copy_completed` come from the public landing pages that only the hosted service at stl.quest shows to signed-out visitors. `website_link_clicked.link` and `location` are fixed names for the page's own links and where they sit, never a URL.
 
-`app_link_opened` records that someone opened the App Store badge (`destination` `app_store`) or the Android beta steps behind the Google Play badge (`google_play_beta`), on the hosted service only. `location` is `landing_hero` or `board`, the strip above a signed-in board that the browser hides once dismissed. The app itself shows neither.
+`app_link_opened` records that someone opened the App Store badge (`destination` `app_store`) or the Android beta steps behind the Google Play badge (`google_play_beta`), on the hosted service only. `location` is `landing_hero` or `landing_close` on the landing page, or `board`, the strip above a signed-in board that the browser hides once dismissed. The app itself shows neither.
 
 The contextual STL Quest is shown to signed-in users. Completed, skipped, and celebrated quest IDs are stored with the user's account and are not sent as person properties.
 
