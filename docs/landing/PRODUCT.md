@@ -64,7 +64,7 @@ Explain STL Quest well enough for the right person to start using it, and honest
 1. **Show it running.** Real screenshots and a ticket the visitor can move do more work than any sentence on the page.
 2. **Lead with ownership.** The first thing a visitor learns is that this is theirs to run, and the way to run it is in the first viewport, one jump from the command.
 3. **Be specific enough to be checkable.** A real command, a real catalogue link, a real licence, a real price beats an adjective.
-4. **Say what it does not do.** The boundary is drawn on the page as empty slots, not left implied.
+4. **Say what it does not do.** The boundary is drawn on the page as empty chips, not left implied.
 5. **The site is a surface of the product, not a separate identity.** When the two could diverge, the application's system wins.
 6. **One printer to a print farm.** The page speaks to both ends and never implies the product is only for one of them.
 
