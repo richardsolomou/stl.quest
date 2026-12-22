@@ -1030,74 +1030,82 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     },
   )
 
-  describe.runIf(backend === 'postgres')('a model attached while a stage write waits for its request', () => {
-    /** Starts an attach that holds the request row, runs `write` until it waits, then lets the attach send the stages back to pending and commit. */
-    async function writeDuringAttach(id: string, write: () => Promise<unknown>) {
-      const attaching = postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined })
-      const watching = postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined })
-      try {
-        let proceed!: () => void
-        const writeWaits = new Promise<void>((resolve) => (proceed = resolve))
-        let attached!: () => void
-        const holdsRequest = new Promise<void>((resolve) => (attached = resolve))
-        // Attaching writes the request's model first, then sends its stages back to pending, in one transaction.
-        const attach = attaching.begin(async (tx) => {
-          await tx`UPDATE requests SET file_path = 'todo/replacement.stl', thumbnail_path = NULL, updated_at = updated_at WHERE id = ${id}`
-          attached()
-          await writeWaits
-          await tx`UPDATE asset_generation_jobs SET status = 'pending', started_at = NULL, finished_at = NULL WHERE request_id = ${id}`
-        })
-        await holdsRequest
-        const writing = write()
-        await vi.waitFor(async () => {
-          const [waiting] = await watching`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`
-          expect(waiting.n).toBeGreaterThan(0)
-        })
-        proceed()
-        await Promise.all([attach, writing])
-      } finally {
-        await attaching.end()
-        await watching.end()
-      }
-    }
-
-    async function generating() {
+  describe.runIf(backend === 'postgres')('a stage write that lands while a model is attached', () => {
+    /** Pauses a real attach between its request write and its stage write, starts `write` until it waits, then lets both finish. */
+    async function writeDuringAttach(write: (id: string) => Promise<unknown>) {
       const id = await repository.createRequest({
         name: 'Bracket',
         fileName: 'bracket.stl',
         filePath: 'todo/bracket.stl',
         quantity: 1,
-        ownerUserId: 'maker',
+        ownerUserId: 'owner',
       })
       await repository.startAssetGeneration(id, ['geometry', 'thumbnail', 'preview'])
+      const profiles = { machine: '{}', process: '{}', filament: '{}' }
+      await repository.changeInventory('quotingPresets', () => [{ id: 'pla', name: 'PLA', engine: 'orcaslicer', profiles, digest: 'd' }])
+      await repository.database.run(drizzleSql`
+        INSERT INTO estimate_jobs (workspace_id, id, request_id, preset_id, preset_digest, model_path, status, attempts, claimed_at, lease_expires_at)
+        VALUES ('test-workspace', 'estimate', ${id}, 'pla', 'd', 'todo/bracket.stl', 'claimed', 1, 0, 0)
+      `)
+      const payload = {
+        kind: 'attach' as const,
+        uploadId: 'replacement',
+        ownerId: 'owner',
+        requestId: id,
+        partPath: 'uploads/replacement.part',
+        destinationPath: 'todo/replacement.stl',
+        fileName: 'replacement.stl',
+        replaced: [{ originalPath: 'todo/bracket.stl', trashPath: 'trash/replacement/todo/bracket.stl' }],
+      }
+      await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
+      await repository.beginUploadOperation('replacement', payload)
+      // A replacing attach drops the request's estimate between writing the request and its stages, so holding the
+      // estimate's row pauses it there, still holding the request's row.
+      const blocker = postgres(process.env.POSTGRES_TEST_URL!, { max: 1, onnotice: () => undefined })
+      let attaching: Promise<unknown> | undefined
+      let writing: Promise<unknown> | undefined
+      try {
+        await blocker.begin(async (sql) => {
+          await sql`SELECT id FROM estimate_jobs WHERE request_id = ${id} FOR UPDATE`
+          attaching = repository.completeAttachOperation('replacement', payload)
+          await waitForLockWaiters(1)
+          writing = write(id)
+          await waitForLockWaiters(2)
+        })
+        await Promise.all([attaching, writing])
+      } finally {
+        await blocker.end()
+      }
       return id
     }
 
-    it('records no finished stage from the pass over the old model', async () => {
-      const id = await generating()
-      await writeDuringAttach(id, () =>
-        repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' }, 'todo/bracket.stl'),
+    async function stages(id: string) {
+      return (await repository.assetGenerationJobs(id)).map(({ stage, status }) => ({ stage, status }))
+    }
+
+    const pending = [
+      { stage: 'geometry', status: 'pending' },
+      { stage: 'preview', status: 'pending' },
+      { stage: 'thumbnail', status: 'pending' },
+    ]
+
+    it.each([
+      ['naming the model it read', 'todo/bracket.stl'],
+      ['naming no model', undefined],
+    ])('records nothing from a pass over the replaced model %s', async (_, sourcePath) => {
+      const id = await writeDuringAttach((id) =>
+        repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' }, sourcePath),
       )
 
-      expect((await repository.getRequest(id))?.thumbnailPath).toBeUndefined()
-      expect((await repository.assetGenerationJobs(id)).map(({ status }) => status)).toEqual(['pending', 'pending', 'pending'])
+      expect(await repository.getRequest(id)).toMatchObject({ filePath: 'todo/replacement.stl', thumbnailPath: undefined })
+      expect(await stages(id)).toEqual(pending)
     })
 
-    it('records no stage the pass finished without naming its model', async () => {
-      const id = await generating()
-      await writeDuringAttach(id, () =>
-        repository.finishAssetGeneration(id, 'thumbnail', { status: 'ready', path: 'thumbnails/bracket.png' }),
-      )
+    it('requeues a retried stage beside the attach', async () => {
+      const id = await writeDuringAttach((id) => repository.requeueAssetGeneration(id, ['thumbnail']))
 
-      expect((await repository.getRequest(id))?.thumbnailPath).toBeUndefined()
-      expect((await repository.assetGenerationJobs(id)).map(({ status }) => status)).toEqual(['pending', 'pending', 'pending'])
-    })
-
-    it('requeues a retried stage alongside the attach', async () => {
-      const id = await generating()
-      await writeDuringAttach(id, () => repository.requeueAssetGeneration(id, ['thumbnail']))
-
-      expect((await repository.assetGenerationJobs(id)).map(({ status }) => status)).toEqual(['pending', 'pending', 'pending'])
+      expect(await repository.getRequest(id)).toMatchObject({ filePath: 'todo/replacement.stl' })
+      expect(await stages(id)).toEqual(pending)
     })
   })
 
