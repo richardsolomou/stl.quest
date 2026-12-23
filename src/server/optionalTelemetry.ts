@@ -156,7 +156,8 @@ export class OptionalPostHogTelemetry implements Telemetry {
 
   /**
    * Applies a changed setting to the client itself: off drops the spans still open, such as the one of the request that
-   * turned it off, and sends what was recorded while on straight away, so no later timer sends anything.
+   * turned it off, and sends what was recorded while on straight away. The SDK still retries a delivery
+   * that PostHog did not accept.
    */
   async settingChanged() {
     const telemetry = this.created
