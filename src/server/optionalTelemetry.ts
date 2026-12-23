@@ -7,9 +7,14 @@ import { createTelemetry, type LogSeverity } from './telemetry'
 
 type RpcObserver = <T>(request: Request | undefined, work: () => Promise<T>) => Promise<T>
 type Attributes = Record<string, string | number | boolean>
-/** How a failure reads on a span and its metrics; one `expected` failure, such as a missing file, leaves the span unfailed. */
-type FailureOutcome = { outcome: string; expected?: boolean }
-export type SpanOptions = { attributes?: Attributes; failure?: (error: unknown) => FailureOutcome }
+/** How work ended, on its span; an `expected` failure, such as a missing file, leaves the span unfailed. */
+type SpanOutcome = { outcome: string; expected?: boolean; attributes?: Attributes }
+export type SpanOptions<T> = {
+  attributes?: Attributes
+  /** Reads the outcome of work that answers a failure rather than throwing it, such as a 500 response. */
+  result?: (value: T) => SpanOutcome
+  failure?: (error: unknown) => SpanOutcome
+}
 
 let active: OptionalPostHogTelemetry | undefined
 
@@ -27,7 +32,7 @@ export const observeRpc: RpcObserver = async (request, work) => (active ? active
 export const describeActiveSpan = () => active?.describeActiveSpan()
 
 /** Runs work inside a span of the running application's telemetry, or plainly when none is active. */
-export const withServerSpan = <T>(name: string, work: () => Promise<T>, options?: SpanOptions): Promise<T> =>
+export const withServerSpan = <T>(name: string, work: () => Promise<T>, options?: SpanOptions<T>): Promise<T> =>
   active ? active.span(name, work, options) : work()
 
 /**
@@ -47,13 +52,20 @@ export class OptionalPostHogTelemetry implements Telemetry {
     this.rpcObserver = (request, work) => {
       const telemetry = this.client()
       if (!telemetry) return work()
-      return observeServerFunction(telemetry, request, async () => {
+      let failed: { error: unknown } | undefined
+      const observed = observeServerFunction(telemetry, request, async () => {
         try {
           return await work()
+        } catch (error) {
+          failed = { error }
+          throw withoutMessage(error)
         } finally {
           // The person is known only once the function's own sign-in check has run.
           this.describeActiveSpan()
         }
+      })
+      return observed.catch((error: unknown) => {
+        throw failed ? failed.error : error
       })
     }
   }
@@ -90,13 +102,15 @@ export class OptionalPostHogTelemetry implements Telemetry {
    * Runs work inside a span, a child of the one already open. A failure is recorded by its class alone, never its message,
    * which can name a file or a storage folder; the error itself reaches the caller unchanged.
    */
-  async span<T>(name: string, work: () => Promise<T>, { attributes = {}, failure }: SpanOptions = {}): Promise<T> {
+  async span<T>(name: string, work: () => Promise<T>, { attributes = {}, result, failure }: SpanOptions<T> = {}): Promise<T> {
     const telemetry = this.client()
     if (!telemetry) return work()
     const settled = await telemetry.posthog.withSpan(name, { attributes: { ...requestAttributes(), ...attributes } }, async (span) => {
       try {
         const value = await work()
-        span.setAttribute('outcome', 'success')
+        const ended = result?.(value) ?? { outcome: 'success', expected: true }
+        span.setAttributes({ outcome: ended.outcome, ...ended.attributes })
+        if (!ended.expected) span.setStatus('error', ended.outcome)
         return { value }
       } catch (error) {
         const { outcome, expected } = failure?.(error) ?? { outcome: 'error' }
@@ -155,6 +169,17 @@ export function withTelemetryContext(telemetry: Telemetry, context: Record<strin
 }
 
 export const errorType = (error: unknown) => (error instanceof Error ? error.name : error instanceof Response ? 'Response' : typeof error)
+
+/**
+ * What a server function's span records of its failure. The SDK attaches the message and stack of whatever is thrown inside
+ * a span, and those can hold an address or a folder; error tracking keeps the cleaned error. A response stays as the cause,
+ * because its status tells a refusal from a fault.
+ */
+function withoutMessage(error: unknown) {
+  const type = errorType(error)
+  const response = error instanceof Error && error.cause instanceof Response ? error.cause : undefined
+  return Object.assign(new Error(type, response && { cause: response }), { name: type, stack: type })
+}
 
 function requestAttributes(): Attributes {
   const { posthogDistinctId, sessionId, workspace_id: workspaceId, request_id: requestId } = currentRequestLogContext() ?? {}

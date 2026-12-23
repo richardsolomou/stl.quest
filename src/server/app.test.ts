@@ -394,6 +394,27 @@ describe('app initialization', () => {
     expect(shutdown).toHaveBeenCalledOnce()
   })
 
+  it('starts outside the request that first needed it, whose person its timers would keep', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-detached-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    const { currentRequestLogContext, withServerFunctionContext } = await import('./requestContext')
+    const { DrizzleRepository } = await import('../db/repository')
+    const open = DrizzleRepository.open.bind(DrizzleRepository)
+    const contexts: unknown[] = []
+    vi.spyOn(DrizzleRepository, 'open').mockImplementation((...args) => {
+      contexts.push(currentRequestLogContext())
+      return open(...args)
+    })
+    const { app } = await import('./app')
+
+    await withServerFunctionContext(new Request('http://print.test/_serverFn/a'), async () => {
+      expect(currentRequestLogContext()).toBeDefined()
+      await app()
+    })
+
+    expect(contexts).toEqual([undefined])
+  })
+
   it('stops server telemetry as soon as it is turned off, and starts it again', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-opt-out-'))
     process.env.DATA_DIR = path.join(temporary, 'data')

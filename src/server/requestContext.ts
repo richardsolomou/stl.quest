@@ -18,12 +18,6 @@ type RequestContext = { request: Request; log: LogContext; serverFunction?: bool
 
 const storage = new AsyncLocalStorage<RequestContext>()
 
-/**
- * Runs shared work a request happens to start, such as opening its workspace, without that request's person or ID, which
- * everything the work leaves running would keep.
- */
-export const withoutRequestContext = <T>(work: () => T): T => storage.exit(work)
-
 export function currentRequestId() {
   return storage.getStore()?.log.request_id
 }

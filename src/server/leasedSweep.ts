@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { detached } from './detached'
 import { activeTelemetry, withServerSpan } from './optionalTelemetry'
 import { acquireWorkLease, type WorkLocker } from './workLock'
 
@@ -10,9 +10,6 @@ type LeasedSweepOptions = {
   intervalMs: number
   workLocker?: WorkLocker
 }
-
-/** Runs a sweep in the context this module loaded in, since a timer otherwise keeps the request and span that started it. */
-const detached = AsyncLocalStorage.snapshot()
 
 /** A sweep that runs more often than this is measured without a span, which would mostly record that nothing was due. */
 const SPAN_INTERVAL_MS = 60_000

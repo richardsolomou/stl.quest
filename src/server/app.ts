@@ -67,11 +67,12 @@ import {
 } from './storageMigration'
 import { organization } from '../db/schema'
 import { publicOrigin } from './origins'
-import { currentRequest, setRequestIdentity, withoutRequestContext } from './requestContext'
+import { currentRequest, setRequestIdentity } from './requestContext'
 import { serverMessages, setRequestLocale } from './locale'
 import { isLocale } from '../core/i18n/locales'
 import { pendingAssetMigrations, runAssetMigrations } from './assetMigrations'
 import { assertDistributedWorkspaceReadiness, resolveDistributedConfig } from './distributed'
+import { detached } from './detached'
 import { createDistributedRuntime, type DistributedRuntime } from './distributedRuntime'
 import { isAssetMissing } from '../adapters/missingFile'
 import { createRealtime, type RealtimeViewerLookup } from './realtime'
@@ -478,7 +479,7 @@ async function createApp() {
     runtimeRegistry = new WorkspaceRuntimeRegistry({
       create: (workspace) =>
         withServerSpan('workspace.start', () =>
-          withoutRequestContext(() =>
+          detached(() =>
             createWorkspaceRuntime({
               rootRepository: repository!,
               workspace,
@@ -978,12 +979,13 @@ async function createApp() {
       onError: (error, repeated) =>
         logJobFailure(error, repeated, { event: 'guest_upload_expiry_failed' }, 'removing expired guest uploads failed'),
     })
-    // One workspace's deliveries can fail while the sweep goes on, every few seconds, so each workspace is an error once per process.
-    const webhookFailures = new Set<string>()
+    // One workspace's deliveries can fail while the sweep goes on, every few seconds, so each workspace is an error once per streak.
+    let webhookFailures: ReadonlySet<string> = new Set()
     const sendWebhook = webhookSender({ guarded: hostedDeployment() })
     webhookDelivery = startLeasedSweep({
       lockId: 'webhook-delivery',
-      sweep: async () =>
+      sweep: async () => {
+        const failed = new Set<string>()
         await deliverDueWebhooks(repository!, {
           send: sendWebhook,
           telemetry: appTelemetry,
@@ -1012,11 +1014,13 @@ async function createApp() {
             )
           },
           onError: (error, workspaceId) => {
-            const repeated = webhookFailures.has(workspaceId)
-            webhookFailures.add(workspaceId)
+            const repeated = webhookFailures.has(workspaceId) || failed.has(workspaceId)
+            failed.add(workspaceId)
             logJobFailure(error, repeated, { event: 'webhook_delivery_failed', workspace_id: workspaceId }, 'delivering webhooks failed')
           },
-        }),
+        })
+        webhookFailures = failed
+      },
       intervalMs: WEBHOOK_SWEEP_INTERVAL_MS,
       workLocker: distributedRuntime?.workLocker,
       onError: (error, repeated) => logJobFailure(error, repeated, { event: 'webhook_delivery_failed' }, 'delivering webhooks failed'),
@@ -1404,7 +1408,7 @@ function startApp(state: AppState) {
 export function app() {
   const state = appState()
   const existing = state.app
-  const running = (state.app ??= startApp(state))
+  const running = (state.app ??= detached(() => startApp(state)))
   if (existing) {
     if (state.workflowVersion === workflowVersion) return running
     const reconciliation =

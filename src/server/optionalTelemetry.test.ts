@@ -7,7 +7,7 @@ import type { TelemetryOptions } from './telemetry'
 
 type Span = { name: string; attributes: Record<string, unknown>; status?: string }
 
-const { capture, captureException, log, count, shutdown, construct, spans } = vi.hoisted(() => ({
+const { capture, captureException, log, count, shutdown, construct, spans, thrownInSpan } = vi.hoisted(() => ({
   capture: vi.fn(),
   captureException: vi.fn(),
   log: vi.fn(),
@@ -15,6 +15,7 @@ const { capture, captureException, log, count, shutdown, construct, spans } = vi
   shutdown: vi.fn(async () => undefined),
   construct: vi.fn(),
   spans: [] as Span[],
+  thrownInSpan: [] as unknown[],
 }))
 
 vi.mock('./telemetry', async (original) => ({
@@ -42,7 +43,12 @@ vi.mock('./telemetry', async (original) => ({
           const record: Span = { name, attributes: { ...spanOptions.attributes } }
           spans.push(record)
           open = handle(record)
-          return await work(open)
+          try {
+            return await work(open)
+          } catch (error) {
+            thrownInSpan.push(error)
+            throw error
+          }
         },
       },
       log,
@@ -62,6 +68,7 @@ const signedIn = <T>(work: () => Promise<T>) =>
 beforeEach(() => {
   vi.clearAllMocks()
   spans.length = 0
+  thrownInSpan.length = 0
   vi.stubEnv('VITE_POSTHOG_PROJECT_TOKEN', 'test-token')
 })
 afterEach(() => setActiveTelemetry(undefined))
@@ -89,6 +96,15 @@ describe('OptionalPostHogTelemetry', () => {
     const telemetry = new OptionalPostHogTelemetry(() => true)
     await withServerFunctionContext(request(), () => telemetry.rpcObserver(request(), async () => setRequestIdentity(identity)))
     expect(spans[0].attributes).toMatchObject({ posthogDistinctId: 'person', workspace_id: 'workspace', sessionId: 'session' })
+  })
+
+  it('keeps a server function’s error message off its span and passes the error on', async () => {
+    const telemetry = new OptionalPostHogTelemetry(() => true)
+    const failure = new Error('550 <ada@person.test> unknown', { cause: new Response('refused', { status: 502 }) })
+    await expect(telemetry.rpcObserver(request(), () => Promise.reject(failure))).rejects.toBe(failure)
+    expect(thrownInSpan).toHaveLength(1)
+    expect([String(thrownInSpan[0]), (thrownInSpan[0] as Error).stack]).toEqual(['Error: Error', 'Error'])
+    expect(spans[0].attributes).toMatchObject({ 'http.response.status_code': 502, 'server.function.outcome': 'error' })
   })
 
   it('names the person an API route found on the span around it', async () => {
@@ -239,6 +255,18 @@ describe('withServerSpan', () => {
     const failure = new TypeError('cannot open /prints/ada/dragon.stl')
     await expect(withServerSpan('storage.read', () => Promise.reject(failure))).rejects.toBe(failure)
     expect(spans[0]).toEqual({ name: 'storage.read', attributes: { outcome: 'error', 'error.type': 'TypeError' }, status: 'error' })
+  })
+
+  it('fails the span of work that answers a failure instead of throwing it', async () => {
+    setActiveTelemetry(new OptionalPostHogTelemetry(() => true))
+    await withServerSpan('http_request', async () => 500, {
+      result: (status) => ({ outcome: 'error', attributes: { 'http.response.status_code': status } }),
+    })
+    expect(spans[0]).toEqual({
+      name: 'http_request',
+      attributes: { outcome: 'error', 'http.response.status_code': 500 },
+      status: 'error',
+    })
   })
 
   it('leaves the span unfailed by an expected failure', async () => {

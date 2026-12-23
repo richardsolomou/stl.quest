@@ -1,17 +1,12 @@
 import { createRootRoute, createRoute } from '@tanstack/react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { logger } from './logger'
-import { OptionalPostHogTelemetry, setActiveTelemetry } from './optionalTelemetry'
+import { OptionalPostHogTelemetry, setActiveTelemetry, type SpanOptions } from './optionalTelemetry'
 import { observeRequest, recordRequest, routePatterns } from './requestTiming'
 
-// The application's own tree imports every page, which takes seconds.
-vi.mock('../routeTree.gen', () => {
-  const root = createRootRoute()
-  const paths = ['/track/$token', '/api/files/$requestId', '/api/health', '/t/$']
-  return { routeTree: root.addChildren(paths.map((path) => createRoute({ getParentRoute: () => root, path }))) }
-})
-
-const patterns = routePatterns((await import('../routeTree.gen')).routeTree)
+const root = createRootRoute()
+const paths = ['/track/$token', '/api/files/$requestId', '/api/health', '/t/$']
+const patterns = routePatterns(root.addChildren(paths.map((path) => createRoute({ getParentRoute: () => root, path }))))
 
 afterEach(() => {
   setActiveTelemetry(undefined)
@@ -72,22 +67,39 @@ describe('recordRequest', () => {
 })
 
 describe('observeRequest', () => {
-  const observed = async (pathname: string) => {
+  const observed = async (pathname: string, status = 200) => {
     const telemetry = new OptionalPostHogTelemetry(() => true)
     setActiveTelemetry(telemetry)
     const span = vi.spyOn(telemetry, 'span')
     const count = vi.spyOn(telemetry, 'count')
-    const handle = async () => ({ response: new Response('ok') })
-    await observeRequest(new Request(`http://print.test${pathname}`), pathname, handle)
-    return { span, count }
+    const handle = async () => ({ response: new Response('answer', { status }) })
+    await observeRequest(new Request(`http://print.test${pathname}`), pathname, handle, async () => patterns)
+    return { span, count, options: span.mock.calls[0]?.[2] as SpanOptions<{ response: Response }> | undefined }
   }
 
   it('traces an API route by its pattern', async () => {
     const { span, count } = await observed('/api/files/private-id')
     expect(span).toHaveBeenCalledWith('http_request', expect.any(Function), {
       attributes: { 'http.request.method': 'GET', 'http.route': '/api/files/$requestId' },
+      result: expect.any(Function),
     })
     expect(count).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    [500, 'error', false],
+    [404, 'refused', true],
+    [200, 'success', true],
+  ])('reads a returned %i as %s on the span', async (status, outcome, expected) => {
+    const { options } = await observed('/api/files/private-id', status)
+    expect(options?.result?.({ response: new Response('answer', { status }) })).toMatchObject({ outcome, expected })
+  })
+
+  it('answers a request whose route cannot be told', async () => {
+    setActiveTelemetry(new OptionalPostHogTelemetry(() => true))
+    const answer = { response: new Response('ok') }
+    const unknown = () => Promise.reject(new Error('no route tree'))
+    await expect(observeRequest(new Request('http://print.test/plan'), '/plan', async () => answer, unknown)).resolves.toBe(answer)
   })
 
   it.each(['/t/e/', '/api/health'])('does not measure %s', async (pathname) => {

@@ -44,16 +44,18 @@ export function recordRequest(
   )
 }
 
+type RoutePattern = (pathname: string) => string
+
 /** Loaded on first use, because the route tree imports every page. */
-let routePattern: Promise<(pathname: string) => string> | undefined
+let applicationRoutes: Promise<RoutePattern> | undefined
+const loadApplicationRoutes = () => (applicationRoutes ??= import('../routeTree.gen').then(({ routeTree }) => routePatterns(routeTree)))
 
 /** The route's pattern, or undefined when it cannot be told, since a request is answered whether or not it is measured. */
-async function routeOf(pathname: string) {
+async function routeOf(pathname: string, routes: () => Promise<RoutePattern>) {
   try {
-    routePattern ??= import('../routeTree.gen').then(({ routeTree }) => routePatterns(routeTree))
-    return (await routePattern)(pathname)
+    return (await routes())(pathname)
   } catch (error) {
-    routePattern = undefined
+    applicationRoutes = undefined
     logger.warn({ err: error, event: 'request_route_unknown' }, 'could not name a request by its route')
     return undefined
   }
@@ -64,14 +66,22 @@ export async function observeRequest<T extends { response: Response }>(
   { method }: Request,
   pathname: string,
   handle: () => Promise<T>,
+  routes = loadApplicationRoutes,
 ): Promise<T> {
   if (!activeTelemetry()) return handle()
-  const route = await routeOf(pathname)
+  const route = await routeOf(pathname, routes)
   if (!route || UNMEASURED.has(route)) return handle()
   const startedAt = performance.now()
   let status = 500
   try {
-    const result = await withServerSpan('http_request', handle, { attributes: { 'http.request.method': method, 'http.route': route } })
+    const result = await withServerSpan('http_request', handle, {
+      attributes: { 'http.request.method': method, 'http.route': route },
+      result: ({ response }) => ({
+        ...requestOutcome(response.status),
+        expected: response.status < 500,
+        attributes: { 'http.response.status_code': response.status },
+      }),
+    })
     status = result.response.status
     return result
   } catch (error) {
