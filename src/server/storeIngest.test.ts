@@ -260,7 +260,8 @@ describe('Store webhook ingest', () => {
 
     expect({ status: response.status, lines: await recordedLines() }).toEqual({ status: 204, lines: [] })
     const reported = { event: 'store_order_unreadable', provider: 'shopify', connection_id: connectionId, webhook_id: 'webhook-1' }
-    expect(warn.mock.calls).toEqual([
+    const reports = (warn.mock.calls as unknown as [{ event: string }, string][]).filter(([{ event }]) => event === reported.event)
+    expect(reports).toEqual([
       [{ ...reported, order_id: '5891234567890' }, expect.any(String)],
       [reported, expect.any(String)],
     ])

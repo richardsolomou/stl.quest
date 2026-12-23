@@ -6,7 +6,7 @@ import { postHogEnvironment, serviceName } from '../contracts/posthog'
 import { postHogOptions } from './posthogOptions'
 
 const environment = postHogEnvironment({ projectToken: 'phc_test', host: 'https://eu.i.posthog.com' })!
-const options = postHogOptions(environment, 'app.example', 'production')
+const options = postHogOptions(environment, 'app.example', 'hosted', 'production')
 
 describe('postHogOptions', () => {
   it('sends through the same-origin ingest proxy', () => {
@@ -75,7 +75,7 @@ describe('app platform', () => {
   })
 
   it('tags an ordinary browser event with the web platform', () => {
-    expect(send(pageview)?.properties).toEqual({ $current_url: 'https://app.example/', app_platform: 'web' })
+    expect(send(pageview)?.properties).toEqual({ $current_url: 'https://app.example/', app_platform: 'web', deployment_type: 'hosted' })
   })
 
   it.each<NativePlatform>(['ios', 'android'])('tags an event in the %s shell with its platform', (platform) => {

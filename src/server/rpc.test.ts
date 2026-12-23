@@ -1,5 +1,7 @@
+import { DrizzleQueryError } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { logger } from './logger'
+import { currentRequestLogContext } from './requestContext'
 import { mutationRpc, rpc } from './rpc'
 import { withServerFunction } from './serverFunction'
 
@@ -70,6 +72,18 @@ describe('rpc', () => {
       { err: failure, event: 'server_function_failed', method: 'POST', path: '/_serverFn/abc', function: 'saveNote' },
       'server function failed',
     )
+  })
+})
+
+describe('what a server function’s failure carries', () => {
+  it('runs with a request context for logs and telemetry', async () => {
+    ambient.request = new Request('https://app.example/_serverFn/abc', { headers: { 'x-request-id': 'call' } })
+    await expect(rpc(() => currentRequestLogContext())).resolves.toMatchObject({ request_id: 'call' })
+  })
+
+  it('answers a failed query without the values it was sent with', async () => {
+    const failure = new DrizzleQueryError('select $1', ['Ada Lovelace'], new Error('refused'))
+    await expect(rpc(() => Promise.reject(failure))).rejects.toMatchObject({ message: 'Failed query: select $1' })
   })
 })
 

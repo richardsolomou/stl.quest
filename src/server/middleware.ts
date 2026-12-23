@@ -37,6 +37,13 @@ function addSecurityHeaders(headers: Headers, values: Record<string, string>) {
   for (const [name, value] of Object.entries(values)) if (!headers.has(name)) headers.set(name, value)
 }
 
+/** Times page renders and API routes for telemetry; server functions time themselves in `rpc`. */
+export const requestTiming = createMiddleware({ type: 'request' }).server(async ({ request, pathname, handlerType, next }) => {
+  if (handlerType !== 'router') return next()
+  const { observeRequest } = await import('./requestTiming')
+  return await observeRequest(request, pathname, async () => await next())
+})
+
 /** Adds `securityHeaders` to every response Start renders, keeping any a route set itself. */
 export const securityHeadersMiddleware = createMiddleware({ type: 'request' }).server(async ({ request, pathname, handlerType, next }) => {
   const result = await next()

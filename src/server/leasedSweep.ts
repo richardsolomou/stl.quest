@@ -1,35 +1,59 @@
+import { detached } from './detached'
+import { measured } from './optionalTelemetry'
 import { acquireWorkLease, type WorkLocker } from './workLock'
 
 type LeasedSweepOptions = {
   lockId: string
   sweep: () => Promise<unknown>
-  onError: (error: unknown) => void
+  /** `repeated` is true while the sweep keeps failing, so only the first failure of a streak needs an error report. */
+  onError: (error: unknown, repeated: boolean) => void
   intervalMs: number
   workLocker?: WorkLocker
 }
+
+/** A sweep that runs more often than this is measured without a span, which would mostly record that nothing was due. */
+const SPAN_INTERVAL_MS = 60_000
 
 /** Sweeps now and then on every interval; with a distributed locker, a scheduled round is skipped while another replica holds the lease. */
 export function startLeasedSweep({ lockId, sweep, onError, intervalMs, workLocker }: LeasedSweepOptions) {
   let running: Promise<void> | undefined
   let stopped = false
+  let failing = false
+  // `auto-archive:<workspace>` is one job in every workspace, and metrics must not carry an id for each.
+  const job = lockId.split(':', 1)[0]
+  const observed = () =>
+    measured(
+      {
+        count: 'job.runs',
+        duration: 'job.duration',
+        metricAttributes: { job },
+        ...(intervalMs < SPAN_INTERVAL_MS ? {} : { span: `job.${job}` }),
+      },
+      async () => await sweep(),
+    )
   const run = (waitForLease: boolean) => {
     if (stopped) return Promise.resolve()
     running ??= (async () => {
       const lease = workLocker ? await acquireWorkLease(workLocker, lockId, waitForLease) : undefined
       if (workLocker && !lease) return
       try {
-        await sweep()
+        await observed()
+        failing = false
       } finally {
         await lease?.release()
       }
     })()
-      .catch(onError)
+      .catch((error: unknown) => {
+        const repeated = failing
+        failing = true
+        onError(error, repeated)
+      })
       .finally(() => (running = undefined))
     return running
   }
-  const timer = setInterval(() => void run(false), intervalMs)
+  const timer = detached(() => setInterval(() => void run(false), intervalMs))
   timer.unref()
-  void run(false)
+  detached(() => void run(false))
   return {
     /** Starts a fresh sweep after any in flight, so a just-saved setting is read; another replica's sweep may have read the old one, so wait for its lease. */
     sweepNow: async () => {

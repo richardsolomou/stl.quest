@@ -285,10 +285,17 @@ export class DrizzleRepository implements Repository {
 
   static async create(
     database: STLQuestDatabase | DatabaseBackend<STLQuestDatabase>,
-    options: { workspaceId?: string; initialize?: boolean; ownsDatabase?: boolean; log?: MigrationLog } = {},
+    options: {
+      workspaceId?: string
+      initialize?: boolean
+      ownsDatabase?: boolean
+      log?: MigrationLog
+      beforeMigrations?: (unmigrated: DrizzleRepository) => Promise<void>
+    } = {},
   ) {
     const repository = new DrizzleRepository(database, options)
     if (options.initialize !== false) {
+      await options.beforeMigrations?.(repository)
       await repository.backend.initialize(options.log ?? silentLog)
       await repository.shortenLongWorkspaceNames()
       await repository.backfillAutomaticPrinterAssignments()
@@ -296,8 +303,9 @@ export class DrizzleRepository implements Repository {
     return repository
   }
 
-  static async open(file?: string, log?: MigrationLog) {
-    return DrizzleRepository.create(file ? SQLiteBackend.open(file) : configuredDatabaseBackend(), { log })
+  /** `beforeMigrations` gets the database as an earlier release left it, which may have no tables at all. */
+  static async open(file?: string, log?: MigrationLog, beforeMigrations?: (unmigrated: DrizzleRepository) => Promise<void>) {
+    return DrizzleRepository.create(file ? SQLiteBackend.open(file) : configuredDatabaseBackend(), { log, beforeMigrations })
   }
 
   async scoped(workspaceId: string) {

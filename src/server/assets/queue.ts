@@ -32,6 +32,7 @@ import {
 import { generateVisualAssets, type GeneratedAssets, type VisualAssetWants } from './pipeline'
 import { type PlateFootprint, type PlateObject, writePlateObject } from './plateObject'
 import { logger } from '../logger'
+import { withServerSpan } from '../optionalTelemetry'
 import { acquireWorkLease, type WorkLocker, WorkLeaseLost } from '../workLock'
 import { isRetryableStorageError } from '../../adapters/retryableError'
 import { isAssetMissing } from '../../adapters/missingFile'
@@ -231,6 +232,8 @@ export class AssetGenerationQueue {
   private retryDelayMs: { initial: number; max: number }
   private maxRetries: number
   private retryAttempts = new Map<string, number>()
+  /** Prints whose running pass failed or is to be retried, read once the pass ends. */
+  private readonly failedPasses = new Set<string>()
   private retryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private measureWaitMs: number
 
@@ -478,10 +481,16 @@ export class AssetGenerationQueue {
       try {
         const request = await this.repository.getRequest(requestId)
         if (!request?.filePath) return
-        outcome = await this.process(request, request.filePath, held, signal)
+        const { filePath } = request
+        outcome = await withServerSpan('assets.generate', () => this.process(request, filePath, held, signal), {
+          attributes: { model_format: modelFormat(filePath) ?? 'unknown' },
+          // A pass records its own failure rather than throwing it.
+          result: () => (this.failedPasses.has(requestId) ? { outcome: 'error' } : { outcome: 'success', expected: true }),
+        })
         if (outcome === undefined) return
       } finally {
         release()
+        this.failedPasses.delete(requestId)
       }
       const request = await this.repository.getRequest(requestId)
       if (!request?.filePath) return
@@ -1015,6 +1024,7 @@ export class AssetGenerationQueue {
     if (attempt > this.maxRetries || !(error instanceof WorkLeaseLost || isRetryableStorageError(error))) return false
     await this.repository.requeueAssetGeneration(requestId, stages)
     this.retryAttempts.set(requestId, attempt)
+    this.failedPasses.add(requestId)
     this.retryLater(requestId, Math.min(this.retryDelayMs.max, this.retryDelayMs.initial * 2 ** (attempt - 1)))
     return true
   }
@@ -1042,6 +1052,7 @@ export class AssetGenerationQueue {
 
   private async fail(requestId: string, stages: AssetGenerationStage[], error: unknown, failureKind: AssetGenerationFailureKind) {
     this.retryAttempts.delete(requestId)
+    this.failedPasses.add(requestId)
     const outcome = { status: 'failed', error: errorMessage(error, String(error)), failureKind } as const
     for (const stage of stages) await this.repository.finishAssetGeneration(requestId, stage, outcome)
   }

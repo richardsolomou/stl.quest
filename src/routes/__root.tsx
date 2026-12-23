@@ -82,7 +82,7 @@ const leaveDeletedWorkspace = () => window.location.assign(appPath('/'))
 
 function RootComponent() {
   const { data: session } = useSuspenseQuery(sessionQuery())
-  const { identity, serverVersion, storageConfigured, telemetryEnabled } = session
+  const { identity, serverVersion, storageConfigured, telemetryEnabled, deploymentType } = session
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const locale = showsEnglishLandingPage(session, pathname) ? DEFAULT_LOCALE : session.locale
   const t = messagesFor(locale)
@@ -108,6 +108,7 @@ function RootComponent() {
       // A tracking page's URL is its link's secret, so PostHog never starts there, nor on the page a native sign-in returns
       // to in the system browser (or the retired page an older shell opened), which belong to the app's flow.
       enabled={telemetryEnabled && !isSecretLinkPage(pathname) && !isNativeAuthPage(pathname)}
+      deploymentType={deploymentType}
       fallback={
         <main className="mx-auto mt-[15vh] p-6 text-center">
           <h1>{t.common.somethingWentWrong}</h1>

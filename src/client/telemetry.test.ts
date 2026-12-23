@@ -7,6 +7,7 @@ import {
   dropTrackingPages,
   reportViewedProperties,
   requestViewedProperties,
+  tagDeploymentType,
 } from './telemetry'
 
 const exceptionEvent = (...values: string[]) =>
@@ -15,6 +16,11 @@ const exceptionEvent = (...values: string[]) =>
     event: '$exception',
     properties: { $exception_list: values.map((value) => ({ type: 'Error', value, mechanism: { handled: false } })) },
   }) as unknown as CaptureResult
+
+it('tags a browser event with the kind of installation', () => {
+  const event = { uuid: 'test', event: '$pageview', properties: { $current_url: '/' } } as unknown as CaptureResult
+  expect(tagDeploymentType('hosted')(event)?.properties).toEqual({ $current_url: '/', deployment_type: 'hosted' })
+})
 
 describe('dropExpectedStorageProblems', () => {
   it('drops the folder picker rejection the operator already saw in the dialog', () => {

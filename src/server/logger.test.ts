@@ -1,5 +1,6 @@
+import { DrizzleQueryError } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { logger, setTelemetryExporters } from './logger'
+import { logger, logJobFailure, setTelemetryExporters } from './logger'
 import { withRequestContext } from './requestContext'
 
 const originalLevel = logger.level
@@ -50,6 +51,47 @@ describe('server logger telemetry', () => {
     )
     expect(output).not.toHaveBeenCalledWith(expect.stringContaining('nested-secret'))
     expect(output).not.toHaveBeenCalledWith(expect.stringContaining('nested-token'))
+    output.mockRestore()
+  })
+})
+
+describe('private values in errors', () => {
+  it('leaves a failed query’s values out of the log, its export, and error tracking', () => {
+    const [exception, log] = [vi.fn(), vi.fn()]
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    logger.level = 'error'
+    setTelemetryExporters({ exception, log })
+
+    logger.error({ err: new DrizzleQueryError('select $1', ['Ada Lovelace'], new Error('refused')) }, 'request failed')
+
+    const everything = JSON.stringify([log.mock.calls, output.mock.calls, (exception.mock.calls[0][0] as Error).message])
+    expect(everything).toContain('Failed query: select $1')
+    expect(everything).not.toContain('Ada Lovelace')
+    output.mockRestore()
+  })
+
+  it('masks an email address a mail server repeats', () => {
+    const log = vi.fn()
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    logger.level = 'warn'
+    setTelemetryExporters({ exception: vi.fn(), log })
+    logger.warn({ err: new Error('550 <ada@person.test> unknown') }, 'could not send')
+    expect(JSON.stringify([log.mock.calls, output.mock.calls])).not.toContain('ada@person.test')
+    output.mockRestore()
+  })
+})
+
+describe('logJobFailure', () => {
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])('reports to error tracking only when a job starts failing (repeated: %s)', (repeated, reports) => {
+    const [exception, log] = [vi.fn(), vi.fn()]
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    logger.level = 'warn'
+    setTelemetryExporters({ exception, log })
+    logJobFailure(new Error('down'), repeated, { event: 'webhook_prune_failed' }, 'pruning failed')
+    expect([exception.mock.calls.length, log.mock.calls.length]).toEqual([reports, 1])
     output.mockRestore()
   })
 })

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startLeasedSweep } from './leasedSweep'
+import { currentRequestLogContext, withServerFunctionContext } from './requestContext'
 import type { WorkLocker } from './workLock'
 
 function locker(available: boolean) {
@@ -85,7 +86,7 @@ describe('startLeasedSweep', () => {
 
     await startLeasedSweep({ lockId: 'sweep:w', sweep: async () => Promise.reject(failure), onError, intervalMs: 60_000 }).stop()
 
-    expect(onError).toHaveBeenCalledWith(failure)
+    expect(onError).toHaveBeenCalledWith(failure, false)
   })
 
   it('sweeps again on every interval until stopped', async () => {
@@ -98,5 +99,33 @@ describe('startLeasedSweep', () => {
     await vi.advanceTimersByTimeAsync(2_000)
 
     expect(sweep).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps nothing of the request that started it', async () => {
+    const seen: unknown[] = []
+    await withServerFunctionContext(new Request('http://print.test/_serverFn/a'), async () => {
+      expect(currentRequestLogContext()).toBeDefined()
+      const sweep = async () => void seen.push(currentRequestLogContext())
+      await startLeasedSweep({ lockId: 'sweep:w', sweep, onError: vi.fn(), intervalMs: 60_000 }).stop()
+    })
+    expect(seen).toEqual([undefined])
+  })
+
+  it('marks only the later failures of a streak as repeated', async () => {
+    vi.useFakeTimers()
+    const results = [false, false, true, false]
+    const onError = vi.fn()
+    const sweeper = startLeasedSweep({
+      lockId: 'sweep:w',
+      sweep: async () => {
+        if (!results.shift()) throw new Error('down')
+      },
+      onError,
+      intervalMs: 60_000,
+    })
+    await vi.advanceTimersByTimeAsync(180_000)
+    await sweeper.stop()
+
+    expect(onError.mock.calls.map(([, repeated]) => repeated as boolean)).toEqual([false, true, false])
   })
 })

@@ -613,6 +613,7 @@ export class STLQuestService {
     const token = await this.repository.rotateTrackingToken(id)
     if (!token) throw new Response(this.text.access.notFound, { status: 404 })
     this.changed('request.updated')
+    this.capture(identity.id, 'tracking_link_rotated', {})
     return token
   }
 
@@ -628,6 +629,7 @@ export class STLQuestService {
     if (!request.contact) throw new Response(this.text.request.notContactRequest, { status: 409 })
     await this.repository.updateRequest(id, { contact: normalized })
     this.changed('request.updated')
+    this.capture(identity.id, 'request_contact_updated', {})
   }
 
   /**
@@ -1569,6 +1571,7 @@ export class STLQuestService {
     await unregister(connection).catch((error: unknown) => this.telemetry.exception(error, { source: 'store_disconnect' }))
     await this.repository.deleteStoreConnection(id)
     this.changed('stores.changed')
+    this.capture(identity.id, 'store_disconnected', { provider: connection.provider })
   }
 
   /**
@@ -1581,6 +1584,11 @@ export class STLQuestService {
     await this.assertStoreLink(connectionId, link)
     await this.repository.setStoreProductLink(connectionId, link, Date.now())
     this.changed('stores.changed')
+    this.capture(identity.id, 'store_product_linked', {
+      printed: link.printed,
+      has_model: Boolean(link.modelRequestId),
+      has_material: Boolean(link.consumableId),
+    })
     // Requests its earlier orders made without a model get this one; `copyStoreModels` copies it.
     if (!link.printed || !link.modelRequestId) return []
     const waiting = await this.repository.storeRequestsWaitingForModel(connectionId, link.productId)
@@ -2336,6 +2344,7 @@ export class STLQuestService {
     this.requireAdmin(identity)
     if (!(await this.repository.revokeApiToken(id))) throw new Response(this.text.api.tokenNotFound, { status: 404 })
     this.changed('settings.changed')
+    this.capture(identity.id, 'api_token_revoked', {})
   }
 
   /** Records that an API call finished, by its route and status alone. */
@@ -2522,9 +2531,9 @@ export class STLQuestService {
     return target.preset
   }
 
-  /** Records an MCP tool call that succeeded, by the tool's name alone. */
-  mcpToolCalled(identity: Identity, tool: string) {
-    this.capture(identity.id, 'mcp_tool_called', { tool })
+  /** Records an MCP tool call by the tool's name, how it ended, and how long it took; `refused` is an answer the caller can act on. */
+  mcpToolCalled(identity: Identity, tool: string, { outcome, durationMs }: { outcome: string; durationMs: number }) {
+    this.capture(identity.id, 'mcp_tool_called', { tool, outcome, duration_ms: Math.round(durationMs) })
   }
 
   /** Starts or replaces the workspace's connection with the hash of a new token; the old token stops working at once. */
@@ -2583,6 +2592,10 @@ export class STLQuestService {
     if (!(await this.repository.updateWebhookEndpoint(id, update, Date.now())))
       throw new Response(this.text.webhooks.notFound, { status: 404 })
     this.changed('settings.changed')
+    this.capture(identity.id, 'webhook_endpoint_updated', {
+      ...(update.enabled === undefined ? {} : { enabled: update.enabled }),
+      ...(update.events ? { event_count: update.events.length } : {}),
+    })
   }
 
   /** Deletes an endpoint and its delivery log; deliveries still waiting are never sent. */
@@ -2590,6 +2603,7 @@ export class STLQuestService {
     this.requireAdmin(identity)
     if (!(await this.repository.deleteWebhookEndpoint(id))) throw new Response(this.text.webhooks.notFound, { status: 404 })
     this.changed('settings.changed')
+    this.capture(identity.id, 'webhook_endpoint_deleted', {})
   }
 
   /** An endpoint's delivery log: its newest deliveries, kept for 30 days. */
@@ -2975,6 +2989,7 @@ export class STLQuestService {
     await this.requireUsageTracking(identity)
     if (!(await this.repository.deletePlate(id, Date.now()))) throw new Response(this.text.plates.notFound, { status: 404 })
     this.changed('plate.changed')
+    this.capture(identity.id, 'plate_deleted', {})
   }
 
   /**
@@ -3775,9 +3790,11 @@ export class STLQuestService {
   }
 
   async setInventoryItemArchived(kind: InventoryKind, id: string, archived: boolean, identity: Identity) {
-    return await this.changeInventory(kind, identity, (items) =>
-      this.replacingItem(items, id, (stored) => ({ ...stored, archived: archived || undefined })),
+    const items = await this.changeInventory(kind, identity, (current) =>
+      this.replacingItem(current, id, (stored) => ({ ...stored, archived: archived || undefined })),
     )
+    this.capture(identity.id, 'inventory_item_archived', { inventory_kind: kind, archived })
+    return items
   }
 
   /** What names an item, so the confirmation before deleting it can say what loses the link. */
@@ -4022,6 +4039,15 @@ export class STLQuestService {
     if (!validRequestFormSettings(settings)) throw new Response(this.text.requestForm.invalidSettings, { status: 400 })
     await this.repository.setSetting(REQUEST_FORM_SETTING, settings)
     this.changed('settings.changed')
+    this.capture(identity.id, 'request_form_settings_saved', {
+      enabled: settings.enabled,
+      was_enabled: stored.enabled,
+      show_prices: settings.showPrices,
+      has_minimum_order: settings.minimumOrderPrice > 0,
+      has_price_note: Boolean(settings.priceNote),
+      has_accent: Boolean(settings.accentColor),
+      embed_site_count: settings.embedOrigins.length,
+    })
     return settings
   }
 
@@ -4376,6 +4402,7 @@ export class STLQuestService {
     const stored = storedSlicerQuoteSettings(settings)
     await this.repository.setSetting(SLICER_QUOTES_SETTING, stored)
     this.changed('settings.changed')
+    this.capture(identity.id, 'slicer_quotes_changed', { enabled: stored.enabled })
     return stored
   }
 

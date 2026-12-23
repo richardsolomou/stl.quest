@@ -6,7 +6,7 @@ describe('PostHogIntegration', () => {
   it('renders its children when PostHog is off', () => {
     expect(
       renderToStaticMarkup(
-        <PostHogIntegration enabled fallback="failed">
+        <PostHogIntegration enabled deploymentType="self_hosted" fallback="failed">
           application
         </PostHogIntegration>,
       ),

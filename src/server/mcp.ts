@@ -6,6 +6,7 @@ import { apiScopeAllows, type ApiTokenScope } from '../core/apiTokens'
 import { apiJson, apiProblem, apiRoute, type ApiContext } from './api'
 import * as operations from './apiOperations'
 import { serverMessages } from './locale'
+import { refusal, withServerSpan } from './optionalTelemetry'
 import {
   apiCopyMoveInputSchema,
   apiLinkRequestInputSchema,
@@ -121,11 +122,18 @@ function mcpServer(context: ApiContext) {
         annotations: { readOnlyHint: tool.scope === 'read', destructiveHint: false, openWorldHint: false },
       },
       async (input: z.output<typeof tool.input>): Promise<CallToolResult> => {
+        const startedAt = performance.now()
+        const called = (outcome: string) =>
+          context.service.mcpToolCalled(context.identity, name, { outcome, durationMs: performance.now() - startedAt })
         try {
-          const result = await tool.run(context, input)
-          context.service.mcpToolCalled(context.identity, name)
+          const result = await withServerSpan('mcp.tool', () => tool.run(context, input), {
+            attributes: { tool: name },
+            failure: refusal,
+          })
+          called('success')
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
         } catch (error) {
+          called(refusal(error).outcome)
           // The same error shape and codes as the REST endpoints, as a tool error the agent can read and act on.
           const problem = await apiProblem(error)
           return { isError: true, content: [{ type: 'text', text: await problem.text() }] }

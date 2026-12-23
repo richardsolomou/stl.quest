@@ -63,6 +63,12 @@ export const dropOpaqueScriptError = (event: Parameters<BeforeSendFn>[0] | null)
 export const tagAppPlatform: BeforeSendFn = (event) =>
   event && { ...event, properties: { ...event.properties, app_platform: appPlatform() } }
 
+/** Tags every browser event with the kind of installation, as server events are, so hosted and self-hosted use compare. */
+export const tagDeploymentType =
+  (deploymentType: string): BeforeSendFn =>
+  (event) =>
+    event && { ...event, properties: { ...event.properties, deployment_type: deploymentType } }
+
 export function requestViewedProperties(request: Pick<PublicPrintRequest, 'printType' | 'mine' | 'counts'> | undefined, isAdmin: boolean) {
   const activeStatuses = request
     ? Object.entries(request.counts)

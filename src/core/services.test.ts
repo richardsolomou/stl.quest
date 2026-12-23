@@ -3126,6 +3126,7 @@ describe('STLQuestService crash recovery', () => {
       expect(capture.mock.calls).toEqual([
         [admin.id, 'printer_saved', { printer_count: 1, added_count: 1, updated_count: 0, removed_count: 0 }],
         [admin.id, 'printer_saved', { printer_count: 0, added_count: 0, updated_count: 0, removed_count: 1 }],
+        [admin.id, 'inventory_item_archived', { inventory_kind: 'printers', archived: true }],
         [
           admin.id,
           'consumables_saved',

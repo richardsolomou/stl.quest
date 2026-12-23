@@ -20,6 +20,7 @@ import type { Notifier, Repository, StageEmailDelivery, Telemetry } from '../cor
 import { decryptSetting, type EncryptedSetting } from './integrations'
 import { serverMessages } from './locale'
 import { logger } from './logger'
+import { measured } from './optionalTelemetry'
 
 export async function readEmailBranding(repository: Pick<Repository, 'getSetting'>): Promise<EmailBranding> {
   const [logo, sender, templates] = await Promise.all([
@@ -135,8 +136,22 @@ export async function workspaceMailer(
   hosted: boolean,
 ): Promise<WorkspaceMailer | undefined> {
   const own = await readWorkspaceSmtp(repository)
-  if (own) return { delivery: workspaceEmailDelivery(own, hosted), relayed: false, ownServer: true }
+  if (own) return { delivery: measuredEmail(workspaceEmailDelivery(own, hosted), 'workspace'), relayed: false, ownServer: true }
   return deployment && { delivery: deployment, relayed: hosted, ownServer: false }
+}
+
+/** Measures each email by the server that carries it: the deployment's or a workspace's own. An address or subject is never recorded. */
+export function measuredEmail<Delivery extends EmailDelivery | undefined>(
+  delivery: Delivery,
+  server: 'deployment' | 'workspace',
+): Delivery {
+  if (!delivery) return delivery
+  const send: EmailDelivery['send'] = (message) =>
+    measured(
+      { span: 'email.send', count: 'email.sent', duration: 'email.duration', metricAttributes: { server }, attributes: { server } },
+      () => delivery.send(message),
+    )
+  return { ...delivery, send }
 }
 
 export type DeliveryTracker = ReturnType<typeof deliveryTracker>

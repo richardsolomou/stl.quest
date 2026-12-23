@@ -23,7 +23,8 @@ import { mobileAppId } from '../contracts/appLinks'
 import { boundedUserName, normalizeEmail } from '../core/identity'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../core/security'
-import type { Invite } from '../core/types'
+import type { Invite, Telemetry } from '../core/types'
+import { logAuthMessage } from './authLogger'
 import type { EmailDelivery } from '../adapters/email'
 import { APPLE_AUTH_ORIGIN, appleClientSecret, revokeAppleToken, type AppleAccountEvent } from './appleAuth'
 import { authInviteToken, authProvisioningAllowed, claimAuthInvite, claimedAuthInvite } from './authInvite'
@@ -158,6 +159,8 @@ export function createAuth(
     email?: EmailDelivery
     baseURL?: string
     onError?: (error: unknown) => void
+    /** Counts what happens to subscriptions; nothing is counted when not given. */
+    capture?: Telemetry['capture']
   },
 ) {
   const accountMutationQueues = new Map<string, PQueue>()
@@ -183,7 +186,7 @@ export function createAuth(
   ]
   const oidcAllowSignup = options?.auth?.oidcAllowSignup !== false
   const oidc = oidcPlugin(options?.auth?.oidc, oidcAllowSignup)
-  const billing = stripeBillingPlugin()
+  const billing = stripeBillingPlugin(options?.capture)
   const claimInitialSuperAdmin = async () => {
     await database.run(sql`
       UPDATE ${userTable}
@@ -241,6 +244,7 @@ export function createAuth(
     },
     trustedOrigins: apple ? originsFor : configuredOrigins,
     disabledPaths: ['/change-email', '/unlink-account', ...Object.values(organizations.endpoints).map((endpoint) => endpoint.path)],
+    logger: { log: logAuthMessage },
     onAPIError: {
       onError: (error) => {
         if (!isAPIError(error) || error.status === 'INTERNAL_SERVER_ERROR') options?.onError?.(error)

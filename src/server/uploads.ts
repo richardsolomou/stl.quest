@@ -23,6 +23,8 @@ import { hostedStorageRequiresRemote } from './storagePolicy'
 import { logger } from './logger'
 import { serverMessages } from './locale'
 import { storagePlans } from '../core/plans'
+import { reportStorageLimit } from './managedStorage'
+import { withServerSpan } from './optionalTelemetry'
 import { appPath } from '../basePath'
 import { MAX_USER_NAME_LENGTH } from '../core/identity'
 import { requesterSchema } from './schemas'
@@ -134,9 +136,12 @@ async function finalizeUpload(
   const instance = await app()
   const part = instance.staging.uploadPart(uploadId)
   if ((await instance.staging.size(part)) === 0) await instance.staging.adoptUpload(sourcePath, part)
-  const requestId = parsed.attachToRequestId
-    ? await context.service.attachModel(uploadId, part, parsed.attachToRequestId, parsed.filename, context.identity)
-    : await context.service.createUploadedRequest(uploadId, part, request, context.identity)
+  const attachTo = parsed.attachToRequestId
+  const requestId = await withServerSpan('upload.finalize', () =>
+    attachTo
+      ? context.service.attachModel(uploadId, part, attachTo, parsed.filename, context.identity)
+      : context.service.createUploadedRequest(uploadId, part, request, context.identity),
+  )
   await context.assetQueue.enqueue(requestId)
   logger.info(
     {
@@ -211,9 +216,18 @@ function serverFor(instance: AppInstance, workspaceId: string) {
         if (!upload.size) throw new Response('upload length required', { status: 400, statusText: 'upload length required' })
         await instance.staging.assertCapacity(upload.size)
         const now = Date.now()
-        const managedQuota = storagePlans[await context.repository.managedStoragePlan()].quotaBytes
+        const plan = await context.repository.managedStoragePlan()
+        const managedQuota = storagePlans[plan].quotaBytes
+        const limitReached = () =>
+          reportStorageLimit(instance.telemetry, {
+            workspaceId: context.workspace.id,
+            person: context.identity.id,
+            source: 'upload',
+            plan,
+          })
         const availableBytes = context.storage.adapter === 'managed' ? managedQuota : MAX_UPLOAD_BYTES
         if (upload.size > availableBytes) {
+          if (context.storage.adapter === 'managed') limitReached()
           throw new Response('managed storage quota exceeded', { status: 413, statusText: 'managed storage quota exceeded' })
         }
         await context.repository.createUploadSession(upload.id, context.identity.id, now + UPLOAD_TTL, 3, now + UPLOAD_TTL - UPLOAD_IDLE)
@@ -225,6 +239,7 @@ function serverFor(instance: AppInstance, workspaceId: string) {
           }))
         ) {
           if (context.storage.adapter === 'managed' && upload.size > (await context.repository.managedStorageRemaining(managedQuota))) {
+            limitReached()
             throw new Response('managed storage is full', { status: 413, statusText: 'managed storage is full' })
           }
           throw new Response('too many incomplete uploads', { status: 429, statusText: 'too many incomplete uploads' })

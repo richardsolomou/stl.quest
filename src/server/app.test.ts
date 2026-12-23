@@ -394,6 +394,66 @@ describe('app initialization', () => {
     expect(shutdown).toHaveBeenCalledOnce()
   })
 
+  it('starts outside the request that first needed it, whose person its timers would keep', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-detached-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    const { currentRequestLogContext, withServerFunctionContext } = await import('./requestContext')
+    const { DrizzleRepository } = await import('../db/repository')
+    const open = DrizzleRepository.open.bind(DrizzleRepository)
+    const contexts: unknown[] = []
+    vi.spyOn(DrizzleRepository, 'open').mockImplementation((...args) => {
+      contexts.push(currentRequestLogContext())
+      return open(...args)
+    })
+    const { app } = await import('./app')
+
+    await withServerFunctionContext(new Request('http://print.test/_serverFn/a'), async () => {
+      expect(currentRequestLogContext()).toBeDefined()
+      await app()
+    })
+
+    expect(contexts).toEqual([undefined])
+  })
+
+  it('stops server telemetry as soon as it is turned off, and starts it again', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-opt-out-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    const { PostHog } = await import('posthog-node')
+    const sent = vi.spyOn(PostHog.prototype, 'capture').mockImplementation(() => undefined)
+    const { app } = await import('./app')
+    const instance = await app()
+
+    for (const enabled of [true, false, true]) {
+      await instance.applyTelemetrySetting({ enabled })
+      instance.telemetry.capture('person', `enabled_${enabled}`)
+    }
+
+    expect(sent.mock.calls.map(([event]) => (event as { event: string }).event)).toEqual(['enabled_true', 'enabled_true'])
+  })
+
+  it.each([
+    [undefined, 1],
+    [{ enabled: false }, 0],
+  ])('reports a failed migration unless telemetry is off (setting: %o)', async (setting, reports) => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-migration-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    // The logger reports errors to error tracking only at a level that writes them.
+    vi.stubEnv('LOG_LEVEL', 'error')
+    const { DrizzleRepository } = await import('../db/repository')
+    const migrated = await DrizzleRepository.open()
+    if (setting) await migrated.setDeploymentSetting('telemetry', setting)
+    await migrated.close()
+    const { SQLiteBackend } = await import('../db/backends/sqlite')
+    vi.spyOn(SQLiteBackend.prototype, 'migrateSchema').mockRejectedValue(new Error('migration failed'))
+    const { PostHog } = await import('posthog-node')
+    const captured = vi.spyOn(PostHog.prototype, 'captureException').mockImplementation(() => undefined)
+    const { app } = await import('./app')
+
+    await expect(app()).rejects.toThrow('migration failed')
+
+    expect(captured.mock.calls.filter(([error]) => (error as Error).message === 'migration failed')).toHaveLength(reports)
+  })
+
   it('starts in hosted mode without a configured auth URL', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-hosted-'))
     process.env.DATA_DIR = path.join(temporary, 'data')
