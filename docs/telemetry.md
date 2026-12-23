@@ -219,7 +219,7 @@ Session recordings capture page layout and interactions. Form inputs are masked,
 Traces and metrics measure how the server performs:
 
 - Spans time page renders, API routes, server functions, MCP tools, storage operations, upload finalisation, model processing, emails, background jobs, opening a workspace, and the steps of deleting an account. They carry the route's pattern (such as `/track/$token`, never the address), the storage or tool name, the outcome, a failure's class, and the anonymous user, session, workspace, and request IDs that logs carry.
-- Metrics count and time the same work: `http_server.*`, `server_function.*`, `storage.*`, `email.*`, `job.*`, and `external_request.*`. The last counts requests to outside services by provider, from a fixed list; a request to any other address counts as `other`, and the address is never sent. Metrics carry no user, workspace, or request ID.
+- Metrics count and time the same work: `http_server.*`, `server_function.*`, `storage.*`, `email.*`, `job.*`, and `external_request.*`. The last counts requests to outside services by provider, from a fixed list; a request to any other address counts as `other`, or `local` on the same machine, and the address is never sent. Metrics carry no user, workspace, or request ID.
 - The hosted service also reports its own memory, processor use, and event-loop delay once a minute.
 
 Error reports:

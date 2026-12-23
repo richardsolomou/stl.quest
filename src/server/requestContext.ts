@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Identity } from '../core/types'
 import { withRequestLocale } from './locale'
 import { logger } from './logger'
+import { describeActiveSpan } from './optionalTelemetry'
 import { requestContext as postHogRequestContext } from './telemetry'
 import { appPath } from '../basePath'
 
@@ -73,6 +74,7 @@ export async function withRequestContext(request: Request, handler: () => Promis
           response = Response.json({ error: 'internal server error' }, { status: 500 })
         }
       }
+      describeActiveSpan()
       const headers = new Headers(response.headers)
       headers.set('x-request-id', requestId)
       if (path !== appPath('/api/health')) {

@@ -27,14 +27,14 @@ afterEach(() => {
 
 it('counts and times an answered request without naming the host', async () => {
   await (await fetch(`${origin}/private/path`)).text()
-  expect(telemetry.count.mock.calls).toEqual([['external_request.requests', { provider: 'other', outcome: 'error', status_class: '5xx' }]])
-  expect(telemetry.duration).toHaveBeenCalledWith('external_request.duration', expect.any(Number), { provider: 'other' })
+  expect(telemetry.count.mock.calls).toEqual([['external_request.requests', { provider: 'local', outcome: 'error', status_class: '5xx' }]])
+  expect(telemetry.duration).toHaveBeenCalledWith('external_request.duration', expect.any(Number), { provider: 'local' })
 })
 
 it('counts a request that got no answer', async () => {
   await expect(fetch(`${origin}/broken`)).rejects.toThrow()
   expect(telemetry.count.mock.calls).toEqual([
-    ['external_request.requests', { provider: 'other', outcome: 'failed', status_class: 'none' }],
+    ['external_request.requests', { provider: 'local', outcome: 'failed', status_class: 'none' }],
   ])
 })
 
@@ -50,6 +50,7 @@ it.each([
   ['https://my-shop.myshopify.com', 'shopify'],
   ['https://dropboxapi.com.attacker.example', 'other'],
   ['https://notgithub.com', 'other'],
+  ['http://localhost:7912', 'local'],
 ])('names %s as %s', (address, provider) => {
   expect(outboundProvider(address)).toBe(provider)
 })

@@ -2,7 +2,7 @@ import { DrizzleQueryError } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BeforeSendFn } from 'posthog-node'
 import { observeRpc, OptionalPostHogTelemetry, setActiveTelemetry, withServerSpan, withTelemetryContext } from './optionalTelemetry'
-import { setRequestIdentity, withServerFunctionContext } from './requestContext'
+import { setRequestIdentity, withRequestContext, withServerFunctionContext } from './requestContext'
 import type { TelemetryOptions } from './telemetry'
 
 type Span = { name: string; attributes: Record<string, unknown>; status?: string }
@@ -89,6 +89,18 @@ describe('OptionalPostHogTelemetry', () => {
     const telemetry = new OptionalPostHogTelemetry(() => true)
     await withServerFunctionContext(request(), () => telemetry.rpcObserver(request(), async () => setRequestIdentity(identity)))
     expect(spans[0].attributes).toMatchObject({ posthogDistinctId: 'person', workspace_id: 'workspace', sessionId: 'session' })
+  })
+
+  it('names the person an API route found on the span around it', async () => {
+    const telemetry = new OptionalPostHogTelemetry(() => true)
+    setActiveTelemetry(telemetry)
+    await telemetry.span('http_request', () =>
+      withRequestContext(request(), async () => {
+        setRequestIdentity(identity)
+        return new Response('ok')
+      }),
+    )
+    expect(spans[0].attributes).toMatchObject({ posthogDistinctId: 'person', workspace_id: 'workspace' })
   })
 
   it('adds the application context to product events and shuts down', async () => {

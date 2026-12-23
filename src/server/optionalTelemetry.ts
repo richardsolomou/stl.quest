@@ -23,6 +23,9 @@ export function setActiveTelemetry(telemetry?: OptionalPostHogTelemetry) {
 /** Runs a server function inside the running application's telemetry span, or plainly when none is active. */
 export const observeRpc: RpcObserver = async (request, work) => (active ? active.rpcObserver(request, work) : work())
 
+/** Names the current request's person and workspace on the span already open, once the request's own check has found them. */
+export const describeActiveSpan = () => active?.describeActiveSpan()
+
 /** Runs work inside a span of the running application's telemetry, or plainly when none is active. */
 export const withServerSpan = <T>(name: string, work: () => Promise<T>, options?: SpanOptions): Promise<T> =>
   active ? active.span(name, work, options) : work()
@@ -45,15 +48,18 @@ export class OptionalPostHogTelemetry implements Telemetry {
       const telemetry = this.client()
       if (!telemetry) return work()
       return observeServerFunction(telemetry, request, async () => {
-        const span = telemetry.posthog.getActiveSpan()
         try {
           return await work()
         } finally {
           // The person is known only once the function's own sign-in check has run.
-          span?.setAttributes(requestAttributes())
+          this.describeActiveSpan()
         }
       })
     }
+  }
+
+  describeActiveSpan() {
+    this.client()?.posthog.getActiveSpan()?.setAttributes(requestAttributes())
   }
 
   capture(identity: string, event: string, properties?: Record<string, unknown>) {

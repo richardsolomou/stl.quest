@@ -25,6 +25,8 @@ const PROVIDERS: Record<string, string> = {
 
 export function outboundProvider(origin: string) {
   const hostname = URL.parse(origin)?.hostname ?? ''
+  // The application's own realtime server, or a service someone runs next to it.
+  if (hostname === 'localhost' || hostname === '[::1]' || /^127(?:\.\d+){3}$/.test(hostname)) return 'local'
   const known = Object.entries(PROVIDERS).find(([host]) => hostname === host || hostname.endsWith(`.${host}`))
   return known?.[1] ?? 'other'
 }
