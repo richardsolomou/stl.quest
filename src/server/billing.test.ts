@@ -1,3 +1,4 @@
+import type { Stripe } from 'stripe'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   billingAvailable,
@@ -5,6 +6,7 @@ import {
   STRIPE_PREVIEW_PR_METADATA_KEY,
   stripeBillingPlugin,
   stripePlanDefinitions,
+  subscriptionTelemetry,
 } from './billing'
 
 afterEach(() => vi.unstubAllEnvs())
@@ -67,5 +69,67 @@ describe('hosted billing', () => {
 
   it('does not collect a payment method when a promotion makes Checkout free', () => {
     expect(checkoutSessionParams().params.payment_method_collection).toBe('if_required')
+  })
+})
+
+describe('subscription telemetry', () => {
+  const plans = stripePlanDefinitions({ supporterPriceId: 'price_supporter', proPriceId: 'price_pro' })
+  const capture = vi.fn()
+  const counted = subscriptionTelemetry(capture, plans)
+  const items = (id: string) => ({ data: [{ price: { id } }] })
+
+  const update = async (previous: object, current: object = {}, plan = 'pro') => {
+    capture.mockClear()
+    const stripeSubscription = { id: 'sub_private', status: 'active', cancel_at_period_end: false, cancel_at: null, ...current }
+    await counted.onSubscriptionUpdate({
+      event: { data: { object: stripeSubscription, previous_attributes: previous } } as unknown as Stripe.Event,
+      stripeSubscription: stripeSubscription as unknown as Stripe.Subscription,
+      subscription: { id: 'row', plan, referenceId: 'person', status: stripeSubscription.status } as never,
+    })
+    return capture.mock.calls as unknown[][]
+  }
+
+  it('counts a started subscription as its account, without a Stripe ID', async () => {
+    capture.mockClear()
+    await counted.onSubscriptionComplete({
+      event: {} as Stripe.Event,
+      stripeSubscription: { id: 'sub_private' } as Stripe.Subscription,
+      subscription: { id: 'row', plan: 'pro', referenceId: 'person', status: 'active', stripeSubscriptionId: 'sub_private' } as never,
+      plan: plans[1],
+    })
+    expect(capture.mock.calls).toEqual([['person', 'subscription_started', { plan: 'pro', status: 'active', source: 'checkout' }]])
+  })
+
+  it('counts a change of plan with the plan before it', async () => {
+    expect(await update({ items: items('price_supporter') })).toEqual([
+      ['person', 'subscription_changed', { change: 'plan', plan: 'pro', previous_plan: 'supporter', status: 'active' }],
+    ])
+  })
+
+  it('counts a failed payment once', async () => {
+    expect(await update({ status: 'active' }, { status: 'past_due' })).toEqual([
+      ['person', 'subscription_payment_failed', { plan: 'pro', status: 'past_due' }],
+    ])
+    expect(await update({ status: 'past_due' }, { status: 'unpaid' })).toEqual([])
+  })
+
+  it('counts a payment that went through after failing', async () => {
+    expect(await update({ status: 'past_due' })).toEqual([
+      ['person', 'subscription_changed', { change: 'payment_recovered', plan: 'pro', status: 'active' }],
+    ])
+  })
+
+  it('counts a cancellation someone took back', async () => {
+    expect(await update({ cancel_at_period_end: true })).toEqual([
+      ['person', 'subscription_changed', { change: 'cancellation_withdrawn', plan: 'pro', status: 'active' }],
+    ])
+  })
+
+  it.each([
+    ['a renewal', { items: items('price_pro') }, {}],
+    ['the end of checkout', { status: 'incomplete' }, {}],
+    ['a scheduled cancellation, which has its own event', { cancel_at_period_end: false }, { cancel_at_period_end: true }],
+  ])('does not count %s', async (_name, previous, current) => {
+    expect(await update(previous, current)).toEqual([])
   })
 })

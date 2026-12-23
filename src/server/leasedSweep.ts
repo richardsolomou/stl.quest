@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { activeTelemetry, withServerSpan } from './optionalTelemetry'
 import { acquireWorkLease, type WorkLocker } from './workLock'
 
@@ -9,6 +10,9 @@ type LeasedSweepOptions = {
   intervalMs: number
   workLocker?: WorkLocker
 }
+
+/** Runs a sweep in the context this module loaded in, since a timer otherwise keeps the request and span that started it. */
+const detached = AsyncLocalStorage.snapshot()
 
 /** A sweep that runs more often than this is measured without a span, which would mostly record that nothing was due. */
 const SPAN_INTERVAL_MS = 60_000
@@ -51,9 +55,9 @@ export function startLeasedSweep({ lockId, sweep, onError, intervalMs, workLocke
       .finally(() => (running = undefined))
     return running
   }
-  const timer = setInterval(() => void run(false), intervalMs)
+  const timer = detached(() => setInterval(() => void run(false), intervalMs))
   timer.unref()
-  void run(false)
+  detached(() => void run(false))
   return {
     /** Starts a fresh sweep after any in flight, so a just-saved setting is read; another replica's sweep may have read the old one, so wait for its lease. */
     sweepNow: async () => {

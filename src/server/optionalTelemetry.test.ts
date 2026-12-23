@@ -36,10 +36,10 @@ vi.mock('./telemetry', async (original) => ({
         getActiveSpan: () => open ?? null,
         withSpan: async (
           name: string,
-          options: { attributes?: Record<string, unknown> },
+          spanOptions: { attributes?: Record<string, unknown> },
           work: (span: ReturnType<typeof handle>) => unknown,
         ) => {
-          const record: Span = { name, attributes: { ...options.attributes } }
+          const record: Span = { name, attributes: { ...spanOptions.attributes } }
           spans.push(record)
           open = handle(record)
           return await work(open)

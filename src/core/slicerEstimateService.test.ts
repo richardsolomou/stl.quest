@@ -146,7 +146,7 @@ describe('slicer estimates', () => {
   it('refuses a slicer worker at once from a method that answers without waiting', () => {
     let refused: unknown
     try {
-      service.mcpToolCalled(worker, 'list_requests')
+      service.mcpToolCalled(worker, 'list_requests', { outcome: 'success', durationMs: 1 })
     } catch (error) {
       refused = error
     }

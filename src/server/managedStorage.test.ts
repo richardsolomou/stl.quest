@@ -3,7 +3,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { AssetStore, StorageInventory, UploadStagingArea } from '../core/types'
-import { MANAGED_STORAGE_QUOTA_BYTES, QuotaAssetStore, QuotaUploadStaging, resolveManagedStorageConfig } from './managedStorage'
+import {
+  MANAGED_STORAGE_QUOTA_BYTES,
+  QuotaAssetStore,
+  QuotaUploadStaging,
+  reportStorageLimit,
+  resolveManagedStorageConfig,
+} from './managedStorage'
 
 afterEach(() => vi.unstubAllEnvs())
 
@@ -93,7 +99,7 @@ describe('managed storage', () => {
       'workspace-id',
       repository,
       undefined,
-      async () => 25_000_000_000,
+      async () => 'supporter' as const,
     )
 
     await store.write('previews/model.bin', new Uint8Array([1]))
@@ -314,4 +320,24 @@ describe('managed storage', () => {
     await store.clear()
     expect(acquisitions).toBe(2)
   })
+})
+
+it('counts a full workspace once an hour per source', () => {
+  const capture = vi.fn()
+  const report = (source: 'upload' | 'write', now: number) =>
+    reportStorageLimit({ capture }, { workspaceId: 'full-workspace', person: 'person', source, plan: 'free' }, now)
+  report('upload', 0)
+  report('upload', 60_000)
+  report('write', 60_000)
+  report('upload', 60 * 60_000)
+  expect(capture.mock.calls.map(([, event, { source }]) => [event, source])).toEqual([
+    ['storage_limit_reached', 'upload'],
+    ['storage_limit_reached', 'write'],
+    ['storage_limit_reached', 'upload'],
+  ])
+  expect(capture.mock.calls[0]).toEqual([
+    'person',
+    'storage_limit_reached',
+    { source: 'upload', plan: 'free', workspace_id: 'full-workspace' },
+  ])
 })

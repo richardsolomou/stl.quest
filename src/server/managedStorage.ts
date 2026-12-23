@@ -1,10 +1,11 @@
 import path from 'node:path'
-import type { AssetStore, Repository, StorageConfig, UploadStagingArea } from '../core/types'
+import type { AssetStore, Repository, StorageConfig, Telemetry, UploadStagingArea } from '../core/types'
 import { S3AssetStore } from '../adapters/s3'
 import { WorkGate, type WorkLocker } from './workLock'
 import { logger } from './logger'
 import { hostedDeployment } from './hosted'
-import { storagePlans } from '../core/plans'
+import { storagePlans, type StoragePlan } from '../core/plans'
+import { activeTelemetry } from './optionalTelemetry'
 
 export const MANAGED_STORAGE_QUOTA_BYTES = 1_000_000_000
 
@@ -35,12 +36,27 @@ export function managedStorageAvailable() {
   return hostedDeployment() && resolveManagedStorageConfig('probe') !== undefined
 }
 
+const STORAGE_LIMIT_REPORT_INTERVAL_MS = 60 * 60_000
+const storageLimitReportedAt = new Map<string, number>()
+
+/** Counts a workspace running into its included storage, once an hour per source, however often a full workspace tries again. */
+export function reportStorageLimit(
+  telemetry: Pick<Telemetry, 'capture'> | undefined,
+  { workspaceId, person, ...properties }: { workspaceId: string; person?: string; source: 'upload' | 'write'; plan: StoragePlan },
+  now = Date.now(),
+) {
+  const key = `${workspaceId}:${properties.source}`
+  if (now - (storageLimitReportedAt.get(key) ?? Number.NEGATIVE_INFINITY) < STORAGE_LIMIT_REPORT_INTERVAL_MS) return
+  storageLimitReportedAt.set(key, now)
+  telemetry?.capture(person ?? 'server', 'storage_limit_reached', { ...properties, workspace_id: workspaceId })
+}
+
 export class QuotaAssetStore implements AssetStore {
   private readonly gate: WorkGate
 
   constructor(
     private readonly store: AssetStore,
-    lockId: string,
+    private readonly lockId: string,
     private readonly repository: Pick<
       Repository,
       | 'reconcileManagedStorageUsage'
@@ -50,7 +66,7 @@ export class QuotaAssetStore implements AssetStore {
       | 'finishManagedUploadFinalize'
     >,
     locker?: WorkLocker,
-    private readonly quotaBytes: () => Promise<number> = async () => MANAGED_STORAGE_QUOTA_BYTES,
+    private readonly plan: () => Promise<StoragePlan> = async () => 'free',
   ) {
     this.gate = new WorkGate(`managed-storage:${lockId}`, locker, (active) =>
       logger.warn(
@@ -146,7 +162,9 @@ export class QuotaAssetStore implements AssetStore {
     const current = await this.store.stat(relativePath)
     const delta = nextSize - (current?.size ?? 0)
     const reserved = Math.max(0, delta)
-    if (!(await this.repository.reserveManagedAssetBytes(reserved, await this.quotaBytes()))) {
+    const plan = await this.plan()
+    if (!(await this.repository.reserveManagedAssetBytes(reserved, storagePlans[plan].quotaBytes))) {
+      reportStorageLimit(activeTelemetry(), { workspaceId: this.lockId, source: 'write', plan })
       // A real Error (not a thrown Response): this runs inside the migration retry loop, and p-retry
       // rejects with an opaque `TypeError: Non-error was thrown` when handed a non-Error. The `status`
       // lets the migration classify it as a non-transient quota rejection.
@@ -170,10 +188,7 @@ export class QuotaAssetStore implements AssetStore {
 export function buildManagedAssetStore(workspaceId: string, repository: Repository, locker?: WorkLocker) {
   const config = resolveManagedStorageConfig(workspaceId)
   if (!config) throw new Error('managed storage is not configured for this deployment')
-  return new QuotaAssetStore(new S3AssetStore(config), workspaceId, repository, locker, async () => {
-    const plan = await repository.managedStoragePlan()
-    return storagePlans[plan].quotaBytes
-  })
+  return new QuotaAssetStore(new S3AssetStore(config), workspaceId, repository, locker, () => repository.managedStoragePlan())
 }
 
 export async function clearManagedStoragePrefix(workspaceId: string) {

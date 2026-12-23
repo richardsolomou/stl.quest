@@ -32,6 +32,7 @@ import {
 import { generateVisualAssets, type GeneratedAssets, type VisualAssetWants } from './pipeline'
 import { type PlateFootprint, type PlateObject, writePlateObject } from './plateObject'
 import { logger } from '../logger'
+import { withServerSpan } from '../optionalTelemetry'
 import { acquireWorkLease, type WorkLocker, WorkLeaseLost } from '../workLock'
 import { isRetryableStorageError } from '../../adapters/retryableError'
 import { isAssetMissing } from '../../adapters/missingFile'
@@ -478,7 +479,10 @@ export class AssetGenerationQueue {
       try {
         const request = await this.repository.getRequest(requestId)
         if (!request?.filePath) return
-        outcome = await this.process(request, request.filePath, held, signal)
+        const { filePath } = request
+        outcome = await withServerSpan('assets.generate', () => this.process(request, filePath, held, signal), {
+          attributes: { model_format: modelFormat(filePath) ?? 'unknown' },
+        })
         if (outcome === undefined) return
       } finally {
         release()

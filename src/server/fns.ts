@@ -207,7 +207,7 @@ import {
   validateStorageCandidate,
 } from './storageInspection'
 import { assertStorageAllowed, hostedStorageRequiresRemote, localStorageEnabled, storageConfigured } from './storagePolicy'
-import { HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
+import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
 import { cloudStorageApp, requireCloudStorageApp, setCloudStorageApp } from './cloudStorage'
 import { normalizeAuthHeaders, writeAuthCookies, writeInviteCookie } from './authCookies'
 import { mutationRpc, rpc } from './rpc'
@@ -471,6 +471,7 @@ export const sessionInfo = createServerFn({ method: 'GET' })
         printTypes: workspacePrintTypes(printTypeChoice, printers),
         usageTracking: context ? await storedUsageTracking(context.repository) : false,
         telemetryEnabled: (await resolveTelemetryConfig(deploymentSettings(instance.repository))).enabled,
+        deploymentType: deploymentType(),
         ownRequestsOnly: context ? await memberSeesOnlyOwnRequests(context.repository, context.identity) : false,
         auth: await currentAuthCapabilities(instance),
         hosted: hostedDeployment(),
@@ -1498,8 +1499,10 @@ export const saveRequestFormCaptchaKeys = createServerFn({ method: 'POST' })
   .validator(inWorkspace(requestFormCaptchaSchema))
   .handler(async ({ data }) =>
     mutationRpc(async () => {
-      const context = await workspaceAdmin(await app(), data.workspaceSlug)
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
       await saveRequestFormCaptcha(context.repository, { siteKey: data.siteKey, secretKey: data.secretKey })
+      instance.telemetry.capture(context.identity.id, 'request_form_captcha_changed', { enabled: true })
       return { siteKey: data.siteKey }
     }),
   )
@@ -1508,8 +1511,10 @@ export const removeRequestFormCaptcha = createServerFn({ method: 'POST' })
   .validator(workspaceInputSchema)
   .handler(async ({ data }) =>
     mutationRpc(async () => {
-      const context = await workspaceAdmin(await app(), data.workspaceSlug)
+      const instance = await app()
+      const context = await workspaceAdmin(instance, data.workspaceSlug)
       await saveRequestFormCaptcha(context.repository, undefined)
+      instance.telemetry.capture(context.identity.id, 'request_form_captcha_changed', { enabled: false })
     }),
   )
 

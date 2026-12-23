@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startLeasedSweep } from './leasedSweep'
+import { currentRequestLogContext, withServerFunctionContext } from './requestContext'
 import type { WorkLocker } from './workLock'
 
 function locker(available: boolean) {
@@ -98,6 +99,16 @@ describe('startLeasedSweep', () => {
     await vi.advanceTimersByTimeAsync(2_000)
 
     expect(sweep).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps nothing of the request that started it', async () => {
+    const seen: unknown[] = []
+    await withServerFunctionContext(new Request('http://print.test/_serverFn/a'), async () => {
+      expect(currentRequestLogContext()).toBeDefined()
+      const sweep = async () => void seen.push(currentRequestLogContext())
+      await startLeasedSweep({ lockId: 'sweep:w', sweep, onError: vi.fn(), intervalMs: 60_000 }).stop()
+    })
+    expect(seen).toEqual([undefined])
   })
 
   it('marks only the later failures of a streak as repeated', async () => {

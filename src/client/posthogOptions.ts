@@ -6,11 +6,17 @@ import {
   dropOpaqueScriptError,
   dropTrackingPages,
   tagAppPlatform,
+  tagDeploymentType,
 } from './telemetry'
 import { appPath } from '../basePath'
 
 /** Browser SDK options; `defaults` pins the SDK's behavior to a dated snapshot, so raise it only after reading what changed. */
-export function postHogOptions(environment: PostHogEnvironment, hostname: string, mode = import.meta.env.MODE): Partial<PostHogConfig> {
+export function postHogOptions(
+  environment: PostHogEnvironment,
+  hostname: string,
+  deploymentType: string,
+  mode = import.meta.env.MODE,
+): Partial<PostHogConfig> {
   const service = { serviceName: `${serviceName}-web`, serviceVersion: __APP_VERSION__, environment: mode }
   return {
     api_host: appPath(ingestPath),
@@ -23,6 +29,7 @@ export function postHogOptions(environment: PostHogEnvironment, hostname: string
       dropDuplicateServerFunctionException,
       dropOpaqueScriptError,
       tagAppPlatform,
+      tagDeploymentType(deploymentType),
     ],
     capture_exceptions: { capture_console_errors: false, capture_unhandled_errors: true, capture_unhandled_rejections: true },
     capture_performance: true,

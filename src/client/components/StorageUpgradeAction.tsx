@@ -8,6 +8,7 @@ import { nextStoragePlan, storagePlans } from '../../core/plans'
 import { sessionQuery } from '../queries'
 import { useWorkspaceSlug } from '../workspace'
 import { useI18n } from '../i18n'
+import { usePostHog } from '@posthog/react'
 
 // Only the account whose plan governs the workspace can raise the allowance, so everyone else
 // gets pointed at a person rather than a dead button.
@@ -17,6 +18,7 @@ export function StorageUpgradeAction({ className, onNavigate }: { className?: st
   const planNames = messages.settings.plan.names
   const workspaceSlug = useWorkspaceSlug()
   const { data } = useSuspenseQuery(sessionQuery(workspaceSlug))
+  const posthog = usePostHog()
   const billing = data.billing
   if (!billing?.available) return null
 
@@ -31,7 +33,10 @@ export function StorageUpgradeAction({ className, onNavigate }: { className?: st
     <Link
       to="/plan"
       className={cn(buttonVariants({ size: 'sm' }), className)}
-      onClick={onNavigate}
+      onClick={() => {
+        posthog.capture('storage_upgrade_clicked', { current_plan: billing.workspacePlan, plan: upgrade })
+        onNavigate?.()
+      }}
       aria-label={t.label(planNames[upgrade], formatBytes(storagePlans[upgrade].quotaBytes, locale))}
     >
       <ArrowUpCircle />
