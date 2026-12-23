@@ -156,11 +156,17 @@ export class OptionalPostHogTelemetry implements Telemetry {
 
   /**
    * Applies a changed setting to the client itself: off drops the spans still open, such as the one of the request that
-   * turned it off. The SDK has no way to take back events and metrics it queued in the seconds before.
+   * turned it off, and sends what was recorded while on straight away, so no later timer sends anything.
    */
   async settingChanged() {
-    if (this.enabled()) await this.created?.posthog.enable()
-    else await this.created?.posthog.disable()
+    const telemetry = this.created
+    if (this.enabled()) {
+      await telemetry?.posthog.enable()
+      return
+    }
+    await telemetry?.posthog.disable()
+    // Not awaited, because saving the setting must not wait on PostHog.
+    if (telemetry) void Promise.all([telemetry.flush(), telemetry.posthog.metrics.flush()]).catch(() => undefined)
   }
 
   gauge(name: string, value: number, options: { unit: string; attributes: Attributes }) {

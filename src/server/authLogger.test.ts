@@ -28,6 +28,11 @@ it('reports a failed query during sign-up without the person’s details', () =>
   expect(JSON.stringify([log.mock.calls, (exception.mock.calls[0][0] as Error).message])).not.toMatch(/ada/i)
 })
 
+it('reports a failed Stripe webhook, which is logged as text alone', () => {
+  logAuthMessage('error', 'Stripe webhook failed. Error: Failed query: update "subscription"\nparams: ada@person.test')
+  expect((exception.mock.calls[0][0] as Error).message).toBe('Stripe webhook failed. Error: Failed query: update "subscription"')
+})
+
 it('reports an error logged in place of a message', () => {
   const failure = new Error('Stripe is unavailable')
   logAuthMessage('error', failure)

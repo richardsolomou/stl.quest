@@ -200,7 +200,7 @@ describe('the telemetry setting', () => {
     expect(construct).not.toHaveBeenCalled()
   })
 
-  it('sends nothing recorded once turned off, nor the span it was turned off in', async () => {
+  it('sends what was recorded while on as it turns off, then nothing, nor the span it was turned off in', async () => {
     const received: string[] = []
     const server = http.createServer((incoming, response) => {
       received.push(incoming.url ?? '')
@@ -213,10 +213,13 @@ describe('the telemetry setting', () => {
     createReal.mockImplementationOnce(real.createTelemetry)
     let enabled = true
     const telemetry = new OptionalPostHogTelemetry(() => enabled)
+    telemetry.count('recorded.while_on')
     await telemetry.span('http_request', async () => {
       enabled = false
       await telemetry.settingChanged()
     })
+    await vi.waitFor(() => expect(received).toEqual(['/i/v1/metrics?token=test-token']))
+    received.length = 0
     telemetry.capture('person', 'request_created')
     telemetry.count('storage.operations')
     await telemetry.span('storage.read', async () => 'read')
