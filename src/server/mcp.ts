@@ -6,7 +6,7 @@ import { apiScopeAllows, type ApiTokenScope } from '../core/apiTokens'
 import { apiJson, apiProblem, apiRoute, type ApiContext } from './api'
 import * as operations from './apiOperations'
 import { serverMessages } from './locale'
-import { withServerSpan } from './optionalTelemetry'
+import { refusal, withServerSpan } from './optionalTelemetry'
 import {
   apiCopyMoveInputSchema,
   apiLinkRequestInputSchema,
@@ -101,10 +101,6 @@ export const MCP_TOOLS = {
   }),
 }
 
-/** A 4xx answer tells the agent what to change, so it is no fault of the tool. */
-const toolFailure = (error: unknown): { outcome: 'refused' | 'error'; expected: boolean } =>
-  error instanceof Response && error.status < 500 ? { outcome: 'refused', expected: true } : { outcome: 'error', expected: false }
-
 export type McpToolName = keyof typeof MCP_TOOLS
 
 /** A server with the tools the token may call; a read-only token is never offered one that changes things. */
@@ -127,17 +123,17 @@ function mcpServer(context: ApiContext) {
       },
       async (input: z.output<typeof tool.input>): Promise<CallToolResult> => {
         const startedAt = performance.now()
-        const called = (outcome: 'success' | 'refused' | 'error') =>
+        const called = (outcome: string) =>
           context.service.mcpToolCalled(context.identity, name, { outcome, durationMs: performance.now() - startedAt })
         try {
           const result = await withServerSpan('mcp.tool', () => tool.run(context, input), {
             attributes: { tool: name },
-            failure: toolFailure,
+            failure: refusal,
           })
           called('success')
           return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
         } catch (error) {
-          called(toolFailure(error).outcome)
+          called(refusal(error).outcome)
           // The same error shape and codes as the REST endpoints, as a tool error the agent can read and act on.
           const problem = await apiProblem(error)
           return { isError: true, content: [{ type: 'text', text: await problem.text() }] }

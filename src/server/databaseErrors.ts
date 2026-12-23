@@ -30,12 +30,12 @@ export function withoutBoundValues(error: unknown, cleaned = new Map<unknown, un
 
 /**
  * One message of an exception as PostHog received it, for an error that skipped `withoutBoundValues`: Drizzle's params
- * are cut, and a Postgres message, whose SQLSTATE PostHog does not carry, has every quoted part masked, a constraint's
- * name included.
+ * are cut, and a Postgres message, whose SQLSTATE PostHog does not carry, is cut at its first quote, unless `withoutRow` cleaned it
+ * already.
  */
 export function withoutValuesInMessage(type: unknown, message: string) {
   const cut = message.replace(/\nparams: [\s\S]*$/, '')
-  return type === 'PostgresError' ? withoutQuotedValue(cut) : cut
+  return type === 'PostgresError' && !CLEANED.test(cut) ? withoutQuotedValue(cut) : cut
 }
 
 function withoutParams(error: DrizzleQueryError, cleaned: Map<unknown, unknown>) {
@@ -66,10 +66,13 @@ function withCleanParts(error: Error, cleaned: Map<unknown, unknown>) {
 const dataException = (code: string | undefined) => code?.startsWith('22') ?? false
 
 /**
- * Postgres quotes a rejected value without escaping its quotes, and where it sits differs between messages (`for type
- * uuid: "…"`, `value "…" is out of range`), so everything from the first quote to the last is masked.
+ * Postgres quotes a rejected value without escaping its quotes, where it sits differs between messages (`for type uuid:
+ * "…"`, `value "…" is out of range`), and the quotes differ between languages, so everything from the first quote on goes.
  */
-const withoutQuotedValue = (message: string) => message.replace(/"[\s\S]*"/, '"…"')
+const withoutQuotedValue = (message: string) => message.replace(/["'`«»„“”‘’][\s\S]*/, '…')
+
+/** What `withoutRow` ends a cleaned message with. */
+const CLEANED = / \(SQLSTATE [\dA-Z]{5}(?:, constraint [^()]*)?\)$/
 
 /**
  * A plain error named like `error` with `message`, whose stack keeps only the original's frames. The original message
@@ -92,8 +95,11 @@ function copyOf(error: Error, message: string, cause?: unknown, cleaned: Error =
   return cleaned
 }
 
-/** An address in free text, such as a mail server's refusal; the last label is letters only, so `package@1.2.3` stays. */
-const EMAIL_ADDRESS = /[^\s<>()"',;:@/]+@[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}/gi
+/**
+ * An address in free text, such as a mail server's refusal; the last label is letters only, so `package@1.2.3` stays. Every
+ * part is bounded, because the text can come from a request and an open-ended pattern would take quadratic time on it.
+ */
+const EMAIL_ADDRESS = /[^\s<>()",;:@/]{1,64}@(?:[a-z\d-]{1,63}\.){1,8}[a-z]{2,24}/gi
 
 /** `text` with every email address masked, because an error's message can repeat the address it failed for. */
-export const withoutEmailAddresses = (text: string) => text.replace(EMAIL_ADDRESS, '[email]')
+export const withoutEmailAddresses = (text: string) => (text.includes('@') ? text.replace(EMAIL_ADDRESS, '[email]') : text)

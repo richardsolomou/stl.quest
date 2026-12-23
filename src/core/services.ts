@@ -2532,11 +2532,7 @@ export class STLQuestService {
   }
 
   /** Records an MCP tool call by the tool's name, how it ended, and how long it took; `refused` is an answer the caller can act on. */
-  mcpToolCalled(
-    identity: Identity,
-    tool: string,
-    { outcome, durationMs }: { outcome: 'success' | 'refused' | 'error'; durationMs: number },
-  ) {
+  mcpToolCalled(identity: Identity, tool: string, { outcome, durationMs }: { outcome: string; durationMs: number }) {
     this.capture(identity.id, 'mcp_tool_called', { tool, outcome, duration_ms: Math.round(durationMs) })
   }
 

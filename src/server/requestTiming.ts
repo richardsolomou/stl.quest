@@ -4,9 +4,6 @@ import { basePath } from '../basePath'
 import { logger } from './logger'
 import { activeTelemetry, withServerSpan, type OptionalPostHogTelemetry } from './optionalTelemetry'
 
-/** Long enough that only a stalled request crosses it; storage providers and model uploads routinely take a few seconds. */
-const SLOW_MS = 10_000
-
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
 
 /** Monitoring calls these all day, and telemetry must not measure its own delivery. */
@@ -29,7 +26,7 @@ export function requestOutcome(status?: number) {
 
 type RequestRecord = { method: string; route: string; status: number; durationMs: number }
 
-/** Counts and times a request. API routes log their own answers, so only a slow or failed page is logged here. */
+/** Counts and times a request. API routes log their own answers, so only a failed page is logged here. */
 export function recordRequest(
   telemetry: Pick<OptionalPostHogTelemetry, 'count' | 'duration'>,
   { method, route, status, durationMs }: RequestRecord,
@@ -37,11 +34,8 @@ export function recordRequest(
   const attributes = { method: METHODS.has(method) ? method : 'other', route, ...requestOutcome(status) }
   telemetry.count('http_server.requests', attributes)
   telemetry.duration('http_server.duration', durationMs, attributes)
-  if (route.startsWith('/api/') || (status < 500 && durationMs < SLOW_MS)) return
-  logger.warn(
-    { event: status >= 500 ? 'page_failed' : 'page_slow', ...attributes, status, duration_ms: Math.round(durationMs) },
-    status >= 500 ? 'page failed' : 'page was slow',
-  )
+  if (status < 500 || route.startsWith('/api/')) return
+  logger.warn({ event: 'page_failed', ...attributes, status, duration_ms: Math.round(durationMs) }, 'page failed')
 }
 
 type RoutePattern = (pathname: string) => string

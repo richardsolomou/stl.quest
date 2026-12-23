@@ -1,5 +1,5 @@
 import diagnosticsChannel from 'node:diagnostics_channel'
-import { bundledPostHog } from '../contracts/posthog'
+import { bundledPostHog, defaultHost, hostVariable } from '../contracts/posthog'
 import type { OptionalPostHogTelemetry } from './optionalTelemetry'
 import { requestOutcome } from './requestTiming'
 
@@ -17,7 +17,6 @@ const PROVIDERS: Record<string, string> = {
   'exp.host': 'expo',
   'challenges.cloudflare.com': 'turnstile',
   'appleid.apple.com': 'apple',
-  'stripe.com': 'stripe',
   'github.com': 'github',
   'discord.com': 'discord',
   'gravatar.com': 'gravatar',
@@ -36,7 +35,8 @@ type Sink = Pick<OptionalPostHogTelemetry, 'count' | 'duration'>
 
 /**
  * Counts and times every `fetch` this process makes, by provider, through the channels Node's `fetch` publishes on. It leaves
- * out PostHog, since sending a count would otherwise be counted. S3 does not use `fetch`; storage operations measure it.
+ * out PostHog, since sending a count would otherwise be counted. S3, Stripe, and mail
+ * servers are not called with `fetch`; storage operations and emails have measurements of their own.
  */
 export function observeOutboundRequests(telemetry: Sink, postHogHosts = hostsOf(process.env)) {
   const startedAt = new WeakMap<Request, number>()
@@ -73,6 +73,6 @@ export function observeOutboundRequests(telemetry: Sink, postHogHosts = hostsOf(
 }
 
 function hostsOf(env: Record<string, string | undefined>) {
-  const configured = [env.VITE_POSTHOG_HOST, bundledPostHog?.host, bundledPostHog?.assetsHost, 'https://us.i.posthog.com']
+  const configured = [env[hostVariable], bundledPostHog?.host, bundledPostHog?.assetsHost, defaultHost]
   return new Set(configured.flatMap((url) => (url ? [URL.parse(url)?.host ?? ''] : [])))
 }

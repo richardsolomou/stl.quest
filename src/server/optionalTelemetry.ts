@@ -31,6 +31,27 @@ export const observeRpc: RpcObserver = async (request, work) => (active ? active
 /** Names the current request's person and workspace on the span already open, once the request's own check has found them. */
 export const describeActiveSpan = () => active?.describeActiveSpan()
 
+/** A thrown 4xx answer tells the caller what to change, so it is no fault of the work. */
+export const refusal = (error: unknown): SpanOutcome =>
+  error instanceof Response && error.status < 500 ? { outcome: 'refused', expected: true } : { outcome: 'error' }
+
+type Measured<T> = SpanOptions<T> & { count: string; duration: string; metricAttributes: Attributes; span?: string }
+
+/** `withServerSpan`, with a count by outcome and a duration beside it; without `span`, those alone. */
+export async function measured<T>({ count, duration, metricAttributes, span, ...options }: Measured<T>, work: () => Promise<T>) {
+  const startedAt = performance.now()
+  let outcome = 'success'
+  try {
+    return await (span ? withServerSpan(span, work, options) : work())
+  } catch (error) {
+    outcome = options.failure?.(error).outcome ?? 'error'
+    throw error
+  } finally {
+    active?.count(count, { ...metricAttributes, outcome })
+    active?.duration(duration, performance.now() - startedAt, metricAttributes)
+  }
+}
+
 /** Runs work inside a span of the running application's telemetry, or plainly when none is active. */
 export const withServerSpan = <T>(name: string, work: () => Promise<T>, options?: SpanOptions<T>): Promise<T> =>
   active ? active.span(name, work, options) : work()
@@ -87,9 +108,9 @@ export class OptionalPostHogTelemetry implements Telemetry {
     const telemetry = this.client()
     if (!telemetry) return
     const { posthogDistinctId, sessionId, ...context } = { ...currentRequestLogContext(), ...properties }
-    telemetry.posthog.captureException(withoutBoundValues(error), typeof posthogDistinctId === 'string' ? posthogDistinctId : undefined, {
-      ...context,
-      ...(typeof sessionId === 'string' ? { $session_id: sessionId } : {}),
+    telemetry.posthog.captureException(withoutBoundValues(error), {
+      ...(typeof posthogDistinctId === 'string' ? { distinctId: posthogDistinctId } : {}),
+      properties: { ...context, ...(typeof sessionId === 'string' ? { $session_id: sessionId } : {}) },
     })
   }
 
@@ -133,6 +154,15 @@ export class OptionalPostHogTelemetry implements Telemetry {
     this.client()?.posthog.metrics.histogram(name, milliseconds, { unit: 'ms', attributes })
   }
 
+  /**
+   * Applies a changed setting to the client itself: off drops the spans still open, such as the one of the request that
+   * turned it off. The SDK has no way to take back events and metrics it queued in the seconds before.
+   */
+  async settingChanged() {
+    if (this.enabled()) await this.created?.posthog.enable()
+    else await this.created?.posthog.disable()
+  }
+
   gauge(name: string, value: number, options: { unit: string; attributes: Attributes }) {
     this.client()?.posthog.metrics.gauge(name, value, options)
   }
@@ -168,7 +198,7 @@ export function withTelemetryContext(telemetry: Telemetry, context: Record<strin
   }
 }
 
-export const errorType = (error: unknown) => (error instanceof Error ? error.name : error instanceof Response ? 'Response' : typeof error)
+const errorType = (error: unknown) => (error instanceof Error ? error.name : error instanceof Response ? 'Response' : typeof error)
 
 /**
  * What a server function's span records of its failure. The SDK attaches the message and stack of whatever is thrown inside

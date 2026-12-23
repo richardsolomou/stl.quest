@@ -14,7 +14,7 @@ import { OneDriveAssetStore } from '../adapters/oneDrive'
 import { UploadStaging } from '../adapters/staging'
 import { TusUploadStore } from '../adapters/tus'
 import { publishWorkspaceEvent, RealtimeEventBus, type RealtimePublish } from '../adapters/events'
-import { OptionalPostHogTelemetry, setActiveTelemetry, withServerSpan, withTelemetryContext } from './optionalTelemetry'
+import { OptionalPostHogTelemetry, refusal, setActiveTelemetry, withServerSpan, withTelemetryContext } from './optionalTelemetry'
 import { resolveAuthAdapterConfig } from '../adapters/auth'
 import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../adapters/email'
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
@@ -380,14 +380,7 @@ async function createApp() {
     stopMeasuring.push(observeOutboundRequests(appTelemetry))
     if (hostedDeployment())
       stopMeasuring.push(
-        reportRuntimeMetrics(
-          (name, value, options) => appTelemetry.gauge(name, value, options),
-          { instance: os.hostname() },
-          {
-            onStall: (stalledMs) =>
-              logger.warn({ event: 'event_loop_stalled', stalled_ms: Math.round(stalledMs) }, 'the event loop stalled'),
-          },
-        ),
+        reportRuntimeMetrics((name, value, options) => appTelemetry.gauge(name, value, options), { instance: os.hostname() }),
       )
     await adoptDeploymentCloudConnections(repository)
     const storedIntegrations = await getStoredIntegrationConfig(settings)
@@ -1042,7 +1035,10 @@ async function createApp() {
       uploadLocker,
       telemetry: appTelemetry,
       /** Applies a changed telemetry setting to this process at once. */
-      applyTelemetrySetting: (config: TelemetryConfig) => void (telemetrySetting.enabled = config.enabled),
+      applyTelemetrySetting: async (config: TelemetryConfig) => {
+        telemetrySetting.enabled = config.enabled
+        await appTelemetry.settingChanged()
+      },
       auth,
       nativeAppBinding: appBinding,
       authCapabilities: {
@@ -1090,10 +1086,6 @@ async function createApp() {
     throw error
   }
 }
-
-/** A thrown 4xx answer is a refusal, not a fault. */
-const refusal = (error: unknown) =>
-  error instanceof Response && error.status < 500 ? { outcome: 'refused', expected: true } : { outcome: 'error' }
 
 function appUrl(origin: string | undefined) {
   return origin && `${origin}${basePath()}`

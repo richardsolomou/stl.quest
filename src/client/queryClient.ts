@@ -26,7 +26,7 @@ const failing = new WeakSet<object>()
  * A refusal, such as a signed-out session, is an answer rather than a failure.
  */
 function reportQueryFailure(error: unknown, query: FailedQuery) {
-  if (typeof window === 'undefined' || !posthog.__loaded || isRequestRefusal(error) || failing.has(query)) return
+  if (!posthog.__loaded || isRequestRefusal(error) || failing.has(query)) return
   failing.add(query)
   const [name] = query.queryKey
   const offline = !navigator.onLine

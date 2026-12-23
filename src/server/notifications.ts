@@ -20,7 +20,7 @@ import type { Notifier, Repository, StageEmailDelivery, Telemetry } from '../cor
 import { decryptSetting, type EncryptedSetting } from './integrations'
 import { serverMessages } from './locale'
 import { logger } from './logger'
-import { activeTelemetry, withServerSpan } from './optionalTelemetry'
+import { measured } from './optionalTelemetry'
 
 export async function readEmailBranding(repository: Pick<Repository, 'getSetting'>): Promise<EmailBranding> {
   const [logo, sender, templates] = await Promise.all([
@@ -140,25 +140,17 @@ export async function workspaceMailer(
   return deployment && { delivery: deployment, relayed: hosted, ownServer: false }
 }
 
-const EMAIL_SPAN = 'email.send'
-
 /** Measures each email by the server that carries it: the deployment's or a workspace's own. An address or subject is never recorded. */
 export function measuredEmail<Delivery extends EmailDelivery | undefined>(
   delivery: Delivery,
   server: 'deployment' | 'workspace',
 ): Delivery {
   if (!delivery) return delivery
-  const send: EmailDelivery['send'] = async (message) => {
-    let outcome = 'error'
-    const startedAt = performance.now()
-    try {
-      await withServerSpan(EMAIL_SPAN, () => delivery.send(message), { attributes: { server } })
-      outcome = 'success'
-    } finally {
-      activeTelemetry()?.count('email.sent', { server, outcome })
-      activeTelemetry()?.duration('email.duration', performance.now() - startedAt, { server })
-    }
-  }
+  const send: EmailDelivery['send'] = (message) =>
+    measured(
+      { span: 'email.send', count: 'email.sent', duration: 'email.duration', metricAttributes: { server }, attributes: { server } },
+      () => delivery.send(message),
+    )
   return { ...delivery, send }
 }
 

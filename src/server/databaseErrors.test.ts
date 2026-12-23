@@ -39,7 +39,29 @@ it('cuts the values from a message PostHog already parsed', () => {
   expect(withoutValuesInMessage('Error', `Failed query: ${query}\nparams: ada@person.test,line\ntwo`)).toBe(`Failed query: ${query}`)
 })
 
+it.each([
+  ['invalid input syntax for type uuid: "Ada"', 'invalid input syntax for type uuid: …'],
+  ['syntaxe en entrée invalide pour le type uuid : « Ada »', 'syntaxe en entrée invalide pour le type uuid : …'],
+  ['relation "requests" does not exist (SQLSTATE 42P01)', 'relation "requests" does not exist (SQLSTATE 42P01)'],
+])('reads the Postgres message %s as %s', (message, cleaned) => {
+  expect(withoutValuesInMessage('PostgresError', message)).toBe(cleaned)
+})
+
 describe('withoutEmailAddresses', () => {
+  it('masks a whole address with an apostrophe in it', () => {
+    expect(withoutEmailAddresses("550 <pat.o'brien@person.test>")).toBe('550 <[email]>')
+  })
+
+  it.each([
+    ['no address', 'a'.repeat(200_000)],
+    ['an address that never ends', `${'a'.repeat(100_000)}@${'a-'.repeat(50_000)}`],
+    ['many separators', '@a.'.repeat(60_000)],
+  ])('stays fast on a long request path with %s', (_name, text) => {
+    const startedAt = performance.now()
+    withoutEmailAddresses(text)
+    expect(performance.now() - startedAt).toBeLessThan(1_000)
+  })
+
   it('masks the address a mail server repeats', () => {
     expect(withoutEmailAddresses('550 5.1.1 <ada.l+x@mail.person.test>: user unknown')).toBe('550 5.1.1 <[email]>: user unknown')
   })

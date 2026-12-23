@@ -424,7 +424,7 @@ describe('app initialization', () => {
     const instance = await app()
 
     for (const enabled of [true, false, true]) {
-      instance.applyTelemetrySetting({ enabled })
+      await instance.applyTelemetrySetting({ enabled })
       instance.telemetry.capture('person', `enabled_${enabled}`)
     }
 

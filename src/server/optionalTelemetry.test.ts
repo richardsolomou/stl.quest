@@ -1,3 +1,5 @@
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { DrizzleQueryError } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BeforeSendFn } from 'posthog-node'
@@ -7,7 +9,7 @@ import type { TelemetryOptions } from './telemetry'
 
 type Span = { name: string; attributes: Record<string, unknown>; status?: string }
 
-const { capture, captureException, log, count, shutdown, construct, spans, thrownInSpan } = vi.hoisted(() => ({
+const { capture, captureException, log, count, shutdown, construct, spans, thrownInSpan, createReal } = vi.hoisted(() => ({
   capture: vi.fn(),
   captureException: vi.fn(),
   log: vi.fn(),
@@ -16,12 +18,15 @@ const { capture, captureException, log, count, shutdown, construct, spans, throw
   construct: vi.fn(),
   spans: [] as Span[],
   thrownInSpan: [] as unknown[],
+  createReal: vi.fn(),
 }))
 
 vi.mock('./telemetry', async (original) => ({
   ...(await original<typeof import('./telemetry')>()),
   createTelemetry: (env: Record<string, string | undefined>, options?: unknown) => {
     construct(env, options)
+    const real: unknown = createReal(env, options)
+    if (real) return real
     let open: ReturnType<typeof handle> | undefined
     const handle = (record: Span) => ({
       setAttribute: (key: string, value: unknown) => void (record.attributes[key] = value),
@@ -149,18 +154,18 @@ describe('OptionalPostHogTelemetry', () => {
       event: 'request_created',
       properties: { print_type: 'resin', workspace_id: 'anonymous-workspace' },
     })
-    expect(captureException).toHaveBeenCalledWith(failure, undefined, { action: 'create_request', workspace_id: 'anonymous-workspace' })
+    expect(captureException).toHaveBeenCalledWith(failure, {
+      properties: { action: 'create_request', workspace_id: 'anonymous-workspace' },
+    })
   })
 
   it('correlates exceptions with the request’s person, session, and workspace', async () => {
     const telemetry = new OptionalPostHogTelemetry(() => true)
     const failure = new Error('database unavailable')
     await signedIn(async () => telemetry.exception(failure, { action: 'save' }))
-    expect(captureException).toHaveBeenCalledWith(failure, 'person', {
-      action: 'save',
-      workspace_id: 'workspace',
-      request_id: expect.any(String),
-      $session_id: 'session',
+    expect(captureException).toHaveBeenCalledWith(failure, {
+      distinctId: 'person',
+      properties: { action: 'save', workspace_id: 'workspace', request_id: expect.any(String), $session_id: 'session' },
     })
   })
 
@@ -193,6 +198,32 @@ describe('the telemetry setting', () => {
   it('creates no PostHog client while off', () => {
     sent(new OptionalPostHogTelemetry(() => false))
     expect(construct).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing recorded once turned off, nor the span it was turned off in', async () => {
+    const received: string[] = []
+    const server = http.createServer((incoming, response) => {
+      received.push(incoming.url ?? '')
+      response.setHeader('content-type', 'application/json')
+      response.end('{"results":{}}')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    vi.stubEnv('VITE_POSTHOG_HOST', `http://127.0.0.1:${(server.address() as AddressInfo).port}`)
+    const real = await vi.importActual<typeof import('./telemetry')>('./telemetry')
+    createReal.mockImplementationOnce(real.createTelemetry)
+    let enabled = true
+    const telemetry = new OptionalPostHogTelemetry(() => enabled)
+    await telemetry.span('http_request', async () => {
+      enabled = false
+      await telemetry.settingChanged()
+    })
+    telemetry.capture('person', 'request_created')
+    telemetry.count('storage.operations')
+    await telemetry.span('storage.read', async () => 'read')
+    await telemetry.shutdown()
+    server.close()
+
+    expect(received).toEqual([])
   })
 
   it('starts sending once turned on without a restart', () => {

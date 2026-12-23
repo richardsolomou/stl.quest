@@ -47,11 +47,11 @@ describe('recordRequest', () => {
     expect(warned).not.toHaveBeenCalled()
   })
 
-  it.each([
-    [{ status: 500 }, 'page_failed'],
-    [{ durationMs: 12_000 }, 'page_slow'],
-  ])('logs a page that answered with %o', (record, event) => {
-    expect(recorded(record).warned).toHaveBeenCalledWith(expect.objectContaining({ event, route: '/plan' }), expect.any(String))
+  it('logs a page the server failed', () => {
+    expect(recorded({ status: 500 }).warned).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'page_failed', route: '/plan' }),
+      'page failed',
+    )
   })
 
   it('leaves a failed API route to its own log', () => {

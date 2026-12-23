@@ -1320,7 +1320,7 @@ export const updateTelemetrySettings = createServerFn({ method: 'POST' })
       await superAdmin(instance)
       const config = { enabled: data.enabled }
       await instance.repository.setDeploymentSetting('telemetry', config)
-      instance.applyTelemetrySetting(config)
+      await instance.applyTelemetrySetting(config)
       return config
     }),
   )

@@ -1,5 +1,5 @@
 import { detached } from './detached'
-import { activeTelemetry, withServerSpan } from './optionalTelemetry'
+import { measured } from './optionalTelemetry'
 import { acquireWorkLease, type WorkLocker } from './workLock'
 
 type LeasedSweepOptions = {
@@ -21,24 +21,23 @@ export function startLeasedSweep({ lockId, sweep, onError, intervalMs, workLocke
   let failing = false
   // `auto-archive:<workspace>` is one job in every workspace, and metrics must not carry an id for each.
   const job = lockId.split(':', 1)[0]
-  const measured = async () => {
-    const startedAt = performance.now()
-    let outcome = 'error'
-    try {
-      await (intervalMs < SPAN_INTERVAL_MS ? sweep() : withServerSpan(`job.${job}`, async () => await sweep()))
-      outcome = 'success'
-    } finally {
-      activeTelemetry()?.count('job.runs', { job, outcome })
-      activeTelemetry()?.duration('job.duration', performance.now() - startedAt, { job })
-    }
-  }
+  const observed = () =>
+    measured(
+      {
+        count: 'job.runs',
+        duration: 'job.duration',
+        metricAttributes: { job },
+        ...(intervalMs < SPAN_INTERVAL_MS ? {} : { span: `job.${job}` }),
+      },
+      async () => await sweep(),
+    )
   const run = (waitForLease: boolean) => {
     if (stopped) return Promise.resolve()
     running ??= (async () => {
       const lease = workLocker ? await acquireWorkLease(workLocker, lockId, waitForLease) : undefined
       if (workLocker && !lease) return
       try {
-        await measured()
+        await observed()
         failing = false
       } finally {
         await lease?.release()

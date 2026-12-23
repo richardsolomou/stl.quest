@@ -2,7 +2,7 @@
 
 STL Quest sends anonymous usage data by default to help guide improvements. This page lists what is sent and what is not, so you can make an informed choice.
 
-The setting applies to the whole installation. You can turn it off at any time under **Super Admin → Telemetry**. The change takes effect immediately on the server that saves it and does not require a restart; other replicas of a distributed deployment read it when they next start. When telemetry is off, STL Quest does not load the browser analytics library.
+The setting applies to the whole installation. You can turn it off at any time under **Super Admin → Telemetry**. The change takes effect immediately on the server that saves it and does not require a restart, although what was recorded in the last few seconds before it may still be sent; other replicas of a distributed deployment read it when they next start. When telemetry is off, STL Quest does not load the browser analytics library.
 
 ## What is sent
 

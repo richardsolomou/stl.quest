@@ -39,7 +39,7 @@ const failedPayment = (status: unknown) => PAYMENT_FAILED_STATUSES.has(status)
  * What a Stripe update changed, from the earlier values Stripe sends with it. Undefined for an update with nothing to
  * count: a renewal, a scheduled cancellation, which has its own callback, or the end of checkout.
  */
-export function subscriptionUpdateEvent(
+function subscriptionUpdateEvent(
   { event, stripeSubscription, subscription }: Pick<SubscriptionUpdate, 'event' | 'stripeSubscription' | 'subscription'>,
   plans: ReturnType<typeof stripePlanDefinitions>,
 ) {
