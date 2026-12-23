@@ -1043,9 +1043,9 @@ describe('API v1 requests and quotes', { timeout: 30_000 }, () => {
       const board = await (await context()).service.listRequests((await context()).identity)
       expect(board.requests.find((request) => request.id === id)?.counts).toMatchObject({ todo: 1, in_progress: 1 })
       expect(capture.mock.calls.filter(([, event]) => event === 'mcp_tool_called').map(([, , properties]) => properties)).toEqual([
-        { tool: 'create_request', workspace_id: workspaces.home },
-        { tool: 'move_copies', workspace_id: workspaces.home },
-        { tool: 'get_request', workspace_id: workspaces.home },
+        { tool: 'create_request', outcome: 'success', duration_ms: expect.any(Number), workspace_id: workspaces.home },
+        { tool: 'move_copies', outcome: 'success', duration_ms: expect.any(Number), workspace_id: workspaces.home },
+        { tool: 'get_request', outcome: 'success', duration_ms: expect.any(Number), workspace_id: workspaces.home },
       ])
     })
 
