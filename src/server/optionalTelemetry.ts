@@ -1,45 +1,75 @@
+import type { BeforeSendFn } from 'posthog-node'
 import type { Telemetry } from '../core/types'
+import { withoutBoundValues, withoutEmailAddresses, withoutValuesInMessage } from './databaseErrors'
+import { currentRequestLogContext } from './requestContext'
 import { observeServerFunction } from './rpcTelemetry'
 import { createTelemetry, type LogSeverity } from './telemetry'
 
 type RpcObserver = <T>(request: Request | undefined, work: () => Promise<T>) => Promise<T>
+type Attributes = Record<string, string | number | boolean>
+/** How a failure reads on a span and its metrics; one `expected` failure, such as a missing file, leaves the span unfailed. */
+type FailureOutcome = { outcome: string; expected?: boolean }
+export type SpanOptions = { attributes?: Attributes; failure?: (error: unknown) => FailureOutcome }
 
-let activeRpcObserver: RpcObserver | undefined
+let active: OptionalPostHogTelemetry | undefined
 
-/** Runs a server function inside the running application's telemetry span, or plainly when none is active. */
-export const observeRpc: RpcObserver = async (request, work) => (activeRpcObserver ? activeRpcObserver(request, work) : work())
+/** The running application's telemetry, for work that no composition root hands one to; undefined while none runs. */
+export const activeTelemetry = () => active
 
-export function setRpcTelemetry(telemetry?: OptionalPostHogTelemetry) {
-  activeRpcObserver = telemetry?.rpcObserver
+export function setActiveTelemetry(telemetry?: OptionalPostHogTelemetry) {
+  active = telemetry
 }
 
+/** Runs a server function inside the running application's telemetry span, or plainly when none is active. */
+export const observeRpc: RpcObserver = async (request, work) => (active ? active.rpcObserver(request, work) : work())
+
+/** Runs work inside a span of the running application's telemetry, or plainly when none is active. */
+export const withServerSpan = <T>(name: string, work: () => Promise<T>, options?: SpanOptions): Promise<T> =>
+  active ? active.span(name, work, options) : work()
+
 /**
- * Server telemetry behind the deployment's telemetry setting. A deployment that turned telemetry off at startup never creates
- * a PostHog client, so exception autocapture installs no handlers and nothing is sent.
+ * Server telemetry behind the deployment's telemetry setting, which may change while the server runs. The PostHog client is
+ * created the first time telemetry is on, so a deployment that keeps it off never creates one, and exception autocapture
+ * installs no handlers.
  */
 export class OptionalPostHogTelemetry implements Telemetry {
-  private readonly telemetry
+  private created: ReturnType<typeof createTelemetry> | undefined
   readonly rpcObserver: RpcObserver
 
   constructor(
     private readonly enabled: () => boolean,
-    private readonly context: Record<string, unknown> = {},
+    private readonly context: Record<string, string> = {},
   ) {
-    this.telemetry = createTelemetry(enabled() ? process.env : { NODE_ENV: process.env.NODE_ENV }, {
-      serviceVersion: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'development',
-    })
-    this.rpcObserver = (request, work) => (this.enabled() ? observeServerFunction(this.telemetry, request, work) : work())
+    this.client()
+    this.rpcObserver = (request, work) => {
+      const telemetry = this.client()
+      if (!telemetry) return work()
+      return observeServerFunction(telemetry, request, async () => {
+        const span = telemetry.posthog.getActiveSpan()
+        try {
+          return await work()
+        } finally {
+          // The person is known only once the function's own sign-in check has run.
+          span?.setAttributes(requestAttributes())
+        }
+      })
+    }
   }
 
   capture(identity: string, event: string, properties?: Record<string, unknown>) {
-    if (!this.enabled()) return
-    this.telemetry.posthog.capture({ distinctId: identity, event, properties: { ...properties, ...this.context } })
+    const workspaceId = currentRequestLogContext()?.workspace_id
+    this.client()?.posthog.capture({
+      distinctId: identity,
+      event,
+      properties: { ...(workspaceId ? { workspace_id: workspaceId } : {}), ...properties, ...this.context },
+    })
   }
 
   exception(error: unknown, properties?: Record<string, unknown>) {
-    if (!this.enabled()) return
-    const { posthogDistinctId, sessionId, ...context } = properties ?? {}
-    this.telemetry.posthog.captureException(error, typeof posthogDistinctId === 'string' ? posthogDistinctId : undefined, {
+    const telemetry = this.client()
+    if (!telemetry) return
+    const { posthogDistinctId, sessionId, ...context } = { ...currentRequestLogContext(), ...properties }
+    telemetry.posthog.captureException(withoutBoundValues(error), typeof posthogDistinctId === 'string' ? posthogDistinctId : undefined, {
       ...context,
       ...(typeof sessionId === 'string' ? { $session_id: sessionId } : {}),
     })
@@ -47,20 +77,102 @@ export class OptionalPostHogTelemetry implements Telemetry {
 
   /** Sends a Pino record as a PostHog log. */
   log({ level, msg, time: _time, ...attributes }: Record<string, unknown>) {
-    if (!this.enabled()) return
-    this.telemetry.log(typeof level === 'number' ? severityFor(level) : 'info', typeof msg === 'string' ? msg : '', attributes)
+    this.client()?.log(typeof level === 'number' ? severityFor(level) : 'info', typeof msg === 'string' ? msg : '', attributes)
   }
 
-  shutdown() {
-    return this.telemetry.shutdown()
+  /**
+   * Runs work inside a span, a child of the one already open. A failure is recorded by its class alone, never its message,
+   * which can name a file or a storage folder; the error itself reaches the caller unchanged.
+   */
+  async span<T>(name: string, work: () => Promise<T>, { attributes = {}, failure }: SpanOptions = {}): Promise<T> {
+    const telemetry = this.client()
+    if (!telemetry) return work()
+    const settled = await telemetry.posthog.withSpan(name, { attributes: { ...requestAttributes(), ...attributes } }, async (span) => {
+      try {
+        const value = await work()
+        span.setAttribute('outcome', 'success')
+        return { value }
+      } catch (error) {
+        const { outcome, expected } = failure?.(error) ?? { outcome: 'error' }
+        const type = errorType(error)
+        span.setAttributes({ outcome, 'error.type': type })
+        if (!expected) span.setStatus('error', type)
+        // Returned rather than thrown, so the SDK does not attach the error's message to the span.
+        return { error }
+      }
+    })
+    if ('error' in settled) throw settled.error
+    return settled.value
+  }
+
+  count(name: string, attributes: Attributes = {}) {
+    this.client()?.posthog.metrics.count(name, 1, { attributes })
+  }
+
+  duration(name: string, milliseconds: number, attributes: Attributes = {}) {
+    this.client()?.posthog.metrics.histogram(name, milliseconds, { unit: 'ms', attributes })
+  }
+
+  gauge(name: string, value: number, options: { unit: string; attributes: Attributes }) {
+    this.client()?.posthog.metrics.gauge(name, value, options)
+  }
+
+  async shutdown() {
+    await this.created?.shutdown()
+  }
+
+  private client() {
+    if (!this.enabled()) return undefined
+    return (this.created ??= createTelemetry(process.env, {
+      serviceVersion: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'development',
+      resourceAttributes: this.context.deployment_type ? { deployment_type: this.context.deployment_type } : {},
+      beforeSend: this.beforeSend,
+    }))
+  }
+
+  /**
+   * The last stop for every event. Exception autocapture and anything still queued skip the check of the setting that
+   * each method makes, and an uncaught failed query skips `withoutBoundValues`.
+   */
+  private readonly beforeSend: BeforeSendFn = (event) => {
+    if (!event || !this.enabled()) return null
+    if (event.event !== '$exception') return event
+    return { ...event, properties: withoutExceptionValues({ ...event.properties, ...this.context }) }
   }
 }
 
 export function withTelemetryContext(telemetry: Telemetry, context: Record<string, unknown>): Telemetry {
   return {
     capture: (identity, event, properties) => telemetry.capture(identity, event, { ...properties, ...context }),
-    exception: (error, properties) => telemetry.exception(error, properties),
+    exception: (error, properties) => telemetry.exception(error, { ...properties, ...context }),
   }
+}
+
+export const errorType = (error: unknown) => (error instanceof Error ? error.name : error instanceof Response ? 'Response' : typeof error)
+
+function requestAttributes(): Attributes {
+  const { posthogDistinctId, sessionId, workspace_id: workspaceId, request_id: requestId } = currentRequestLogContext() ?? {}
+  return {
+    ...(posthogDistinctId ? { posthogDistinctId } : {}),
+    ...(sessionId ? { sessionId } : {}),
+    ...(workspaceId ? { workspace_id: workspaceId } : {}),
+    ...(requestId ? { request_id: requestId } : {}),
+  }
+}
+
+/** PostHog parses frames from a stack that repeats the message, so an entry that lost a query's values loses its stack too. */
+function withoutExceptionValues(properties: Record<string, unknown>) {
+  const list = properties.$exception_list
+  if (!Array.isArray(list)) return properties
+  const $exception_list = list.map((entry: { type?: unknown; value?: unknown; stacktrace?: unknown }) => {
+    if (typeof entry.value !== 'string') return entry
+    const cut = withoutValuesInMessage(entry.type, entry.value)
+    const value = withoutEmailAddresses(cut)
+    if (cut === entry.value) return { ...entry, value }
+    const { stacktrace: _, ...rest } = entry
+    return { ...rest, value }
+  })
+  return { ...properties, $exception_list }
 }
 
 // Pino's trace and fatal levels have no OTLP severity of their own in `telemetry.log`.

@@ -85,7 +85,7 @@ describe('startLeasedSweep', () => {
 
     await startLeasedSweep({ lockId: 'sweep:w', sweep: async () => Promise.reject(failure), onError, intervalMs: 60_000 }).stop()
 
-    expect(onError).toHaveBeenCalledWith(failure)
+    expect(onError).toHaveBeenCalledWith(failure, false)
   })
 
   it('sweeps again on every interval until stopped', async () => {
@@ -98,5 +98,23 @@ describe('startLeasedSweep', () => {
     await vi.advanceTimersByTimeAsync(2_000)
 
     expect(sweep).toHaveBeenCalledTimes(3)
+  })
+
+  it('marks only the later failures of a streak as repeated', async () => {
+    vi.useFakeTimers()
+    const results = [false, false, true, false]
+    const onError = vi.fn()
+    const sweeper = startLeasedSweep({
+      lockId: 'sweep:w',
+      sweep: async () => {
+        if (!results.shift()) throw new Error('down')
+      },
+      onError,
+      intervalMs: 60_000,
+    })
+    await vi.advanceTimersByTimeAsync(180_000)
+    await sweeper.stop()
+
+    expect(onError.mock.calls.map(([, repeated]) => repeated as boolean)).toEqual([false, true, false])
   })
 })

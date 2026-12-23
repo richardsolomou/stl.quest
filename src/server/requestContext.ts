@@ -13,7 +13,7 @@ type LogContext = {
   workspace_id?: string
 }
 
-type RequestContext = { request: Request; log: LogContext }
+type RequestContext = { request: Request; log: LogContext; serverFunction?: boolean }
 
 const storage = new AsyncLocalStorage<RequestContext>()
 
@@ -21,8 +21,10 @@ export function currentRequestId() {
   return storage.getStore()?.log.request_id
 }
 
+/** The API route's request; undefined in a server function, whose context exists for logs and telemetry only. */
 export function currentRequest() {
-  return storage.getStore()?.request
+  const store = storage.getStore()
+  return store?.serverFunction ? undefined : store?.request
 }
 
 export function currentRequestLogContext() {
@@ -32,14 +34,23 @@ export function currentRequestLogContext() {
 export function setRequestIdentity(identity: Identity) {
   const store = storage.getStore()
   if (!store) return
-  const { distinctId } = postHogRequestContext(store.request, identity.id)
-  if (distinctId) store.log.posthogDistinctId = distinctId
+  // The server's own sign-in check names the person, so a request without the browser's headers, such as an API call, has one too.
+  store.log.posthogDistinctId = identity.id
   if (identity.workspaceId) store.log.workspace_id = identity.workspaceId
+}
+
+const requestIdOf = (request: Request) => request.headers.get('x-request-id')?.slice(0, 128) || crypto.randomUUID()
+
+/** Runs a server function's work with the context its logs, exceptions, and spans carry; a call from an API route keeps the route's. */
+export function withServerFunctionContext<T>(request: Request | undefined, work: () => Promise<T>): Promise<T> {
+  if (!request || storage.getStore()) return work()
+  const { sessionId } = postHogRequestContext(request)
+  return storage.run({ request, log: { request_id: requestIdOf(request), sessionId }, serverFunction: true }, work)
 }
 
 /** `loggedPath` replaces the request's path in logs when the path itself carries a credential, such as a signed link. */
 export async function withRequestContext(request: Request, handler: () => Promise<Response>, loggedPath?: string) {
-  const requestId = request.headers.get('x-request-id')?.slice(0, 128) || crypto.randomUUID()
+  const requestId = requestIdOf(request)
   const { sessionId } = postHogRequestContext(request)
   const startedAt = performance.now()
   const path = new URL(request.url).pathname

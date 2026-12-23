@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import { logger } from './logger'
-import { currentRequestId, currentRequestLogContext, setRequestIdentity, withRequestContext } from './requestContext'
+import {
+  currentRequest,
+  currentRequestId,
+  currentRequestLogContext,
+  setRequestIdentity,
+  withRequestContext,
+  withServerFunctionContext,
+} from './requestContext'
 
 describe('request context', () => {
   it('rejects oversized browser session identifiers in the actual request context', async () => {
@@ -113,15 +120,34 @@ describe('request context', () => {
     logged.mockRestore()
   })
 
-  it('does not trust an unverified PostHog distinct id', async () => {
+  it('names the signed-in person whatever PostHog distinct id the client claims', async () => {
     await withRequestContext(
       new Request('http://print.test/api/probe', { headers: { 'x-posthog-distinct-id': 'spoofed-id' } }),
       async () => {
-        setRequestIdentity({ id: 'person-id', email: 'person@test.invalid', name: 'Person', role: 'requester' })
         expect(currentRequestLogContext()?.posthogDistinctId).toBeUndefined()
+        setRequestIdentity({ id: 'person-id', email: 'person@test.invalid', name: 'Person', role: 'requester' })
+        expect(currentRequestLogContext()?.posthogDistinctId).toBe('person-id')
         return Response.json({ ok: true })
       },
     )
+  })
+
+  it('gives a server function its own log context but no API request', async () => {
+    const request = new Request('http://print.test/_serverFn/a', { method: 'POST', headers: { 'x-request-id': 'call' } })
+    await withServerFunctionContext(request, async () => {
+      expect(currentRequestLogContext()).toMatchObject({ request_id: 'call' })
+      // Links in emails take their address from an API route's request, never from a server function's Host header.
+      expect(currentRequest()).toBeUndefined()
+    })
+  })
+
+  it('keeps an API route’s context for a server function it calls', async () => {
+    const route = new Request('http://print.test/api/x', { headers: { 'x-request-id': 'route' } })
+    const call = new Request('http://print.test/_serverFn/a', { headers: { 'x-request-id': 'call' } })
+    await withRequestContext(route, async () => {
+      await withServerFunctionContext(call, async () => expect(currentRequestId()).toBe('route'))
+      return Response.json({ ok: true })
+    })
   })
 
   it('does not log health checks', async () => {

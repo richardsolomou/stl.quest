@@ -1,10 +1,12 @@
 import { getRequest } from '@tanstack/react-start/server'
 import { RequestRefusal } from '../core/error'
 import { decodesRefusals } from '../refusalMarker'
+import { withoutBoundValues } from './databaseErrors'
 import { observeRpc } from './optionalTelemetry'
 import { withRequestLocale } from './locale'
 import { logger } from './logger'
 import { requireSameOrigin } from './origins'
+import { withServerFunctionContext } from './requestContext'
 import { currentServerFunction } from './serverFunction'
 
 /** Where a failure happened: the request, the server function it ran, and the status of a thrown `Response`. */
@@ -28,17 +30,20 @@ export function mutationRpc<T>(work: () => Promise<T> | T, request = currentRequ
 }
 
 async function run<T>(work: () => Promise<T> | T, request: Request | undefined): Promise<T> {
-  return observeRpc(request, async () => {
-    try {
-      return await work()
-    } catch (thrown) {
-      const status = thrown instanceof Response ? thrown.status : undefined
-      const error = thrown instanceof Response ? await responseError(thrown, request) : thrown
-      // A 4xx answer is the caller's to fix; a 5xx one, such as an unreachable upstream, is the server's.
-      if (status === undefined || status >= 500) reportFailure(error, failureContext(request, status))
-      throw error
-    }
-  })
+  return withServerFunctionContext(request, () =>
+    observeRpc(request, async () => {
+      try {
+        return await work()
+      } catch (thrown) {
+        const status = thrown instanceof Response ? thrown.status : undefined
+        // The client reads the error too, so a failed query's values stay out of what is thrown on.
+        const error = thrown instanceof Response ? await responseError(thrown, request) : withoutBoundValues(thrown)
+        // A 4xx answer is the caller's to fix; a 5xx one, such as an unreachable upstream, is the server's.
+        if (status === undefined || status >= 500) reportFailure(error, failureContext(request, status))
+        throw error
+      }
+    }),
+  )
 }
 
 // A 4xx answer travels to the client as a refusal, so it shows the server's words without advice about the connection,

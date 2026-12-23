@@ -30,6 +30,7 @@ export function pushNotifier(options: {
       })
     } catch (error) {
       logger.warn({ err: error, event: 'print_ready_push_failed', workspace_id: options.workspaceId }, 'could not send a print-ready push')
+      options.telemetry.exception(error, { event: 'print_ready_push_failed' })
     }
   }
   return {

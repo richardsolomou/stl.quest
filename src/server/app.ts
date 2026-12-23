@@ -13,7 +13,7 @@ import { OneDriveAssetStore } from '../adapters/oneDrive'
 import { UploadStaging } from '../adapters/staging'
 import { TusUploadStore } from '../adapters/tus'
 import { publishWorkspaceEvent, RealtimeEventBus, type RealtimePublish } from '../adapters/events'
-import { OptionalPostHogTelemetry, setRpcTelemetry, withTelemetryContext } from './optionalTelemetry'
+import { OptionalPostHogTelemetry, setActiveTelemetry, withServerSpan, withTelemetryContext } from './optionalTelemetry'
 import { resolveAuthAdapterConfig } from '../adapters/auth'
 import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../adapters/email'
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
@@ -46,7 +46,7 @@ import type {
   UploadStore,
   WorkspaceSummary,
 } from '../core/types'
-import { logger, setTelemetryExporters } from './logger'
+import { logger, logJobFailure, setTelemetryExporters } from './logger'
 import { nativeAppBinding } from './nativeAttestation'
 import { diagnostics } from './operations'
 import { decryptSetting, getStoredIntegrationConfig, type EncryptedSetting } from './integrations'
@@ -279,12 +279,28 @@ async function createApp() {
   const dataDirectory = path.resolve(process.env.DATA_DIR ?? '/data')
   const distributedConfig = resolveDistributedConfig()
   const lease = distributedConfig ? undefined : acquireDataDirectoryLease(dataDirectory)
+  const telemetrySetting: TelemetryConfig = { enabled: false }
+  const startTelemetry = (config: TelemetryConfig) => {
+    telemetrySetting.enabled = config.enabled
+    if (telemetry) return telemetry
+    const started = new OptionalPostHogTelemetry(() => telemetrySetting.enabled, {
+      app_version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'development',
+      deployment_type: deploymentType(),
+    })
+    telemetry = started
+    setActiveTelemetry(started)
+    setTelemetryExporters({
+      exception: (error, properties) => started.exception(error, properties),
+      log: (record) => started.log(record),
+    })
+    return started
+  }
   const releaseResources = async () => {
     await closeRealtime(realtime)
     try {
       await telemetry?.shutdown()
     } finally {
-      setRpcTelemetry(undefined)
+      setActiveTelemetry(undefined)
       setTelemetryExporters(undefined)
       await repository?.close()
       await distributedRuntime?.close()
@@ -302,7 +318,12 @@ async function createApp() {
         )
       : undefined
     repository = await withWorkLease(distributedRuntime?.workLocker, 'database-migrations', async () =>
-      DrizzleRepository.open(undefined, logger),
+      DrizzleRepository.open(undefined, logger, async (unmigrated) => {
+        // A failed migration should reach error tracking. A new database, or one whose settings cannot be read yet, may
+        // hold a choice to keep telemetry off, so nothing is sent until the setting is read after migrating.
+        const config = await resolveTelemetryConfig(deploymentSettings(unmigrated)).catch(() => undefined)
+        if (config) startTelemetry(config)
+      }),
     )
     if (process.env.NODE_ENV === 'test' && (await repository.listWorkspaces()).length === 0) {
       await repository.database
@@ -344,17 +365,7 @@ async function createApp() {
     await repository.setDeploymentSetting(DISTRIBUTED_RUNTIME_MODE_SETTING, distributedConfig ? 'distributed' : 'local')
     await processManagedStorageDeletionQueue(repository)
     const settings = deploymentSettings(repository)
-    const telemetryConfig = await resolveTelemetryConfig(settings)
-    const appTelemetry = new OptionalPostHogTelemetry(() => telemetryConfig.enabled, {
-      app_version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'development',
-      deployment_type: deploymentType(),
-    })
-    telemetry = appTelemetry
-    setRpcTelemetry(appTelemetry)
-    setTelemetryExporters({
-      exception: (error, properties) => appTelemetry.exception(error, properties),
-      log: (record) => appTelemetry.log(record),
-    })
+    const appTelemetry = startTelemetry(await resolveTelemetryConfig(settings))
     await adoptDeploymentCloudConnections(repository)
     const storedIntegrations = await getStoredIntegrationConfig(settings)
     const authConfig = resolveAuthAdapterConfig(storedIntegrations)
@@ -900,7 +911,7 @@ async function createApp() {
         workspace_count: (await repository.listWorkspaces()).length,
         password_auth: authConfig.password,
         social_provider_count: authConfig.socialProviders.length,
-        telemetry_enabled: telemetryConfig.enabled,
+        telemetry_enabled: telemetrySetting.enabled,
       },
       'application started',
     )
@@ -914,7 +925,7 @@ async function createApp() {
         ),
       intervalMs: PENDING_ORDER_PRUNE_INTERVAL_MS,
       workLocker: distributedRuntime?.workLocker,
-      onError: (error) => logger.warn({ err: error, event: 'pending_order_prune_failed' }, 'pruning expired orders failed'),
+      onError: (error, repeated) => logJobFailure(error, repeated, { event: 'pending_order_prune_failed' }, 'pruning expired orders failed'),
     })
     // Visitors abandon most public form uploads, so their rows and files go once they expire, in every workspace.
     guestUploadExpiry = startLeasedSweep({
@@ -927,8 +938,10 @@ async function createApp() {
       },
       intervalMs: GUEST_UPLOAD_EXPIRY_INTERVAL_MS,
       workLocker: distributedRuntime?.workLocker,
-      onError: (error) => logger.warn({ err: error, event: 'guest_upload_expiry_failed' }, 'removing expired guest uploads failed'),
+      onError: (error, repeated) => logJobFailure(error, repeated, { event: 'guest_upload_expiry_failed' }, 'removing expired guest uploads failed'),
     })
+    // One workspace's deliveries can fail while the sweep goes on, every few seconds, so each workspace is an error once per process.
+    const webhookFailures = new Set<string>()
     const sendWebhook = webhookSender({ guarded: hostedDeployment() })
     webhookDelivery = startLeasedSweep({
       lockId: 'webhook-delivery',
@@ -959,19 +972,22 @@ async function createApp() {
               }).then(() => undefined, onError),
             )
           },
-          onError: (error, workspaceId) =>
-            logger.warn({ err: error, event: 'webhook_delivery_failed', workspace_id: workspaceId }, 'delivering webhooks failed'),
+          onError: (error, workspaceId) => {
+            const repeated = webhookFailures.has(workspaceId)
+            webhookFailures.add(workspaceId)
+            logJobFailure(error, repeated, { event: 'webhook_delivery_failed', workspace_id: workspaceId }, 'delivering webhooks failed')
+          },
         }),
       intervalMs: WEBHOOK_SWEEP_INTERVAL_MS,
       workLocker: distributedRuntime?.workLocker,
-      onError: (error) => logger.warn({ err: error, event: 'webhook_delivery_failed' }, 'delivering webhooks failed'),
+      onError: (error, repeated) => logJobFailure(error, repeated, { event: 'webhook_delivery_failed' }, 'delivering webhooks failed'),
     })
     webhookPrune = startLeasedSweep({
       lockId: 'webhook-prune',
       sweep: async () => await pruneWebhookDeliveries(repository!, Date.now()),
       intervalMs: WEBHOOK_PRUNE_INTERVAL_MS,
       workLocker: distributedRuntime?.workLocker,
-      onError: (error) => logger.warn({ err: error, event: 'webhook_prune_failed' }, 'pruning old webhook deliveries failed'),
+      onError: (error, repeated) => logJobFailure(error, repeated, { event: 'webhook_prune_failed' }, 'pruning old webhook deliveries failed'),
     })
 
     return {
@@ -981,6 +997,8 @@ async function createApp() {
       uploadDatastore,
       uploadLocker,
       telemetry: appTelemetry,
+      /** Applies a changed telemetry setting to this process at once. */
+      applyTelemetrySetting: (config: TelemetryConfig) => void (telemetrySetting.enabled = config.enabled),
       auth,
       nativeAppBinding: appBinding,
       authCapabilities: {
@@ -1196,7 +1214,7 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
   await recoverStorage()
   await repository.reconcileWorkflow()
   const assetQueueLimits = resolveAssetQueueLimits()
-  assetQueue = new AssetGenerationQueue(repository, assets, events, telemetry, {
+  assetQueue = new AssetGenerationQueue(repository, assets, events, workspaceTelemetry, {
     concurrency: assetQueueLimits.concurrency,
     sourceByteBudget: assetQueueLimits.sourceByteBudget,
     workLocker,
@@ -1214,7 +1232,7 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
       events.publish('storage.changed')
       await invalidate()
     },
-    telemetry,
+    telemetry: workspaceTelemetry,
     clearDestination: async (config) => {
       const destination = await buildAssetStore(config, repository, workspace.id, workLocker)
       await destination.clear({ initialize: false })
@@ -1248,7 +1266,8 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
     sweep: async () => await service.autoArchiveReadyRequests(),
     intervalMs: AUTO_ARCHIVE_INTERVAL_MS,
     workLocker,
-    onError: (error) => logger.warn({ err: error, event: 'auto_archive_failed', workspace_id: workspace.id }, 'automatic archiving failed'),
+    onError: (error, repeated) =>
+      logJobFailure(error, repeated, { event: 'auto_archive_failed', workspace_id: workspace.id }, 'automatic archiving failed'),
   })
   const storageFailureRecovery = startLeasedSweep({
     lockId: `asset-storage-recovery:${workspace.id}`,
