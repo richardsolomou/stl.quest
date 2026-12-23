@@ -28,6 +28,12 @@ it('reports a failed query during sign-up without the person’s details', () =>
   expect(JSON.stringify([log.mock.calls, (exception.mock.calls[0][0] as Error).message])).not.toMatch(/ada/i)
 })
 
+it('reports an error logged in place of a message', () => {
+  const failure = new Error('Stripe is unavailable')
+  logAuthMessage('error', failure)
+  expect(exception).toHaveBeenCalledWith(failure, { event: 'authentication_log' })
+})
+
 it.each([
   ['a refusal meant for the person', [new APIError('FORBIDDEN', { message: 'sign-up is closed' })]],
   ['a line without an error', []],

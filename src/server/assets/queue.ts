@@ -485,11 +485,12 @@ export class AssetGenerationQueue {
         outcome = await withServerSpan('assets.generate', () => this.process(request, filePath, held, signal), {
           attributes: { model_format: modelFormat(filePath) ?? 'unknown' },
           // A pass records its own failure rather than throwing it.
-          result: () => (this.failedPasses.delete(requestId) ? { outcome: 'error' } : { outcome: 'success', expected: true }),
+          result: () => (this.failedPasses.has(requestId) ? { outcome: 'error' } : { outcome: 'success', expected: true }),
         })
         if (outcome === undefined) return
       } finally {
         release()
+        this.failedPasses.delete(requestId)
       }
       const request = await this.repository.getRequest(requestId)
       if (!request?.filePath) return

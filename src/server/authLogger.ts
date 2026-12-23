@@ -10,12 +10,13 @@ type AuthLogLevel = 'debug' | 'info' | 'warn' | 'error'
  * signing in, and a line without an error, is a warning at most. Other arguments can hold an account's details, so they
  * are left out.
  */
-export function logAuthMessage(level: AuthLogLevel, message: string, ...details: unknown[]) {
-  const error = details.find((detail) => detail instanceof Error)
+export function logAuthMessage(level: AuthLogLevel, message: unknown, ...details: unknown[]) {
+  const error = [message, ...details].find((detail) => detail instanceof Error)
   const refused = isAPIError(error) && error.status !== 'INTERNAL_SERVER_ERROR'
   const fault = level === 'error' && error !== undefined && !refused
   logger[level === 'error' && !fault ? 'warn' : level](
     { event: 'authentication_log', ...(error ? { err: error } : {}) },
-    withoutValuesInMessage(undefined, message),
+    // Some of its handlers log the caught error in place of a message, whatever the type says.
+    typeof message === 'string' ? withoutValuesInMessage(undefined, message) : 'authentication failed',
   )
 }
