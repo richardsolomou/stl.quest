@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.50.1
+
+### Patch Changes
+
+- 53daac2: Update the bundled Caddy web server to a build that security advisory GO-2026-6824 no longer affects.
+
 ## 2.50.0
 
 ### Minor Changes
