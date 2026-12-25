@@ -338,8 +338,8 @@ function requireEstimateWorker(identity: Identity, forbidden: string) {
   if (!identity.estimateWorker) throw new Response(forbidden, { status: 403 })
 }
 
-/** The store model copies this process runs, whichever of its services started them. */
-const runningCopies = new Set<string>()
+/** The latest run of each store model copy in this process, whichever of its services started it. */
+const runningCopies = new Map<string, symbol>()
 
 export class STLQuestService {
   constructor(
@@ -1470,8 +1470,18 @@ export class STLQuestService {
     })
   }
 
-  async removeOwnedRequests(userId: string) {
-    await this.assertAssetsMutable()
+  /** Refuses while a store model copy for one of this user's requests may still be uploading, here or on another instance. */
+  async assertNoCopyRunning(userId: string) {
+    const idleBefore = Date.now() - STALE_MODEL_COPY_MS
+    const copies = (await this.ownedOperations(userId)).filter(({ payload }) => payload.kind === 'copyModel')
+    if (copies.some(({ updatedAt = 0 }) => updatedAt >= idleBefore)) throw this.copyRunning()
+  }
+
+  private copyRunning() {
+    return new Response(this.text.request.changeStillFinishing, { status: 409 })
+  }
+
+  private async ownedOperations(userId: string) {
     const operations = await Promise.all(
       (await this.repository.listOperations()).map(async (operation) => {
         if (operation.payload.kind === 'upload' || operation.payload.kind === 'attach') {
@@ -1485,13 +1495,18 @@ export class STLQuestService {
         return { operation, owned }
       }),
     )
-    const pending = operations.filter(({ owned }) => owned).map(({ operation }) => operation)
-    for (const operation of pending) {
-      // A store model copy that is not idle may still be uploading, here or on another instance.
-      if (operation.payload.kind === 'copyModel' && (operation.updatedAt ?? 0) >= Date.now() - STALE_MODEL_COPY_MS)
-        throw new Response(this.text.request.changeStillFinishing, { status: 409 })
-      await (operation.payload.kind === 'copyModel' ? this.runCopy(operation) : this.resumeOperation(operation))
-      if ((await this.repository.listOperations()).some(({ id }) => id === operation.id)) throw new Error('storage cleanup is incomplete')
+    return operations.filter(({ owned }) => owned).map(({ operation }) => operation)
+  }
+
+  async removeOwnedRequests(userId: string) {
+    await this.assertAssetsMutable()
+    await this.assertNoCopyRunning(userId)
+    for (const operation of await this.ownedOperations(userId)) {
+      const copying = operation.payload.kind === 'copyModel'
+      await (copying ? this.runCopy(operation) : this.resumeOperation(operation))
+      if ((await this.repository.listOperations()).some(({ id }) => id === operation.id))
+        // Another run took the idle copy first.
+        throw copying ? this.copyRunning() : new Error('storage cleanup is incomplete')
     }
     const requests = (await this.repository.queryRequests({ ownerUserId: userId, includeArchived: true })).requests
     for (const request of requests) await this.removeRequest(request, true)
@@ -1773,11 +1788,13 @@ export class STLQuestService {
       if (!(await this.repository.claimOperation(copy.id, updatedAt, now))) return
       updatedAt = now
     }
-    runningCopies.add(copy.id)
+    const run = Symbol(copy.id)
+    runningCopies.set(copy.id, run)
     try {
       return await this.resumeOperation({ ...copy, updatedAt })
     } finally {
-      runningCopies.delete(copy.id)
+      // A run that hung may end after the one that took its copy began.
+      if (runningCopies.get(copy.id) === run) runningCopies.delete(copy.id)
     }
   }
 
@@ -1942,12 +1959,14 @@ export class STLQuestService {
           await this.repository.abandonOperation(operation.id)
           return
         }
-        const hold = new ModelCopyHold(operation.updatedAt ?? 0, (updatedAt, now) =>
-          this.repository.claimOperation(operation.id, updatedAt, now),
+        const hold = new ModelCopyHold(
+          operation.updatedAt ?? 0,
+          (updatedAt, now) => this.repository.claimOperation(operation.id, updatedAt, now),
+          (reason) => this.telemetry.exception(reason, { source: 'store_model_copy' }),
         )
         try {
           await this.assertAssetsMutable()
-          await this.copyAsset(operation.payload.sourcePath, operation.payload.destinationPath, hold.signal)
+          await this.copyAsset(operation.payload.sourcePath, operation.payload.destinationPath, hold)
         } catch (error) {
           // A copy this run no longer holds keeps its file and journal row for the run that takes it.
           if (!(await hold.release())) return
@@ -1986,22 +2005,17 @@ export class STLQuestService {
   }
 
   /**
-   * Copies a stored model to a new key; a whole copy an earlier attempt left is kept, a partial one replaced. Aborting
-   * `signal` fails the source, which stops the upload in every store.
+   * Copies a stored model to a new key; a whole copy an earlier attempt left is kept, a partial one replaced. With
+   * `hold`, the copy stops when the hold does.
    */
-  private async copyAsset(sourcePath: string, destinationPath: string, signal?: AbortSignal) {
+  private async copyAsset(sourcePath: string, destinationPath: string, hold?: ModelCopyHold) {
     const source = await this.assets.read(sourcePath)
     const existing = await this.assets.stat(destinationPath)
     if (existing?.size === source.size) return
-    signal?.throwIfAborted()
+    hold?.signal.throwIfAborted()
     if (existing) await this.assets.remove(destinationPath)
-    signal?.throwIfAborted()
-    // `pipeThrough`'s own signal waits for a pending write, which a stalled upload never takes, so the abort errors the
-    // stream itself.
-    const abortable = new TransformStream<Uint8Array, Uint8Array>({
-      start: (controller) => signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true }),
-    })
-    await this.assets.writeStream(destinationPath, source.stream.pipeThrough(abortable), source.size)
+    hold?.signal.throwIfAborted()
+    await this.assets.writeStream(destinationPath, hold ? hold.watch(source.stream) : source.stream, source.size)
   }
 
   private async requiredRequest(id: string) {

@@ -754,7 +754,11 @@ async function createApp() {
       if (!cancelsSubscription && (await repository!.hasBillableSubscription(userId))) {
         throw new Response(serverMessages().server.account.activeSubscription, { status: 409 })
       }
-      for (const record of await repository!.listWorkspaces()) await (await runtime(record)).assertAssetsMutable()
+      for (const record of await repository!.listWorkspaces()) {
+        const { assertAssetsMutable, service } = await runtime(record)
+        await assertAssetsMutable()
+        await service.assertNoCopyRunning(userId)
+      }
       return removed
     }
 

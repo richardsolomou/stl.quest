@@ -1660,6 +1660,38 @@ describe('app initialization', () => {
     expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.identity.id }))
   })
 
+  it('refuses to delete an account while a store copy for one of its prints runs, before it changes anything', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-during-copy-'))
+    process.env.DATA_DIR = path.join(temporary, 'data')
+    process.env.PRINTS_DIR = path.join(temporary, 'prints')
+    const { app } = await import('./app')
+    const instance = await app()
+    const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
+    const maker = await instance.workspace(await signUp(instance, 'maker@example.com', 'Maker'))
+    const farmerHeaders = await signUp(instance, 'farmer@example.com', 'Farmer')
+    const { slug } = await instance.createWorkspace(farmerHeaders, 'Farm')
+    // The farm runs before the copy begins, so its start does not replay the copy.
+    const { repository: farm } = await instance.workspace(farmerHeaders, slug)
+    const print = { quantity: 1, ownerUserId: maker.identity.id, sourceUrl: 'https://example.com/dragon' }
+    const own = await maker.repository.createRequest({ name: 'Own', ...print })
+    const requestId = await farm.createRequest({ name: 'Ordered', ...print })
+    await farm.beginOperation('copy', {
+      kind: 'copyModel',
+      requestId,
+      sourceRequestId: 'dragon',
+      sourcePath: 'models/dragon.stl',
+      destinationPath: createAssetKey(requestId, 'dragon.stl'),
+      fileName: 'dragon.stl',
+    })
+    const handOver = vi.spyOn(instance.repository, 'handOverManagedStorage')
+
+    await expect(instance.deleteAccount(adminHeaders, maker.identity.id)).rejects.toMatchObject({ status: 409 })
+
+    expect(handOver).not.toHaveBeenCalled()
+    expect(await maker.repository.getRequest(own)).toBeDefined()
+    expect(await farm.listOperations()).toHaveLength(1)
+  })
+
   it('refuses to delete the only owner of a workspace that has other members', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-sole-owner-'))
     process.env.DATA_DIR = path.join(temporary, 'data')

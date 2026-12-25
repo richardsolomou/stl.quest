@@ -43,7 +43,7 @@ function webdavServer() {
       }
       const file = files.get(key)
       if (!file) throw missing(key)
-      files.set(key, Buffer.concat([file.subarray(0, start), chunk]))
+      files.set(key, Buffer.concat([file.subarray(0, start), chunk, file.subarray(start + chunk.byteLength)]))
     },
     createReadStream: (key: string) =>
       Readable.from(
@@ -203,6 +203,20 @@ describe('store model copies on a slow WebDAV server', () => {
     expect(await server().recoverStoreModelCopies(Date.now())).toEqual([requestId])
     expect(copy()).toBe(MODEL)
     expect(await repository.listOperations()).toEqual([])
+  })
+
+  it('gives up an upload that hangs, so another server takes it over', async () => {
+    const { copied, finish } = await startSlowCopy(server())
+    await pass(30)
+    expect(await server().recoverStoreModelCopies(Date.now())).toEqual([])
+    await pass(STALE_MODEL_COPY_MS / MINUTE + 1)
+    expect(exception.mock.calls.map(([error]) => (error as Error).message)).toEqual(['a store model copy stopped because its upload hangs'])
+
+    expect(await server().recoverStoreModelCopies(Date.now())).toEqual([requestId])
+    finish()
+    expect(await copied).toEqual([])
+    expect(copy()).toBe(MODEL)
+    expect(await repository.getRequest(requestId)).toMatchObject({ filePath: payload.destinationPath })
   })
 
   it('leaves the file and the journal to the run that took the copy when its own upload then fails', async () => {
