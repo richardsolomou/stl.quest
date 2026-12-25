@@ -3,6 +3,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import type { BrowserContext, Page } from '@playwright/test'
+import { holdScripts } from './fixtures/hydration'
 import { expect, test } from './fixtures/test'
 import { boxStl } from './fixtures/stl'
 import { enterAdminWorkspace } from './fixtures/workspace'
@@ -196,7 +197,9 @@ test('a signed-out visitor sends a priced request and the operator finds it in Q
   const email = `visitor-${run}@example.com`
   const visitor = await browser.newContext()
   const form = await visitor.newPage()
-  await form.goto(link)
+  // On a slow connection the page shows before its scripts load, and what the visitor fills in by then stays.
+  const releaseScripts = await holdScripts(form)
+  await form.goto(link, { waitUntil: 'commit' })
   await expect(form.getByRole('heading', { name: /^Request a print from / })).toBeVisible()
   const send = form.getByRole('button', { name: 'Send request' })
   await expect(send).toBeDisabled()
@@ -205,16 +208,19 @@ test('a signed-out visitor sends a priced request and the operator finds it in Q
     mimeType: 'model/stl',
     buffer: boxStl(model, 40, 30, 20),
   })
-  await expect(form.getByText('40 × 30 × 20 mm')).toBeVisible()
   await form.getByLabel('Copies').fill('2')
-  await form.getByLabel('Copies').blur()
+  await form.getByLabel('Notes').fill('Black, please')
+  await form.getByLabel('Your name').fill('Morgan Visitor')
+  await form.getByLabel('Your email').fill('morgan@example')
+  releaseScripts()
+  await expect(form.getByText('40 × 30 × 20 mm')).toBeVisible()
+  await expect(form.getByLabel('Copies')).toHaveValue('2')
+  await expect(form.getByLabel('Notes')).toHaveValue('Black, please')
   const total = form.getByRole('region', { name: 'Estimate' }).getByTestId('public-quote-total')
   await expect(total).toBeVisible()
   await expect.poll(async () => amount(await total.textContent())).toBeGreaterThan(0)
   const quoted = amount(await total.textContent())
 
-  await form.getByLabel('Your name').fill('Morgan Visitor')
-  await form.getByLabel('Your email').fill('morgan@example')
   await send.click()
   await expect(form.getByText('Enter your name and an email address.')).toBeVisible()
   await form.getByLabel('Your email').fill(email)
