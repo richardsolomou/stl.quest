@@ -60,6 +60,7 @@ vi.mock('expo-secure-store', () => ({
 vi.mock('expo-file-system', () => ({
   Paths: { document: 'documents', cache: 'cache' },
   Directory: class {
+    exists = true
     create() {}
     delete() {}
   },
@@ -503,6 +504,9 @@ describe('the shell downloading a file', () => {
     await tapDownload(FILE)
     await tapDownload(OTHER)
 
+    // The server may take a while to build a file before it sends any of it.
+    vi.advanceTimersByTime(59_000)
+    stalled.progress()
     vi.advanceTimersByTime(29_000)
     stalled.progress()
     vi.advanceTimersByTime(29_000)
@@ -533,6 +537,16 @@ describe('the shell downloading a file', () => {
 
     expect(native.alert.mock.calls.map(([title, text]) => [title, text])).toEqual([['Could not download', expect.stringContaining(hint)]])
     expect(injected()).toEqual([failure(reason)])
+  })
+
+  it('counts no failed download when only the share sheet failed', async () => {
+    native.downloadFileAsync.mockResolvedValue({ uri: 'cache/benchy.stl' })
+    native.share.mockRejectedValue(new Error('no view controller'))
+    await openShell()
+
+    await tapDownload(FILE)
+
+    expect([native.alert.mock.calls.map(([title]) => title), injected()]).toEqual([['Could not share'], []])
   })
 
   it("keeps a link waiting for the page that loads when a frame's download arrives meanwhile", async () => {

@@ -2,11 +2,11 @@ import { Directory, File, Paths } from 'expo-file-system'
 import { Share } from 'react-native'
 import type { NativeDownloadFailure } from '../../src/contracts/nativeDownloads.ts'
 
-/** How long a download may bring no data before it counts as stalled; iOS alone would wait a minute. */
+/** How long a download that began may bring no more data before it counts as stalled; iOS alone would wait a minute. */
 const STALL_SECONDS = 30
 
 /** A download that brought no file, and why. */
-class DownloadFailed extends Error {
+export class DownloadFailed extends Error {
   constructor(readonly reason: NativeDownloadFailure) {
     super(`Download ${reason}`)
   }
@@ -14,13 +14,16 @@ class DownloadFailed extends Error {
 
 async function download(url: string, directory: Directory) {
   const watchdog = new AbortController()
-  let silentSeconds = 0
+  // Unset until the first data arrives: the server may build a large file for a while first, which iOS's own limit covers.
+  let silentSeconds: number | undefined
   // Counting seconds the app runs, not time passed, so coming back from the background never counts as a stall.
   const tick = setInterval(() => {
+    if (silentSeconds === undefined) return
     silentSeconds += 1
     if (silentSeconds >= STALL_SECONDS) watchdog.abort()
   }, 1000)
   try {
+    directory.create({ intermediates: true })
     return await File.downloadFileAsync(url, directory, { signal: watchdog.signal, onProgress: () => (silentSeconds = 0) })
   } catch (error) {
     if (watchdog.signal.aborted) throw new DownloadFailed('stalled')
@@ -35,21 +38,17 @@ async function download(url: string, directory: Directory) {
  * Downloads a file of the app and offers it in the share sheet, where the user saves it to Files or opens it in another
  * app. iOS's web view drops a download it is not given a handler for. The download uses the web view's session, which
  * react-native-webview copies into the shared cookie store, so pass only `nativeDownloadUrl`'s answer. Each download gets
- * its own folder, which goes once the sheet closes, so the server's file name is kept and two files never collide.
+ * its own folder, which goes once the sheet closes, so the server's file name is kept and two files never collide. Throws a
+ * `DownloadFailed` when no file came, and any other error when only the sheet failed.
  */
 export async function shareDownload(url: string) {
   const directory = new Directory(Paths.cache, 'downloads', `${Date.now()}`)
-  directory.create({ intermediates: true })
   try {
     const file = await download(url, directory)
     await Share.share({ url: file.uri })
   } finally {
-    directory.delete()
+    if (directory.exists) directory.delete()
   }
-}
-
-export function downloadFailure(error: unknown): NativeDownloadFailure {
-  return error instanceof DownloadFailed ? error.reason : 'failed'
 }
 
 /** What the person reads when a download brings no file. */

@@ -55,7 +55,7 @@ import {
 } from './src/navigation'
 import { tapOnce } from './src/notifications'
 import { answerPushMessage, openTappedNotices, showNoticesInTheForeground } from './src/pushDevice'
-import { DOWNLOAD_FAILURES, downloadFailure, shareDownload } from './src/downloads'
+import { DOWNLOAD_FAILURES, DownloadFailed, shareDownload } from './src/downloads'
 import { inTurn, oneAtATime } from './src/oneAtATime'
 import {
   isNativeAuthExchange,
@@ -233,9 +233,11 @@ function AppShell() {
         try {
           await shareDownload(download)
         } catch (error) {
-          const reason = downloadFailure(error)
-          webView.current?.injectJavaScript(nativeDownloadFailedScript(reason))
-          await alertAndWait(DOWNLOAD_FAILURES[reason].title, DOWNLOAD_FAILURES[reason].message)
+          // The file came, so only the share sheet failed, which is no failed download.
+          if (!(error instanceof DownloadFailed))
+            return alertAndWait('Could not share', 'The file could not be opened or saved. Try again.')
+          webView.current?.injectJavaScript(nativeDownloadFailedScript(error.reason))
+          await alertAndWait(DOWNLOAD_FAILURES[error.reason].title, DOWNLOAD_FAILURES[error.reason].message)
         }
       }),
     [],
