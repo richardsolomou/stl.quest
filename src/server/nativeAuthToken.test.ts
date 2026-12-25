@@ -1096,6 +1096,8 @@ describe('collecting a native sign-in in the shell', () => {
   const discordLinks = async (native: Awaited<ReturnType<typeof member>>) =>
     await native.repository.database.select().from(account).where(eq(account.providerId, 'discord')).all()
 
+  const refusal = async (response: Response) => [response.status, ((await response.json()) as { message?: string }).message]
+
   it('links nothing once the WebView switched to another account', async () => {
     const native = await member()
     const asker = (await native.signUpWithPassword('second@example.com')).get('cookie')!
@@ -1128,8 +1130,7 @@ describe('collecting a native sign-in in the shell', () => {
     const link = await native.linkRequest('discord', webView)
 
     expect((await native.start('discord', link)).status).toBe(200)
-    const again = await native.start('discord', link)
-    expect([again.status, await again.json()]).toEqual([403, expect.objectContaining({ message: 'link_intent_invalid' })])
+    expect(await refusal(await native.start('discord', link))).toEqual([403, 'link_intent_invalid'])
   })
 
   it('refuses an intent once its window has passed', async () => {
@@ -1138,15 +1139,17 @@ describe('collecting a native sign-in in the shell', () => {
     const link = await native.linkRequest('discord', webView)
     vi.useFakeTimers({ now: Date.now() + 5 * 60 * 1000 + 1, toFake: ['Date'] })
 
-    expect((await native.start('discord', link)).status).toBe(403)
+    expect(await refusal(await native.start('discord', link))).toEqual([403, 'link_intent_invalid'])
   })
 
   it('refuses an intent the server never recorded, or recorded for another provider', async () => {
     const native = await member()
     const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
 
-    expect((await native.start('discord', { action: 'link', next: nativeLinkNext('/account', 'never-recorded') })).status).toBe(403)
-    expect((await native.start('google', await native.linkRequest('discord', webView))).status).toBe(403)
+    const unknown = await native.start('discord', { action: 'link', next: nativeLinkNext('/account', 'never-recorded') })
+    expect(await refusal(unknown)).toEqual([403, 'link_intent_invalid'])
+    const another = await native.start('google', await native.linkRequest('discord', webView))
+    expect(await refusal(another)).toEqual([403, 'link_intent_invalid'])
   })
 
   it('keeps an intent whose start the app did not prove, so the shell can prove it again', async () => {
