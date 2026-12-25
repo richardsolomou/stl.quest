@@ -18,7 +18,7 @@ const WRITE_STORAGE = 'android.permission.WRITE_EXTERNAL_STORAGE'
  * Lets Android 9 and older write to the Downloads folder, where the web view has the system save a file. Later versions
  * need no permission for that, so they are never asked: `replace` keeps a library from widening the range of versions.
  */
-export const withDownloadsOnOldAndroid: ConfigPlugin = (config) =>
+const withDownloadsOnOldAndroid: ConfigPlugin = (config) =>
   withAndroidManifest(config, (mod) => {
     const document = AndroidConfig.Manifest.ensureToolsAvailable(mod.modResults)
     const others = (document.manifest['uses-permission'] ?? []).filter(({ $ }) => $['android:name'] !== WRITE_STORAGE)

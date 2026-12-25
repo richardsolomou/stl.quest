@@ -1,7 +1,7 @@
 import type { ExpoConfig } from 'expo/config'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mobileAppId } from '../../src/contracts/appLinks.ts'
-import resolveConfig, { withDownloadsOnOldAndroid } from '../app.config.ts'
+import resolveConfig from '../app.config.ts'
 import appConfig from '../app.json'
 import packageMetadata from '../package.json'
 
@@ -59,7 +59,7 @@ describe('mobile application configuration', () => {
   })
 
   it('asks for storage only on Android 9 and older, which cannot save a download without it', async () => {
-    const { mods } = withDownloadsOnOldAndroid({ name: 'STL Quest', slug: 'stl-quest' }) as ExpoConfig & {
+    const { mods } = resolved as ExpoConfig & {
       mods: { android: { manifest: (mod: unknown) => Promise<{ modResults: { manifest: Record<string, unknown> } }> } }
     }
     // A library's own request covers later versions too, which must not survive beside the app's.
