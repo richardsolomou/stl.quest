@@ -1462,7 +1462,7 @@ describe('asset generation queue', () => {
     await Promise.all([queue.idle(), other.idle()])
 
     expect(await Promise.all([waiting, behind].map(geometryStatus))).toEqual(['ready', 'ready'])
-    expect(logged(waiting, 'asset_generation_completed')).toMatchObject({ slot_wait_ms: expect.any(Number) })
+    expect(logged(waiting, 'asset_generation_completed')).toMatchObject({ outcome: 'success', slot_wait_ms: expect.any(Number) })
     expect(logged(waiting, 'asset_generation_completed')!.slot_wait_ms).toBeGreaterThanOrEqual(Math.floor(heldFor))
     // Only a STEP model waits for the slot.
     expect(logged(mesh, 'asset_generation_completed')).toMatchObject({ slot_wait_ms: undefined })

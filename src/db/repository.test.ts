@@ -1261,9 +1261,29 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
       ])
     })
 
-    it('forgets the size a refused write needed once its stage is queued again', async () => {
-      const id = await failed('Replaced.stl', { thumbnail: 5_000 })
-      await repository.requeueStorageFailedAssetGeneration([{ requestId: id, stages: ['thumbnail'] }])
+    async function replaceModel(id: string) {
+      const payload = {
+        kind: 'attach' as const,
+        uploadId: 'smaller',
+        ownerId: 'maker',
+        requestId: id,
+        partPath: 'uploads/smaller.part',
+        destinationPath: 'todo/smaller.stl',
+        fileName: 'smaller.stl',
+        replaced: [{ originalPath: 'todo/Large.stl', trashPath: 'trash/smaller/todo/Large.stl' }],
+      }
+      await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
+      await repository.beginUploadOperation('smaller', payload)
+      await repository.completeAttachOperation('smaller', payload)
+    }
+
+    it.each([
+      ['its sweep', (id: string) => repository.requeueStorageFailedAssetGeneration([{ requestId: id, stages: ['thumbnail'] }])],
+      ['a pass that gives it back', (id: string) => repository.requeueAssetGeneration(id, ['thumbnail'])],
+      ['a replaced model', replaceModel],
+    ])('forgets the size a refused write needed once %s queues its stage again', async (_, requeue) => {
+      const id = await failed('Large.stl', { thumbnail: 5_000 })
+      await requeue(id)
       await repository.startAssetGeneration(id, ['thumbnail'])
 
       // A release from before the size was recorded fails the stage without writing it.
