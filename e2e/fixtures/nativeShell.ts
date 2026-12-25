@@ -100,7 +100,16 @@ export async function expectPagesAskShellForProvider(browser: Browser, owner: Pa
   await page.getByRole('button', { name: 'Link Google' }).click()
   await expect
     .poll(shell.messages)
-    .toEqual([{ type: 'auth-session', action: 'link', provider: 'google', next: '/account', requestSignUp: false }])
+    .toEqual([
+      {
+        type: 'auth-session',
+        action: 'link',
+        provider: 'google',
+        // The link names the intent the server recorded for this account.
+        next: expect.stringMatching(/^\/account\?__native_auth_link=[\w-]{43}$/),
+        requestSignUp: false,
+      },
+    ])
   await expect(page).toHaveURL(new URL('/account', baseURL).href)
   await shell.context.close()
 }
