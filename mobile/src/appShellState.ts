@@ -113,6 +113,24 @@ export function documentBeforeLoadStart(saved: DocumentSnapshot | null, state: A
 }
 
 /**
+ * The kept snapshot once a history change moved the document on screen. A load start that iOS drops without a word leaves
+ * its snapshot behind, and the document it names can move on before a download goes back to it.
+ */
+export function documentMoved(saved: DocumentSnapshot | null, url: string): DocumentSnapshot | null {
+  return saved && { state: webNavigationChanged(saved.state, url), url }
+}
+
+/**
+ * Whether a download came from a frame while the main document loads `startedUrl`. The web view names only the file, and
+ * reports each redirect of the main document as another load start, so a main document that turned into a download is the
+ * last one it reported.
+ */
+export function isFrameDownload(downloadUrl: string, startedUrl: string | null) {
+  const file = (url: string | null) => url?.replace(/#.*$/, '')
+  return file(downloadUrl) !== file(startedUrl)
+}
+
+/**
  * A load start that turned into a download. iOS reports the download's load start and then cancels it for the shell's
  * download handler, and no load finish follows, so the shell goes back to the document it was showing, as `before` the
  * start, and keeps any work queued since. A failure since then keeps the error screen and its queued work.

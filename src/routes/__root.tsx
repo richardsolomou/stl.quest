@@ -24,6 +24,7 @@ import { translationGuardScript } from '../client/translationGuard'
 import { PostHogIntegration } from '../client/posthog'
 import { PostHogIdentity } from '../client/postHogIdentity'
 import { themeScript } from '../client/theme'
+import { NativeDownloadFailures } from '../client/components/NativeDownloadFailures'
 import { NativePush } from '../client/components/NativePush'
 import { WorkspaceProvider } from '../client/workspace'
 import { faviconHref } from '../favicon'
@@ -96,6 +97,7 @@ function RootComponent() {
   const content = (
     <>
       <PostHogIdentity properties={identity ? { role: identity.role, super_admin: identity.superAdmin ?? false } : undefined} />
+      <NativeDownloadFailures />
       {identity && <NativePush userId={identity.id} workspaceId={identity.workspaceId} />}
       <TooltipProvider>
         {outlet}

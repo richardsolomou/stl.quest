@@ -11,3 +11,21 @@ export function oneAtATime<T>(run: (value: T) => Promise<void>) {
     }
   }
 }
+
+/**
+ * Runs `run` for each value in the order they came, one at a time, and ignores a value that already runs or waits. A run
+ * that fails ends only itself.
+ */
+export function inTurn<T>(run: (value: T) => Promise<void>) {
+  const queued = new Set<T>()
+  let last = Promise.resolve()
+  return (value: T) => {
+    if (queued.has(value)) return last
+    queued.add(value)
+    last = last
+      .then(() => run(value))
+      .catch(() => undefined)
+      .finally(() => void queued.delete(value))
+    return last
+  }
+}
