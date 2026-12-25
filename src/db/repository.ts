@@ -2313,7 +2313,7 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     await this.database
       .update(assetGenerationJobs)
-      .set({ status: 'running', startedAt: Date.now(), finishedAt: null, error: null, failureKind: null, requiredBytes: null })
+      .set({ status: 'running', startedAt: Date.now(), finishedAt: null, error: null, failureKind: null })
       .where(
         and(
           eq(assetGenerationJobs.workspaceId, workspaceId),

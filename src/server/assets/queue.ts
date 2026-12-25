@@ -642,7 +642,7 @@ export class AssetGenerationQueue {
       log.info(
         {
           event: 'asset_generation_completed',
-          outcome: this.failedPasses.has(requestId) ? 'storage_full' : 'success',
+          outcome: 'success',
           duration_ms: Math.round(performance.now() - startedAt),
           slot_wait_ms: generated.slotWaitMs,
           ...wants,
