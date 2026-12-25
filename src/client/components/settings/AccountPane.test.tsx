@@ -25,6 +25,7 @@ vi.mock('../../queries', () => ({
   sessionQuery: () => ({ queryKey: ['session'] }),
   accountMethodsQuery: () => ({ queryKey: ['account-methods'] }),
 }))
+vi.mock('../../../server/fns', () => ({}))
 vi.mock('../../nativeAuth', () => ({ askShellToLink }))
 vi.mock('../../authClient', () => ({ authClient: { linkSocial } }))
 // The pane's other sections load their own data; these tests read only its sign-in methods.
