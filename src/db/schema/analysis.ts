@@ -14,7 +14,9 @@ export const assetGenerationJobs = sqliteTable(
     stage: text({ enum: ['geometry', 'thumbnail', 'preview'] }).notNull(),
     status: text({ enum: ['pending', 'running', 'ready', 'skipped', 'failed'] }).notNull(),
     error: text(),
-    failureKind: text('failure_kind', { enum: ['permanent', 'storage', 'too_large'] }),
+    failureKind: text('failure_kind', { enum: ['permanent', 'storage', 'quota', 'too_large'] }),
+    /** The room a write that failed as `quota` needed; meaningless for any other failure. */
+    requiredBytes: integer('required_bytes'),
     queuedAt: integer('queued_at').notNull(),
     startedAt: integer('started_at'),
     finishedAt: integer('finished_at'),

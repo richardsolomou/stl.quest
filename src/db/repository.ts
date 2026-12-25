@@ -2357,6 +2357,7 @@ export class DrizzleRepository implements Repository {
           status: outcome.status,
           error: outcome.error?.slice(0, 1_000) ?? null,
           failureKind: outcome.status === 'failed' ? outcome.failureKind : null,
+          requiredBytes: outcome.status === 'failed' && outcome.failureKind === 'quota' ? outcome.requiredBytes : null,
           finishedAt: now,
         })
         .where(
@@ -2446,6 +2447,33 @@ export class DrizzleRepository implements Repository {
   }
 
   async requeueStorageFailedAssetGeneration(requestIds?: string[]) {
+    await this.requeueFailedAssetGeneration('storage', requestIds)
+  }
+
+  async quotaFailedAssetGenerationRequests(room: number, limit: number) {
+    const requiredBytes = sql<number>`max(${assetGenerationJobs.requiredBytes})`.mapWith(Number)
+    return await this.database
+      .select({ requestId: assetGenerationJobs.requestId, requiredBytes })
+      .from(assetGenerationJobs)
+      .where(
+        and(
+          eq(assetGenerationJobs.workspaceId, await this.workspace()),
+          eq(assetGenerationJobs.status, 'failed'),
+          eq(assetGenerationJobs.failureKind, 'quota'),
+        ),
+      )
+      .groupBy(assetGenerationJobs.requestId)
+      .having(sql`max(${assetGenerationJobs.requiredBytes}) <= ${room}`)
+      .orderBy(max(assetGenerationJobs.finishedAt), assetGenerationJobs.requestId)
+      .limit(limit)
+      .all()
+  }
+
+  async requeueQuotaFailedAssetGeneration(requestIds: string[]) {
+    await this.requeueFailedAssetGeneration('quota', requestIds)
+  }
+
+  private async requeueFailedAssetGeneration(failureKind: 'storage' | 'quota', requestIds?: string[]) {
     const workspaceId = await this.workspace()
     await this.database
       .update(assetGenerationJobs)
@@ -2454,7 +2482,7 @@ export class DrizzleRepository implements Repository {
         and(
           eq(assetGenerationJobs.workspaceId, workspaceId),
           eq(assetGenerationJobs.status, 'failed'),
-          eq(assetGenerationJobs.failureKind, 'storage'),
+          eq(assetGenerationJobs.failureKind, failureKind),
           requestIds ? inArray(assetGenerationJobs.requestId, requestIds) : undefined,
         ),
       )

@@ -1184,6 +1184,42 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([ids[0]])
   })
 
+  it('lists and requeues quota failures whose largest refused write fits, apart from storage failures', async () => {
+    const refused = async (name: string, ...failures: ['geometry' | 'thumbnail', number][]) => {
+      const id = await repository.createRequest({
+        name,
+        fileName: `${name}.stl`,
+        filePath: `todo/${name}.stl`,
+        quantity: 1,
+        ownerUserId: 'maker',
+      })
+      await repository.startAssetGeneration(id, ['geometry', 'thumbnail', 'preview'])
+      for (const [stage, requiredBytes] of failures)
+        await repository.finishAssetGeneration(id, stage, { status: 'failed', error: 'full', failureKind: 'quota', requiredBytes })
+      await repository.finishAssetGeneration(id, 'preview', { status: 'failed', error: 'storage busy', failureKind: 'storage' })
+      return id
+    }
+    const small = await refused('Small', ['thumbnail', 100])
+    // Compared as numbers: as text, 1000 would come before 999.
+    const large = await refused('Large', ['thumbnail', 100], ['geometry', 1000])
+
+    expect(await repository.quotaFailedAssetGenerationRequests(99, 10)).toEqual([])
+    expect(await repository.quotaFailedAssetGenerationRequests(999, 10)).toEqual([{ requestId: small, requiredBytes: 100 }])
+    expect(await repository.quotaFailedAssetGenerationRequests(Number.MAX_SAFE_INTEGER, 10)).toEqual(
+      expect.arrayContaining([{ requestId: large, requiredBytes: 1000 }]),
+    )
+
+    await repository.requeueQuotaFailedAssetGeneration([large])
+    expect((await repository.assetGenerationJobs(large)).map(({ stage, status }) => [stage, status])).toEqual([
+      ['geometry', 'pending'],
+      ['preview', 'failed'],
+      ['thumbnail', 'pending'],
+    ])
+    expect(await repository.quotaFailedAssetGenerationRequests(Number.MAX_SAFE_INTEGER, 10)).toEqual([
+      { requestId: small, requiredBytes: 100 },
+    ])
+  })
+
   it('pages asset generation candidates by request id', async () => {
     const ids = await Promise.all(
       ['One', 'Two', 'Three'].map(

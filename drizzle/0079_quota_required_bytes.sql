@@ -1,0 +1,1 @@
+ALTER TABLE `asset_generation_jobs` ADD `required_bytes` integer;

@@ -288,13 +288,16 @@ export type PublicPrintRequest = Omit<
 
 export type AssetGenerationStage = 'geometry' | 'thumbnail' | 'preview'
 /**
- * `storage` failures are requeued when the workspace runtime next starts; `permanent` ones stay terminal, and so do
- * `too_large` ones, whose source is bigger than the generation memory budget lets its format convert.
+ * `storage` failures are requeued once storage is healthy; `quota` ones, whose write a full storage allowance refused,
+ * once the allowance has room for it. `permanent` ones stay terminal, and so do `too_large` ones, whose source is bigger
+ * than the generation memory budget lets its format convert.
  */
-export type AssetGenerationFailureKind = 'permanent' | 'storage' | 'too_large'
+export type AssetGenerationFailureKind = 'permanent' | 'storage' | 'quota' | 'too_large'
 export type AssetGenerationOutcome =
   | { status: 'ready' | 'skipped'; path?: string; error?: string }
-  | { status: 'failed'; error: string; failureKind: AssetGenerationFailureKind }
+  | { status: 'failed'; error: string; failureKind: Exclude<AssetGenerationFailureKind, 'quota'> }
+  /** `requiredBytes` is the room the refused write needed. */
+  | { status: 'failed'; error: string; failureKind: 'quota'; requiredBytes: number }
 export type AssetGenerationJob = {
   requestId: string
   stage: AssetGenerationStage
@@ -695,6 +698,9 @@ interface RepositoryShape {
   storageFailedAssetGenerationRequests(limit: number): string[]
   /** Requeues storage-failed stages for the given requests, or for every request when none are given. */
   requeueStorageFailedAssetGeneration(requestIds?: string[]): void
+  /** Requests a full allowance refused a write whose bytes now fit in `room`, ordered as the storage failures are. */
+  quotaFailedAssetGenerationRequests(room: number, limit: number): { requestId: string; requiredBytes: number }[]
+  requeueQuotaFailedAssetGeneration(requestIds: string[]): void
   /**
    * Records a model's measurements. Given the stages a generation pass started, it writes nothing once any of them is back
    * to pending, as a model replaced mid-pass leaves them, so a pass over the old model can't describe the new one. Given

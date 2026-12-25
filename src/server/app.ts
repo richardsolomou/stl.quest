@@ -92,7 +92,13 @@ import { WorkspaceRuntimeRegistry } from './workspaceRuntimeRegistry'
 import { observeOutboundRequests } from './outboundRequests'
 import { reportRuntimeMetrics } from './runtimeMetrics'
 import { tracedAssetStore } from './tracedAssetStore'
-import { buildManagedAssetStore, clearManagedStoragePrefix, QuotaAssetStore, QuotaUploadStaging } from './managedStorage'
+import {
+  buildManagedAssetStore,
+  clearManagedStoragePrefix,
+  managedStorageRoom,
+  QuotaAssetStore,
+  QuotaUploadStaging,
+} from './managedStorage'
 import { deploymentType, HOSTED_OWNED_WORKSPACE_LIMIT, hostedDeployment } from './hosted'
 import { cancelStripeSubscriptionNow } from './billing'
 import { basePath } from '../basePath'
@@ -1260,6 +1266,7 @@ export async function createWorkspaceRuntime(options: WorkspaceRuntimeOptions) {
     concurrency: assetQueueLimits.concurrency,
     sourceByteBudget: assetQueueLimits.sourceByteBudget,
     workLocker,
+    storageRoom: storage.adapter === 'managed' ? () => managedStorageRoom(repository) : undefined,
     currentStorage: async () =>
       (await repository.getSetting<string>(STORAGE_RUNTIME_REVISION_SETTING)) === storageRevision &&
       (await repository.getSetting<StorageMigration>(STORAGE_MIGRATION_SETTING))?.state !== 'running',

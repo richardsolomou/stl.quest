@@ -100,7 +100,7 @@ export function requestMeshState(request: {
   if (request.hasMesh) return 'ready'
   if (request.estimateGeometryStatus !== 'failed') return 'converting'
   if (request.estimateGeometryFailure === 'too_large') return 'too_large'
-  return request.estimateGeometryFailure === 'storage' ? 'storage' : 'failed'
+  return request.estimateGeometryFailure === 'storage' || request.estimateGeometryFailure === 'quota' ? 'storage' : 'failed'
 }
 export type RequestMeshState = ReturnType<typeof requestMeshState>
 

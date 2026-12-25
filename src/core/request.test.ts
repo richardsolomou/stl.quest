@@ -60,6 +60,7 @@ describe('requestMeshState', () => {
   it('says why a CAD model has no mesh, so only an unreadable one is sent back to be exported again', () => {
     expect(requestMeshState({ hasMesh: true, estimateGeometryStatus: 'failed', estimateGeometryFailure: 'too_large' })).toBe('ready')
     expect(requestMeshState({ hasMesh: false })).toBe('converting')
+    expect(requestMeshState({ hasMesh: false, estimateGeometryStatus: 'failed', estimateGeometryFailure: 'quota' })).toBe('storage')
     expect(requestMeshState({ hasMesh: false, estimateGeometryStatus: 'running' })).toBe('converting')
     expect(requestMeshState({ hasMesh: false, estimateGeometryStatus: 'failed', estimateGeometryFailure: 'permanent' })).toBe('failed')
     expect(requestMeshState({ hasMesh: false, estimateGeometryStatus: 'failed', estimateGeometryFailure: 'too_large' })).toBe('too_large')

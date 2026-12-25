@@ -36,6 +36,7 @@ import { withServerSpan } from '../optionalTelemetry'
 import { acquireWorkLease, type WorkLocker, WorkLeaseLost } from '../workLock'
 import { isRetryableStorageError } from '../../adapters/retryableError'
 import { isAssetMissing } from '../../adapters/missingFile'
+import { StorageQuotaExceededError } from '../managedStorage'
 
 type WorkerConfig = { path: string; execArgv?: string[]; timeoutMs?: number }
 type BuiltPlateObject = ReturnType<typeof writePlateObject>
@@ -46,6 +47,8 @@ type AssetQueueOptions = {
   sourceByteBudget?: number
   workLocker?: WorkLocker
   currentStorage?: () => Promise<boolean>
+  /** How many bytes the storage allowance still has room for; without it, storage has no allowance. */
+  storageRoom?: () => Promise<number>
   retryDelayMs?: { initial: number; max: number }
   maxRetries?: number
   /**
@@ -227,6 +230,7 @@ export class AssetGenerationQueue {
   private initialized: Promise<void>
   private workLocker?: WorkLocker
   private currentStorage: () => Promise<boolean>
+  private storageRoom: () => Promise<number>
   private backfillDone?: Promise<void>
   private stopping = false
   private retryDelayMs: { initial: number; max: number }
@@ -250,6 +254,7 @@ export class AssetGenerationQueue {
       sourceByteBudget = ASSET_GENERATION_MEMORY_BUDGET,
       workLocker,
       currentStorage = async () => true,
+      storageRoom = async () => Number.MAX_SAFE_INTEGER,
       retryDelayMs = { initial: 5_000, max: 5 * 60_000 },
       maxRetries = 8,
       measureWaitMs = 30_000,
@@ -262,6 +267,7 @@ export class AssetGenerationQueue {
     this.sourceBytes = new ByteBudget(sourceByteBudget)
     this.workLocker = workLocker
     this.currentStorage = currentStorage
+    this.storageRoom = storageRoom
     this.retryDelayMs = retryDelayMs
     this.maxRetries = maxRetries
     this.initialized = this.repository.requeueInterruptedAssetGeneration()
@@ -347,17 +353,32 @@ export class AssetGenerationQueue {
   /**
    * Requeues up to `limit` prints whose stages failed on storage, once a probe shows storage is
    * healthy again, so an outage that outlasts the retries heals without a restart. Each recovered
-   * print gets a fresh, still bounded retry budget.
+   * print gets a fresh, still bounded retry budget. A print whose write a full allowance refused
+   * waits until that write fits, since a pass before then would only be refused again.
    */
   async recoverStorageFailures(limit: number) {
     await this.initialized
     if (this.stopping || !(await this.currentStorage())) return
-    const requestIds = await this.repository.storageFailedAssetGenerationRequests(limit)
-    if (!requestIds.length) return
+    const failed = await this.repository.storageFailedAssetGenerationRequests(limit)
+    const refused = await this.refusedPrintsThatFit(limit)
+    if (!failed.length && !refused.length) return
     await this.assets.writable()
     if (this.stopping) return
-    await this.repository.requeueStorageFailedAssetGeneration(requestIds)
-    for (const requestId of requestIds) this.add(requestId)
+    if (failed.length) await this.repository.requeueStorageFailedAssetGeneration(failed)
+    if (refused.length) await this.repository.requeueQuotaFailedAssetGeneration(refused)
+    for (const requestId of new Set([...failed, ...refused])) this.add(requestId)
+  }
+
+  /** Prints whose refused writes the storage allowance now has room for, all of them together. */
+  private async refusedPrintsThatFit(limit: number) {
+    let room = await this.storageRoom()
+    const requestIds: string[] = []
+    for (const { requestId, requiredBytes } of await this.repository.quotaFailedAssetGenerationRequests(room, limit)) {
+      if (requiredBytes > room) continue
+      room -= requiredBytes
+      requestIds.push(requestId)
+    }
+    return requestIds
   }
 
   // Backfill runs whenever the workspace runtime starts, so each start retries storage failures with a fresh budget.
@@ -1050,10 +1071,17 @@ export class AssetGenerationQueue {
     }
   }
 
-  private async fail(requestId: string, stages: AssetGenerationStage[], error: unknown, failureKind: AssetGenerationFailureKind) {
+  private async fail(
+    requestId: string,
+    stages: AssetGenerationStage[],
+    error: unknown,
+    failureKind: Exclude<AssetGenerationFailureKind, 'quota'>,
+  ) {
     this.retryAttempts.delete(requestId)
     this.failedPasses.add(requestId)
-    const outcome = { status: 'failed', error: errorMessage(error, String(error)), failureKind } as const
+    const failure =
+      error instanceof StorageQuotaExceededError ? { failureKind: 'quota' as const, requiredBytes: error.requiredBytes } : { failureKind }
+    const outcome = { status: 'failed' as const, error: errorMessage(error, String(error)), ...failure }
     for (const stage of stages) await this.repository.finishAssetGeneration(requestId, stage, outcome)
   }
 
