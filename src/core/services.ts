@@ -233,6 +233,7 @@ import {
   type StoreProductLink,
   type StoreProvider,
 } from './storeOrders'
+import { ModelCopyHold, STALE_MODEL_COPY_MS } from './modelCopyHold'
 import { apiTokenName, MAX_API_TOKENS, type ApiTokenScope } from './apiTokens'
 import {
   openRequestForm,
@@ -336,6 +337,9 @@ function isEstimateWorker(value: unknown) {
 function requireEstimateWorker(identity: Identity, forbidden: string) {
   if (!identity.estimateWorker) throw new Response(forbidden, { status: 403 })
 }
+
+/** The latest run of each store model copy in this process, whichever of its services started it. */
+const runningCopies = new Map<string, symbol>()
 
 export class STLQuestService {
   constructor(
@@ -1466,8 +1470,18 @@ export class STLQuestService {
     })
   }
 
-  async removeOwnedRequests(userId: string) {
-    await this.assertAssetsMutable()
+  /** Refuses while a store model copy for one of this user's requests may still be uploading, here or on another instance. */
+  async assertNoCopyRunning(userId: string) {
+    const idleBefore = Date.now() - STALE_MODEL_COPY_MS
+    const copies = (await this.ownedOperations(userId)).filter(({ payload }) => payload.kind === 'copyModel')
+    if (copies.some(({ updatedAt = 0 }) => updatedAt >= idleBefore)) throw this.copyRunning()
+  }
+
+  private copyRunning() {
+    return new Response(this.text.request.changeStillFinishing, { status: 409 })
+  }
+
+  private async ownedOperations(userId: string) {
     const operations = await Promise.all(
       (await this.repository.listOperations()).map(async (operation) => {
         if (operation.payload.kind === 'upload' || operation.payload.kind === 'attach') {
@@ -1481,10 +1495,18 @@ export class STLQuestService {
         return { operation, owned }
       }),
     )
-    const pending = operations.filter(({ owned }) => owned).map(({ operation }) => operation)
-    for (const operation of pending) {
-      await this.resumeOperation(operation)
-      if ((await this.repository.listOperations()).some(({ id }) => id === operation.id)) throw new Error('storage cleanup is incomplete')
+    return operations.filter(({ owned }) => owned).map(({ operation }) => operation)
+  }
+
+  async removeOwnedRequests(userId: string) {
+    await this.assertAssetsMutable()
+    await this.assertNoCopyRunning(userId)
+    for (const operation of await this.ownedOperations(userId)) {
+      const copying = operation.payload.kind === 'copyModel'
+      await (copying ? this.runCopy(operation) : this.resumeOperation(operation))
+      if ((await this.repository.listOperations()).some(({ id }) => id === operation.id))
+        // Another run took the idle copy first.
+        throw copying ? this.copyRunning() : new Error('storage cleanup is incomplete')
     }
     const requests = (await this.repository.queryRequests({ ownerUserId: userId, includeArchived: true })).requests
     for (const request of requests) await this.removeRequest(request, true)
@@ -1702,10 +1724,7 @@ export class STLQuestService {
     const copied: string[] = []
     for (const copy of copies) {
       try {
-        // A copy another run took since this list was read, such as the sweep taking one a long batch had not reached
-        // yet, is that run's to finish.
-        if (!(await this.claimCopy(copy))) continue
-        const requestId = await this.resumeOperation(copy)
+        const requestId = await this.runCopy(copy)
         if (requestId) copied.push(requestId)
       } catch (error) {
         this.telemetry.exception(error, { source: 'store_model_copy' })
@@ -1717,9 +1736,9 @@ export class STLQuestService {
 
   /**
    * Finishes the store model copies a failure left journaled, such as a database error once the file was written, so
-   * their requests are not locked until the next start. Only copies idle for `STALE_MODEL_COPY_MS` are taken, so one
-   * still running is left alone, and while a storage migration pauses assets every copy waits for a later sweep rather
-   * than fail and drop. Returns the requests that got their model.
+   * their requests are not locked until the next start. Only copies idle for `STALE_MODEL_COPY_MS` are taken: one still
+   * running renews its row however long its upload takes, so it is left alone. While a storage migration pauses assets
+   * every copy waits for a later sweep rather than fail and drop. Returns the requests that got their model.
    */
   async recoverStoreModelCopies(now: number) {
     try {
@@ -1750,15 +1769,33 @@ export class STLQuestService {
     for (const operation of await this.repository.listOperations()) {
       if (operation.payload.kind === 'copyModel') {
         if (copiesIdleBefore !== undefined && (operation.updatedAt ?? 0) >= copiesIdleBefore) continue
-        if (!(await this.claimCopy(operation))) continue
+        // Storage can recover while this process runs, so a copy may be running here with no other instance about.
+        if (!runningCopies.has(operation.id)) await this.runCopy(operation)
+        continue
       }
       await this.resumeOperation(operation)
     }
   }
 
-  /** Takes a journaled copy for this run, unless another run changed it since it was read. */
-  private async claimCopy(copy: PendingOperation) {
-    return copy.updatedAt === undefined || (await this.repository.claimOperation(copy.id, copy.updatedAt, Date.now()))
+  /**
+   * Claims a journaled copy and finishes it. A copy another run changed since it was read, such as the sweep taking one
+   * a long batch had not reached yet, is that run's to finish.
+   */
+  private async runCopy(copy: PendingOperation) {
+    let { updatedAt } = copy
+    if (updatedAt !== undefined) {
+      const now = Math.max(Date.now(), updatedAt + 1)
+      if (!(await this.repository.claimOperation(copy.id, updatedAt, now))) return
+      updatedAt = now
+    }
+    const run = Symbol(copy.id)
+    runningCopies.set(copy.id, run)
+    try {
+      return await this.resumeOperation({ ...copy, updatedAt })
+    } finally {
+      // A run that hung may end after the one that took its copy began.
+      if (runningCopies.get(copy.id) === run) runningCopies.delete(copy.id)
+    }
   }
 
   /** `live` while a visitor waits on the operation, rather than replaying it after a restart. */
@@ -1922,10 +1959,17 @@ export class STLQuestService {
           await this.repository.abandonOperation(operation.id)
           return
         }
+        const hold = new ModelCopyHold(
+          operation.updatedAt ?? 0,
+          (updatedAt, now) => this.repository.claimOperation(operation.id, updatedAt, now),
+          (reason) => this.telemetry.exception(reason, { source: 'store_model_copy' }),
+        )
         try {
           await this.assertAssetsMutable()
-          await this.copyAsset(operation.payload.sourcePath, operation.payload.destinationPath)
+          await this.copyAsset(operation.payload.sourcePath, operation.payload.destinationPath, hold)
         } catch (error) {
+          // A copy this run no longer holds keeps its file and journal row for the run that takes it.
+          if (!(await hold.release())) return
           // Dropping the copy frees the request, which waits for the next model its product links. A model whose request
           // was deleted meanwhile is expected; anything else is reported.
           await this.dropModelCopy(operation.payload)
@@ -1933,6 +1977,7 @@ export class STLQuestService {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.telemetry.exception(error, { source: 'store_model_copy' })
           return
         }
+        if (!(await hold.release())) return
         await this.repository.markOperationAssetsMoved(operation.id)
       }
       const copied = await this.repository.completeCopyModelOperation(operation.id, operation.payload)
@@ -1959,13 +2004,18 @@ export class STLQuestService {
     if (purged.every((result) => result.status === 'fulfilled')) await this.repository.finishOperation(operation.id)
   }
 
-  /** Copies a stored model to a new key; a whole copy an earlier attempt left is kept, a partial one replaced. */
-  private async copyAsset(sourcePath: string, destinationPath: string) {
+  /**
+   * Copies a stored model to a new key; a whole copy an earlier attempt left is kept, a partial one replaced. With
+   * `hold`, the copy stops when the hold does.
+   */
+  private async copyAsset(sourcePath: string, destinationPath: string, hold?: ModelCopyHold) {
     const source = await this.assets.read(sourcePath)
     const existing = await this.assets.stat(destinationPath)
     if (existing?.size === source.size) return
+    hold?.signal.throwIfAborted()
     if (existing) await this.assets.remove(destinationPath)
-    await this.assets.writeStream(destinationPath, source.stream, source.size)
+    hold?.signal.throwIfAborted()
+    await this.assets.writeStream(destinationPath, hold ? hold.watch(source.stream) : source.stream, source.size)
   }
 
   private async requiredRequest(id: string) {
@@ -4727,9 +4777,6 @@ function effectiveEstimate(request: PublicPrintRequest, field: 'material' | 'tim
     ? (request.estimatedMaterialOverride ?? request.automaticEstimatedMaterial ?? Number.POSITIVE_INFINITY)
     : (request.estimatedPrintMinutesOverride ?? request.automaticEstimatedPrintMinutes ?? Number.POSITIVE_INFINITY)
 }
-
-/** How long a store model copy sits unchanged before a sweep takes it as abandoned rather than running. */
-export const STALE_MODEL_COPY_MS = 15 * 60_000
 
 /**
  * Where a new request without a chosen printer goes: unassigned without a print type, waiting for an admin when the

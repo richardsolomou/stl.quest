@@ -20,7 +20,8 @@ import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../ad
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
 import { apiTokenScopeFor, apiTokenUseDue } from '../core/apiTokens'
 import { errorMessage } from '../core/error'
-import { oneAtATime, STALE_MODEL_COPY_MS, STLQuestService, type Serial } from '../core/services'
+import { STALE_MODEL_COPY_MS } from '../core/modelCopyHold'
+import { oneAtATime, STLQuestService, type Serial } from '../core/services'
 import { normalizeBoardConfig, seesOnlyOwnRequests } from '../core/visibility'
 import { workflow } from '../core/workflow'
 import { accountDeletionWorkspaces, leavesNoSuperAdmin, MEMBER_ACTIVITY_INTERVAL_MS, workspaceAccess } from '../core/workspaces'
@@ -753,7 +754,11 @@ async function createApp() {
       if (!cancelsSubscription && (await repository!.hasBillableSubscription(userId))) {
         throw new Response(serverMessages().server.account.activeSubscription, { status: 409 })
       }
-      for (const record of await repository!.listWorkspaces()) await (await runtime(record)).assertAssetsMutable()
+      for (const record of await repository!.listWorkspaces()) {
+        const { assertAssetsMutable, service } = await runtime(record)
+        await assertAssetsMutable()
+        await service.assertNoCopyRunning(userId)
+      }
       return removed
     }
 
