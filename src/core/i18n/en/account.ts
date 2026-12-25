@@ -93,7 +93,7 @@ export const account = {
     unlink: (provider: string) => `Unlink ${provider}`,
     link: (provider: string) => `Link ${provider}`,
     linkFailedTitle: (provider: string) => `${provider} was not linked`,
-    linkFailedHint: 'Nothing has changed. Check your connection and try again.',
+    linkFailedHint: 'Nothing has changed. Reload the page and try again.',
     removePasswordTitle: 'Remove password sign-in',
     removePasswordWarning:
       'You will no longer be able to sign in with password sign-in. Your other linked sign-in methods will keep working.',

@@ -67,8 +67,8 @@ export function AccountPane({ me }: { me: Identity }) {
     setNotice(undefined)
     try {
       if (await askShellToLink(provider, '/account')) return
-    } catch (error) {
-      setNotice(errorNotice(methodCopy.linkFailedTitle(socialProviderName(provider, methods.oidcName)), methodCopy.linkFailedHint, error))
+    } catch {
+      setNotice(errorNotice(methodCopy.linkFailedTitle(socialProviderName(provider, methods.oidcName)), methodCopy.linkFailedHint))
       return
     }
     await authClient.linkSocial({ provider, callbackURL: appPath('/account'), errorCallbackURL: appPath('/account') })

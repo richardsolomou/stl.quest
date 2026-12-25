@@ -97,7 +97,7 @@ export const account: typeof en = {
     unlink: (provider) => `Dissocier ${provider}`,
     link: (provider) => `Associer ${provider}`,
     linkFailedTitle: (provider) => `${provider} n’a pas été associé`,
-    linkFailedHint: 'Rien n’a changé. Vérifiez votre connexion et réessayez.',
+    linkFailedHint: 'Rien n’a changé. Rechargez la page et réessayez.',
     removePasswordTitle: 'Supprimer la connexion par mot de passe',
     removePasswordWarning:
       'Vous ne pourrez plus vous connecter avec un mot de passe. Vos autres méthodes de connexion associées continueront de fonctionner.',
