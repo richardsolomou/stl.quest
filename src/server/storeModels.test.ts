@@ -236,6 +236,81 @@ describe('store model copies on a slow WebDAV server', () => {
     expect(exception).not.toHaveBeenCalled()
   })
 
+  describe('once the copy that took over failed and a model was attached under the same name', () => {
+    const ATTACHED = 'solid attached by hand'
+
+    /** Writes the attached model's file, and commits it or leaves it pending. */
+    async function attach(committed: boolean) {
+      const attachment = {
+        kind: 'attach' as const,
+        uploadId: 'by-hand',
+        ownerId: owner.id,
+        requestId,
+        partPath: 'uploads/by-hand.part',
+        destinationPath: payload.destinationPath,
+        fileName: payload.fileName,
+      }
+      await repository.createUploadSession('by-hand', owner.id, Date.now() + MINUTE, ATTACHED.length)
+      await repository.beginUploadOperation('attach', attachment)
+      remote.files.set(`/prints/${payload.destinationPath}`, Buffer.from(ATTACHED))
+      if (!committed) return
+      await repository.completeAttachOperation('attach', attachment)
+      await repository.finishOperation('attach')
+    }
+
+    it.each([
+      ['is still pending', false],
+      ['is on the print', true],
+    ])('keeps its file when the first writer wakes while it %s', async (_, committed) => {
+      const { copied, finish } = await startSlowCopy(server())
+      // The run that took the copy failed, so it dropped the file and the journal row.
+      remote.files.delete(`/prints/${payload.destinationPath}`)
+      await repository.abandonOperation('copy')
+      const claim = repository.claimOperation.bind(repository)
+      vi.spyOn(repository, 'claimOperation').mockImplementationOnce(async (...args) => {
+        await attach(committed)
+        return await claim(...args)
+      })
+      finish()
+
+      expect(await copied).toEqual([])
+      expect(remote.removed).toEqual([])
+      expect(copy()).toBe(ATTACHED)
+    })
+
+    it('keeps its file when the copy’s row goes just as the copy finishes', async () => {
+      const moved = repository.markOperationAssetsMoved.bind(repository)
+      vi.spyOn(repository, 'markOperationAssetsMoved').mockImplementationOnce(async (id) => {
+        await repository.abandonOperation('copy')
+        await attach(false)
+        await moved(id)
+      })
+      await repository.beginOperation('copy', payload, Date.now())
+
+      expect(await server().copyStoreModels(await repository.listOperations())).toEqual([])
+      expect(remote.removed).toEqual([])
+      expect(copy()).toBe(ATTACHED)
+    })
+  })
+
+  it('removes the copy of a print that got another model by the time it finishes', async () => {
+    const moved = repository.markOperationAssetsMoved.bind(repository)
+    vi.spyOn(repository, 'markOperationAssetsMoved').mockImplementationOnce(async (id) => {
+      await repository.database
+        .update(requests)
+        .set({ fileName: 'other.stl', filePath: 'models/other.stl' })
+        .where(eq(requests.id, requestId))
+        .run()
+      await moved(id)
+    })
+    await repository.beginOperation('copy', payload, Date.now())
+
+    expect(await server().copyStoreModels(await repository.listOperations())).toEqual([])
+    expect(exception).not.toHaveBeenCalled()
+    expect(copy()).toBeUndefined()
+    expect(await repository.listOperations()).toEqual([])
+  })
+
   it('leaves a running copy alone when storage recovers in the same process', async () => {
     const service = server()
     const { copied, finish } = await startSlowCopy(service)
