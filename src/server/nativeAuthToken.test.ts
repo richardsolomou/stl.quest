@@ -1146,6 +1146,8 @@ describe('collecting a native sign-in in the shell', () => {
     const native = await member()
     const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
 
+    await native.linkRequest('discord', webView)
+
     const unknown = await native.start('discord', { action: 'link', next: nativeLinkNext('/account', 'never-recorded') })
     expect(await refusal(unknown)).toEqual([403, 'link_intent_invalid'])
     const another = await native.start('google', await native.linkRequest('discord', webView))
