@@ -1,19 +1,6 @@
-import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures/test'
+import { holdScripts } from './fixtures/hydration'
 import { enterAdminWorkspace, password } from './fixtures/workspace'
-
-/** Holds every script request until the returned function runs, so a test can type into the server-rendered page first. */
-async function holdScripts(page: Page) {
-  let release = () => {}
-  const released = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  await page.route(/\.m?js(\?|$)/, async (route) => {
-    await released
-    await route.continue()
-  })
-  return release
-}
 
 test('keeps what was typed into the sign-in form before hydration', async ({ browser, page }) => {
   await enterAdminWorkspace(page)

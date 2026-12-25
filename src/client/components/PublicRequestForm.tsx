@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
 import { CircleAlert, CircleCheck, FileBox, Send, Upload } from 'lucide-react'
@@ -41,6 +41,7 @@ import { printTypeLabel } from '../fleet'
 import { useI18n } from '../i18n'
 import { publicModelQuery, publicQuoteQuery, type PublicRequestFormView } from '../queries'
 import { uploadFile } from '../uploads'
+import { useTypedBeforeHydration } from '../useTypedBeforeHydration'
 import { AuthTicket } from './AuthTicket'
 import { ColourSwatch } from './ColourSwatch'
 import { Turnstile } from './Turnstile'
@@ -130,6 +131,17 @@ function RequestFields({
   const [problem, setProblem] = useState<string>()
   const [invalid, setInvalid] = useState<'sourceUrl' | 'contact'>()
   const callSubmit = useServerFn(submitPublicRequest)
+  const formRef = useTypedBeforeHydration(
+    ['public-request-quantity', 'public-request-notes', 'public-request-name', 'public-request-email', 'public-request-website'],
+    (field, value) => {
+      if (field === 'public-request-quantity') setQuantity(normalizeRequestQuantity(Number(value)))
+      else if (field === 'public-request-notes') setNotes(value)
+      else if (field === 'public-request-name') setName(value)
+      else if (field === 'public-request-email') setEmail(value)
+      // A bot that filled in every field this early is still told apart.
+      else setWebsite(value)
+    },
+  )
 
   const queryClient = useQueryClient()
   const previous = useRef<AbortController>(undefined)
@@ -225,7 +237,7 @@ function RequestFields({
   }
 
   return (
-    <form onSubmit={(event) => void send(event)} noValidate>
+    <form ref={formRef} onSubmit={(event) => void send(event)} noValidate>
       <CardContent className="flex flex-col gap-5">
         <Field>
           <SegmentedControl
@@ -442,6 +454,12 @@ function ModelPicker({ measurement, onFile }: { measurement: Measurement; onFile
       if (file) onFile(file)
     },
   })
+  useEffect(() => {
+    // A file chosen before the scripts loaded waits in the input, as no handler heard it.
+    const file = dropzone.inputRef.current?.files?.[0]
+    if (file) onFile(file)
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Only the first mount can follow hydration.
+  }, [])
   const busy = measurement.status === 'uploading' || measurement.status === 'measuring'
   const chosen = busy || measurement.status === 'measured'
   const fileName = measurement.status === 'measured' ? measurement.model.fileName : chosen ? measurement.fileName : undefined
