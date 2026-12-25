@@ -6119,6 +6119,72 @@ describe('STLQuestService crash recovery', () => {
             expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
           })
 
+          describe.each([
+            {
+              arrival: 'no sliced file comes',
+              deliver: async (_file: Uint8Array) => await service.slicedFileUnavailable('7'),
+              answer: undefined,
+              stored: 'unavailable',
+            },
+            {
+              arrival: 'the sliced file is unreadable',
+              deliver: async (_file: Uint8Array) => await receiveSliced(service, { runId: '7' }, new TextEncoder().encode('nope')),
+              answer: { status: 422 },
+              stored: 'unreadable',
+            },
+            {
+              arrival: 'the sliced file comes',
+              deliver: async (file: Uint8Array) => await receiveSliced(service, { runId: '7' }, file),
+              answer: undefined,
+              stored: expect.objectContaining({ objects: expect.any(Array) }),
+            },
+          ])('when $arrival after the skips', ({ deliver, answer, stored }) => {
+            const delivered = async (file: Uint8Array) => {
+              if (answer) await expect(deliver(file)).rejects.toMatchObject(answer)
+              else await deliver(file)
+            }
+
+            it('sends the copy back on the retry of a delivery that failed to move it', async () => {
+              const { hull, plateId, file } = await twoCopies()
+              await skip(hull, '2', 'Hull.stl')
+              // A repeat of the model holds its copies for a moment, so moving them refuses once.
+              const update = repository.updatePrintSkips.bind(repository)
+              const busy = vi.spyOn(repository, 'updatePrintSkips').mockImplementation(async (...args) => {
+                if (args[3]) throw new Response(null, { status: 409 })
+                return await update(...args)
+              })
+              await expect(deliver(file)).rejects.toMatchObject({ status: 409 })
+              busy.mockRestore()
+              expect(await counts(hull)).toMatchObject({ in_progress: 2, up_next: 0 })
+              expect(await service.slicedFilesWanted()).toEqual([{ runId: '7' }])
+
+              await delivered(file)
+
+              expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
+              expect(await failedGrams(hull)).toBeCloseTo(20, 6)
+              expect(await settled(plateId)).toEqual({ pending: undefined, current: true })
+              expect((await repository.listPrintJobs())[0].slicedPlate).toEqual(stored)
+              expect(await service.slicedFilesWanted()).toEqual([])
+            })
+
+            it('sends the copy back once when the delivery failed after moving it', async () => {
+              const { hull, file } = await twoCopies()
+              await skip(hull, '2', 'Hull.stl')
+              const update = repository.updatePrintJob.bind(repository)
+              const marking = vi.spyOn(repository, 'updatePrintJob').mockImplementation(async (id, changes) => {
+                if ('slicedPlate' in changes) throw new Error('database busy')
+                await update(id, changes)
+              })
+              await expect(deliver(file)).rejects.toThrow('database busy')
+              marking.mockRestore()
+
+              await delivered(file)
+
+              expect(await counts(hull)).toMatchObject({ in_progress: 1, up_next: 1 })
+              expect(await failedGrams(hull)).toBeCloseTo(20, 6)
+            })
+          })
+
           it('leaves a failed print’s copies to its failure', async () => {
             const { hull, turret } = await twoPrints()
             await service.receivePrint({ ...finished, outcome: 'failed', runId: '7' })
