@@ -9,7 +9,7 @@ import { PostgreSQLBackend } from './backends/postgres'
 import { DrizzleRepository } from './repository'
 import { databasePath } from './paths'
 import { createDatabase, rawDatabase } from './connection'
-import type { AccountRole, NewPrintRequest, PrinterProfile, WorkspaceRole } from '../core/types'
+import type { AccountRole, AssetGenerationStage, NewPrintRequest, PrinterProfile, WorkspaceRole } from '../core/types'
 import { PUSH_DEVICES_PER_USER } from '../core/pushDevices'
 import { MAX_WORKSPACE_NAME_LENGTH } from '../core/workspaces'
 import { ESTIMATE_CANDIDATE_LIMIT, nextEstimateClaim } from '../core/slicerEstimates'
@@ -73,7 +73,10 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     await client`DROP SCHEMA IF EXISTS drizzle CASCADE`
     await client`CREATE SCHEMA public`
     await client.end()
-  })
+    // The first open runs every migration, which on a slow machine takes longer than the setup of one test may.
+    await (await DrizzleRepository.create(PostgreSQLBackend.open(url))).close()
+    await truncatePostgreSQL(url)
+  }, 60_000)
 
   beforeEach(async () => {
     repository =
@@ -1162,72 +1165,136 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     } finally {
       vi.useRealTimers()
     }
-    expect(await repository.storageFailedAssetGenerationRequests(2)).toEqual(failed.slice(0, 2))
-  })
-
-  it('requeues storage failures only for the given requests', async () => {
-    const ids = await Promise.all(
-      ['Kept', 'Requeued'].map(async (name) => {
-        const id = await repository.createRequest({
-          name,
-          fileName: `${name}.stl`,
-          filePath: `todo/${name}.stl`,
-          quantity: 1,
-          ownerUserId: 'maker',
-        })
-        await repository.startAssetGeneration(id, ['thumbnail'])
-        await repository.finishAssetGeneration(id, 'thumbnail', { status: 'failed', error: 'storage busy', failureKind: 'storage' })
-        return id
-      }),
+    expect(await repository.storageFailedAssetGeneration(2)).toEqual(
+      failed.slice(0, 2).map((requestId) => ({ requestId, stages: ['thumbnail'] })),
     )
-    await repository.requeueStorageFailedAssetGeneration([ids[1]])
-    expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([ids[0]])
   })
 
-  it('lists prints a full allowance refused only as far as all their refused writes fit in the room', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    const failed = async (name: string, required: { geometry?: number; thumbnail?: number }) => {
+  describe('after storage failures', () => {
+    type Required = Partial<Record<AssetGenerationStage, number | null>>
+    beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }))
+    afterEach(() => void vi.useRealTimers())
+
+    /** A print whose given stages failed on storage: with the bytes a full allowance refused, or null for a storage fault. */
+    async function failed(fileName: string, required: Required) {
       const id = await repository.createRequest({
-        name,
-        fileName: `${name}.stl`,
-        filePath: `todo/${name}.stl`,
+        name: fileName,
+        fileName,
+        filePath: `todo/${fileName}`,
         quantity: 1,
         ownerUserId: 'maker',
       })
-      vi.advanceTimersByTime(1_000)
-      await repository.startAssetGeneration(id, ['geometry', 'thumbnail'])
-      for (const stage of ['geometry', 'thumbnail'] as const)
-        await repository.finishAssetGeneration(id, stage, {
-          status: 'failed',
-          error: 'full',
-          failureKind: 'storage',
-          requiredBytes: required[stage],
-        })
+      await fail(id, required)
       return id
     }
-    try {
-      const large = await failed('Large', { geometry: 900, thumbnail: 100 })
-      const small = await failed('Small', { thumbnail: 200 })
-      const fault = await failed('Fault', {})
 
-      expect(await repository.storageFailedAssetGenerationRequests(10, 0)).toEqual([fault])
-      expect(await repository.storageFailedAssetGenerationRequests(10, 999)).toEqual([small, fault])
-      expect(await repository.storageFailedAssetGenerationRequests(10, 1_199)).toEqual([large, fault])
-      expect(await repository.storageFailedAssetGenerationRequests(10, 1_200)).toEqual([large, small, fault])
-      expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([large, small, fault])
+    async function fail(id: string, required: Required) {
+      const stages = Object.keys(required) as AssetGenerationStage[]
+      vi.advanceTimersByTime(1_000)
+      await repository.startAssetGeneration(id, stages)
+      for (const stage of stages) {
+        const requiredBytes = required[stage] ?? undefined
+        await repository.finishAssetGeneration(id, stage, { status: 'failed', error: 'full', failureKind: 'storage', requiredBytes })
+      }
+    }
+
+    it('requeues only the given stages of the given prints', async () => {
+      const kept = await failed('Kept.stl', { thumbnail: null })
+      const requeued = await failed('Requeued.stl', { thumbnail: 10, preview: 20 })
+
+      await repository.requeueStorageFailedAssetGeneration([{ requestId: requeued, stages: ['thumbnail'] }])
+      await repository.requeueStorageFailedAssetGeneration([])
+
+      expect(await repository.storageFailedAssetGeneration(10)).toEqual([
+        { requestId: kept, stages: ['thumbnail'] },
+        { requestId: requeued, stages: ['preview'] },
+      ])
+    })
+
+    it('makes the refused files that fit in the room, smallest first, whatever the others of their print need', async () => {
+      const first = await failed('First.stl', { thumbnail: 100, preview: 900 })
+      const second = await failed('Second.stl', { thumbnail: 200 })
+      const fault = await failed('Fault.stl', { thumbnail: null })
+      const taken = async (room?: number, limit = 10) =>
+        (await repository.storageFailedAssetGeneration(limit, room)).map(({ requestId, stages }) => [requestId, ...stages])
+
+      expect(await taken(0)).toEqual([[fault, 'thumbnail']])
+      expect(await taken(99)).toEqual([[fault, 'thumbnail']])
+      expect(await taken(299)).toEqual([
+        [first, 'thumbnail'],
+        [fault, 'thumbnail'],
+      ])
+      expect(await taken(300)).toEqual([
+        [first, 'thumbnail'],
+        [second, 'thumbnail'],
+        [fault, 'thumbnail'],
+      ])
+      expect(await taken(1_000)).toEqual([
+        [first, 'thumbnail', 'preview'],
+        [fault, 'thumbnail'],
+      ])
+      expect(await taken()).toEqual([
+        [first, 'thumbnail', 'preview'],
+        [second, 'thumbnail'],
+        [fault, 'thumbnail'],
+      ])
+      // Prints that do not fit take no place in the batch from those behind them.
+      expect(await taken(0, 1)).toEqual([[fault, 'thumbnail']])
+    })
+
+    it('makes a STEP model’s refused files only once all of them fit, since each pass converts the whole model', async () => {
+      const step = await failed('Bracket.step', { geometry: 900, thumbnail: 100 })
+      const behind = await failed('Behind.stl', { thumbnail: 100 })
+
+      expect(await repository.storageFailedAssetGeneration(10, 999)).toEqual([{ requestId: behind, stages: ['thumbnail'] }])
+      expect(await repository.storageFailedAssetGeneration(10, 1_000)).toEqual([{ requestId: step, stages: ['thumbnail', 'geometry'] }])
+    })
+
+    it('requeues without a list only the stages no full allowance refused', async () => {
+      const id = await failed('Mixed.stl', { geometry: null, thumbnail: 200 })
 
       await repository.requeueStorageFailedAssetGeneration()
-      // A stage that names no bytes failed on storage itself, so it is queued again whatever its print's other files need.
-      const requeued = async (id: string) =>
-        (await repository.assetGenerationJobs(id))
-          .filter((job) => job.stage !== 'preview' && job.status === 'pending')
-          .map((job) => job.stage)
-      expect(await requeued(large)).toEqual([])
-      expect(await requeued(small)).toEqual(['geometry'])
-      expect(await requeued(fault)).toEqual(['geometry', 'thumbnail'])
-    } finally {
-      vi.useRealTimers()
+
+      expect((await repository.assetGenerationJobs(id)).filter(({ status }) => status === 'pending').map(({ stage }) => stage)).toEqual([
+        'geometry',
+        'preview',
+      ])
+    })
+
+    async function replaceModel(id: string) {
+      const payload = {
+        kind: 'attach' as const,
+        uploadId: 'smaller',
+        ownerId: 'maker',
+        requestId: id,
+        partPath: 'uploads/smaller.part',
+        destinationPath: 'todo/smaller.stl',
+        fileName: 'smaller.stl',
+        replaced: [{ originalPath: 'todo/Large.stl', trashPath: 'trash/smaller/todo/Large.stl' }],
+      }
+      await repository.createUploadSession(payload.uploadId, payload.ownerId, Date.now() + 60_000, 3)
+      await repository.beginUploadOperation('smaller', payload)
+      await repository.completeAttachOperation('smaller', payload)
     }
+
+    it.each([
+      ['its sweep', (id: string) => repository.requeueStorageFailedAssetGeneration([{ requestId: id, stages: ['thumbnail'] }])],
+      ['a pass that gives it back', (id: string) => repository.requeueAssetGeneration(id, ['thumbnail'])],
+      ['a replaced model', replaceModel],
+    ])('forgets the size a refused write needed once %s queues its stage again', async (_, requeue) => {
+      const id = await failed('Large.stl', { thumbnail: 5_000 })
+      await requeue(id)
+      await repository.startAssetGeneration(id, ['thumbnail'])
+
+      // A release from before the size was recorded fails the stage without writing it.
+      await repository.database
+        .update(assetGenerationJobs)
+        .set({ status: 'failed', failureKind: 'storage', finishedAt: Date.now() })
+        .where(and(eq(assetGenerationJobs.requestId, id), eq(assetGenerationJobs.stage, 'thumbnail')))
+        .run()
+
+      expect(await repository.storageFailedAssetGeneration(10, 0)).toEqual([{ requestId: id, stages: ['thumbnail'] }])
+    })
   })
 
   it('pages asset generation candidates by request id', async () => {

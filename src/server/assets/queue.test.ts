@@ -1462,7 +1462,7 @@ describe('asset generation queue', () => {
     await Promise.all([queue.idle(), other.idle()])
 
     expect(await Promise.all([waiting, behind].map(geometryStatus))).toEqual(['ready', 'ready'])
-    expect(logged(waiting, 'asset_generation_completed')).toMatchObject({ slot_wait_ms: expect.any(Number) })
+    expect(logged(waiting, 'asset_generation_completed')).toMatchObject({ outcome: 'success', slot_wait_ms: expect.any(Number) })
     expect(logged(waiting, 'asset_generation_completed')!.slot_wait_ms).toBeGreaterThanOrEqual(Math.floor(heldFor))
     // Only a STEP model waits for the slot.
     expect(logged(mesh, 'asset_generation_completed')).toMatchObject({ slot_wait_ms: undefined })
@@ -2024,7 +2024,7 @@ describe('asset generation queue', () => {
     const id = await storageFailedRequest()
     await queue.resumePending()
     await queue.idle()
-    expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([id])
+    expect(await repository.storageFailedAssetGeneration(10)).toMatchObject([{ requestId: id }])
   })
 
   it('does not resume pending prints after shutdown', async () => {
@@ -2439,14 +2439,14 @@ describe('asset generation queue', () => {
     await storageFailedRequest()
     await queue.recoverStorageFailures(2)
     await queue.idle()
-    expect(await repository.storageFailedAssetGenerationRequests(10)).toHaveLength(1)
+    expect(await repository.storageFailedAssetGeneration(10)).toHaveLength(1)
   })
 
   it('leaves storage failures in place while storage is still unhealthy', async () => {
     const id = await storageFailedRequest()
     vi.spyOn(assets, 'writable').mockRejectedValueOnce(new Error('storage unreachable'))
     await expect(queue.recoverStorageFailures(10)).rejects.toThrow('storage unreachable')
-    expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([id])
+    expect(await repository.storageFailedAssetGeneration(10)).toMatchObject([{ requestId: id }])
   })
 
   describe('with a full managed storage allowance', () => {
@@ -2528,6 +2528,37 @@ describe('asset generation queue', () => {
       expect((await repository.getRequest(id))!.meshPath).toBeDefined()
     })
 
+    it('makes a refused thumbnail as soon as it fits, and the large preview once there is room for that', async () => {
+      const id = await requestWithFile(sphereStl(200, 400, 330))
+      await leaveRoom(0)
+      const logged = passLogs()
+      const reserve = vi.spyOn(repository, 'reserveManagedAssetBytes')
+      const reads = vi.spyOn(assets, 'read')
+      await generate(id)
+      expect(logged(id, 'asset_generation_completed')).toMatchObject({ outcome: 'storage_refused' })
+      const [thumbnail, preview] = reserve.mock.calls.map(([bytes]) => bytes)
+      expect(preview).toBeGreaterThan(thumbnail)
+      const print = async () => {
+        const { hasThumbnail, previewPath } = (await repository.getRequest(id))!
+        return { thumbnail: hasThumbnail, preview: !!previewPath }
+      }
+
+      await leaveRoom(thumbnail)
+      await sweep()
+      expect(await print()).toEqual({ thumbnail: true, preview: false })
+      expect(reads).toHaveBeenCalledTimes(2)
+
+      // What is left waits without another pass until it fits too.
+      await leaveRoom(preview - 1)
+      await sweep()
+      expect(reads).toHaveBeenCalledTimes(2)
+
+      await leaveRoom(preview)
+      await sweep()
+      expect(await print()).toEqual({ thumbnail: true, preview: true })
+      expect(reads).toHaveBeenCalledTimes(3)
+    })
+
     it('recovers only as many refused prints as fit together', async () => {
       const ids = [await requestWithFile(), await requestWithFile()]
       const sized = await requestWithFile()
@@ -2567,7 +2598,7 @@ describe('asset generation queue', () => {
     const id = await storageFailedRequest()
     await queue.shutdown()
     await queue.recoverStorageFailures(10)
-    expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([id])
+    expect(await repository.storageFailedAssetGeneration(10)).toMatchObject([{ requestId: id }])
   })
 
   it('leaves a print waiting out its retry delay to that retry when it resumes pending prints', async () => {

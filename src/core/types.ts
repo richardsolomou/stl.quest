@@ -296,6 +296,8 @@ export type AssetGenerationOutcome =
   | { status: 'ready' | 'skipped'; path?: string; error?: string }
   /** `requiredBytes` is the room a write needed that a full storage allowance refused, a `storage` failure. */
   | { status: 'failed'; error: string; failureKind: AssetGenerationFailureKind; requiredBytes?: number }
+/** The stages of one print that failed on storage. */
+export type StorageFailedStages = { requestId: string; stages: AssetGenerationStage[] }
 export type AssetGenerationJob = {
   requestId: string
   stage: AssetGenerationStage
@@ -693,12 +695,12 @@ interface RepositoryShape {
   assetGenerationJobs(id: string): AssetGenerationJob[]
   requeueInterruptedAssetGeneration(): void
   /**
-   * Requests with a stage that failed on storage, ordered by their latest failure so a stuck print cannot starve the rest.
-   * Writes a full storage allowance refused count against `room`, and requests whose refused writes do not fit wait.
+   * The storage-failed stages to make again, for up to `limit` prints, ordered by their latest failure so a stuck print
+   * cannot starve the rest. Writes a full storage allowance refused count against `room`, and those that do not fit wait.
    */
-  storageFailedAssetGenerationRequests(limit: number, room?: number): string[]
-  /** Requeues storage-failed stages for the given requests, or every one no full storage allowance refused when none are given. */
-  requeueStorageFailedAssetGeneration(requestIds?: string[]): void
+  storageFailedAssetGeneration(limit: number, room?: number): StorageFailedStages[]
+  /** Requeues the given storage-failed stages, or every one no full storage allowance refused when none are given. */
+  requeueStorageFailedAssetGeneration(prints?: StorageFailedStages[]): void
   /**
    * Records a model's measurements. Given the stages a generation pass started, it writes nothing once any of them is back
    * to pending, as a model replaced mid-pass leaves them, so a pass over the old model can't describe the new one. Given

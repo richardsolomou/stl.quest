@@ -353,18 +353,18 @@ export class AssetGenerationQueue {
   /**
    * Requeues up to `limit` prints whose stages failed on storage, once a probe shows storage is
    * healthy again, so an outage that outlasts the retries heals without a restart. Each recovered
-   * print gets a fresh, still bounded retry budget. A print whose files a full allowance refused
-   * waits until they fit, since a pass before then would only be refused again.
+   * print gets a fresh, still bounded retry budget. A file that a full allowance refused waits
+   * until it fits, since a pass before then would only be refused again.
    */
   async recoverStorageFailures(limit: number) {
     await this.initialized
     if (this.stopping || !(await this.currentStorage())) return
-    const requestIds = await this.repository.storageFailedAssetGenerationRequests(limit, await this.storageRoom?.())
-    if (!requestIds.length) return
+    const prints = await this.repository.storageFailedAssetGeneration(limit, await this.storageRoom?.())
+    if (!prints.length) return
     await this.assets.writable()
     if (this.stopping) return
-    await this.repository.requeueStorageFailedAssetGeneration(requestIds)
-    for (const requestId of requestIds) this.add(requestId)
+    await this.repository.requeueStorageFailedAssetGeneration(prints)
+    for (const { requestId } of prints) this.add(requestId)
   }
 
   // Backfill runs whenever the workspace runtime starts, so each start retries storage failures with a fresh budget, except
@@ -642,7 +642,8 @@ export class AssetGenerationQueue {
       log.info(
         {
           event: 'asset_generation_completed',
-          outcome: 'success',
+          // Only a refused write gets a pass this far without all it wanted.
+          outcome: this.failedPasses.has(requestId) ? 'storage_refused' : 'success',
           duration_ms: Math.round(performance.now() - startedAt),
           slot_wait_ms: generated.slotWaitMs,
           ...wants,
@@ -1026,7 +1027,7 @@ export class AssetGenerationQueue {
 
   /**
    * Writes a stage's file, and is false when a full storage allowance refused it. That fails the stage alone, so the pass
-   * goes on to learn what each of its files needs, and one more pass makes them all once they fit together.
+   * goes on to learn what each of its files needs, and `recoverStorageFailures` makes them once they fit.
    */
   private async writeStage(requestId: string, stage: AssetGenerationStage, path: string, bytes: Uint8Array, log: typeof logger) {
     try {
