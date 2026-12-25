@@ -1708,7 +1708,8 @@ describe('app initialization', () => {
     expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.identity.id }))
   })
 
-  it('refuses to delete an account while a store copy for one of its prints runs, before it changes anything', async () => {
+  /** A member whose account owns a print of their own and one a farm's store order made, whose model copy `beginCopy` starts. */
+  async function memberWithStoreOrder() {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-during-copy-'))
     process.env.DATA_DIR = path.join(temporary, 'data')
     process.env.PRINTS_DIR = path.join(temporary, 'prints')
@@ -1723,21 +1724,43 @@ describe('app initialization', () => {
     const print = { quantity: 1, ownerUserId: maker.identity.id, sourceUrl: 'https://example.com/dragon' }
     const own = await maker.repository.createRequest({ name: 'Own', ...print })
     const requestId = await farm.createRequest({ name: 'Ordered', ...print })
-    await farm.beginOperation('copy', {
-      kind: 'copyModel',
-      requestId,
-      sourceRequestId: 'dragon',
-      sourcePath: 'models/dragon.stl',
-      destinationPath: createAssetKey(requestId, 'dragon.stl'),
-      fileName: 'dragon.stl',
-    })
+    const beginCopy = async () =>
+      await farm.beginOperation('copy', {
+        kind: 'copyModel',
+        requestId,
+        sourceRequestId: 'dragon',
+        sourcePath: 'models/dragon.stl',
+        destinationPath: createAssetKey(requestId, 'dragon.stl'),
+        fileName: 'dragon.stl',
+      })
+    return { instance, adminHeaders, maker, farm, own, requestId, beginCopy }
+  }
+
+  it('refuses to delete an account while a store copy for one of its prints runs, before it changes anything', async () => {
+    const { instance, adminHeaders, maker, farm, own, beginCopy } = await memberWithStoreOrder()
+    await beginCopy()
     const handOver = vi.spyOn(instance.repository, 'handOverManagedStorage')
 
-    await expect(instance.deleteAccount(adminHeaders, maker.identity.id)).rejects.toMatchObject({ status: 409 })
+    await expect(instance.deleteAccount(adminHeaders, maker.identity.id)).rejects.toMatchObject({ status: 423 })
 
     expect(handOver).not.toHaveBeenCalled()
     expect(await maker.repository.getRequest(own)).toBeDefined()
     expect(await farm.listOperations()).toHaveLength(1)
+  })
+
+  it('finishes deleting an account when a store copy for one of its prints begins after the checks', async () => {
+    const { instance, adminHeaders, maker, farm, requestId, beginCopy } = await memberWithStoreOrder()
+    const handOver = instance.repository.handOverManagedStorage.bind(instance.repository)
+    vi.spyOn(instance.repository, 'handOverManagedStorage').mockImplementation(async (...args) => {
+      await handOver(...args)
+      await beginCopy()
+    })
+
+    await instance.deleteAccount(adminHeaders, maker.identity.id)
+
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.identity.id }))
+    expect(await farm.getRequest(requestId)).toBeUndefined()
+    expect(await farm.listOperations()).toEqual([])
   })
 
   it('refuses to delete the only owner of a workspace that has other members', async () => {
@@ -2325,6 +2348,38 @@ describe('Sign in with Apple accounts', () => {
 
     expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
     expect(revocations).toEqual([])
+  })
+
+  it('keeps the Apple link for Apple’s next notice while a store copy for one of the account’s prints runs', async () => {
+    const { instance, makerHeaders, maker, appleLink } = await appleMember()
+    await instance.repository.database
+      .delete(accountTable)
+      .where(and(eq(accountTable.userId, maker.id), eq(accountTable.providerId, 'credential')))
+      .run()
+    const { repository } = await instance.workspace(makerHeaders)
+    const requestId = await repository.createRequest({
+      name: 'Ordered',
+      quantity: 1,
+      ownerUserId: maker.id,
+      sourceUrl: 'https://example.com',
+    })
+    await repository.beginOperation('copy', {
+      kind: 'copyModel',
+      requestId,
+      sourceRequestId: 'dragon',
+      sourcePath: 'models/dragon.stl',
+      destinationPath: createAssetKey(requestId, 'dragon.stl'),
+      fileName: 'dragon.stl',
+    })
+    const deleted = { type: 'account-deleted', sub: '001234.apple' } as const
+
+    await expect(instance.appleAccountChanged(deleted)).rejects.toMatchObject({ status: 423 })
+    expect(await appleLink()).toBeDefined()
+
+    await repository.abandonOperation('copy')
+    await instance.appleAccountChanged(deleted)
+
+    expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.id }))
   })
 
   it('keeps the last super admin’s account when the Apple account that was its only way in is deleted', async () => {

@@ -13,7 +13,7 @@ import { STALE_MODEL_COPY_MS } from '../core/modelCopyHold'
 import { STLQuestService } from '../core/services'
 import type { CopyModelOperation, Identity } from '../core/types'
 import { DrizzleRepository } from '../db/repository'
-import { operations, requests, user } from '../db/schema'
+import { requests, user } from '../db/schema'
 
 const MINUTE = 60_000
 const MODEL = 'solid dragon'
@@ -219,12 +219,15 @@ describe('store model copies on a slow WebDAV server', () => {
     expect(await repository.getRequest(requestId)).toMatchObject({ filePath: payload.destinationPath })
   })
 
-  it('leaves the file and the journal to the run that took the copy when its own upload then fails', async () => {
+  it.each([
+    ['fails', () => void remote.files.delete(`/prints/${payload.destinationPath}`)],
+    ['still lands', () => undefined],
+  ])('leaves the file and the journal to the run that took the copy when its own upload then %s', async (_, otherServer) => {
     const { copied, finish } = await startSlowCopy(server())
-    // Another server took the copy and has rewritten the file, and is still to commit it.
+    // Another server took the copy and is still to commit it.
     const [held] = await repository.listOperations()
     expect(await repository.claimOperation('copy', held!.updatedAt!, Date.now())).toBe(true)
-    remote.files.delete(`/prints/${payload.destinationPath}`)
+    otherServer()
     finish()
 
     expect(await copied).toEqual([])
@@ -245,15 +248,61 @@ describe('store model copies on a slow WebDAV server', () => {
     expect(copy()).toBe(MODEL)
   })
 
-  it('refuses to delete an account while a copy for one of its prints runs, and deletes it after', async () => {
+  it('refuses an account deletion while a copy for one of its prints runs, and no longer once it ends', async () => {
     const { copied, finish } = await startSlowCopy(server())
-    await expect(server().removeOwnedRequests(owner.id)).rejects.toMatchObject({ status: 409 })
-    expect(remote.removed).toEqual([])
+    await expect(server().assertNoCopyRunning(owner.id)).rejects.toMatchObject({ status: 423 })
 
     finish()
     await copied
+    await server().assertNoCopyRunning(owner.id)
     await server().removeOwnedRequests(owner.id)
-    expect(await repository.database.select().from(operations).all()).toEqual([])
+    expect(await repository.listOperations()).toEqual([])
     expect(await repository.getRequest(requestId)).toBeUndefined()
+    expect(copy()).toBeUndefined()
+  })
+
+  it.each([
+    ['is stopped', 2],
+    ['ends', 0],
+  ])('ends a running copy once its account is being deleted, and leaves no file when its upload %s', async (_, minutes) => {
+    const { copied, finish } = await startSlowCopy(server())
+
+    await server().removeOwnedRequests(owner.id)
+    expect(await repository.listOperations()).toEqual([])
+    expect(await repository.getRequest(requestId)).toBeUndefined()
+
+    // The request the upload had open puts the file back before its server learns the copy ended.
+    remote.files.set(`/prints/${payload.destinationPath}`, Buffer.from(MODEL.slice(0, 4)))
+    await pass(minutes)
+    finish()
+    expect(await copied).toEqual([])
+    expect(remote.files.size).toBe(0)
+    expect(exception).not.toHaveBeenCalled()
+  })
+
+  it('removes what a server that stopped left of a copy with the account', async () => {
+    await repository.beginOperation('copy', payload, Date.now())
+    remote.files.set(`/prints/${payload.destinationPath}`, Buffer.from(MODEL.slice(0, 4)))
+    await pass(STALE_MODEL_COPY_MS / MINUTE + 1)
+
+    await server().assertNoCopyRunning(owner.id)
+    await server().removeOwnedRequests(owner.id)
+
+    expect(remote.files.size).toBe(0)
+    expect(await repository.listOperations()).toEqual([])
+  })
+
+  it('ends a copy that begins once the account’s journal was cleared', async () => {
+    const queryRequests = repository.queryRequests.bind(repository)
+    vi.spyOn(repository, 'queryRequests').mockImplementationOnce(async (...args) => {
+      const found = await queryRequests(...args)
+      await repository.beginOperation('copy', payload, Date.now())
+      return found
+    })
+
+    await server().removeOwnedRequests(owner.id)
+
+    expect(await repository.getRequest(requestId)).toBeUndefined()
+    expect(await repository.listOperations()).toEqual([])
   })
 })
