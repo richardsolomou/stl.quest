@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.50.3
+
+### Patch Changes
+
+- 6d2bf08: Have the iPhone and iPad app fetch each download once instead of twice, starting with its next version.
+
 ## 2.50.2
 
 ### Patch Changes
