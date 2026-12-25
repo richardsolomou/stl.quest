@@ -22,6 +22,8 @@ The shell's own tests run with the rest of the unit tests (`just test`), and `pn
 - File inputs work through each platform's picker. iOS offers the camera there, so `app.json` explains it.
 - A download on Android goes to the system's download manager. On iOS the shell downloads the file with the web view's session and opens the share sheet, so it can be saved to Files or opened in another app. Only the app's own files are downloaded this way, one after another, since iOS refuses a second share sheet. A download that began and then brings no data for 30 seconds is stopped, so it never holds up the next. A failed one says why, and the page counts it (`src/contracts/nativeDownloads.ts`).
 - Android Back goes back through the web view's history, and leaves the app from its first page and from the error screen. The iOS back swipe is always on.
+- On iOS the page asks the shell for a file over the bridge (`download`), so the server sends it once. A file an older page opens instead reaches the shell only after the web view asked for it, and the server sends it twice.
+- Android 9 and older ask for storage permission on the first download, since saving to the Downloads folder needs it there. `app.config.ts` declares it for those versions only.
 
 ## The native bridge
 

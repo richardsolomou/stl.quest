@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { errorMessage } from '../../../core/error'
 import { createPlateSlicerLink } from '../../../server/fns'
+import { startDownload } from '../../boardDownload'
 import { useI18n } from '../../i18n'
 import { slicerFileUrl, usePrinterSlicer } from '../../printerSlicer'
 import { useWorkspaceSlug } from '../../workspace'
@@ -29,10 +30,7 @@ export function PlateSlicerButton({ plate, size }: { plate: { id: string; printe
         toast(t.requests.slicer.opening(slicer.name), { description: [t.plates.slicer.opensPlate, left].filter(Boolean).join(' ') })
         return
       }
-      const download = document.createElement('a')
-      download.href = url
-      download.download = ''
-      download.click()
+      startDownload(url)
       if (left) toast(left)
     },
     onError: (error) => toast.error(errorMessage(error, t.requests.slicer.failed)),

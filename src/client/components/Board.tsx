@@ -30,7 +30,7 @@ import {
   updateRequest,
 } from '../../server/fns'
 import { boardCardKey, canDropOnColumn, canDropOnRequest, shouldSplitStackOnDrop } from '../boardDrag'
-import { requestDownloadHref } from '../boardDownload'
+import { requestDownloadHref, startDownload } from '../boardDownload'
 import { errorMessage, isReportableMutationError, shownFailure } from '../../core/error'
 import { boardEntriesByStatus, boardPrioritiesByStatus, boardRequestCohorts, boardTagCopyCounts } from '../boardEntries'
 import {
@@ -502,13 +502,7 @@ export function Board({
   const downloadRequests = (ids: string[]) => {
     const targets = ids.map((id) => requests.find((request) => request.id === id)).filter((request) => request !== undefined)
     if (!targets.length) return
-    const link = document.createElement('a')
-    link.href = requestDownloadHref(targets)
-    link.download = ''
-    // Firefox and Safari ignore a click on an anchor that is not in the document.
-    document.body.append(link)
-    link.click()
-    link.remove()
+    startDownload(requestDownloadHref(targets))
     const modelCount = new Set(ids).size
     // The browser only shows a download once the archive starts streaming, which takes a moment for large batches.
     if (targets.length > 1)

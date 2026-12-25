@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react'
 import { usePostHog } from '@posthog/react'
 import { useMutation } from '@tanstack/react-query'
 import { useServerFn } from '@tanstack/react-start'
@@ -8,7 +9,7 @@ import { errorMessage } from '../../core/error'
 import type { Slicer } from '../../core/slicers'
 import type { PublicPrintRequest } from '../../core/types'
 import { createSlicerLink } from '../../server/fns'
-import { requestDownloadHref, requestMeshDownloadHref } from '../boardDownload'
+import { downloadInShell, requestDownloadHref, requestMeshDownloadHref } from '../boardDownload'
 import { isTessellatedFormat } from '../../core/assetKeys'
 import { signalProductTourProgress } from '../productTour'
 import { slicerFileUrl, usePrinterSlicer } from '../printerSlicer'
@@ -22,7 +23,8 @@ export function RequestDownloadButton({ request, isAdmin }: { request: PublicPri
   const slicer = usePrinterSlicer(request.printer?.id, isAdmin)
   // A slicer cannot open a CAD model, so slicer actions take the STL tessellated from it, once there is one.
   const tessellated = isTessellatedFormat(request.modelFormat)
-  const downloaded = () => {
+  const downloaded = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (downloadInShell(event.currentTarget.href)) event.preventDefault()
     posthog.capture('stl_downloaded', { print_type: request.printType })
     signalProductTourProgress('download')
   }

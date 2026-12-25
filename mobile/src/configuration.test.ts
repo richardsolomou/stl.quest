@@ -58,6 +58,21 @@ describe('mobile application configuration', () => {
     expect(appConfig.expo).not.toHaveProperty('version')
   })
 
+  it('asks for storage only on Android 9 and older, which cannot save a download without it', async () => {
+    const { mods } = resolved as ExpoConfig & {
+      mods: { android: { manifest: (mod: unknown) => Promise<{ modResults: { manifest: Record<string, unknown> } }> } }
+    }
+    // A library's own request covers later versions too, which must not survive beside the app's.
+    const library = { $: { 'android:name': 'android.permission.WRITE_EXTERNAL_STORAGE', 'android:maxSdkVersion': '32' } }
+    const manifest = { $: {}, 'uses-permission': [library] }
+    const written = await mods.android.manifest({ modRequest: {}, modResults: { manifest } })
+
+    expect(written.modResults.manifest['uses-permission']).toEqual([
+      { $: { 'android:name': 'android.permission.WRITE_EXTERNAL_STORAGE', 'android:maxSdkVersion': '28', 'tools:node': 'replace' } },
+    ])
+    expect(appConfig.expo.android.blockedPermissions).not.toContain('android.permission.WRITE_EXTERNAL_STORAGE')
+  })
+
   it("explains the camera, which iOS's file picker offers for an upload and closes the app over without a reason", () => {
     expect(appConfig.expo.ios.infoPlist).toHaveProperty('NSCameraUsageDescription', expect.stringMatching(/\S/))
   })

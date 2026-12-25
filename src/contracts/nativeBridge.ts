@@ -44,8 +44,10 @@ export type AppPlatform = NativePlatform | 'web'
  *   says so, and opens the app-relative destination of a tapped notification inside the web view.
  * - `push-question-ids`: the shell's `push-token` answer carries the id of the question it answers. A shell built before
  *   it answers without one, so the page matches answers by id only on this capability and otherwise takes any answer.
+ * - `download`: the shell downloads a file of the app itself and offers it in the share sheet. A page that opens the file
+ *   instead has the server send it twice on iOS, since the shell learns of a download only from the web view's own request.
  */
-export const NATIVE_CAPABILITIES = ['verified-auth-session', 'push', 'push-question-ids'] as const
+export const NATIVE_CAPABILITIES = ['verified-auth-session', 'push', 'push-question-ids', 'download'] as const
 
 export type NativeCapability = (typeof NATIVE_CAPABILITIES)[number]
 
@@ -63,7 +65,10 @@ export type NativeAuthSessionMessage = {
 }
 
 /** A message the page posts to the shell; each capability adds its own. */
-export type NativeMessage = NativeAuthSessionMessage | NativePushQuestion
+export type NativeMessage = NativeAuthSessionMessage | NativePushQuestion | NativeDownloadMessage
+
+/** Asks the shell to download a file of the app, by its whole address. */
+export type NativeDownloadMessage = { type: 'download'; url: string }
 
 /**
  * Asks the shell for this device's push answer. `id` names the question, and the shell repeats it in its answer, so a late
@@ -90,17 +95,29 @@ const MAX_PUSH_TOKEN_LENGTH = 256
 /** Longer than any message the page sends, so the shell never parses an unbounded string. */
 const MAX_MESSAGE_LENGTH = 1_024
 
-/** The page's message, or null for anything this shell does not understand. */
-export function parseNativeMessage(raw: unknown): NativeMessage | null {
-  if (typeof raw !== 'string' || raw.length > MAX_MESSAGE_LENGTH) return null
-  let message: unknown
+/** Room for a batch download, whose address names every file. */
+const MAX_DOWNLOAD_MESSAGE_LENGTH = 65_536
+
+/** The fields of a message the page posted, or none for one that is too long or no object. */
+function messageFields(raw: unknown, maxLength: number): Record<string, unknown> {
+  if (typeof raw !== 'string' || raw.length > maxLength) return {}
   try {
-    message = JSON.parse(raw)
+    const message: unknown = JSON.parse(raw)
+    return message && typeof message === 'object' ? (message as Record<string, unknown>) : {}
   } catch {
-    return null
+    return {}
   }
-  if (!message || typeof message !== 'object') return null
-  const { type, prompt, id } = message as Record<string, unknown>
+}
+
+/** The file the page asks for, or null for any other message. The shell still checks that the address is the app's own. */
+export function parseNativeDownload(raw: unknown): NativeDownloadMessage | null {
+  const { type, url } = messageFields(raw, MAX_DOWNLOAD_MESSAGE_LENGTH)
+  return type === 'download' && typeof url === 'string' ? { type, url } : null
+}
+
+/** The push question the page asks, or null for anything else. */
+export function parseNativeMessage(raw: unknown): NativePushQuestion | null {
+  const { type, prompt, id } = messageFields(raw, MAX_MESSAGE_LENGTH)
   if (type !== 'push-token' || typeof prompt !== 'boolean') return null
   if (id === undefined) return { type, prompt }
   return typeof id === 'string' && NATIVE_PUSH_QUESTION_ID.test(id) ? { type, prompt, id } : null

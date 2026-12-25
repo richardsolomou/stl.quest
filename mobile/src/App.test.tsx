@@ -297,6 +297,22 @@ describe('the shell signing in with a provider', () => {
     expect([native.posted, native.openAuthSessionAsync.mock.calls, stored(), injected()]).toEqual([[], [], undefined, []])
   })
 
+  it("downloads a file the page asks for, but only from the app's own pages and server", async () => {
+    native.downloadFileAsync.mockResolvedValue({ uri: 'cache/benchy.stl' })
+    await openShell()
+    const ask = async (url: string, from = APP_URL) => {
+      act(() => native.webView.props.onMessage?.({ nativeEvent: { url: from, data: JSON.stringify({ type: 'download', url }) } }))
+      await settle()
+    }
+    const file = new URL('api/files/r1', APP_URL).href
+
+    await ask(file)
+    await ask(file, 'https://example.com/')
+    await ask('https://example.com/file.stl')
+
+    expect(native.downloadFileAsync.mock.calls.map(([url]) => url)).toEqual([file])
+  })
+
   it('offers no provider and opens no sign-in on a phone without App Attest', async () => {
     native.appAttest = false
     vi.resetModules()
