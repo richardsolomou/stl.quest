@@ -6509,7 +6509,8 @@ export class DrizzleRepository implements Repository {
   async completeCopyModelOperation(id: string, payload: CopyModelOperation) {
     return await this.database.transaction(async (tx) => {
       const operation = await this.operationForCompletion(tx, id, 'copyModel')
-      if (!operation) throw new Error('copy model operation is missing')
+      // An account deletion ended the copy; the caller removes its file.
+      if (!operation) return false
       const normalizedPayload = JSON.parse(JSON.stringify(payload)) as CopyModelOperation
       if (!isDeepStrictEqual(normalizedPayload, operation.payload)) throw new Error('operation payload mismatch')
       const workspaceId = await this.workspace()

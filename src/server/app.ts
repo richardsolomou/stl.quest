@@ -432,7 +432,7 @@ async function createApp() {
       nativeAppBinding: appBinding,
       onUserDeleting: async (userId) => {
         try {
-          const removed = await accountDeletionPlan(userId)
+          const removed = await accountDeletionPlan(userId, { begun: true })
           await repository!.handOverManagedStorage(
             userId,
             removed.map(({ id }) => id),
@@ -741,12 +741,13 @@ async function createApp() {
       }
     }
 
-    // Better Auth deletes sessions before onUserDeleting runs, so every check that can refuse the deletion lives here and runs first.
+    // Every check that can refuse the deletion lives here and runs before anything changes. onUserDeleting runs them again once
+    // the deletion has `begun`: by then a grant or subscription may be gone, so a model copy started since no longer refuses.
     // A user deleting their own account cancels their subscription as part of it; a super admin must cancel it in Stripe first.
-    const accountDeletionPlan = (userId: string, options?: { cancelsSubscription?: boolean }) =>
+    const accountDeletionPlan = (userId: string, options?: { cancelsSubscription?: boolean; begun?: boolean }) =>
       withServerSpan('account_deletion.checks', () => checkedAccountDeletion(userId, options), { failure: refusal })
 
-    const checkedAccountDeletion = async (userId: string, { cancelsSubscription = false } = {}) => {
+    const checkedAccountDeletion = async (userId: string, { cancelsSubscription = false, begun = false } = {}) => {
       const { blocking, removed } = accountDeletionWorkspaces(await repository!.listOwnedWorkspaces(userId))
       if (blocking.length > 0) throw new Response(serverMessages().server.soleWorkspaceOwner(blocking), { status: 409 })
       const stranded = await repository!.managedStorageHandoverBlockers(
@@ -763,7 +764,7 @@ async function createApp() {
       for (const record of await repository!.listWorkspaces()) {
         const { assertAssetsMutable, service } = await runtime(record)
         await assertAssetsMutable()
-        await service.assertNoCopyRunning(userId)
+        if (!begun) await service.assertNoCopyRunning(userId)
       }
       return removed
     }
@@ -839,8 +840,9 @@ async function createApp() {
 
     // Apple tells us when someone stops using Apple with STL Quest or deletes their Apple account. A deleted Apple account
     // that was the only way into an STL Quest account takes that account with it, unless a deletion check refuses. A check
-    // that refuses for now, such as during a storage migration or while Stripe fails, answers Apple with its error and keeps
-    // the Apple link, so Apple's next notice tries again; a refusal for good keeps the account and drops the link.
+    // that refuses for now, such as during a storage migration or a store model copy, or while Stripe fails, answers Apple
+    // with its error and keeps the Apple link, so Apple's next notice tries again; a refusal for good keeps the account and
+    // drops the link.
     const appleAccountChanged = async (event: AppleAccountEvent) => {
       const stranded = await auth.manageAccount.appleAccountChanged(event)
       if (!stranded) return

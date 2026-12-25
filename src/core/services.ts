@@ -1470,15 +1470,15 @@ export class STLQuestService {
     })
   }
 
-  /** Refuses while a store model copy for one of this user's requests may still be uploading, here or on another instance. */
+  /**
+   * Refuses for now, with a 423 as a storage migration does, while a store model copy for one of this user's requests may
+   * still be uploading, here or on another instance.
+   */
   async assertNoCopyRunning(userId: string) {
     const idleBefore = Date.now() - STALE_MODEL_COPY_MS
     const copies = (await this.ownedOperations(userId)).filter(({ payload }) => payload.kind === 'copyModel')
-    if (copies.some(({ updatedAt = 0 }) => updatedAt >= idleBefore)) throw this.copyRunning()
-  }
-
-  private copyRunning() {
-    return new Response(this.text.request.changeStillFinishing, { status: 409 })
+    if (copies.some(({ updatedAt = 0 }) => updatedAt >= idleBefore))
+      throw new Response(this.text.request.changeStillFinishing, { status: 423 })
   }
 
   private async ownedOperations(userId: string) {
@@ -1498,18 +1498,22 @@ export class STLQuestService {
     return operations.filter(({ owned }) => owned).map(({ operation }) => operation)
   }
 
+  /**
+   * Deletes a user's requests with their account. `assertNoCopyRunning` belongs before the deletion's first change: by now
+   * part of the account may be gone, so a store model copy that began since is ended rather than waited for.
+   */
   async removeOwnedRequests(userId: string) {
     await this.assertAssetsMutable()
-    await this.assertNoCopyRunning(userId)
     for (const operation of await this.ownedOperations(userId)) {
-      const copying = operation.payload.kind === 'copyModel'
-      await (copying ? this.runCopy(operation) : this.resumeOperation(operation))
-      if ((await this.repository.listOperations()).some(({ id }) => id === operation.id))
-        // Another run took the idle copy first.
-        throw copying ? this.copyRunning() : new Error('storage cleanup is incomplete')
+      if (operation.payload.kind === 'copyModel') {
+        await this.endCopy(operation.id, operation.payload)
+        continue
+      }
+      await this.resumeOperation(operation)
+      if ((await this.repository.listOperations()).some(({ id }) => id === operation.id)) throw new Error('storage cleanup is incomplete')
     }
     const requests = (await this.repository.queryRequests({ ownerUserId: userId, includeArchived: true })).requests
-    for (const request of requests) await this.removeRequest(request, true)
+    for (const { id } of requests) await this.removeOwnedRequest(id)
     const uploadIds = await this.repository.uploadIdsOwnedBy(userId)
     for (const uploadId of uploadIds) {
       await this.uploads.remove(uploadId)
@@ -1517,6 +1521,24 @@ export class STLQuestService {
     }
     await this.repository.deleteUploadSessions(userId)
     if (requests.length > 0) this.changed('request.deleted')
+  }
+
+  /** A copy that begins for the request before its deletion does refuses the deletion, so it is ended first. */
+  private async removeOwnedRequest(id: string) {
+    for (let attempt = 1; ; attempt++) {
+      // Read each time, since a copy that finished meanwhile gave the request a file to delete.
+      const request = await this.repository.getRequest(id)
+      if (!request) return
+      try {
+        return await this.removeRequest(request, true)
+      } catch (error) {
+        if (!(error instanceof Response) || error.status !== 409 || attempt === 10) throw error
+        const pending = (await this.repository.listOperations()).filter(({ payload }) => payload.requestId === id)
+        if (pending.some(({ payload }) => payload.kind !== 'copyModel')) throw error
+        // With nothing pending, the copy finished by itself since.
+        for (const copy of pending) await this.endCopy(copy.id, copy.payload as CopyModelOperation)
+      }
+    }
   }
 
   private async removeRequest(request: PrintRequest, purgeBeforeDelete = false) {
@@ -1760,6 +1782,22 @@ export class STLQuestService {
     await this.assets.remove(destinationPath).catch(() => undefined)
   }
 
+  /** Ends a copy whose request is being deleted. A run still writing it loses its claim, stops, and calls `leaveCopy`. */
+  private async endCopy(id: string, payload: CopyModelOperation) {
+    await this.repository.abandonOperation(id)
+    await this.dropModelCopy(payload)
+  }
+
+  /**
+   * What a run does with a copy that is no longer its own. The file belongs to the run that took the copy, or to the
+   * request once that run finished; with neither, an account deletion ended the copy, and the file goes.
+   */
+  private async leaveCopy(payload: CopyModelOperation) {
+    const copies = (await this.repository.listOperations()).map((operation) => operation.payload)
+    if (copies.some((copy) => copy.kind === 'copyModel' && copy.destinationPath === payload.destinationPath)) return
+    await this.dropModelCopy(payload)
+  }
+
   /**
    * Replays the journal after a start. Each store model copy is claimed first, as the sweep claims it, so one another run
    * took since the list was read stays that run's. With other instances about, `copiesIdleBefore` leaves a copy changed
@@ -1968,8 +2006,7 @@ export class STLQuestService {
           await this.assertAssetsMutable()
           await this.copyAsset(operation.payload.sourcePath, operation.payload.destinationPath, hold)
         } catch (error) {
-          // A copy this run no longer holds keeps its file and journal row for the run that takes it.
-          if (!(await hold.release())) return
+          if (!(await hold.release())) return await this.leaveCopy(operation.payload)
           // Dropping the copy frees the request, which waits for the next model its product links. A model whose request
           // was deleted meanwhile is expected; anything else is reported.
           await this.dropModelCopy(operation.payload)
@@ -1977,7 +2014,7 @@ export class STLQuestService {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.telemetry.exception(error, { source: 'store_model_copy' })
           return
         }
-        if (!(await hold.release())) return
+        if (!(await hold.release())) return await this.leaveCopy(operation.payload)
         await this.repository.markOperationAssetsMoved(operation.id)
       }
       const copied = await this.repository.completeCopyModelOperation(operation.id, operation.payload)
