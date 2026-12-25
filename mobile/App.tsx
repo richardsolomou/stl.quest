@@ -18,6 +18,7 @@ import {
 } from 'react-native'
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { WebView, type WebViewProps } from 'react-native-webview'
+import { nativeDownloadFailedScript } from '../src/contracts/nativeDownloads.ts'
 import packageMetadata from './package.json'
 import {
   appShellRenderChanged,
@@ -26,8 +27,10 @@ import {
   backPressAction,
   confirmWebLoadSucceeded,
   documentBeforeLoadStart,
+  documentMoved,
   drainAppShell,
   initialAppShellState,
+  isFrameDownload,
   isHistoryOnlyStart,
   navigationRequested,
   webDownloadStarted,
@@ -52,8 +55,8 @@ import {
 } from './src/navigation'
 import { tapOnce } from './src/notifications'
 import { answerPushMessage, openTappedNotices, showNoticesInTheForeground } from './src/pushDevice'
-import { shareDownload } from './src/downloads'
-import { oneAtATime } from './src/oneAtATime'
+import { DOWNLOAD_FAILURES, downloadFailure, shareDownload } from './src/downloads'
+import { inTurn, oneAtATime } from './src/oneAtATime'
 import {
   isNativeAuthExchange,
   nativeAuthConsumeScript,
@@ -103,16 +106,12 @@ function signInDidNotFinish(error: string) {
   if (error !== 'access_denied') Alert.alert('Sign-in did not finish', 'Return to STL Quest and try again.')
 }
 
-/** One download at a time: a second tap while one runs would open a second share sheet, which iOS refuses. */
-const downloadFile = oneAtATime(async (url: string) => {
-  const download = nativeDownloadUrl(url)
-  if (!download) return openExternal(url)
-  try {
-    await shareDownload(download)
-  } catch {
-    Alert.alert('Could not download', 'The file could not be saved. Try again.')
-  }
-})
+/** Shows an alert and waits until it closes, since iOS opens no share sheet over one. */
+function alertAndWait(title: string, message: string) {
+  return new Promise<void>((resolve) => {
+    Alert.alert(title, message, [{ text: 'OK', onPress: () => resolve() }], { onDismiss: () => resolve() })
+  })
+}
 
 function LoadingView({ colors }: { colors: Colors }) {
   const insets = useSafeAreaInsets()
@@ -223,6 +222,23 @@ function AppShell() {
         }
       }),
     [commitAndDrain],
+  )
+
+  /** Downloads each file in turn, since iOS refuses a second share sheet; tapping one again while it waits does nothing. */
+  const downloadFile = useMemo(
+    () =>
+      inTurn(async (url: string) => {
+        const download = nativeDownloadUrl(url)
+        if (!download) return openExternal(url)
+        try {
+          await shareDownload(download)
+        } catch (error) {
+          const reason = downloadFailure(error)
+          webView.current?.injectJavaScript(nativeDownloadFailedScript(reason))
+          await alertAndWait(DOWNLOAD_FAILURES[reason].title, DOWNLOAD_FAILURES[reason].message)
+        }
+      }),
+    [],
   )
 
   /** Settles an answer on the first page that loads after its form post: spends it, or says the server refused it. */
@@ -345,12 +361,16 @@ function AppShell() {
             platform: Platform.OS,
             loading: nativeEvent.loading,
             url: nativeEvent.url,
-            previousUrl: mainFrameUrl.current,
+            // The document on screen: a load start since then has not shown its own.
+            previousUrl: beforeLoadStart.current ? beforeLoadStart.current.url : mainFrameUrl.current,
             navigationType: nativeEvent.navigationType,
           }
           mainFrameUrl.current = nativeEvent.url
           // A history change has no load finish to wait for, so it must not cancel the one a loading page has scheduled.
-          if (isHistoryOnlyStart(start)) return commit(webNavigationChanged(shellRef.current, start.url))
+          if (isHistoryOnlyStart(start)) {
+            beforeLoadStart.current = documentMoved(beforeLoadStart.current, start.url)
+            return commit(webNavigationChanged(shellRef.current, start.url))
+          }
           beforeLoadStart.current = documentBeforeLoadStart(beforeLoadStart.current, shellRef.current, start.previousUrl)
           cancelScheduledDrain()
           commit(webNavigationStarted(shellRef.current))
@@ -386,10 +406,11 @@ function AppShell() {
         }}
         onOpenWindow={({ nativeEvent }) => openWindow(nativeEvent.targetUrl)}
         onFileDownload={({ nativeEvent }) => {
-          // Only a download that cut a load start short has one to undo; a finish or remount clears it.
-          const before = beforeLoadStart.current
-          beforeLoadStart.current = null
+          // Only a download that cut a load start short has one to undo; a finish or remount clears it. A frame's download
+          // leaves the main document loading, so its start stands.
+          const before = isFrameDownload(nativeEvent.downloadUrl, mainFrameUrl.current) ? null : beforeLoadStart.current
           if (before) {
+            beforeLoadStart.current = null
             mainFrameUrl.current = before.url
             commitAndDrain(webDownloadStarted(shellRef.current, before.state))
           }

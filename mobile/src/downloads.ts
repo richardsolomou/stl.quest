@@ -1,5 +1,35 @@
 import { Directory, File, Paths } from 'expo-file-system'
 import { Share } from 'react-native'
+import type { NativeDownloadFailure } from '../../src/contracts/nativeDownloads.ts'
+
+/** How long a download may bring no data before it counts as stalled; iOS alone would wait a minute. */
+const STALL_SECONDS = 30
+
+/** A download that brought no file, and why. */
+class DownloadFailed extends Error {
+  constructor(readonly reason: NativeDownloadFailure) {
+    super(`Download ${reason}`)
+  }
+}
+
+async function download(url: string, directory: Directory) {
+  const watchdog = new AbortController()
+  let silentSeconds = 0
+  // Counting seconds the app runs, not time passed, so coming back from the background never counts as a stall.
+  const tick = setInterval(() => {
+    silentSeconds += 1
+    if (silentSeconds >= STALL_SECONDS) watchdog.abort()
+  }, 1000)
+  try {
+    return await File.downloadFileAsync(url, directory, { signal: watchdog.signal, onProgress: () => (silentSeconds = 0) })
+  } catch (error) {
+    if (watchdog.signal.aborted) throw new DownloadFailed('stalled')
+    // expo-file-system names a status that is not 2xx only in its message.
+    throw new DownloadFailed(/response has status \d/.test(String(error)) ? 'refused' : 'failed')
+  } finally {
+    clearInterval(tick)
+  }
+}
 
 /**
  * Downloads a file of the app and offers it in the share sheet, where the user saves it to Files or opens it in another
@@ -11,9 +41,23 @@ export async function shareDownload(url: string) {
   const directory = new Directory(Paths.cache, 'downloads', `${Date.now()}`)
   directory.create({ intermediates: true })
   try {
-    const file = await File.downloadFileAsync(url, directory)
+    const file = await download(url, directory)
     await Share.share({ url: file.uri })
   } finally {
     directory.delete()
   }
+}
+
+export function downloadFailure(error: unknown): NativeDownloadFailure {
+  return error instanceof DownloadFailed ? error.reason : 'failed'
+}
+
+/** What the person reads when a download brings no file. */
+export const DOWNLOAD_FAILURES: Record<NativeDownloadFailure, { title: string; message: string }> = {
+  stalled: { title: 'Download stopped', message: 'The file stopped arriving. Check your connection and try again.' },
+  refused: {
+    title: 'Could not download',
+    message: 'STL Quest could not send this file. It may have been removed, or you may need to sign in again.',
+  },
+  failed: { title: 'Could not download', message: 'The file could not be saved. Check your connection and free space, then try again.' },
 }

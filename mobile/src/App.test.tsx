@@ -3,6 +3,7 @@ import { act, createElement, forwardRef, useImperativeHandle, type ReactNode } f
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NATIVE_EVENTS } from '../../src/contracts/nativeBridge.ts'
+import { NATIVE_DOWNLOAD_FAILED } from '../../src/contracts/nativeDownloads.ts'
 import { APP_URL } from './navigation'
 import { PENDING_AUTH_KEY, type PendingNativeAuth } from './nativeAuth'
 
@@ -16,14 +17,21 @@ const native = vi.hoisted(() => {
     },
     injectJavaScript: vi.fn<(script: string) => void>(),
     openAuthSessionAsync: vi.fn<(url: string, redirect: string) => Promise<{ type: string; url?: string }>>(),
-    alert: vi.fn<(title: string, message?: string) => void>(),
+    goBack: vi.fn<() => void>(),
+    alert: vi.fn<(title: string, message?: string, buttons?: { onPress?: () => void }[]) => void>(),
     initialUrl: null as string | null,
+    /** Taps a verified link while the shell runs, and Android's Back, which answers whether the shell took it. */
+    openLink: (_url: string): void => undefined,
+    pressBack: () => false as boolean | null | undefined,
     /** Whether this phone has App Attest, read once when the shell loads, as the real module does. */
     appAttest: true,
     /** What the server is asked, by endpoint, and how it answers a start. */
     posted: [] as { path: string; body: Record<string, unknown> }[],
     startStatus: 200,
     files: new Set<string>(),
+    downloadFileAsync:
+      vi.fn<(url: string, directory: unknown, options: { signal: AbortSignal; onProgress: () => void }) => Promise<{ uri: string }>>(),
+    share: vi.fn<(content: { url: string }) => Promise<unknown>>(),
   }
 })
 
@@ -49,10 +57,14 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async (key: string, value: string) => void native.store.set(key, value),
   deleteItemAsync: async (key: string) => void native.store.delete(key),
 }))
-// No test here downloads; the shell reads only whether its install marker exists.
 vi.mock('expo-file-system', () => ({
-  Paths: { document: 'documents' },
+  Paths: { document: 'documents', cache: 'cache' },
+  Directory: class {
+    create() {}
+    delete() {}
+  },
   File: class {
+    static downloadFileAsync = native.downloadFileAsync
     readonly uri: string
     constructor(...parts: string[]) {
       this.uri = parts.join('/')
@@ -85,17 +97,26 @@ vi.mock('react-native', () => {
   }
   return {
     Alert: { alert: native.alert },
-    BackHandler: { addEventListener: () => ({ remove() {} }) },
+    BackHandler: {
+      addEventListener: (_: string, handler: typeof native.pressBack) => {
+        native.pressBack = handler
+        return { remove() {} }
+      },
+    },
     Animated: { Value, View: passThrough, loop: () => ({ start() {}, stop() {} }), timing: () => ({}) },
     Easing: { bezier: () => () => 0 },
     Image: () => null,
     Linking: {
       getInitialURL: async () => native.initialUrl,
-      addEventListener: () => ({ remove() {} }),
+      addEventListener: (_: string, listener: (event: { url: string }) => void) => {
+        native.openLink = (url) => listener({ url })
+        return { remove() {} }
+      },
       openURL: vi.fn(),
     },
     Platform: { OS: 'ios', Version: '18.2' },
     Pressable: passThrough,
+    Share: { share: native.share },
     StyleSheet: { create: <T,>(styles: T) => styles },
     Text: passThrough,
     View: passThrough,
@@ -109,7 +130,7 @@ vi.mock('react-native-safe-area-context', () => ({
 }))
 vi.mock('react-native-webview', () => ({
   WebView: forwardRef((props: typeof native.webView.props, ref) => {
-    useImperativeHandle(ref, () => ({ injectJavaScript: native.injectJavaScript, stopLoading() {} }))
+    useImperativeHandle(ref, () => ({ injectJavaScript: native.injectJavaScript, goBack: native.goBack, stopLoading() {} }))
     native.webView.props = props
     return null
   }),
@@ -178,7 +199,11 @@ beforeEach(async () => {
   native.injectJavaScript.mockReset()
   native.openAuthSessionAsync.mockReset()
   native.alert.mockReset()
+  native.goBack.mockReset()
   native.initialUrl = null
+  native.downloadFileAsync.mockReset()
+  native.share.mockReset()
+  native.share.mockResolvedValue({})
 })
 
 afterEach(() => act(() => root.unmount()))
@@ -387,5 +412,179 @@ describe('the shell signing in with a provider', () => {
     native.initialUrl = `stlquest://native-auth?${new URLSearchParams({ ...request, requestSignUp: 'false', challenge: 'c'.repeat(43), id: ID, token: TOKEN })}`
     await openShell()
     expect([native.alert.mock.calls, injected(), stored()?.answer]).toEqual([[], [], undefined])
+  })
+})
+
+describe('the shell downloading a file', () => {
+  const FILE = new URL('api/files/r1', APP_URL).href
+  const OTHER = new URL('api/files/r2', APP_URL).href
+  const FARM = new URL('w/farm', APP_URL).href
+  const downloaded = () => native.downloadFileAsync.mock.calls.map(([url]) => url)
+  const failure = (reason: string) => expect.stringMatching(new RegExp(`${NATIVE_DOWNLOAD_FAILED}.*"reason":"${reason}"`))
+
+  /** iOS starting to load `url`, by its web view's own order of events; a download never finishes the load. */
+  const startLoading = (url: string) =>
+    act(() => {
+      native.webView.props.onLoadStart?.({ nativeEvent: { url, loading: true, navigationType: 'click' } })
+      native.webView.props.onNavigationStateChange?.({ url, canGoBack: false } as never)
+    })
+  /** The web view handing over a download, of which it says only the file's address. */
+  const handOver = async (downloadUrl: string) => {
+    act(() => native.webView.props.onFileDownload?.({ nativeEvent: { downloadUrl } }))
+    await settle()
+  }
+  const tapDownload = async (url: string) => {
+    startLoading(url)
+    await handOver(url)
+  }
+  /** A download that waits for the test to end it, or for the shell to stop it. */
+  function holdDownload() {
+    const held = { finish: () => {}, progress: () => {} }
+    native.downloadFileAsync.mockImplementationOnce(
+      (url, _, { signal, onProgress }) =>
+        new Promise((resolve, reject) => {
+          held.finish = () => resolve({ uri: `cache/${url}` })
+          held.progress = onProgress
+          signal.addEventListener('abort', () => reject(new Error('The operation was aborted.')))
+        }),
+    )
+    return held
+  }
+
+  afterEach(() => void vi.useRealTimers())
+
+  it('offers the file in the share sheet and goes back to its page, which opens a link tapped meanwhile', async () => {
+    native.downloadFileAsync.mockResolvedValue({ uri: 'cache/benchy.stl' })
+    await openShell()
+
+    startLoading(FILE)
+    act(() => native.openLink(FARM))
+    expect(injected()).toEqual([])
+    await handOver(FILE)
+
+    expect(downloaded()).toEqual([FILE])
+    expect(native.share.mock.calls).toEqual([[{ url: 'cache/benchy.stl' }]])
+    expect(injected()).toEqual([expect.stringContaining(FARM)])
+  })
+
+  it('goes back to the page when the download was reached through a redirect', async () => {
+    native.downloadFileAsync.mockResolvedValue({ uri: 'cache/benchy.stl' })
+    await openShell()
+
+    startLoading(new URL('files/latest', APP_URL).href)
+    startLoading(FILE)
+    act(() => native.openLink(FARM))
+    await handOver(FILE)
+
+    expect(injected()).toEqual([expect.stringContaining(FARM)])
+  })
+
+  it('downloads several files in turn, and one tapped twice once', async () => {
+    const first = holdDownload()
+    native.downloadFileAsync.mockResolvedValue({ uri: 'cache/second.stl' })
+    await openShell()
+
+    await tapDownload(FILE)
+    await tapDownload(OTHER)
+    await tapDownload(FILE)
+    expect(downloaded()).toEqual([FILE])
+
+    first.finish()
+    await settle()
+    expect(downloaded()).toEqual([FILE, OTHER])
+    expect(native.share).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops a download 30 seconds after its last data, tells the person and the page, then starts the next', async () => {
+    const stalled = holdDownload()
+    native.downloadFileAsync.mockResolvedValue({ uri: 'cache/second.stl' })
+    await openShell()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    await tapDownload(FILE)
+    await tapDownload(OTHER)
+
+    vi.advanceTimersByTime(29_000)
+    stalled.progress()
+    vi.advanceTimersByTime(29_000)
+    await settle()
+    expect(native.alert).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(1_000)
+    await settle()
+    expect(native.alert.mock.calls.map(([title]) => title)).toEqual(['Download stopped'])
+    expect(injected()).toEqual([failure('stalled')])
+    // iOS opens no share sheet over an alert, so the next file waits until it closes.
+    expect(downloaded()).toEqual([FILE])
+
+    native.alert.mock.calls[0]?.[2]?.[0]?.onPress?.()
+    await settle()
+    expect(downloaded()).toEqual([FILE, OTHER])
+    expect(native.share).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['refused', 'Unable to download a file: response has status 404', 'may have been removed'],
+    ['failed', 'Unable to download a file: The Internet connection appears to be offline.', 'Check your connection and free space'],
+  ])('says why a download %s, and tells the page', async (reason, message, hint) => {
+    native.downloadFileAsync.mockRejectedValue(new Error(message))
+    await openShell()
+
+    await tapDownload(FILE)
+
+    expect(native.alert.mock.calls.map(([title, text]) => [title, text])).toEqual([['Could not download', expect.stringContaining(hint)]])
+    expect(injected()).toEqual([failure(reason)])
+  })
+
+  it("keeps a link waiting for the page that loads when a frame's download arrives meanwhile", async () => {
+    native.downloadFileAsync.mockResolvedValue({ uri: 'cache/benchy.stl' })
+    await openShell()
+
+    startLoading(new URL('plan', APP_URL).href)
+    act(() => native.openLink(FARM))
+    await handOver(FILE)
+    expect([downloaded(), injected()]).toEqual([[FILE], []])
+
+    act(() => native.webView.props.onLoad?.({ nativeEvent: { url: new URL('plan', APP_URL).href } }))
+    await settle()
+    expect(injected()).toEqual([expect.stringContaining(FARM)])
+  })
+
+  it('goes back to where the page moved after iOS dropped a load without a word', async () => {
+    native.downloadFileAsync.mockResolvedValue({ uri: 'cache/benchy.stl' })
+    await openShell()
+    await loadPage(FARM)
+
+    // This load start gets no finish and no error, and the page on screen then follows a fragment link.
+    startLoading(new URL('plan', APP_URL).href)
+    startLoading(`${FARM}#printers`)
+    await tapDownload(FILE)
+
+    act(() => native.webView.props.onContentProcessDidTerminate?.({ nativeEvent: {} }))
+    expect((native.webView.props as unknown as { source: { uri: string } }).source.uri).toBe(`${FARM}#printers`)
+  })
+
+  it('keeps a link waiting when a fresh web view, which shows no page yet, starts at the download', async () => {
+    native.downloadFileAsync.mockResolvedValue({ uri: 'cache/benchy.stl' })
+    await openShell()
+
+    startLoading(FILE)
+    act(() => native.webView.props.onContentProcessDidTerminate?.({ nativeEvent: {} }))
+    act(() => native.openLink(FARM))
+    await tapDownload(FILE)
+
+    expect([downloaded(), injected()]).toEqual([[FILE], []])
+  })
+})
+
+describe('Android Back', () => {
+  it('goes back in the page, and leaves the app from its first page and from the error screen', async () => {
+    await openShell()
+    expect([native.pressBack(), native.goBack.mock.calls.length]).toEqual([false, 0])
+
+    act(() => native.webView.props.onNavigationStateChange?.({ url: APP_URL, canGoBack: true } as never))
+    expect([native.pressBack(), native.goBack.mock.calls.length]).toEqual([true, 1])
+
+    act(() => native.webView.props.onError?.({ nativeEvent: {} }))
+    expect([native.pressBack(), native.goBack.mock.calls.length]).toEqual([false, 1])
   })
 })
