@@ -118,8 +118,10 @@ function playIntegrity(log: Log, decode?: (token: string) => Promise<PlayVerdict
   return {
     project,
     verify: async (proof: NativeStartProof, clientData: string) => {
-      // Google documents no shape for a Standard request's token, so only Play decides what one is. The spent nonce,
-      // the rate limit and the body's length cap keep each decode, which spends Play's daily quota, to one real start.
+      // Only Play decides what a token is: Google documents a compact JWE for Classic requests alone, and a Standard
+      // request's token, which the shell sends, has no documented shape and appears to be one base64url value without
+      // dots. The spent nonce, the rate limit and the body's length cap keep each decode, which spends Play's daily
+      // quota, to one real start.
       if (!proof.integrityToken) return false
       const requestHash = createHash('sha256').update(clientData, 'utf8').digest('hex')
       try {

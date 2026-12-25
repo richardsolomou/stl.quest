@@ -31,6 +31,29 @@ export function isNativeAuthNext(value: string) {
   }
 }
 
+/**
+ * The query of a link's `next` that names its intent: the server's single-use record of which account asked for the link.
+ * It travels inside `next` because every shell already carries and proves that field unchanged, so a shell installed
+ * before intents existed needs no update.
+ */
+const NATIVE_AUTH_LINK_QUERY = '__native_auth_link'
+
+/** `next` for a link the page asks the shell for, naming the intent the server gave the page. */
+export function nativeLinkNext(next: string, intent: string) {
+  const target = new URL(next, PROBE_ORIGIN)
+  target.searchParams.set(NATIVE_AUTH_LINK_QUERY, intent)
+  return `${target.pathname}${target.search}${target.hash}`
+}
+
+/** Where a link lands and the intent it names, or null for one a page from before intents asked for. */
+export function readNativeLinkNext(value: string) {
+  const target = new URL(value, PROBE_ORIGIN)
+  const intent = target.searchParams.get(NATIVE_AUTH_LINK_QUERY)
+  if (intent === null) return { next: value, intent }
+  target.searchParams.delete(NATIVE_AUTH_LINK_QUERY)
+  return { next: `${target.pathname}${target.search}${target.hash}`, intent }
+}
+
 /** What a shell may ask the system browser for: a sign-in, or a provider to link to the account its WebView holds. */
 export const NATIVE_AUTH_ACTIONS = ['link', 'sign-in'] as const
 export type NativeAuthAction = (typeof NATIVE_AUTH_ACTIONS)[number]
