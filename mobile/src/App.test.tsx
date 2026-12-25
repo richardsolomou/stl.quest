@@ -55,6 +55,7 @@ vi.mock('expo-secure-store', () => ({
 vi.mock('expo-file-system', () => ({
   Paths: { document: 'documents', cache: 'cache' },
   Directory: class {
+    exists = true
     create() {}
     delete() {}
   },
