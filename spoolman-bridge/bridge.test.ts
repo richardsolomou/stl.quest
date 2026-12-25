@@ -1001,7 +1001,7 @@ describe('sendSlicedFiles', () => {
     expect(told.map((call) => call.at(-1))).toEqual(['5', '6', '5'])
   })
 
-  it('moves on to the next run when STL Quest fails on one', async () => {
+  it.each([409, 500])('moves on to the next run when STL Quest answers %i for one', async (status) => {
     const reader = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const target = href(url)
       if (target.startsWith('http://bambuddy:8000/')) return new Response(file)
@@ -1013,7 +1013,7 @@ describe('sendSlicedFiles', () => {
           ],
         })
       await new Response(init.body).arrayBuffer()
-      return new Response(null, { status: target.includes('run_id=5') ? 500 : 204 })
+      return new Response(null, { status: target.includes('run_id=5') ? status : 204 })
     })
 
     await sendSlicedFiles(bambuddy, runs, new Set(), reader)
@@ -1021,9 +1021,9 @@ describe('sendSlicedFiles', () => {
     expect(calls(reader).filter((call) => call.startsWith('POST'))).toHaveLength(2)
   })
 
-  it('sends a file STL Quest failed on again next poll', async () => {
+  it.each([409, 500])('sends a file STL Quest answered %i for again next poll', async (status) => {
     const skipped = new Set<string>()
-    const reader = fetcher({ upload: 500 })
+    const reader = fetcher({ upload: status })
 
     await sendSlicedFiles(bambuddy, runs, skipped, reader)
     await sendSlicedFiles(bambuddy, runs, skipped, reader)

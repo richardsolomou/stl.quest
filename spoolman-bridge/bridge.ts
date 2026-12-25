@@ -507,6 +507,8 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 /** The most a sliced file may be for STL Quest to take it, as `MAX_SLICED_FILE_BYTES` in STL Quest says. */
 export const MAX_SLICED_FILE_BYTES = 64 * 1024 * 1024
 const SERVER_ERRORS = Array.from({ length: 100 }, (_, index) => 500 + index)
+/** STL Quest failing on a sliced file, or a repeat or move holding a print of its plate, which passes. */
+const RETRYABLE = [409, ...SERVER_ERRORS]
 /** STL Quest refusing a body it cannot take, which sending it again never changes. */
 const REFUSALS = [400, 413, 415, 422]
 /** Sliced files sent a poll at most; each can be tens of MB. */
@@ -545,9 +547,9 @@ export async function sendSlicedFiles(
         // An STL Quest from before this has no such method, and asks again until the run is a day old.
         const told = await stlQuest(config, `${config.slicedUrl}?${new URLSearchParams({ run_id: runId })}`, undefined, fetcher, {
           method: 'DELETE',
-          passed: [404, 405, 409, ...SERVER_ERRORS],
+          passed: [404, 405, ...RETRYABLE],
         })
-        if (told.status === 409 || told.status >= 500) {
+        if (RETRYABLE.includes(told.status)) {
           // Skipped only once STL Quest took it in, since it sends the run's skipped copies back when it does.
           await told.body?.cancel()
           return log(`STL Quest answered ${told.status} for run ${runId} having no sliced file; telling it again next poll`)
@@ -577,12 +579,12 @@ export async function sendSlicedFiles(
     }
     const query = new URLSearchParams({ run_id: runId, ...(printed?.plate_id && { plate: String(printed.plate_id) }) })
     const response = await stlQuest(config, `${config.slicedUrl}?${query}`, file.body, fetcher, {
-      passed: [404, 413, 422, ...SERVER_ERRORS],
+      passed: [404, 413, 422, ...RETRYABLE],
       timeoutMs: SLICED_TIMEOUT_MS,
     })
     if (response.ok) log(`sent the sliced file of run ${runId} to STL Quest`)
     else if (response.status === 404) log(`STL Quest has not received run ${runId} yet; sending its sliced file again next poll`)
-    else if (response.status >= 500) {
+    else if (RETRYABLE.includes(response.status)) {
       // One file failing must not hold back the runs after it.
       await response.body?.cancel()
       log(`STL Quest answered ${response.status} for the sliced file of run ${runId}; sending it again next poll`)
