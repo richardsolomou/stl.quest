@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.50.4
+
+### Patch Changes
+
+- 78a5ded: Finish deleting an account when a store order's model copy for one of its prints begins at the same moment, so that the copy no longer leaves the account half deleted.
+- 4c80207: Keep a model attached to a store order's print when an interrupted copy of the linked model under the same file name stops late, so that the new model's file is never removed with the copy.
+- 59e093c: Make a thumbnail or preview that a full storage allowance refused as soon as it fits, so that a small thumbnail no longer waits until the large preview fits too.
+
 ## 2.50.3
 
 ### Patch Changes
