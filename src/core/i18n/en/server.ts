@@ -23,6 +23,7 @@ export const server = {
     includedStorageFull: (workspaces: string[], limit: number) =>
       `the other owners of ${workspaces.join(', ')} already use included storage for ${limit} workspaces. Move ${workspaces.length === 1 ? 'that workspace' : 'those workspaces'} to other storage first`,
     activeSubscription: 'this user has an active subscription. Cancel it in Stripe first',
+    lastHostedSuperAdmin: 'you are the only super admin, so nobody else could run the service. Make someone else a super admin first',
     lastSuperAdmin: 'you are the only super admin, so nobody else could run this installation. Delete the other users first',
     impersonatedDeletion: 'stop impersonating before deleting an account',
     subscriptionNotCancelled: 'your subscription could not be cancelled, so nothing was deleted. Try again in a few minutes',

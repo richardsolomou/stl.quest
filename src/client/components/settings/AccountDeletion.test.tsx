@@ -26,7 +26,7 @@ const free: Preview = { deletedWorkspaces: ['Solo farm'], blockingWorkspaces: []
 let root: Root | undefined
 let container: HTMLDivElement
 
-async function render(identity: Identity, preview: Preview) {
+async function render(identity: Identity, preview: Preview, hosted = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(accountDeletionPreviewQuery().queryKey, preview)
   container = document.createElement('div')
@@ -35,7 +35,7 @@ async function render(identity: Identity, preview: Preview) {
   await act(async () =>
     root?.render(
       <QueryClientProvider client={client}>
-        <AccountDeletion me={identity} />
+        <AccountDeletion me={identity} hosted={hosted} />
       </QueryClientProvider>,
     ),
   )
@@ -85,11 +85,15 @@ describe('AccountDeletion', () => {
     expect(container.textContent).toContain('Owner farm and Club farm')
   })
 
-  it('asks the only super admin to hand over administration instead of offering the button', async () => {
-    await render(me, { ...free, lastSuperAdmin: true })
+  it.each([
+    ['a self-hosted install', 'delete the other users', false, 'Delete the other users under Super admin → Users first.'],
+    ['the hosted service', 'appoint another', true, 'Make someone else a super admin under Super admin → Users first.'],
+  ])('asks the only super admin of %s to %s instead of offering the button', async (_, __, hosted, first) => {
+    await render(me, { ...free, lastSuperAdmin: true }, hosted)
 
     expect(buttonNamed('Delete account')).toBeUndefined()
     expect(container.textContent).toContain('only super admin')
+    expect(container.textContent).toContain(first)
   })
 
   it('offers no deletion while a super admin impersonates the account', async () => {

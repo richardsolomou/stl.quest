@@ -13,7 +13,7 @@ export type Policy = 'privacy' | 'terms' | 'deletion'
 const policies: Record<Policy, { title: string; effective: string; introduction: string; sections: Section[] }> = {
   privacy: {
     title: 'Privacy Policy',
-    effective: '19 December 2026',
+    effective: '25 December 2026',
     introduction:
       'This policy explains what information STL Quest collects when you use the hosted service or visit the website at stl.quest, why it is collected, and the choices available to you. Self-hosted installations are operated by their respective administrators and are not covered by this policy.',
     sections: [
@@ -25,7 +25,7 @@ const policies: Record<Policy, { title: string; effective: string; introduction:
         items: [
           'Authentication and security information, including sessions, IP addresses, browser details, linked sign-in methods, and two-factor authentication settings.',
           'Subscription information, including your plan, subscription status, billing period, and identifiers used to link your account with Stripe. Stripe handles payment details, Checkout, invoices, and the billing portal.',
-          'Technical and usage information, including pages viewed, interactions, device and browser details, screen size, performance data, logs, and errors.',
+          'Technical and usage information, including pages viewed, interactions, device and browser details, screen size, performance data, logs, and errors. PostHog, our analytics provider, derives an approximate location (country, region, and city) from the IP address each event arrives from.',
           'Application product events use a random internal user ID and do not include model files, request names or notes, filenames, email addresses, user names, storage credentials, or other workspace content. Error reports may include messages, stack traces, source paths, page URLs, and limited operation context.',
           'Session replays and heatmaps. Form inputs are masked; requester names, email addresses, and profile images are excluded from application recordings. Website analytics are configured without persistent person profiles.',
           'Information you send when requesting support or otherwise contacting us.',
