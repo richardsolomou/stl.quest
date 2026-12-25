@@ -49,6 +49,7 @@ import {
   leftTheApp,
   nativeDownloadUrl,
   requestDecision,
+  requestedDownload,
 } from './src/navigation'
 import { tapOnce } from './src/notifications'
 import { answerPushMessage, openTappedNotices, showNoticesInTheForeground } from './src/pushDevice'
@@ -366,6 +367,8 @@ function AppShell() {
           if (classifyNavigation(nativeEvent.url).kind !== 'internal') return
           const request = parseAuthSessionMessage(nativeEvent.data)
           if (request) return void openAuthSession(request)
+          const download = requestedDownload(nativeEvent.data)
+          if (download) return void downloadFile(download)
           answerPushMessage(nativeEvent.url, nativeEvent.data, (script) => webView.current?.injectJavaScript(script))
         }}
         onError={failWebLoad}

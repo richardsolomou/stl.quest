@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest'
-import { requestCoverHref, requestDownloadHref, requestMeshDownloadHref, requestModelHref, requestThumbnailHref } from './boardDownload'
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nativeUserAgent, type NativeCapability } from '../contracts/nativeBridge'
+import {
+  startDownload,
+  requestCoverHref,
+  requestDownloadHref,
+  requestMeshDownloadHref,
+  requestModelHref,
+  requestThumbnailHref,
+} from './boardDownload'
 
 const print = (id: string, updatedAt = 1700) => ({ id, updatedAt })
 
@@ -36,5 +45,46 @@ describe('stored asset urls', () => {
   it('moves every url when the stored model is replaced', () => {
     expect(requestThumbnailHref(print('abc', 1800))).not.toBe(requestThumbnailHref(print('abc', 1700)))
     expect(requestModelHref(print('abc', 1800), false)).not.toBe(requestModelHref(print('abc', 1700), false))
+  })
+})
+
+describe('starting a download', () => {
+  const browserAgent = navigator.userAgent
+
+  /** Starts a download, in a shell with `capabilities` or in a browser, and says who was asked for the file. */
+  function start(capabilities?: NativeCapability[]) {
+    const posted: unknown[] = []
+    const opened: string[] = []
+    if (capabilities) {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+        `${browserAgent} ${nativeUserAgent({ version: '1.0.0', platform: 'ios', capabilities })}`,
+      )
+      window.ReactNativeWebView = { postMessage: (sent) => posted.push(JSON.parse(sent)) }
+    }
+    const click = (event: Event) => {
+      event.preventDefault()
+      opened.push((event.target as HTMLAnchorElement).href)
+    }
+    document.addEventListener('click', click)
+    startDownload('/api/files/abc?v=1700')
+    document.removeEventListener('click', click)
+    return { posted, opened, left: document.querySelectorAll('a').length }
+  }
+  const FILE = new URL('/api/files/abc?v=1700', window.location.href).href
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    delete window.ReactNativeWebView
+  })
+
+  it('asks a shell that downloads files itself, and opens nothing', () => {
+    expect(start(['push', 'download'])).toEqual({ posted: [{ type: 'download', url: FILE }], opened: [], left: 0 })
+  })
+
+  it.each([
+    ['an ordinary browser', undefined],
+    ['a shell from before downloads', ['push'] as NativeCapability[]],
+  ])('clicks a download link in %s', (_, capabilities) => {
+    expect(start(capabilities)).toEqual({ posted: [], opened: [FILE], left: 0 })
   })
 })

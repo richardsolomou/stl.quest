@@ -12,6 +12,11 @@ export const SHELL_CAPABILITIES: readonly NativeCapability[] = ['push', 'push-qu
  */
 export function shellUserAgent(platform: string, version: string, verifiedAuth: boolean) {
   if (!NATIVE_PLATFORMS.includes(platform as NativePlatform)) throw new Error(`The STL Quest app does not run on ${platform}.`)
-  const capabilities: readonly NativeCapability[] = verifiedAuth ? ['verified-auth-session', ...SHELL_CAPABILITIES] : SHELL_CAPABILITIES
+  const capabilities: NativeCapability[] = [
+    ...(verifiedAuth ? (['verified-auth-session'] as const) : []),
+    ...SHELL_CAPABILITIES,
+    // Android's web view hands its downloads to the system's download manager itself, once each.
+    ...(platform === 'ios' ? (['download'] as const) : []),
+  ]
   return nativeUserAgent({ version, platform: platform as NativePlatform, capabilities })
 }

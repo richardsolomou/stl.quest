@@ -24,6 +24,9 @@ const native = vi.hoisted(() => {
     posted: [] as { path: string; body: Record<string, unknown> }[],
     startStatus: 200,
     files: new Set<string>(),
+    downloadFileAsync:
+      vi.fn<(url: string, directory: unknown, options: { signal: AbortSignal; onProgress: () => void }) => Promise<{ uri: string }>>(),
+    share: vi.fn<(content: { url: string }) => Promise<unknown>>(),
   }
 })
 
@@ -49,10 +52,14 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async (key: string, value: string) => void native.store.set(key, value),
   deleteItemAsync: async (key: string) => void native.store.delete(key),
 }))
-// No test here downloads; the shell reads only whether its install marker exists.
 vi.mock('expo-file-system', () => ({
-  Paths: { document: 'documents' },
+  Paths: { document: 'documents', cache: 'cache' },
+  Directory: class {
+    create() {}
+    delete() {}
+  },
   File: class {
+    static downloadFileAsync = native.downloadFileAsync
     readonly uri: string
     constructor(...parts: string[]) {
       this.uri = parts.join('/')
@@ -96,6 +103,7 @@ vi.mock('react-native', () => {
     },
     Platform: { OS: 'ios', Version: '18.2' },
     Pressable: passThrough,
+    Share: { share: native.share },
     StyleSheet: { create: <T,>(styles: T) => styles },
     Text: passThrough,
     View: passThrough,
@@ -179,6 +187,9 @@ beforeEach(async () => {
   native.openAuthSessionAsync.mockReset()
   native.alert.mockReset()
   native.initialUrl = null
+  native.downloadFileAsync.mockReset()
+  native.share.mockReset()
+  native.share.mockResolvedValue({})
 })
 
 afterEach(() => act(() => root.unmount()))
@@ -269,6 +280,22 @@ describe('the shell signing in with a provider', () => {
     await openShell()
     await askForProvider('https://evil.example/')
     expect([native.posted, native.openAuthSessionAsync.mock.calls, stored(), injected()]).toEqual([[], [], undefined, []])
+  })
+
+  it("downloads a file the page asks for, but only from the app's own pages and server", async () => {
+    native.downloadFileAsync.mockResolvedValue({ uri: 'cache/benchy.stl' })
+    await openShell()
+    const ask = async (url: string, from = APP_URL) => {
+      act(() => native.webView.props.onMessage?.({ nativeEvent: { url: from, data: JSON.stringify({ type: 'download', url }) } }))
+      await settle()
+    }
+    const file = new URL('api/files/r1', APP_URL).href
+
+    await ask(file)
+    await ask(file, 'https://example.com/')
+    await ask('https://example.com/file.stl')
+
+    expect(native.downloadFileAsync.mock.calls.map(([url]) => url)).toEqual([file])
   })
 
   it('offers no provider and opens no sign-in on a phone without App Attest', async () => {

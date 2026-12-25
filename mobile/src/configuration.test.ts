@@ -1,7 +1,7 @@
 import type { ExpoConfig } from 'expo/config'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mobileAppId } from '../../src/contracts/appLinks.ts'
-import resolveConfig from '../app.config.ts'
+import resolveConfig, { withDownloadsOnOldAndroid } from '../app.config.ts'
 import appConfig from '../app.json'
 import packageMetadata from '../package.json'
 
@@ -56,6 +56,21 @@ describe('mobile application configuration', () => {
 
   it('takes its store version from the package, which a @stl.quest/mobile changeset bumps', () => {
     expect(appConfig.expo).not.toHaveProperty('version')
+  })
+
+  it('asks for storage only on Android 9 and older, which cannot save a download without it', async () => {
+    const { mods } = withDownloadsOnOldAndroid({ name: 'STL Quest', slug: 'stl-quest' }) as ExpoConfig & {
+      mods: { android: { manifest: (mod: unknown) => Promise<{ modResults: { manifest: Record<string, unknown> } }> } }
+    }
+    // A library's own request covers later versions too, which must not survive beside the app's.
+    const library = { $: { 'android:name': 'android.permission.WRITE_EXTERNAL_STORAGE', 'android:maxSdkVersion': '32' } }
+    const manifest = { $: {}, 'uses-permission': [library] }
+    const written = await mods.android.manifest({ modRequest: {}, modResults: { manifest } })
+
+    expect(written.modResults.manifest['uses-permission']).toEqual([
+      { $: { 'android:name': 'android.permission.WRITE_EXTERNAL_STORAGE', 'android:maxSdkVersion': '28', 'tools:node': 'replace' } },
+    ])
+    expect(appConfig.expo.android.blockedPermissions).not.toContain('android.permission.WRITE_EXTERNAL_STORAGE')
   })
 
   it("explains the camera, which iOS's file picker offers for an upload and closes the app over without a reason", () => {

@@ -1,3 +1,5 @@
+import { parseNativeDownload } from '../../src/contracts/nativeBridge.ts'
+
 /**
  * The one server this shell shows, as an origin and base path. Release 1 shows the hosted service; a development build can
  * point at another server with `EXPO_PUBLIC_APP_URL`, such as `http://10.0.2.2:3000/` from the Android emulator.
@@ -64,6 +66,12 @@ export function leftTheApp(url: string, appUrl = APP_URL) {
 export function nativeDownloadUrl(url: string, appUrl = APP_URL) {
   const decision = classifyNavigation(url, appUrl)
   return decision.kind === 'internal' ? decision.url : null
+}
+
+/** The file of the app a page's message asks for, or null for any other message or address. */
+export function requestedDownload(message: string, appUrl = APP_URL) {
+  const asked = parseNativeDownload(message)
+  return asked && nativeDownloadUrl(asked.url, appUrl)
 }
 
 type ExternalOpenStrategy = 'system' | 'in-app-browser'

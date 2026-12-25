@@ -5,6 +5,7 @@ import {
   NATIVE_PLATFORMS,
   nativePlatformFromUserAgent,
   nativeUserAgent,
+  parseNativeDownload,
   parseNativeMessage,
   parseNativePushAnswer,
   parseNativeUserAgent,
@@ -149,4 +150,18 @@ describe('the messages between the page and the shell', () => {
   it('reads any answer from a shell that names no questions', () => {
     expect(parseNativePushAnswer({ status: 'denied' }, undefined)).toEqual({ status: 'denied' })
   })
+})
+
+describe('asking the shell for a download', () => {
+  it('reads an address as long as the largest batch names', () => {
+    const url = `https://stl.quest/api/files/batch?${Array.from({ length: 250 }, () => `id=${crypto.randomUUID()}`).join('&')}`
+    expect(parseNativeDownload(JSON.stringify({ type: 'download', url }))).toEqual({ type: 'download', url })
+  })
+
+  it.each(['', '[]', 'null', '{"type":"download"}', '{"type":"download","url":1}', '{"type":"push-token","prompt":true}'])(
+    'reads none from %j',
+    (raw) => {
+      expect(parseNativeDownload(raw)).toBeNull()
+    },
+  )
 })
