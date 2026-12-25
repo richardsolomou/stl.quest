@@ -16,6 +16,7 @@ import type {
   Identity,
   NewPrintRequest,
   Notifier,
+  OperationPayload,
   PendingOperation,
   PrintGroup,
   PrintRequest,
@@ -336,6 +337,14 @@ function isEstimateWorker(value: unknown) {
 /** Refuses anyone but a slicer worker; outside the class, so the guard on its methods never wraps it. */
 function requireEstimateWorker(identity: Identity, forbidden: string) {
   if (!identity.estimateWorker) throw new Response(forbidden, { status: 403 })
+}
+
+/** The stored files an operation reads, writes or moves. */
+function operationPaths(payload: OperationPayload) {
+  if (payload.kind === 'delete') return payload.assets.flatMap(({ originalPath, trashPath }) => [originalPath, trashPath])
+  const replaced =
+    payload.kind === 'attach' ? (payload.replaced ?? []).flatMap(({ originalPath, trashPath }) => [originalPath, trashPath]) : []
+  return [payload.destinationPath, ...('sourcePath' in payload ? [payload.sourcePath] : []), ...replaced]
 }
 
 /** The latest run of each store model copy in this process, whichever of its services started it. */
@@ -1534,8 +1543,8 @@ export class STLQuestService {
       } catch (error) {
         if (!(error instanceof Response) || error.status !== 409 || attempt === 10) throw error
         const pending = (await this.repository.listOperations()).filter(({ payload }) => payload.requestId === id)
+        // With nothing pending, a copy finished by itself since, and the deletion runs again.
         if (pending.some(({ payload }) => payload.kind !== 'copyModel')) throw error
-        // With nothing pending, the copy finished by itself since.
         for (const copy of pending) await this.endCopy(copy.id, copy.payload as CopyModelOperation)
       }
     }
@@ -1774,27 +1783,21 @@ export class STLQuestService {
   }
 
   /**
-   * Removes a model copy its request did not take. A copy the request points at stays: the sweep can resume a copy
-   * still running elsewhere, and whichever finishes first attaches the same file the other would remove.
+   * Removes a model copy its request did not take, unless something else uses the file: the request, or any other pending
+   * operation, since the run that took the copy and a model attached under the same name write to the same key. A run still
+   * holding its copy passes the copy's `id`, so its own journal row does not count.
    */
-  private async dropModelCopy({ requestId, destinationPath }: CopyModelOperation) {
+  private async dropModelCopy({ requestId, destinationPath }: CopyModelOperation, id?: string) {
+    // The journal before the request, so an operation that finishes in between shows up as the request's file.
+    const operations = await this.repository.listOperations()
+    if (operations.some((operation) => operation.id !== id && operationPaths(operation.payload).includes(destinationPath))) return
     if ((await this.repository.getRequest(requestId))?.filePath === destinationPath) return
     await this.assets.remove(destinationPath).catch(() => undefined)
   }
 
-  /** Ends a copy whose request is being deleted. A run still writing it loses its claim, stops, and calls `leaveCopy`. */
+  /** Ends a copy whose request is being deleted. A run still writing it loses its claim, stops, and drops the file too. */
   private async endCopy(id: string, payload: CopyModelOperation) {
     await this.repository.abandonOperation(id)
-    await this.dropModelCopy(payload)
-  }
-
-  /**
-   * What a run does with a copy that is no longer its own. The file belongs to the run that took the copy, or to the
-   * request once that run finished; with neither, an account deletion ended the copy, and the file goes.
-   */
-  private async leaveCopy(payload: CopyModelOperation) {
-    const copies = (await this.repository.listOperations()).map((operation) => operation.payload)
-    if (copies.some((copy) => copy.kind === 'copyModel' && copy.destinationPath === payload.destinationPath)) return
     await this.dropModelCopy(payload)
   }
 
@@ -2006,19 +2009,19 @@ export class STLQuestService {
           await this.assertAssetsMutable()
           await this.copyAsset(operation.payload.sourcePath, operation.payload.destinationPath, hold)
         } catch (error) {
-          if (!(await hold.release())) return await this.leaveCopy(operation.payload)
+          if (!(await hold.release())) return await this.dropModelCopy(operation.payload)
           // Dropping the copy frees the request, which waits for the next model its product links. A model whose request
           // was deleted meanwhile is expected; anything else is reported.
-          await this.dropModelCopy(operation.payload)
+          await this.dropModelCopy(operation.payload, operation.id)
           await this.repository.abandonOperation(operation.id)
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.telemetry.exception(error, { source: 'store_model_copy' })
           return
         }
-        if (!(await hold.release())) return await this.leaveCopy(operation.payload)
+        if (!(await hold.release())) return await this.dropModelCopy(operation.payload)
         await this.repository.markOperationAssetsMoved(operation.id)
       }
       const copied = await this.repository.completeCopyModelOperation(operation.id, operation.payload)
-      if (!copied) await this.dropModelCopy(operation.payload)
+      if (!copied) await this.dropModelCopy(operation.payload, operation.id)
       await this.repository.finishOperation(operation.id)
       return copied ? operation.payload.requestId : undefined
     }
