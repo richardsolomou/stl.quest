@@ -93,8 +93,8 @@ Content rating: Everyone / 4+. No ads, chat, gambling, purchases, or public cont
 ### Review access
 
 1. Create two production review accounts on `https://stl.quest`, each with a verified email and password and two-factor off. Keep their credentials only in App Store Connect and Play Console App access, never in the repository, a ticket, or a pull request.
-2. In its workspace, add one resin and one filament printer from the catalogue, a few materials with prices, and five requests: two waiting in the queue, one printing, one ready with a quote, and one finished in the archive. Invite the second review account as a member with one request of its own, so the reviewer can see both roles.
-3. Sign in with both just before each submission, and keep both accounts active until review and any appeal finish. If a reviewer deleted the second account, create it again and add its request before an appeal or a resubmission.
+2. In the first account's workspace, add one resin and one filament printer from the catalogue, a few materials with prices, and five requests: two waiting in the queue, one printing, one ready with a quote, and one finished in the archive. Invite the second review account as a member with one request of its own, so the reviewer can see both roles.
+3. Sign in with both just before each submission, and keep both accounts active until review and any appeal finish. If a reviewer deleted the second account, create it again, invite it to the first account's workspace, and add its request before an appeal or a resubmission.
 4. Review notes:
    - Sign in with the review credentials. The board opens on the demo workspace; open a request to see its copies, quote, and model preview.
    - The app is the hosted STL Quest web app in a native shell, signed in to `https://stl.quest`. List the native features the build ships, such as verified links and system-browser sign-in.

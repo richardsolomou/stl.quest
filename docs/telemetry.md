@@ -204,7 +204,7 @@ The subscription events come from the hosted service only, and use the ID of the
 
 `request_form_settings_saved` describes the public form's settings by what is turned on and how many sites may embed it; the price note, the colour, and the sites are never sent. `query_load_failed` records that a page could not load some of its data, by the fixed name of the read, once until it loads again; an answer that refuses the read, such as a signed-out session, sends nothing.
 
-STL Quest also records page navigation and the browser, operating system, and screen size reported by the PostHog library. Every browser event carries `app_platform`: `web` in an ordinary browser, or `ios` or `android` inside the STL Quest mobile app, so app and browser usage can be compared.
+STL Quest also records page navigation and the browser, operating system, and screen size reported by the PostHog library. Every browser event carries `app_platform`: `web` in an ordinary browser, or `ios` or `android` inside the STL Quest mobile app, so app and browser usage can be compared. PostHog also derives an approximate location (country, region, and city) from the IP address each event arrives from; the `/t` route passes the client's address on for this.
 
 Automatic interaction capture (`$autocapture`) records clicks, form submissions, and field changes as structural events: tag name, CSS classes, and position in the page. Element text content and attribute values are masked, so button labels and `data-*` attributes carrying request or workspace content are never sent. Links are the one exception: their `href` is still captured, the same in-app URLs already sent with page navigation.
 

@@ -1865,7 +1865,14 @@ describe('app initialization', () => {
     expect(admin.identity.superAdmin).toBe(true)
 
     expect(await instance.accountDeletionPreview(adminHeaders)).toMatchObject({ lastSuperAdmin: true })
-    await expect(instance.deleteOwnAccount(adminHeaders)).rejects.toMatchObject({ status: 409 })
+    const refusal = async () => {
+      const response = await instance.deleteOwnAccount(adminHeaders).catch((error: unknown) => error)
+      return response instanceof Response ? { status: response.status, message: await response.text() } : response
+    }
+    expect(await refusal()).toEqual({ status: 409, message: expect.stringContaining('Delete the other users first') })
+    vi.stubEnv('STLQUEST_HOSTED', 'true')
+    expect(await refusal()).toEqual({ status: 409, message: expect.stringContaining('Make someone else a super admin first') })
+    vi.stubEnv('STLQUEST_HOSTED', 'false')
 
     expect(await instance.repository.listAccounts()).toContainEqual(expect.objectContaining({ id: admin.identity.id, role: 'super_admin' }))
     expect(await instance.auth.api.getSession({ headers: adminHeaders })).toMatchObject({ user: { id: admin.identity.id } })

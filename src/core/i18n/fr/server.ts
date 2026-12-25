@@ -25,6 +25,8 @@ export const server: typeof en = {
     includedStorageFull: (workspaces, limit) =>
       `les autres propriétaires de ${workspaces.join(', ')} utilisent déjà le stockage inclus pour ${limit} espaces de travail. Déplacez d’abord ${workspaces.length <= 1 ? 'cet espace de travail' : 'ces espaces de travail'} vers un autre stockage`,
     activeSubscription: 'cet utilisateur a un abonnement actif. Résiliez-le d’abord dans Stripe',
+    lastHostedSuperAdmin:
+      'vous êtes le seul super administrateur : personne d’autre ne pourrait gérer le service. Nommez d’abord un autre super administrateur',
     lastSuperAdmin:
       'vous êtes le seul super administrateur : personne d’autre ne pourrait gérer cette installation. Supprimez d’abord les autres utilisateurs',
     impersonatedDeletion: 'arrêtez l’usurpation d’identité avant de supprimer un compte',

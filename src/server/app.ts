@@ -791,6 +791,12 @@ async function createApp() {
     const isLastSuperAdmin = async (self: Identity) =>
       leavesNoSuperAdmin(Boolean(self.superAdmin), await repository!.otherAccountCounts(self.id))
 
+    /** What the only super admin does first: the hosted service appoints another, since its users are not theirs to delete. */
+    const lastSuperAdminRefusal = () => {
+      const { lastHostedSuperAdmin, lastSuperAdmin } = serverMessages().server.account
+      return hostedDeployment() ? lastHostedSuperAdmin : lastSuperAdmin
+    }
+
     const accountDeletionPreview = async (headers: Headers) => {
       const self = await requireIdentity(headers)
       const { blocking, removed } = accountDeletionWorkspaces(await repository!.listOwnedWorkspaces(self.id))
@@ -820,7 +826,7 @@ async function createApp() {
     const deleteOwnAccount = async (headers: Headers) => {
       const self = await requireIdentity(headers)
       if (self.impersonatedBy) throw new Response(serverMessages().server.account.impersonatedDeletion, { status: 403 })
-      if (await isLastSuperAdmin(self)) throw new Response(serverMessages().server.account.lastSuperAdmin, { status: 409 })
+      if (await isLastSuperAdmin(self)) throw new Response(lastSuperAdminRefusal(), { status: 409 })
       const removed = await accountDeletionPlan(self.id, { cancelsSubscription: true })
       await revokeAppleGrant(self.id)
       await cancelSubscriptionsNow(self.id)
@@ -842,7 +848,7 @@ async function createApp() {
       const { internalAdapter } = await auth.$context
       try {
         if (leavesNoSuperAdmin(superAdmin, await repository!.otherAccountCounts(userId))) {
-          throw new Response(serverMessages().server.account.lastSuperAdmin, { status: 409 })
+          throw new Response(lastSuperAdminRefusal(), { status: 409 })
         }
         const removed = await accountDeletionPlan(userId, { cancelsSubscription: true })
         await cancelSubscriptionsNow(userId)

@@ -18,7 +18,7 @@ import { SettingsSection } from './SettingsLayout'
 const sameEmail = (typed: string, email: string) => typed.trim().toLowerCase() === email.toLowerCase()
 
 /** Lets a signed-in user delete their own account, after showing what blocks it or goes with it. */
-export function AccountDeletion({ me }: { me: Identity }) {
+export function AccountDeletion({ me, hosted }: { me: Identity; hosted: boolean }) {
   const { t, locale } = useI18n()
   const copy = t.account.deletion
   const posthog = usePostHog()
@@ -50,7 +50,7 @@ export function AccountDeletion({ me }: { me: Identity }) {
           onRetry={() => void preview.refetch()}
         />
       ) : preview.data.lastSuperAdmin ? (
-        <Blocked heading={copy.heading} reason={copy.lastSuperAdmin} />
+        <Blocked heading={copy.heading} reason={hosted ? copy.lastHostedSuperAdmin : copy.lastSuperAdmin} />
       ) : blocked ? (
         <Blocked heading={copy.heading} reason={copy.blocked(names(preview.data.blockingWorkspaces))} />
       ) : (

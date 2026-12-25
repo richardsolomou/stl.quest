@@ -178,7 +178,7 @@ export function AccountPane({ me }: { me: Identity }) {
           ))}
         </div>
       </SettingsSection>
-      <AccountDeletion me={me} />
+      <AccountDeletion me={me} hosted={session.hosted} />
       {editingProfile && (
         <DialogShell title={profile.title} onClose={() => setEditingProfile(false)}>
           <AccountProfileForm
