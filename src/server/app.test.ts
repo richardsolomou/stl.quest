@@ -1355,6 +1355,54 @@ describe('app initialization', () => {
     expect(await instance.repository.workspaceById(primary.workspace.id)).toBeDefined()
   })
 
+  it('makes a print’s refused files again only once the managed workspace has room for them', async () => {
+    temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-full-managed-storage-'))
+    vi.stubEnv('DATA_DIR', path.join(temporary, 'data'))
+    vi.stubEnv('PRINTS_DIR', path.join(temporary, 'prints'))
+    await stubManagedStorage()
+    const { S3AssetStore } = await import('../adapters/s3')
+    const { MANAGED_STORAGE_QUOTA_BYTES } = await import('./managedStorage')
+    const usage = { files: 1, folders: 0, bytes: MANAGED_STORAGE_QUOTA_BYTES, entries: [], truncated: false }
+    vi.spyOn(S3AssetStore.prototype, 'inventory').mockResolvedValue(usage)
+    vi.spyOn(S3AssetStore.prototype, 'removeEmptyDirectory').mockResolvedValue(true)
+    const model = 'solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 9 0 0\nvertex 0 9 0\nendloop\nendfacet\nendsolid a\n'
+    const read = vi
+      .spyOn(S3AssetStore.prototype, 'read')
+      .mockImplementation(async () => ({ stream: new Blob([model]).stream(), size: model.length }))
+    const { app } = await import('./app')
+    const instance = await app()
+    const headers = await signUp(instance, 'full-owner@example.com', 'Owner')
+    const { id: workspaceId, slug } = await instance.createWorkspace(headers, 'Full farm')
+    const { encryptSetting } = await import('./integrations')
+    const repository = await instance.repository.scoped(workspaceId)
+    const ownerUserId = (await repository.workspaceOwnerId())!
+    await repository.setSettings({ storageEncrypted: encryptSetting({ adapter: 'managed' }) }, ['storage'])
+    await repository.claimManagedStorage(ownerUserId, 1)
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const runtime = await instance.workspace(headers, slug)
+      expect(runtime.storageReady).toBe(true)
+      const id = await repository.createRequest({ name: 'A', fileName: 'a.stl', filePath: 'models/a.stl', quantity: 1, ownerUserId })
+      await runtime.assetQueue.enqueue(id)
+      await runtime.assetQueue.idle()
+      expect(read).toHaveBeenCalledTimes(1)
+
+      const swept = vi.spyOn(runtime.assetQueue, 'recoverStorageFailures')
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      await vi.waitFor(() => expect(swept).toHaveBeenCalled())
+      await swept.mock.results[0]!.value
+      await runtime.assetQueue.idle()
+      expect(read).toHaveBeenCalledTimes(1)
+
+      await repository.reconcileManagedStorageUsage(0)
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      await vi.waitFor(async () => expect(await repository.getRequest(id)).toMatchObject({ hasThumbnail: true }))
+      expect(read).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('frees the owner included storage usage when a managed workspace is deleted', async () => {
     temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stlquest-app-delete-managed-usage-'))
     vi.stubEnv('DATA_DIR', path.join(temporary, 'data'))

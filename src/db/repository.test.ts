@@ -1184,6 +1184,52 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([ids[0]])
   })
 
+  it('lists prints a full allowance refused only as far as all their refused writes fit in the room', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const failed = async (name: string, required: { geometry?: number; thumbnail?: number }) => {
+      const id = await repository.createRequest({
+        name,
+        fileName: `${name}.stl`,
+        filePath: `todo/${name}.stl`,
+        quantity: 1,
+        ownerUserId: 'maker',
+      })
+      vi.advanceTimersByTime(1_000)
+      await repository.startAssetGeneration(id, ['geometry', 'thumbnail'])
+      for (const stage of ['geometry', 'thumbnail'] as const)
+        await repository.finishAssetGeneration(id, stage, {
+          status: 'failed',
+          error: 'full',
+          failureKind: 'storage',
+          requiredBytes: required[stage],
+        })
+      return id
+    }
+    try {
+      const large = await failed('Large', { geometry: 900, thumbnail: 100 })
+      const small = await failed('Small', { thumbnail: 200 })
+      const fault = await failed('Fault', {})
+
+      expect(await repository.storageFailedAssetGenerationRequests(10, 0)).toEqual([fault])
+      expect(await repository.storageFailedAssetGenerationRequests(10, 999)).toEqual([small, fault])
+      expect(await repository.storageFailedAssetGenerationRequests(10, 1_199)).toEqual([large, fault])
+      expect(await repository.storageFailedAssetGenerationRequests(10, 1_200)).toEqual([large, small, fault])
+      expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([large, small, fault])
+
+      await repository.requeueStorageFailedAssetGeneration()
+      // A stage that names no bytes failed on storage itself, so it is queued again whatever its print's other files need.
+      const requeued = async (id: string) =>
+        (await repository.assetGenerationJobs(id))
+          .filter((job) => job.stage !== 'preview' && job.status === 'pending')
+          .map((job) => job.stage)
+      expect(await requeued(large)).toEqual([])
+      expect(await requeued(small)).toEqual(['geometry'])
+      expect(await requeued(fault)).toEqual(['geometry', 'thumbnail'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('pages asset generation candidates by request id', async () => {
     const ids = await Promise.all(
       ['One', 'Two', 'Three'].map(
@@ -3595,7 +3641,7 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     const database = createDatabase(':memory:')
     const migrated = await DrizzleRepository.create(database)
 
-    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 78 })
+    expect(await database.get(drizzleSql`SELECT count(*) count FROM __drizzle_migrations`)).toEqual({ count: 79 })
     await migrated.close()
   })
 

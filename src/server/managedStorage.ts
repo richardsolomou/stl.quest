@@ -51,6 +51,25 @@ export function reportStorageLimit(
   telemetry?.capture(person ?? 'server', 'storage_limit_reached', { ...properties, workspace_id: workspaceId })
 }
 
+/**
+ * A write the storage allowance has no room for. A real Error (not a thrown Response): writes run inside the migration
+ * retry loop, and p-retry rejects with an opaque `TypeError: Non-error was thrown` when handed a non-Error. The `status`
+ * lets the migration classify it as a non-transient quota rejection.
+ */
+export class StorageQuotaExceededError extends Error {
+  readonly status = 413
+
+  /** `requiredBytes` is what the write would have added to the allowance's usage. */
+  constructor(readonly requiredBytes: number) {
+    super('managed storage quota exceeded')
+  }
+}
+
+/** What a workspace on managed storage may still write before its account's allowance is full. */
+export async function managedStorageRoom(repository: Pick<Repository, 'managedStoragePlan' | 'managedStorageRemaining'>) {
+  return await repository.managedStorageRemaining(storagePlans[await repository.managedStoragePlan()].quotaBytes)
+}
+
 export class QuotaAssetStore implements AssetStore {
   private readonly gate: WorkGate
 
@@ -165,10 +184,7 @@ export class QuotaAssetStore implements AssetStore {
     const plan = await this.plan()
     if (!(await this.repository.reserveManagedAssetBytes(reserved, storagePlans[plan].quotaBytes))) {
       reportStorageLimit(activeTelemetry(), { workspaceId: this.lockId, source: 'write', plan })
-      // A real Error (not a thrown Response): this runs inside the migration retry loop, and p-retry
-      // rejects with an opaque `TypeError: Non-error was thrown` when handed a non-Error. The `status`
-      // lets the migration classify it as a non-transient quota rejection.
-      throw Object.assign(new Error('managed storage quota exceeded'), { status: 413 })
+      throw new StorageQuotaExceededError(reserved)
     }
     try {
       await write()

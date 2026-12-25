@@ -36,6 +36,7 @@ import { withServerSpan } from '../optionalTelemetry'
 import { acquireWorkLease, type WorkLocker, WorkLeaseLost } from '../workLock'
 import { isRetryableStorageError } from '../../adapters/retryableError'
 import { isAssetMissing } from '../../adapters/missingFile'
+import { StorageQuotaExceededError } from '../managedStorage'
 
 type WorkerConfig = { path: string; execArgv?: string[]; timeoutMs?: number }
 type BuiltPlateObject = ReturnType<typeof writePlateObject>
@@ -46,6 +47,8 @@ type AssetQueueOptions = {
   sourceByteBudget?: number
   workLocker?: WorkLocker
   currentStorage?: () => Promise<boolean>
+  /** How many bytes the storage allowance still has room for; without it, storage has no allowance. */
+  storageRoom?: () => Promise<number>
   retryDelayMs?: { initial: number; max: number }
   maxRetries?: number
   /**
@@ -227,6 +230,7 @@ export class AssetGenerationQueue {
   private initialized: Promise<void>
   private workLocker?: WorkLocker
   private currentStorage: () => Promise<boolean>
+  private storageRoom?: () => Promise<number>
   private backfillDone?: Promise<void>
   private stopping = false
   private retryDelayMs: { initial: number; max: number }
@@ -250,6 +254,7 @@ export class AssetGenerationQueue {
       sourceByteBudget = ASSET_GENERATION_MEMORY_BUDGET,
       workLocker,
       currentStorage = async () => true,
+      storageRoom,
       retryDelayMs = { initial: 5_000, max: 5 * 60_000 },
       maxRetries = 8,
       measureWaitMs = 30_000,
@@ -262,6 +267,7 @@ export class AssetGenerationQueue {
     this.sourceBytes = new ByteBudget(sourceByteBudget)
     this.workLocker = workLocker
     this.currentStorage = currentStorage
+    this.storageRoom = storageRoom
     this.retryDelayMs = retryDelayMs
     this.maxRetries = maxRetries
     this.initialized = this.repository.requeueInterruptedAssetGeneration()
@@ -347,12 +353,13 @@ export class AssetGenerationQueue {
   /**
    * Requeues up to `limit` prints whose stages failed on storage, once a probe shows storage is
    * healthy again, so an outage that outlasts the retries heals without a restart. Each recovered
-   * print gets a fresh, still bounded retry budget.
+   * print gets a fresh, still bounded retry budget. A print whose files a full allowance refused
+   * waits until they fit, since a pass before then would only be refused again.
    */
   async recoverStorageFailures(limit: number) {
     await this.initialized
     if (this.stopping || !(await this.currentStorage())) return
-    const requestIds = await this.repository.storageFailedAssetGenerationRequests(limit)
+    const requestIds = await this.repository.storageFailedAssetGenerationRequests(limit, await this.storageRoom?.())
     if (!requestIds.length) return
     await this.assets.writable()
     if (this.stopping) return
@@ -360,7 +367,8 @@ export class AssetGenerationQueue {
     for (const requestId of requestIds) this.add(requestId)
   }
 
-  // Backfill runs whenever the workspace runtime starts, so each start retries storage failures with a fresh budget.
+  // Backfill runs whenever the workspace runtime starts, so each start retries storage failures with a fresh budget, except
+  // those that wait for room in the storage allowance, which stay with `recoverStorageFailures`.
   private async feedBackfill() {
     await this.repository.requeueStorageFailedAssetGeneration()
     await this.feedCandidates()
@@ -587,13 +595,9 @@ export class AssetGenerationQueue {
       const generated = await this.runPipeline(file, visual, { signal, reservedBytes: held }, async (thumbnailPng) => {
         signal?.throwIfAborted()
         const thumbnailPath = thumbnailKey(filePath, 'image/png')
-        try {
-          await this.assets.write(thumbnailPath, thumbnailPng)
-        } catch (error) {
-          throw new AssetWriteError(error)
-        }
+        const written = await this.writeStage(requestId, 'thumbnail', thumbnailPath, thumbnailPng, log)
         signal?.throwIfAborted()
-        await this.finishWritten(requestId, 'thumbnail', { status: 'ready', path: thumbnailPath }, filePath, log)
+        if (written) await this.finishWritten(requestId, 'thumbnail', { status: 'ready', path: thumbnailPath }, filePath, log)
         this.publishUpdate()
       })
       signal?.throwIfAborted()
@@ -608,36 +612,27 @@ export class AssetGenerationQueue {
       )
       if (wants.geometry) {
         const meshPath = generated.meshStl ? meshKey(filePath) : undefined
-        if (meshPath) {
-          try {
-            signal?.throwIfAborted()
-            await this.assets.write(meshPath, generated.meshStl!)
-          } catch (error) {
-            throw new AssetWriteError(error)
-          }
-          signal?.throwIfAborted()
-        }
-        await this.finishWritten(
-          requestId,
-          'geometry',
-          generated.modelVolumeMm3 === undefined
-            ? { status: 'skipped', path: meshPath, error: 'Model volume could not be calculated from this mesh.' }
-            : { status: 'ready', path: meshPath },
-          filePath,
-          log,
-        )
+        signal?.throwIfAborted()
+        const written = !meshPath || (await this.writeStage(requestId, 'geometry', meshPath, generated.meshStl!, log))
+        signal?.throwIfAborted()
+        if (written)
+          await this.finishWritten(
+            requestId,
+            'geometry',
+            generated.modelVolumeMm3 === undefined
+              ? { status: 'skipped', path: meshPath, error: 'Model volume could not be calculated from this mesh.' }
+              : { status: 'ready', path: meshPath },
+            filePath,
+            log,
+          )
       }
       if (wants.preview) {
         if (generated.previewStl) {
           const previewPath = this.assets.previewPath(filePath)
-          try {
-            signal?.throwIfAborted()
-            await this.assets.write(previewPath, generated.previewStl)
-          } catch (error) {
-            throw new AssetWriteError(error)
-          }
           signal?.throwIfAborted()
-          await this.finishWritten(requestId, 'preview', { status: 'ready', path: previewPath }, filePath, log)
+          const written = await this.writeStage(requestId, 'preview', previewPath, generated.previewStl, log)
+          signal?.throwIfAborted()
+          if (written) await this.finishWritten(requestId, 'preview', { status: 'ready', path: previewPath }, filePath, log)
         } else {
           await this.repository.finishAssetGeneration(requestId, 'preview', { status: 'skipped' }, filePath)
         }
@@ -1027,6 +1022,29 @@ export class AssetGenerationQueue {
     this.failedPasses.add(requestId)
     this.retryLater(requestId, Math.min(this.retryDelayMs.max, this.retryDelayMs.initial * 2 ** (attempt - 1)))
     return true
+  }
+
+  /**
+   * Writes a stage's file, and is false when a full storage allowance refused it. That fails the stage alone, so the pass
+   * goes on to learn what each of its files needs, and one more pass makes them all once they fit together.
+   */
+  private async writeStage(requestId: string, stage: AssetGenerationStage, path: string, bytes: Uint8Array, log: typeof logger) {
+    try {
+      await this.assets.write(path, bytes)
+      return true
+    } catch (error) {
+      if (!(error instanceof StorageQuotaExceededError)) throw new AssetWriteError(error)
+      log.warn({ event: 'asset_write_refused', stage, required_bytes: error.requiredBytes }, 'the storage allowance is full')
+      this.failedPasses.add(requestId)
+      const { message, requiredBytes } = error
+      await this.repository.finishAssetGeneration(requestId, stage, {
+        status: 'failed',
+        error: message,
+        failureKind: 'storage',
+        requiredBytes,
+      })
+      return false
+    }
   }
 
   /**

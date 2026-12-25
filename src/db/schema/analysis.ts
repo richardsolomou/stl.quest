@@ -15,6 +15,8 @@ export const assetGenerationJobs = sqliteTable(
     status: text({ enum: ['pending', 'running', 'ready', 'skipped', 'failed'] }).notNull(),
     error: text(),
     failureKind: text('failure_kind', { enum: ['permanent', 'storage', 'too_large'] }),
+    /** The room a write needed that a full storage allowance refused; null for every other outcome. */
+    requiredBytes: integer('required_bytes'),
     queuedAt: integer('queued_at').notNull(),
     startedAt: integer('started_at'),
     finishedAt: integer('finished_at'),

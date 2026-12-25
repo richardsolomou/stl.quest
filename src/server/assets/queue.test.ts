@@ -31,7 +31,7 @@ import {
   SourceTooLargeError,
   TessellationBusyError,
 } from './queue'
-import { QuotaAssetStore } from '../managedStorage'
+import { MANAGED_STORAGE_QUOTA_BYTES, managedStorageRoom, QuotaAssetStore } from '../managedStorage'
 import { STLQuestService } from '../../core/services'
 import { UploadStaging } from '../../adapters/staging'
 import { SlicedFileError } from '../../core/slicedPlate'
@@ -2447,6 +2447,114 @@ describe('asset generation queue', () => {
     vi.spyOn(assets, 'writable').mockRejectedValueOnce(new Error('storage unreachable'))
     await expect(queue.recoverStorageFailures(10)).rejects.toThrow('storage unreachable')
     expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([id])
+  })
+
+  describe('with a full managed storage allowance', () => {
+    beforeEach(async () => {
+      await repository.claimManagedStorage('owner', 1)
+      queue = new AssetGenerationQueue(repository, new QuotaAssetStore(assets, 'workspace-id', repository), events, telemetry, {
+        storageRoom: () => managedStorageRoom(repository),
+      })
+    })
+
+    const leaveRoom = async (bytes: number) => await repository.reconcileManagedStorageUsage(MANAGED_STORAGE_QUOTA_BYTES - bytes)
+
+    async function generate(id: string) {
+      await queue.enqueue(id)
+      await queue.idle()
+    }
+
+    async function sweep() {
+      await queue.recoverStorageFailures(10)
+      await queue.idle()
+    }
+
+    const failures = async (id: string) =>
+      (await repository.assetGenerationJobs(id)).filter(({ status }) => status === 'failed').map(({ failureKind }) => failureKind)
+
+    it.each(['thumbnail', 'mesh', 'preview'] as const)(
+      'generates a print whose %s was refused only once usage has dropped enough for it',
+      async (refused) => {
+        const model = () => (refused === 'mesh' ? stepFixture('cube-with-hole.step') : sphereStl(200, 400, 330))
+        const name = refused === 'mesh' ? 'Bracket.step' : 'model.stl'
+        const writes = vi.spyOn(assets, 'write')
+        await generate(await requestWithFile(model(), name))
+        // The model itself is the first write; the pass then writes its assets in order.
+        const written = writes.mock.calls.slice(1).map(([key, bytes]) => ({ folder: key.split('/')[0], bytes: bytes.byteLength }))
+        const at = written.findIndex(({ folder }) => folder === { thumbnail: 'thumbnails', mesh: 'meshes', preview: 'previews' }[refused])
+        expect(at).toBeGreaterThanOrEqual(0)
+
+        const id = await requestWithFile(model(), name)
+        await leaveRoom(written.slice(0, at + 1).reduce((total, { bytes }) => total + bytes, 0) - 1)
+        const reads = vi.spyOn(assets, 'read')
+        await generate(id)
+        expect(await failures(id)).not.toEqual([])
+        expect(reads).toHaveBeenCalledTimes(1)
+
+        await sweep()
+        await queue.backfill()
+        await queue.idle()
+        expect(reads).toHaveBeenCalledTimes(1)
+
+        await leaveRoom(MANAGED_STORAGE_QUOTA_BYTES)
+        await sweep()
+        expect(reads).toHaveBeenCalledTimes(2)
+        expect(await failures(id)).toEqual([])
+        const request = (await repository.getRequest(id))!
+        expect({ thumbnail: request.hasThumbnail, mesh: !!request.meshPath, preview: !!request.previewPath }).toMatchObject({
+          [refused]: true,
+        })
+      },
+    )
+
+    it('converts a refused STEP model once more, and only when all its files fit', async () => {
+      const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'Bracket.step')
+      await leaveRoom(0)
+      const reserve = vi.spyOn(repository, 'reserveManagedAssetBytes')
+      const reads = vi.spyOn(assets, 'read')
+      await generate(id)
+      const sizes = reserve.mock.calls.map(([bytes]) => bytes)
+      expect(sizes.length).toBeGreaterThan(1)
+      const needed = sizes.reduce((total, bytes) => total + bytes, 0)
+
+      await leaveRoom(needed - 1)
+      await sweep()
+      expect(reads).toHaveBeenCalledTimes(1)
+
+      await leaveRoom(needed)
+      await sweep()
+      expect(reads).toHaveBeenCalledTimes(2)
+      expect(await failures(id)).toEqual([])
+      expect((await repository.getRequest(id))!.meshPath).toBeDefined()
+    })
+
+    it('recovers only as many refused prints as fit together', async () => {
+      const ids = [await requestWithFile(), await requestWithFile()]
+      const sized = await requestWithFile()
+      const writes = vi.spyOn(assets, 'write')
+      await generate(sized)
+      await leaveRoom(0)
+      for (const id of ids) await generate(id)
+      const needed = Math.max(...writes.mock.calls.map(([key, bytes]) => (key.startsWith('thumbnails/') ? bytes.byteLength : 0)))
+
+      await leaveRoom(needed * 2 - 1)
+      const reads = vi.spyOn(assets, 'read')
+      await sweep()
+
+      expect(reads).toHaveBeenCalledTimes(1)
+      expect(await Promise.all(ids.map(failures))).toContainEqual([])
+    })
+
+    it('recovers a refused print once its workspace moves to storage without an allowance', async () => {
+      const id = await requestWithFile()
+      await leaveRoom(0)
+      await generate(id)
+      queue = new AssetGenerationQueue(repository, assets, events, telemetry)
+
+      await sweep()
+
+      expect((await repository.getRequest(id))!.hasThumbnail).toBe(true)
+    })
   })
 
   it('does not probe storage when nothing failed on storage', async () => {
