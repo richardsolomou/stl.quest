@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.50.2
+
+### Patch Changes
+
+- 7dc41e3: Keep the model a visitor chooses and the details they type on the public request form before the page finishes loading, so that a slow connection no longer loses them.
+- 3453597: Tell the only super admin of the hosted service to make someone else a super admin before deleting their account, and name the approximate location analytics derive from an IP address in the privacy policy.
+- 26607f3: Link a sign-in provider in the mobile app only to the account that asked for it, even if you switch accounts before the provider answers.
+- 617d666: Leave a store order's model copy to the server still uploading it, however long the upload to WebDAV takes, so that recovery only takes over a copy whose server stopped and never deletes a file another server is writing.
+- 7a515b0: Stop a download that stalls in the iPhone and iPad app after 30 seconds, say why a download failed, and download several files in turn instead of dropping every tap after the first.
+- b386fe7: Wait until included storage has room before making a preview, thumbnail, or converted STL again that a full allowance refused, so that a STEP model is no longer converted over and over while the allowance stays full.
+- b3f28e2: Send skipped copies back to Up next on the bridge's next try when moving them fails just as a print's sliced file arrives, so that a copy that never printed no longer reaches Ready.
+
 ## 2.50.1
 
 ### Patch Changes
