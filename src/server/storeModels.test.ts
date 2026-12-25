@@ -17,7 +17,7 @@ import { operations, requests, user } from '../db/schema'
 
 const MINUTE = 60_000
 const MODEL = 'solid dragon'
-const owner: Identity = { id: 'owner', email: 'owner@example.com', name: 'Owner', role: 'admin', provider: 'local' }
+const owner: Identity = { id: 'owner', email: 'owner@example.com', name: 'Owner', role: 'admin' }
 
 /** One WebDAV server every store in a test shares. It takes uploads in chunks, and `hold` keeps the next chunk waiting. */
 function webdavServer() {
@@ -90,7 +90,7 @@ describe('store model copies on a slow WebDAV server', () => {
       database,
       remote.store(),
       new UploadStaging(root),
-      new RealtimeEventBus(() => false),
+      new RealtimeEventBus(() => false, 'farm'),
       { capture: () => undefined, exception },
       { remove: async () => undefined },
     )
