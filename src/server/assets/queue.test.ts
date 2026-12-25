@@ -2507,13 +2507,37 @@ describe('asset generation queue', () => {
       },
     )
 
+    it('converts a refused STEP model once more, and only when all its files fit', async () => {
+      const id = await requestWithFile(stepFixture('cube-with-hole.step'), 'Bracket.step')
+      await leaveRoom(0)
+      const reserve = vi.spyOn(repository, 'reserveManagedAssetBytes')
+      const reads = vi.spyOn(assets, 'read')
+      await generate(id)
+      const sizes = reserve.mock.calls.map(([bytes]) => bytes)
+      expect(sizes.length).toBeGreaterThan(1)
+      const needed = sizes.reduce((total, bytes) => total + bytes, 0)
+
+      await leaveRoom(needed - 1)
+      await sweep()
+      expect(reads).toHaveBeenCalledTimes(1)
+
+      await leaveRoom(needed)
+      await sweep()
+      expect(reads).toHaveBeenCalledTimes(2)
+      expect(await failures(id)).toEqual([])
+      expect((await repository.getRequest(id))!.meshPath).toBeDefined()
+    })
+
     it('recovers only as many refused prints as fit together', async () => {
       const ids = [await requestWithFile(), await requestWithFile()]
+      const sized = await requestWithFile()
+      const writes = vi.spyOn(assets, 'write')
+      await generate(sized)
       await leaveRoom(0)
       for (const id of ids) await generate(id)
-      const [needed] = await repository.quotaFailedAssetGenerationRequests(Number.MAX_SAFE_INTEGER, 1)
+      const needed = Math.max(...writes.mock.calls.map(([key, bytes]) => (key.startsWith('thumbnails/') ? bytes.byteLength : 0)))
 
-      await leaveRoom(needed!.requiredBytes * 2 - 1)
+      await leaveRoom(needed * 2 - 1)
       const reads = vi.spyOn(assets, 'read')
       await sweep()
 

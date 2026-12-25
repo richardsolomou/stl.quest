@@ -14,8 +14,8 @@ export const assetGenerationJobs = pgTable(
     stage: text({ enum: ['geometry', 'thumbnail', 'preview'] }).notNull(),
     status: text({ enum: ['pending', 'running', 'ready', 'skipped', 'failed'] }).notNull(),
     error: text(),
-    failureKind: text('failure_kind', { enum: ['permanent', 'storage', 'quota', 'too_large'] }),
-    /** The room a write that failed as `quota` needed; meaningless for any other failure. */
+    failureKind: text('failure_kind', { enum: ['permanent', 'storage', 'too_large'] }),
+    /** The room a write needed that a full storage allowance refused; null for every other outcome. */
     requiredBytes: bigint('required_bytes', { mode: 'number' }),
     queuedAt: bigint('queued_at', { mode: 'number' }).notNull(),
     startedAt: bigint('started_at', { mode: 'number' }),

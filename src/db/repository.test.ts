@@ -1184,8 +1184,9 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
     expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([ids[0]])
   })
 
-  it('lists and requeues quota failures whose largest refused write fits, apart from storage failures', async () => {
-    const refused = async (name: string, ...failures: ['geometry' | 'thumbnail', number][]) => {
+  it('lists prints a full allowance refused only as far as all their refused writes fit in the room', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const failed = async (name: string, required: { geometry?: number; thumbnail?: number }) => {
       const id = await repository.createRequest({
         name,
         fileName: `${name}.stl`,
@@ -1193,31 +1194,40 @@ describe.each(contractBackends)('DrizzleRepository contract (%s)', (backend) => 
         quantity: 1,
         ownerUserId: 'maker',
       })
-      await repository.startAssetGeneration(id, ['geometry', 'thumbnail', 'preview'])
-      for (const [stage, requiredBytes] of failures)
-        await repository.finishAssetGeneration(id, stage, { status: 'failed', error: 'full', failureKind: 'quota', requiredBytes })
-      await repository.finishAssetGeneration(id, 'preview', { status: 'failed', error: 'storage busy', failureKind: 'storage' })
+      vi.advanceTimersByTime(1_000)
+      await repository.startAssetGeneration(id, ['geometry', 'thumbnail'])
+      for (const stage of ['geometry', 'thumbnail'] as const)
+        await repository.finishAssetGeneration(id, stage, {
+          status: 'failed',
+          error: 'full',
+          failureKind: 'storage',
+          requiredBytes: required[stage],
+        })
       return id
     }
-    const small = await refused('Small', ['thumbnail', 100])
-    // Compared as numbers: as text, 1000 would come before 999.
-    const large = await refused('Large', ['thumbnail', 100], ['geometry', 1000])
+    try {
+      const large = await failed('Large', { geometry: 900, thumbnail: 100 })
+      const small = await failed('Small', { thumbnail: 200 })
+      const fault = await failed('Fault', {})
 
-    expect(await repository.quotaFailedAssetGenerationRequests(99, 10)).toEqual([])
-    expect(await repository.quotaFailedAssetGenerationRequests(999, 10)).toEqual([{ requestId: small, requiredBytes: 100 }])
-    expect(await repository.quotaFailedAssetGenerationRequests(Number.MAX_SAFE_INTEGER, 10)).toEqual(
-      expect.arrayContaining([{ requestId: large, requiredBytes: 1000 }]),
-    )
+      expect(await repository.storageFailedAssetGenerationRequests(10, 0)).toEqual([fault])
+      expect(await repository.storageFailedAssetGenerationRequests(10, 999)).toEqual([small, fault])
+      expect(await repository.storageFailedAssetGenerationRequests(10, 1_199)).toEqual([large, fault])
+      expect(await repository.storageFailedAssetGenerationRequests(10, 1_200)).toEqual([large, small, fault])
+      expect(await repository.storageFailedAssetGenerationRequests(10)).toEqual([large, small, fault])
 
-    await repository.requeueQuotaFailedAssetGeneration([large])
-    expect((await repository.assetGenerationJobs(large)).map(({ stage, status }) => [stage, status])).toEqual([
-      ['geometry', 'pending'],
-      ['preview', 'failed'],
-      ['thumbnail', 'pending'],
-    ])
-    expect(await repository.quotaFailedAssetGenerationRequests(Number.MAX_SAFE_INTEGER, 10)).toEqual([
-      { requestId: small, requiredBytes: 100 },
-    ])
+      await repository.requeueStorageFailedAssetGeneration()
+      // A stage that names no bytes failed on storage itself, so it is queued again whatever its print's other files need.
+      const requeued = async (id: string) =>
+        (await repository.assetGenerationJobs(id))
+          .filter((job) => job.stage !== 'preview' && job.status === 'pending')
+          .map((job) => job.stage)
+      expect(await requeued(large)).toEqual([])
+      expect(await requeued(small)).toEqual(['geometry'])
+      expect(await requeued(fault)).toEqual(['geometry', 'thumbnail'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('pages asset generation candidates by request id', async () => {

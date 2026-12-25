@@ -2313,7 +2313,7 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     await this.database
       .update(assetGenerationJobs)
-      .set({ status: 'running', startedAt: Date.now(), finishedAt: null, error: null, failureKind: null })
+      .set({ status: 'running', startedAt: Date.now(), finishedAt: null, error: null, failureKind: null, requiredBytes: null })
       .where(
         and(
           eq(assetGenerationJobs.workspaceId, workspaceId),
@@ -2357,7 +2357,7 @@ export class DrizzleRepository implements Repository {
           status: outcome.status,
           error: outcome.error?.slice(0, 1_000) ?? null,
           failureKind: outcome.status === 'failed' ? outcome.failureKind : null,
-          requiredBytes: outcome.status === 'failed' && outcome.failureKind === 'quota' ? outcome.requiredBytes : null,
+          requiredBytes: outcome.status === 'failed' ? (outcome.requiredBytes ?? null) : null,
           finishedAt: now,
         })
         .where(
@@ -2426,11 +2426,13 @@ export class DrizzleRepository implements Repository {
     ).map(mapAssetGenerationJob)
   }
 
-  async storageFailedAssetGenerationRequests(limit: number) {
+  async storageFailedAssetGenerationRequests(limit: number, room = Number.MAX_SAFE_INTEGER) {
     const workspaceId = await this.workspace()
+    const needed = sql<number>`coalesce(sum(${assetGenerationJobs.requiredBytes}), 0)`.mapWith(Number)
+    let left = room
     return (
       await this.database
-        .select({ id: assetGenerationJobs.requestId })
+        .select({ id: assetGenerationJobs.requestId, needed })
         .from(assetGenerationJobs)
         .where(
           and(
@@ -2440,40 +2442,18 @@ export class DrizzleRepository implements Repository {
           ),
         )
         .groupBy(assetGenerationJobs.requestId)
+        .having(sql`${needed} <= ${room}`)
         .orderBy(max(assetGenerationJobs.finishedAt), assetGenerationJobs.requestId)
         .limit(limit)
         .all()
-    ).map(({ id }) => id)
+    ).flatMap(({ id, needed: bytes }) => {
+      if (bytes > left) return []
+      left -= bytes
+      return [id]
+    })
   }
 
   async requeueStorageFailedAssetGeneration(requestIds?: string[]) {
-    await this.requeueFailedAssetGeneration('storage', requestIds)
-  }
-
-  async quotaFailedAssetGenerationRequests(room: number, limit: number) {
-    const requiredBytes = sql<number>`max(${assetGenerationJobs.requiredBytes})`.mapWith(Number)
-    return await this.database
-      .select({ requestId: assetGenerationJobs.requestId, requiredBytes })
-      .from(assetGenerationJobs)
-      .where(
-        and(
-          eq(assetGenerationJobs.workspaceId, await this.workspace()),
-          eq(assetGenerationJobs.status, 'failed'),
-          eq(assetGenerationJobs.failureKind, 'quota'),
-        ),
-      )
-      .groupBy(assetGenerationJobs.requestId)
-      .having(sql`max(${assetGenerationJobs.requiredBytes}) <= ${room}`)
-      .orderBy(max(assetGenerationJobs.finishedAt), assetGenerationJobs.requestId)
-      .limit(limit)
-      .all()
-  }
-
-  async requeueQuotaFailedAssetGeneration(requestIds: string[]) {
-    await this.requeueFailedAssetGeneration('quota', requestIds)
-  }
-
-  private async requeueFailedAssetGeneration(failureKind: 'storage' | 'quota', requestIds?: string[]) {
     const workspaceId = await this.workspace()
     await this.database
       .update(assetGenerationJobs)
@@ -2482,8 +2462,8 @@ export class DrizzleRepository implements Repository {
         and(
           eq(assetGenerationJobs.workspaceId, workspaceId),
           eq(assetGenerationJobs.status, 'failed'),
-          eq(assetGenerationJobs.failureKind, failureKind),
-          requestIds ? inArray(assetGenerationJobs.requestId, requestIds) : undefined,
+          eq(assetGenerationJobs.failureKind, 'storage'),
+          requestIds ? inArray(assetGenerationJobs.requestId, requestIds) : isNull(assetGenerationJobs.requiredBytes),
         ),
       )
       .run()
