@@ -173,7 +173,7 @@ describe('app initialization', () => {
     process.env.DATA_DIR = path.join(temporary, 'data')
     process.env.PRINTS_DIR = path.join(temporary, 'prints')
     const { DrizzleRepository } = await import('../db/repository')
-    const { STALE_MODEL_COPY_MS } = await import('../core/services')
+    const { STALE_MODEL_COPY_MS } = await import('../core/modelCopyHold')
     const repository = await DrizzleRepository.open(path.join(process.env.DATA_DIR, 'stlquest.sqlite'))
     const now = new Date()
     await repository.database
