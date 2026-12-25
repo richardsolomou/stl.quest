@@ -1525,19 +1525,18 @@ export class STLQuestService {
 
   /** A copy that begins for the request before its deletion does refuses the deletion, so it is ended first. */
   private async removeOwnedRequest(id: string) {
-    for (;;) {
+    for (let attempt = 1; ; attempt++) {
       // Read each time, since a copy that finished meanwhile gave the request a file to delete.
       const request = await this.repository.getRequest(id)
       if (!request) return
       try {
         return await this.removeRequest(request, true)
       } catch (error) {
-        if (!(error instanceof Response) || error.status !== 409) throw error
-        const copy = (await this.repository.listOperations()).find(
-          ({ payload }) => payload.kind === 'copyModel' && payload.requestId === id,
-        )
-        if (!copy) throw error
-        await this.endCopy(copy.id, copy.payload as CopyModelOperation)
+        if (!(error instanceof Response) || error.status !== 409 || attempt === 10) throw error
+        const pending = (await this.repository.listOperations()).filter(({ payload }) => payload.requestId === id)
+        if (pending.some(({ payload }) => payload.kind !== 'copyModel')) throw error
+        // With nothing pending, the copy finished by itself since.
+        for (const copy of pending) await this.endCopy(copy.id, copy.payload as CopyModelOperation)
       }
     }
   }

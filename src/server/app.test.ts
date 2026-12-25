@@ -1716,7 +1716,8 @@ describe('app initialization', () => {
     const { app } = await import('./app')
     const instance = await app()
     const adminHeaders = await signUp(instance, 'admin@example.com', 'Admin')
-    const maker = await instance.workspace(await signUp(instance, 'maker@example.com', 'Maker'))
+    const makerHeaders = await signUp(instance, 'maker@example.com', 'Maker')
+    const maker = await instance.workspace(makerHeaders)
     const farmerHeaders = await signUp(instance, 'farmer@example.com', 'Farmer')
     const { slug } = await instance.createWorkspace(farmerHeaders, 'Farm')
     // The farm runs before the copy begins, so its start does not replay the copy.
@@ -1733,7 +1734,7 @@ describe('app initialization', () => {
         destinationPath: createAssetKey(requestId, 'dragon.stl'),
         fileName: 'dragon.stl',
       })
-    return { instance, adminHeaders, maker, farm, own, requestId, beginCopy }
+    return { instance, adminHeaders, makerHeaders, maker, farm, own, requestId, beginCopy }
   }
 
   it('refuses to delete an account while a store copy for one of its prints runs, before it changes anything', async () => {
@@ -1748,15 +1749,18 @@ describe('app initialization', () => {
     expect(await farm.listOperations()).toHaveLength(1)
   })
 
-  it('finishes deleting an account when a store copy for one of its prints begins after the checks', async () => {
-    const { instance, adminHeaders, maker, farm, requestId, beginCopy } = await memberWithStoreOrder()
-    const handOver = instance.repository.handOverManagedStorage.bind(instance.repository)
-    vi.spyOn(instance.repository, 'handOverManagedStorage').mockImplementation(async (...args) => {
-      await handOver(...args)
+  it.each([
+    ['its subscription is cancelled', 'listBillableSubscriptions'],
+    ['its storage is handed over', 'handOverManagedStorage'],
+  ] as const)('finishes deleting an account when a store copy for one of its prints begins as %s', async (_, step) => {
+    const { instance, makerHeaders, maker, farm, requestId, beginCopy } = await memberWithStoreOrder()
+    const original = instance.repository[step].bind(instance.repository) as (...args: unknown[]) => Promise<never>
+    vi.spyOn(instance.repository, step).mockImplementationOnce(async (...args: unknown[]) => {
       await beginCopy()
+      return await original(...args)
     })
 
-    await instance.deleteAccount(adminHeaders, maker.identity.id)
+    await instance.deleteOwnAccount(makerHeaders)
 
     expect(await instance.repository.listAccounts()).not.toContainEqual(expect.objectContaining({ id: maker.identity.id }))
     expect(await farm.getRequest(requestId)).toBeUndefined()

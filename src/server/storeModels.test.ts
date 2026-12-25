@@ -305,4 +305,34 @@ describe('store model copies on a slow WebDAV server', () => {
     expect(await repository.getRequest(requestId)).toBeUndefined()
     expect(await repository.listOperations()).toEqual([])
   })
+
+  it('deletes the file of a copy that finished just as it held up the account’s deletion', async () => {
+    const beginOperation = repository.beginOperation.bind(repository)
+    vi.spyOn(repository, 'beginOperation').mockImplementation(async (...args) => {
+      if (args[1].kind !== 'delete' || args[1].requestId !== requestId || (await repository.getRequest(requestId))?.filePath)
+        return await beginOperation(...args)
+      await beginOperation('copy', payload, Date.now())
+      const refused = await beginOperation(...args).catch((error: unknown) => error)
+      await server().copyStoreModels(await repository.listOperations())
+      throw refused
+    })
+
+    await server().removeOwnedRequests(owner.id)
+
+    expect(await repository.getRequest(requestId)).toBeUndefined()
+    expect(remote.files.size).toBe(0)
+  })
+
+  it('reports nothing when a copy is ended just as it finishes', async () => {
+    const moved = repository.markOperationAssetsMoved.bind(repository)
+    vi.spyOn(repository, 'markOperationAssetsMoved').mockImplementationOnce(async (id) => {
+      await server().removeOwnedRequests(owner.id)
+      await moved(id)
+    })
+    await repository.beginOperation('copy', payload, Date.now())
+
+    expect(await server().copyStoreModels(await repository.listOperations())).toEqual([])
+    expect(remote.files.size).toBe(0)
+    expect(exception).not.toHaveBeenCalled()
+  })
 })
