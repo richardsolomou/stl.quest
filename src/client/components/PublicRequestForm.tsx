@@ -132,12 +132,14 @@ function RequestFields({
   const [invalid, setInvalid] = useState<'sourceUrl' | 'contact'>()
   const callSubmit = useServerFn(submitPublicRequest)
   const formRef = useTypedBeforeHydration(
-    ['public-request-quantity', 'public-request-notes', 'public-request-name', 'public-request-email'],
+    ['public-request-quantity', 'public-request-notes', 'public-request-name', 'public-request-email', 'public-request-website'],
     (field, value) => {
       if (field === 'public-request-quantity') setQuantity(normalizeRequestQuantity(Number(value)))
       else if (field === 'public-request-notes') setNotes(value)
       else if (field === 'public-request-name') setName(value)
-      else setEmail(value)
+      else if (field === 'public-request-email') setEmail(value)
+      // A bot that filled in every field this early is still told apart.
+      else setWebsite(value)
     },
   )
 
