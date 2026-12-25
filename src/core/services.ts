@@ -3438,9 +3438,7 @@ export class STLQuestService {
       await this.printReports(async () => {
         const job = (await this.repository.listPrintJobs()).find((candidate) => candidate.id === id)
         if (!job || !skipsOutwaitedFile(job, Date.now())) return
-        // Recorded before the file is given up on, so a recording that fails is found again.
-        await this.recordPrintAgain({ ...job, slicedPlate: 'unavailable' })
-        await this.repository.updatePrintJob(job.id, { slicedPlate: 'unavailable' })
+        await this.withoutSlicedFile(job, 'unavailable')
         this.changed('print.received')
       }).catch(() => undefined)
   }
@@ -3469,9 +3467,7 @@ export class STLQuestService {
       if (!current) return
       const { job, plate } = current
       if (typeof sliced === 'string') {
-        await this.repository.updatePrintJob(job.id, { slicedPlate: 'unreadable' })
-        // Skips that waited for the file count by their tags instead.
-        if (job.skips && job.outcome === 'finished' && job.transactionId) await this.recordPrintAgain({ ...job, slicedPlate: 'unreadable' })
+        await this.withoutSlicedFile(job, 'unreadable')
         throw new Response(sliced, { status: 422 })
       }
       const requests = new Map((await this.repository.listRequests()).map((request) => [request.id, request]))
@@ -3483,8 +3479,9 @@ export class STLQuestService {
         }),
       )
       const slicedPlate = printSlicedPlate(sliced, assignments, stopped)
-      await this.repository.updatePrintJob(job.id, { slicedPlate })
+      // Recorded before the file is stored, so a delivery that fails to record or to move a copy is asked for again.
       const recorded = await this.recordPrintAgain({ ...job, slicedPlate })
+      await this.repository.updatePrintJob(job.id, { slicedPlate })
       this.changed('print.received')
       this.capture('server', 'print_sliced_file_received', {
         outcome: job.outcome,
@@ -3505,10 +3502,17 @@ export class STLQuestService {
     const job = (await this.repository.listPrintJobs()).find((candidate) => candidate.runId === runId)
     if (!job) throw new Response(this.text.prints.notFound, { status: 404 })
     if (!wantsSlicedFile(job, await this.repository.listPlates(), Date.now())) return
-    await this.repository.updatePrintJob(job.id, { slicedPlate: 'unavailable' })
-    // Skips that waited for the file count by their tags instead.
+    await this.withoutSlicedFile(job, 'unavailable')
+  }
+
+  /**
+   * Gives up on a print's sliced file, so skips that waited for it count by their tags instead. Recorded before the file
+   * is given up on, so a recording that fails is found again.
+   */
+  private async withoutSlicedFile(job: PrintJob, slicedPlate: 'unavailable' | 'unreadable') {
     // Only a print that recorded its plate takes skips in; one STL Quest chose not to record stays unrecorded.
-    if (job.skips && job.outcome === 'finished' && job.transactionId) await this.recordPrintAgain({ ...job, slicedPlate: 'unavailable' })
+    if (job.skips && job.outcome === 'finished' && job.transactionId) await this.recordPrintAgain({ ...job, slicedPlate })
+    await this.repository.updatePrintJob(job.id, { slicedPlate })
   }
 
   /** The plate of a sliced file that printed, or why there is none to read. */

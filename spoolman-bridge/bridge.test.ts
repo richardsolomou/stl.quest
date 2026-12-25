@@ -979,6 +979,28 @@ describe('sendSlicedFiles', () => {
     expect(skipped).toEqual(new Set(['5']))
   })
 
+  it.each([409, 500])('tells STL Quest again next poll that a file is unavailable when it answers %i, and moves on', async (status) => {
+    const skipped = new Set<string>()
+    let failing = true
+    const reader = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (href(url).startsWith('http://bambuddy:8000/')) return json({ detail: 'File not found' }, 404)
+      if (init?.method === 'DELETE') return new Response(null, { status: failing && href(url).includes('run_id=5') ? status : 204 })
+      return json({
+        runs: [
+          { run_id: '5', archive_id: '12' },
+          { run_id: '6', archive_id: '13' },
+        ],
+      })
+    })
+
+    await sendSlicedFiles(bambuddy, runs, skipped, reader)
+    failing = false
+    await sendSlicedFiles(bambuddy, runs, skipped, reader)
+
+    const told = calls(reader).filter((call) => call.startsWith('DELETE'))
+    expect(told.map((call) => call.at(-1))).toEqual(['5', '6', '5'])
+  })
+
   it('moves on to the next run when STL Quest fails on one', async () => {
     const reader = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const target = href(url)

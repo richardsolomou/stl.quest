@@ -540,14 +540,20 @@ export async function sendSlicedFiles(
     const printed = runs.find(({ id }) => String(id) === runId)
     const archiveId = printed?.archive_id ?? wantedArchive
     const skip = async (reason: string, tell = true) => {
-      skipped.add(runId)
       log(`not sending the sliced file of run ${runId}: ${reason}`)
-      // An STL Quest from before this has no such method, and asks again until the run is a day old.
-      if (tell)
-        await stlQuest(config, `${config.slicedUrl}?${new URLSearchParams({ run_id: runId })}`, undefined, fetcher, {
+      if (tell) {
+        // An STL Quest from before this has no such method, and asks again until the run is a day old.
+        const told = await stlQuest(config, `${config.slicedUrl}?${new URLSearchParams({ run_id: runId })}`, undefined, fetcher, {
           method: 'DELETE',
-          passed: [404, 405],
+          passed: [404, 405, 409, ...SERVER_ERRORS],
         })
+        if (told.status === 409 || told.status >= 500) {
+          // Skipped only once STL Quest took it in, since it sends the run's skipped copies back when it does.
+          await told.body?.cancel()
+          return log(`STL Quest answered ${told.status} for run ${runId} having no sliced file; telling it again next poll`)
+        }
+      }
+      skipped.add(runId)
     }
     if (archiveId === undefined || archiveId === null) {
       await skip('Bambuddy archived no file for it')
