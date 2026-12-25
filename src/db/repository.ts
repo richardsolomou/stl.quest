@@ -41,6 +41,7 @@ import type {
   UploadOperation,
   GuestUploadOperation,
   PublicIntake,
+  StorageFailedStages,
   AttachOperation,
   AssetGenerationOutcome,
   AssetGenerationStage,
@@ -54,6 +55,7 @@ import type {
   EstimateJobState,
   EstimateOutcome,
 } from '../core/types'
+import { stagesThatFit } from '../core/refusedAssets'
 import { initialStatus, workflow } from '../core/workflow'
 import { normalizeEmail } from '../core/identity'
 import { chunks } from '../core/chunks'
@@ -217,6 +219,16 @@ const assetPathColumn = { geometry: 'meshPath', thumbnail: 'thumbnailPath', prev
   AssetGenerationStage,
   keyof typeof requests.$inferInsert
 >
+
+/** A stage sent back to pending keeps nothing of its last outcome, whose size may be that of a model since replaced. */
+const requeuedAssetJob = {
+  status: 'pending',
+  error: null,
+  failureKind: null,
+  requiredBytes: null,
+  startedAt: null,
+  finishedAt: null,
+} as const satisfies Partial<typeof assetGenerationJobs.$inferInsert>
 
 const silentLog: MigrationLog = { info: () => undefined, warn: () => undefined }
 /** Any inventory table, for queries that touch only the columns they share. */
@@ -2297,7 +2309,7 @@ export class DrizzleRepository implements Repository {
         .run()
       await tx
         .update(assetGenerationJobs)
-        .set({ status: 'pending', error: null, failureKind: null, queuedAt: now, startedAt: null, finishedAt: null })
+        .set({ ...requeuedAssetJob, queuedAt: now })
         .where(
           and(
             eq(assetGenerationJobs.workspaceId, workspaceId),
@@ -2426,44 +2438,63 @@ export class DrizzleRepository implements Repository {
     ).map(mapAssetGenerationJob)
   }
 
-  async storageFailedAssetGenerationRequests(limit: number, room = Number.MAX_SAFE_INTEGER) {
+  async storageFailedAssetGeneration(limit: number, room = Number.MAX_SAFE_INTEGER) {
     const workspaceId = await this.workspace()
-    const needed = sql<number>`coalesce(sum(${assetGenerationJobs.requiredBytes}), 0)`.mapWith(Number)
-    let left = room
-    return (
-      await this.database
-        .select({ id: assetGenerationJobs.requestId, needed })
-        .from(assetGenerationJobs)
-        .where(
-          and(
-            eq(assetGenerationJobs.workspaceId, workspaceId),
-            eq(assetGenerationJobs.status, 'failed'),
-            eq(assetGenerationJobs.failureKind, 'storage'),
-          ),
-        )
-        .groupBy(assetGenerationJobs.requestId)
-        .having(sql`${needed} <= ${room}`)
-        .orderBy(max(assetGenerationJobs.finishedAt), assetGenerationJobs.requestId)
-        .limit(limit)
-        .all()
-    ).flatMap(({ id, needed: bytes }) => {
-      if (bytes > left) return []
-      left -= bytes
-      return [id]
-    })
-  }
-
-  async requeueStorageFailedAssetGeneration(requestIds?: string[]) {
-    const workspaceId = await this.workspace()
-    await this.database
-      .update(assetGenerationJobs)
-      .set({ status: 'pending', queuedAt: Date.now(), startedAt: null, finishedAt: null, error: null, failureKind: null })
+    const rows = await this.database
+      .select({
+        requestId: assetGenerationJobs.requestId,
+        stage: assetGenerationJobs.stage,
+        needed: assetGenerationJobs.requiredBytes,
+        filePath: requests.filePath,
+      })
+      .from(assetGenerationJobs)
+      .innerJoin(requests, and(eq(requests.workspaceId, assetGenerationJobs.workspaceId), eq(requests.id, assetGenerationJobs.requestId)))
       .where(
         and(
           eq(assetGenerationJobs.workspaceId, workspaceId),
           eq(assetGenerationJobs.status, 'failed'),
           eq(assetGenerationJobs.failureKind, 'storage'),
-          requestIds ? inArray(assetGenerationJobs.requestId, requestIds) : isNull(assetGenerationJobs.requiredBytes),
+        ),
+      )
+      .orderBy(assetGenerationJobs.finishedAt, assetGenerationJobs.requestId)
+      .all()
+    // Setting a print again moves it behind the ones before it, so the prints end up ordered by their latest failure.
+    const prints = new Map<string, typeof rows>()
+    for (const row of rows) {
+      const stages = prints.get(row.requestId) ?? []
+      prints.delete(row.requestId)
+      prints.set(row.requestId, [...stages, row])
+    }
+    const fitting: StorageFailedStages[] = []
+    let left = room
+    for (const [requestId, stages] of prints) {
+      if (fitting.length === limit) break
+      const { taken, bytes } = stagesThatFit(stages, left)
+      if (!taken.length) continue
+      left -= bytes
+      fitting.push({ requestId, stages: taken })
+    }
+    return fitting
+  }
+
+  async requeueStorageFailedAssetGeneration(prints?: StorageFailedStages[]) {
+    if (prints && !prints.length) return
+    const workspaceId = await this.workspace()
+    await this.database
+      .update(assetGenerationJobs)
+      .set({ ...requeuedAssetJob, queuedAt: Date.now() })
+      .where(
+        and(
+          eq(assetGenerationJobs.workspaceId, workspaceId),
+          eq(assetGenerationJobs.status, 'failed'),
+          eq(assetGenerationJobs.failureKind, 'storage'),
+          prints
+            ? or(
+                ...prints.map(({ requestId, stages }) =>
+                  and(eq(assetGenerationJobs.requestId, requestId), inArray(assetGenerationJobs.stage, stages)),
+                ),
+              )
+            : isNull(assetGenerationJobs.requiredBytes),
         ),
       )
       .run()
@@ -2473,7 +2504,7 @@ export class DrizzleRepository implements Repository {
     const workspaceId = await this.workspace()
     await this.database
       .update(assetGenerationJobs)
-      .set({ status: 'pending', queuedAt: Date.now(), startedAt: null, finishedAt: null, error: null, failureKind: null })
+      .set({ ...requeuedAssetJob, queuedAt: Date.now() })
       .where(and(eq(assetGenerationJobs.workspaceId, workspaceId), eq(assetGenerationJobs.status, 'running')))
       .run()
   }
@@ -6423,7 +6454,7 @@ export class DrizzleRepository implements Repository {
           .run()
         await tx
           .update(assetGenerationJobs)
-          .set({ status: 'pending', error: null, failureKind: null, queuedAt: now, startedAt: null, finishedAt: null })
+          .set({ ...requeuedAssetJob, queuedAt: now })
           .where(
             and(
               eq(assetGenerationJobs.workspaceId, await this.workspace()),
