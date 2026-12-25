@@ -11,7 +11,7 @@ import { retryQueries } from '../../queryState'
 import { AuthMethodIcon } from '../AuthMethodIcon'
 import { DialogShell } from '../DialogShell'
 import { QueryState } from '../QueryState'
-import { SettingNotice, type Notice } from '../SettingNotice'
+import { errorNotice, SettingNotice, type Notice } from '../SettingNotice'
 import { SettingRow } from '../SettingRow'
 import { ProtectedEmail } from '../ProtectedEmail'
 import { UserAvatar } from '../UserAvatar'
@@ -24,7 +24,7 @@ import { AccountNotifications } from './AccountNotifications'
 import { AccountLanguage } from './AccountLanguage'
 import { AccountDeletion } from './AccountDeletion'
 import { MethodRow, RemoveMethodForm } from './AccountMethodForms'
-import { askShellForProvider } from '../../nativeAuth'
+import { askShellToLink } from '../../nativeAuth'
 import { appPath } from '../../../basePath'
 
 export function AccountPane({ me }: { me: Identity }) {
@@ -62,6 +62,16 @@ export function AccountPane({ me }: { me: Identity }) {
         />
       </SettingsPage>
     )
+  }
+  const linkProvider = async (provider: SocialAuthProvider) => {
+    setNotice(undefined)
+    try {
+      if (await askShellToLink(provider, '/account')) return
+    } catch {
+      setNotice(errorNotice(methodCopy.linkFailedTitle(socialProviderName(provider, methods.oidcName)), methodCopy.linkFailedHint))
+      return
+    }
+    await authClient.linkSocial({ provider, callbackURL: appPath('/account'), errorCallbackURL: appPath('/account') })
   }
   return (
     <SettingsPage>
@@ -161,15 +171,7 @@ export function AccountPane({ me }: { me: Identity }) {
                     {methodCopy.unlink(socialProviderName(provider, methods.oidcName))}
                   </Button>
                 ) : linkable.has(provider) ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      askShellForProvider({ action: 'link', provider, next: '/account' }) ||
-                      void authClient.linkSocial({ provider, callbackURL: appPath('/account'), errorCallbackURL: appPath('/account') })
-                    }
-                  >
+                  <Button type="button" variant="outline" size="sm" onClick={() => void linkProvider(provider)}>
                     <AuthMethodIcon method={provider} /> {methodCopy.link(socialProviderName(provider, methods.oidcName))}
                   </Button>
                 ) : undefined

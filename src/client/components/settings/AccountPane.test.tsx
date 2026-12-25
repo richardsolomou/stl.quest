@@ -1,10 +1,19 @@
-import { createElement } from 'react'
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Identity } from '../../../core/types'
 import { AccountPane } from './AccountPane'
 
-const { answers } = vi.hoisted(() => ({ answers: { methods: undefined as unknown } }))
+const { answers, askShellToLink, linkSocial } = vi.hoisted(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  return {
+    answers: { methods: undefined as unknown },
+    askShellToLink: vi.fn<(provider: string, next: string) => Promise<boolean>>(),
+    linkSocial: vi.fn(),
+  }
+})
 
 vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({}),
@@ -16,6 +25,9 @@ vi.mock('../../queries', () => ({
   sessionQuery: () => ({ queryKey: ['session'] }),
   accountMethodsQuery: () => ({ queryKey: ['account-methods'] }),
 }))
+vi.mock('../../../server/fns', () => ({}))
+vi.mock('../../nativeAuth', () => ({ askShellToLink }))
+vi.mock('../../authClient', () => ({ authClient: { linkSocial } }))
 // The pane's other sections load their own data; these tests read only its sign-in methods.
 vi.mock('./AccountProfileForm', () => ({ AccountProfileForm: () => null }))
 vi.mock('./AccountAppearance', () => ({ AccountAppearance: () => null }))
@@ -44,5 +56,48 @@ describe('account sign-in methods', () => {
 
     expect(html).toContain('Change password')
     expect(html).not.toContain('Link Google')
+  })
+})
+
+describe('linking a provider', () => {
+  afterEach(() => void vi.resetAllMocks())
+
+  /** Clicks Link Google on the account page and gives back what the page then says. */
+  async function linkGoogle() {
+    answers.methods = { ...passwordOnly, linkableProviders: ['google'] }
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => root.render(createElement(AccountPane, { me: owner })))
+    const link = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Link Google')
+    await act(async () => link?.click())
+    const text = container.textContent
+    await act(async () => root.unmount())
+    return text
+  }
+
+  it('leaves it to a shell that takes the link', async () => {
+    askShellToLink.mockResolvedValue(true)
+
+    await linkGoogle()
+
+    expect([askShellToLink.mock.calls, linkSocial.mock.calls]).toEqual([[['google', '/account']], []])
+  })
+
+  it('redirects an ordinary browser to the provider', async () => {
+    askShellToLink.mockResolvedValue(false)
+
+    await linkGoogle()
+
+    expect(linkSocial.mock.calls).toEqual([[{ provider: 'google', callbackURL: '/account', errorCallbackURL: '/account' }]])
+  })
+
+  it('says the provider was not linked when the shell could not be asked, and redirects nowhere', async () => {
+    askShellToLink.mockRejectedValue(new Error('native_sign_in_off'))
+
+    const text = await linkGoogle()
+
+    expect(text).toContain('Google was not linked')
+    expect(text).not.toContain('native_sign_in_off')
+    expect(linkSocial).not.toHaveBeenCalled()
   })
 })

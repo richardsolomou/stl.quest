@@ -4,11 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SocialAuthProvider } from '../core/auth'
 import { createDatabase } from '../db'
 import { DrizzleRepository } from '../db/repository'
-import { nativeAuthStartClientData } from '../contracts/nativeAuth'
+import { nativeAuthStartClientData, nativeLinkNext } from '../contracts/nativeAuth'
 import type { NativePlatform } from '../contracts/nativeBridge'
 import { account, nativeAppKey, session, user, verification } from '../db/schema'
 import { createAuth } from './auth'
 import { nativeAppBinding, type NativeAppBinding, type NativeStartProof } from './nativeAttestation'
+import { parseAuthSessionMessage, type AuthSessionRequest } from '../../mobile/src/nativeAuth'
 import {
   signInWithProvider,
   VerifiedAuthRefused,
@@ -326,6 +327,18 @@ async function nativeAuth(
       .map((cookie) => cookie.split(';')[0])
       .join('; ')
   const signedInAs = async (cookie: string) => (await auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.email
+  /** The page of the account `cookie` is signed in as asking for a link: what it then has the shell start. */
+  const linkRequest = async (name: SocialAuthProvider, cookie: string) => {
+    const response = await auth.handler(
+      new Request(`${ORIGIN}/api/auth/native-auth-token/link`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
+        body: JSON.stringify({ provider: name }),
+      }),
+    )
+    expect(response.status).toBe(200)
+    return { action: 'link' as const, next: nativeLinkNext('/account', ((await response.json()) as { intent: string }).intent) }
+  }
   const accountsOf = async (email: string) =>
     (
       await repository.database
@@ -358,6 +371,7 @@ async function nativeAuth(
     challenge,
     signUpWithPassword,
     linkAccount,
+    linkRequest,
     sessionCount,
     setNativeSocialSignIn: (enabled: boolean) => (setting.nativeSocialSignIn = enabled),
   }
@@ -718,10 +732,12 @@ describe('native sign-in through the system browser', () => {
       nonce: await statuses('/native-auth-token/nonce', '203.0.113.1', { platform: 'ios' }),
       key: await statuses('/native-auth-token/key', '203.0.113.2', { nonce: 'n'.repeat(43), keyId: KEY_ID, attestation: 'attestation' }),
       start: await statuses('/native-auth-token/start', '203.0.113.3', { platform: 'ios', nonce: 'n'.repeat(43) }),
+      link: await statuses('/native-auth-token/link', '203.0.113.4', { provider: 'google' }),
     }).toEqual({
       nonce: { allowed: true, eleventh: 429, other: true },
       key: { allowed: true, eleventh: 429, other: true },
       start: { allowed: true, eleventh: 429, other: true },
+      link: { allowed: true, eleventh: 429, other: true },
     })
   })
 
@@ -1042,11 +1058,15 @@ describe('collecting a native sign-in in the shell', () => {
     expect(native.app.proved).toEqual([])
   })
 
-  it('links a provider to the account the WebView is signed in as', async () => {
+  it('links a provider to the account that asked for it', async () => {
     const native = await member()
     const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
     const answer = native.answer(
-      await native.signIn('discord', { sub: '80351110224678912', email: 'elsewhere@example.com' }, { action: 'link', next: '/account' }),
+      await native.signIn(
+        'discord',
+        { sub: '80351110224678912', email: 'elsewhere@example.com' },
+        await native.linkRequest('discord', webView),
+      ),
     )
     expect(await native.accountsOf('second@example.com')).toEqual(['credential'])
 
@@ -1059,10 +1079,10 @@ describe('collecting a native sign-in in the shell', () => {
     expect(await native.accountsOf('second@example.com')).toEqual(['credential'])
   })
 
-  it('links Apple to the account the WebView is signed in as', async () => {
+  it('links Apple to the account that asked for it', async () => {
     const native = await member({ socialProviders: ['google', 'apple'] })
     const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
-    const authorization = await native.authorize('apple', { action: 'link', next: '/account' })
+    const authorization = await native.authorize('apple', await native.linkRequest('apple', webView))
     native.signsIn({ sub: '001234.apple', email: 'relay@privaterelay.appleid.com' })
     const answer = native.answer(await native.appleCallback(authorization))
 
@@ -1072,11 +1092,103 @@ describe('collecting a native sign-in in the shell', () => {
     expect((await native.accountsOf('second@example.com')).sort()).toEqual(['apple', 'credential'])
   })
 
+  const DISCORD = { sub: '80351110224678912', email: 'elsewhere@example.com' }
+  const discordLinks = async (native: Awaited<ReturnType<typeof member>>) =>
+    await native.repository.database.select().from(account).where(eq(account.providerId, 'discord')).all()
+
+  const refusal = async (response: Response) => [response.status, ((await response.json()) as { message?: string }).message]
+
+  it('links nothing once the WebView switched to another account', async () => {
+    const native = await member()
+    const asker = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+    const switched = (await native.signUpWithPassword('third@example.com')).get('cookie')!
+    const answer = native.answer(await native.signIn('discord', DISCORD, await native.linkRequest('discord', asker)))
+
+    const exchanged = await native.proof('exchange', answer, { cookie: switched })
+
+    expect([exchanged.status, await exchanged.json()]).toEqual([
+      400,
+      expect.objectContaining({ message: 'This link was started from another account' }),
+    ])
+    expect(await discordLinks(native)).toEqual([])
+  })
+
+  it('links nothing for a page that names no intent, and lands its form on a fresh page', async () => {
+    const native = await member()
+    const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+    const answer = native.answer(await native.signIn('discord', DISCORD, { action: 'link', next: '/account' }))
+
+    const landed = await native.proof('exchange', answer, { cookie: webView, navigation: true, headers: { origin: ORIGIN } })
+
+    expect(landed.headers.get('location')).toBe(`${ORIGIN}/sign-in?__native_auth_error=${answer.id}`)
+    expect(await discordLinks(native)).toEqual([])
+  })
+
+  it('starts one link per intent', async () => {
+    const native = await member()
+    const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+    const link = await native.linkRequest('discord', webView)
+
+    expect((await native.start('discord', link)).status).toBe(200)
+    expect(await refusal(await native.start('discord', link))).toEqual([403, 'link_intent_invalid'])
+  })
+
+  it('refuses an intent once its window has passed', async () => {
+    const native = await member()
+    const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+    const link = await native.linkRequest('discord', webView)
+    vi.useFakeTimers({ now: Date.now() + 5 * 60 * 1000 + 1, toFake: ['Date'] })
+
+    expect(await refusal(await native.start('discord', link))).toEqual([403, 'link_intent_invalid'])
+  })
+
+  it('refuses an intent the server never recorded, or recorded for another provider', async () => {
+    const native = await member()
+    const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+
+    await native.linkRequest('discord', webView)
+
+    const unknown = await native.start('discord', { action: 'link', next: nativeLinkNext('/account', 'never-recorded') })
+    expect(await refusal(unknown)).toEqual([403, 'link_intent_invalid'])
+    const another = await native.start('google', await native.linkRequest('discord', webView))
+    expect(await refusal(another)).toEqual([403, 'link_intent_invalid'])
+  })
+
+  it('keeps an intent whose start the app did not prove, so the shell can prove it again', async () => {
+    const native = await member()
+    const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+    const link = await native.linkRequest('discord', webView)
+    native.app.state.proves = false
+    expect((await native.start('discord', link)).status).toBe(403)
+    native.app.state.proves = true
+
+    expect((await native.start('discord', link)).status).toBe(200)
+  })
+
+  it('records an intent only for a signed-in account on this site', async () => {
+    const native = await member()
+    const webView = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+    const ask = async (headers: Record<string, string>) =>
+      (
+        await native.auth.handler(
+          new Request(`${ORIGIN}/api/auth/native-auth-token/link`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...headers },
+            body: JSON.stringify({ provider: 'discord' }),
+          }),
+        )
+      ).status
+
+    expect(await ask({ origin: ORIGIN })).toBe(401)
+    expect(await ask({ origin: 'https://evil.example', cookie: webView })).toBe(403)
+    native.setNativeSocialSignIn(false)
+    expect(await ask({ origin: ORIGIN, cookie: webView })).toBe(403)
+  })
+
   it('links nothing for a WebView that is not signed in', async () => {
     const native = await member()
-    const answer = native.answer(
-      await native.signIn('discord', { sub: '80351110224678912', email: 'elsewhere@example.com' }, { action: 'link', next: '/account' }),
-    )
+    const asker = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+    const answer = native.answer(await native.signIn('discord', DISCORD, await native.linkRequest('discord', asker)))
 
     expect((await native.proof('exchange', answer)).status).toBe(400)
     expect(await native.repository.database.select().from(account).where(eq(account.providerId, 'discord')).all()).toEqual([])
@@ -1365,7 +1477,7 @@ describe('the STL Quest app shell signing in against this server', () => {
       keyPosts: 0,
     }
     const play = { prepared: null as string | null, expires: false }
-    const browser = { cancels: false, returnUrl: '' }
+    const browser = { cancels: false, returnUrl: '', signsIn: { sub: '1001', email: 'member@example.com' } }
     const common = {
       randomBytes: (count) => crypto.randomBytes(count),
       sha256: async (value) => crypto.createHash('sha256').update(value, 'utf8').digest(),
@@ -1380,7 +1492,7 @@ describe('the STL Quest app shell signing in against this server', () => {
         browser.returnUrl = returnUrl.href
         const authorization = new URL(url)
         native.authorized(authorization)
-        native.signsIn({ sub: '1001', email: 'member@example.com' })
+        native.signsIn(browser.signsIn)
         const answered = browser.cancels
           ? await native.auth.handler(
               new Request(`${ORIGIN}/api/auth/callback/google?error=access_denied&state=${authorization.searchParams.get('state')}`),
@@ -1423,7 +1535,15 @@ describe('the STL Quest app shell signing in against this server', () => {
       const exchanged = await native.proof('exchange', { id, token, code }, { verifier })
       return await native.signedInAs(native.sessionCookie(exchanged))
     }
-    return { native, appAttest, state, play, browser, collect, signIn: () => signInWithProvider(request, device, APP_URL) }
+    return {
+      native,
+      appAttest,
+      state,
+      play,
+      browser,
+      collect,
+      signIn: (asked: AuthSessionRequest = request) => signInWithProvider(asked, device, APP_URL),
+    }
   }
 
   it('signs in on iPhone by attesting a key once, proving each start, and collecting the verified return', async () => {
@@ -1448,6 +1568,22 @@ describe('the STL Quest app shell signing in against this server', () => {
     shell.state.cookie = (await shell.native.signUpWithPassword('other@example.com')).get('cookie') ?? ''
 
     expect(await shell.collect(await shell.signIn())).toBe('member@example.com')
+  })
+
+  it.each(['ios', 'android'] as const)('carries the intent of a link the page asks for, on %s', async (platform) => {
+    const shell = await phone(platform)
+    const { native } = shell
+    const cookie = (await native.signUpWithPassword('second@example.com')).get('cookie')!
+    shell.browser.signsIn = { sub: '2002', email: 'elsewhere@example.com' }
+    const message = { type: 'auth-session', provider: 'google', requestSignUp: false, ...(await native.linkRequest('google', cookie)) }
+
+    const outcome = await shell.signIn(parseAuthSessionMessage(JSON.stringify(message))!)
+
+    if (outcome.kind !== 'answered') throw new Error(outcome.kind)
+    const { id, token, code, verifier } = outcome.pending.answer
+    const exchanged = await native.proof('exchange', { id, token, code }, { verifier, cookie })
+    expect(await exchanged.json()).toEqual({ id, action: 'link', provider: 'google', next: '/account' })
+    expect((await native.accountsOf('second@example.com')).sort()).toEqual(['credential', 'google'])
   })
 
   it('keeps the answer the shell collects for as long as the server keeps it, with the destination the page asked for', async () => {

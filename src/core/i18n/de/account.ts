@@ -97,6 +97,8 @@ export const account: typeof en = {
     createPassword: 'Passwort erstellen',
     unlink: (provider) => `Verknüpfung mit ${provider} aufheben`,
     link: (provider) => `Mit ${provider} verknüpfen`,
+    linkFailedTitle: (provider) => `${provider} wurde nicht verknüpft`,
+    linkFailedHint: 'Es wurde nichts geändert. Laden Sie die Seite neu und versuchen Sie es erneut.',
     removePasswordTitle: 'Anmeldung mit Passwort entfernen',
     removePasswordWarning:
       'Sie können sich dann nicht mehr mit Passwort anmelden. Ihre anderen verknüpften Anmeldemethoden funktionieren weiterhin.',

@@ -240,6 +240,7 @@ export function createAuth(
         '/native-auth-token/nonce': { window: 60, max: 10 },
         '/native-auth-token/key': { window: 60, max: 10 },
         '/native-auth-token/start': { window: 60, max: 10 },
+        '/native-auth-token/link': { window: 60, max: 10 },
       },
     },
     trustedOrigins: apple ? originsFor : configuredOrigins,

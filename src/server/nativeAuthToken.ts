@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { getAuthStateVerificationIdentifier, type AuthContext, type GenericEndpointContext } from 'better-auth'
-import { createAuthEndpoint, createAuthMiddleware, getSessionFromCtx, isAPIError } from 'better-auth/api'
+import { createAuthEndpoint, createAuthMiddleware, getSessionFromCtx, isAPIError, sessionMiddleware } from 'better-auth/api'
 import { setSessionCookie } from 'better-auth/cookies'
 import { constantTimeEqual, symmetricDecrypt, symmetricEncrypt } from 'better-auth/crypto'
 import { generateIdTokenNonce, getOAuthCallbackPath, handleOAuthUserInfo, linkOAuthAccount } from 'better-auth/oauth2'
@@ -21,6 +21,7 @@ import {
   nativeAuthKeyClientData,
   nativeAuthStartClientData,
   PKCE_VALUE,
+  readNativeLinkNext,
 } from '../contracts/nativeAuth'
 import { NATIVE_PLATFORMS, type NativePlatform } from '../contracts/nativeBridge'
 import type { AppAttestEnvironment, AttestedKey } from './appAttest'
@@ -31,6 +32,8 @@ import { isSameOriginRequest } from './origins'
 
 /** How long a shell has to spend the nonce it asked for on a key or a start. */
 const NONCE_MINUTES = 5
+/** How long the shell has to start a link once the page asked for its intent. */
+const LINK_INTENT_MINUTES = 5
 /** How long the shell has to collect a sign-in the provider's callback left for it. */
 const EXCHANGE_MINUTES = 3
 /** How long the person has at the provider, consent screens included; longer than the exchange lives. */
@@ -57,6 +60,8 @@ const PROOF_ENDPOINTS = new Set(['/native-auth-token/exchange', '/native-auth-to
 const NATIVE_SIGN_IN_OFF = 'native_sign_in_off'
 /** The refusal of a start or key whose proof does not show it came from the STL Quest app. */
 const APP_NOT_PROVEN = 'app_not_proven'
+/** The refusal of a link whose intent is spent, expired, unknown, or was made for another provider. */
+const LINK_INTENT_INVALID = 'link_intent_invalid'
 
 /** Read on every step, so turning the setting off also strands each sign-in already under way. */
 type NativeSocialSignInAllowed = () => Promise<boolean>
@@ -78,6 +83,7 @@ const keyBody = z.object({
   keyId: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
   attestation: z.string().min(1).max(16_384),
 })
+const linkIntentSchema = z.object({ userId: z.string().min(1), provider: asked.shape.provider })
 const startBody = asked.extend({
   platform: z.enum(NATIVE_PLATFORMS),
   nonce: NONCE,
@@ -93,6 +99,8 @@ const startedSchema = asked.extend({
   requestSignUp: z.boolean(),
   codeVerifier: z.string(),
   idTokenNonce: z.string().optional(),
+  /** The account a link was asked for from; absent from a link whose page named no intent, which is never attached. */
+  linkUserId: linkIntentSchema.shape.userId.optional(),
   /** The attempt's id, which the return names, and where its answer is stored, fixed when the shell was given its token. */
   attempt: ATTEMPT,
   exchange: z.string(),
@@ -112,8 +120,8 @@ const answeredSchema = asked.extend({
 const exchangeRecordSchema = z.discriminatedUnion('action', [
   /** A session the provider's sign-in created, for the shell's WebView to take. */
   answeredSchema.extend({ action: z.literal('sign-in'), sessionToken: z.string().min(1), userId: z.string().min(1) }),
-  /** Proof of who signed in to the provider, for the shell, signed in itself, to link to its own account. */
-  answeredSchema.extend({ action: z.literal('link'), proof: z.string().min(1) }),
+  /** Proof of who signed in to the provider, for the shell to link to the account that asked, while still signed in as it. */
+  answeredSchema.extend({ action: z.literal('link'), proof: z.string().min(1), linkUserId: startedSchema.shape.linkUserId }),
 ])
 type ExchangeRecord = z.infer<typeof exchangeRecordSchema>
 const proofSchema = z.object({
@@ -131,6 +139,8 @@ const exchangeBody = z.object({
 })
 
 const nonceIdentifier = (nonce: string) => `native-auth-nonce:${nonce}`
+/** Kept under the intent's hash, so a leaked row names no link. */
+const linkIntentIdentifier = (intent: string) => `native-auth-link:${sha256(intent)}`
 const startedIdentifier = (state: string) => `native-auth-state:${state}`
 const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('base64url')
 /** The exchange is found by its id and the hash of its token, so a leaked row cannot be collected. */
@@ -358,7 +368,12 @@ async function answerStarted(context: GenericEndpointContext, started: Started, 
     if (started.action === 'link') {
       const proof: z.input<typeof proofSchema> = { account, userInfo: result.user, profile: { ...result.data }, scopes: tokens.scopes }
       // The provider's tokens rest here until the shell collects them.
-      record = { ...shell, action: 'link', proof: await symmetricEncrypt({ key: context.context.secret, data: JSON.stringify(proof) }) }
+      record = {
+        ...shell,
+        action: 'link',
+        proof: await symmetricEncrypt({ key: context.context.secret, data: JSON.stringify(proof) }),
+        linkUserId: started.linkUserId,
+      }
     } else {
       if (!result.user.email) return back('email_not_found')
       const email = result.user.email
@@ -401,10 +416,29 @@ function nextInvite(next: string) {
   }
 }
 
-/** Links the proven identity to whoever the shell is signed in as, by the rules a link started on the site follows. */
+/**
+ * Spends the intent a link names and says which account asked for it, or null when the intent holds for no such link. It is
+ * spent whatever it says, so it never counts twice.
+ */
+async function spendLinkIntent(context: GenericEndpointContext, intent: string, provider: string) {
+  const stored = await context.context.internalAdapter.consumeVerificationValue(linkIntentIdentifier(intent))
+  if (!stored || stored.expiresAt <= new Date()) return null
+  const link = linkIntentSchema.safeParse(JSON.parse(stored.value)).data
+  return link?.provider === provider ? link.userId : null
+}
+
+/**
+ * Links the proven identity to the account that asked for the link, by the rules a link started on the site follows. The web
+ * view must still be signed in as that account: the page stays usable until the system browser opens, so the person may have
+ * switched accounts since.
+ */
 async function linkProof(context: GenericEndpointContext, record: Extract<ExchangeRecord, { action: 'link' }>) {
   const session = await getSessionFromCtx(context)
   if (!session) return 'Sign in before linking a provider'
+  // A page loaded before intents existed names none. Refusing here, not at the start, lands its web view on a fresh page,
+  // so linking again works.
+  if (!record.linkUserId) return 'Start linking again from the account page'
+  if (record.linkUserId !== session.user.id) return 'This link was started from another account'
   const proof = proofSchema.parse(JSON.parse(await symmetricDecrypt({ key: context.context.secret, data: record.proof })))
   // JSON kept the token expiry dates as strings.
   const account = Object.fromEntries(
@@ -567,6 +601,23 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
           throw context.error('FORBIDDEN', { message: APP_NOT_PROVEN })
         return context.json({ ok: true })
       }),
+      /** Records that the signed-in account asks to link a provider, as a single-use intent the page puts in its `next`. */
+      nativeLinkIntent: createAuthEndpoint(
+        '/native-auth-token/link',
+        { method: 'POST', body: linkIntentSchema.pick({ provider: true }), use: [sessionMiddleware] },
+        async (context) => {
+          if (!(await on())) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
+          const intent = randomToken(32)
+          const link: z.infer<typeof linkIntentSchema> = { userId: context.context.session.user.id, provider: context.body.provider }
+          await context.context.internalAdapter.createVerificationValue({
+            identifier: linkIntentIdentifier(intent),
+            value: JSON.stringify(link),
+            expiresAt: new Date(Date.now() + LINK_INTENT_MINUTES * 60 * 1000),
+          })
+          context.setHeader('cache-control', 'no-store')
+          return context.json({ intent })
+        },
+      ),
       startNativeAuth: createAuthEndpoint('/native-auth-token/start', { method: 'POST', body: startBody }, async (context) => {
         const { platform, nonce, keyId, assertion, integrityToken, ...request } = context.body
         if (!(await bound(platform))) throw context.error('FORBIDDEN', { message: NATIVE_SIGN_IN_OFF })
@@ -578,6 +629,9 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
           throw context.error('FORBIDDEN', { message: APP_NOT_PROVEN })
         const provider = context.context.socialProviders.find((candidate) => candidate.id === request.provider)
         if (!provider) throw context.error('BAD_REQUEST', { message: 'Provider is not available' })
+        const link = request.action === 'link' ? readNativeLinkNext(request.next) : null
+        const linkUserId = link?.intent ? await spendLinkIntent(context, link.intent, request.provider) : undefined
+        if (linkUserId === null) throw context.error('FORBIDDEN', { message: LINK_INTENT_INVALID })
         const state = randomToken(32)
         const codeVerifier = randomToken(64)
         const idTokenNonce = generateIdTokenNonce(provider)
@@ -585,6 +639,8 @@ export function nativeAuthToken({ allowed, binding }: { allowed: NativeSocialSig
         const token = randomToken(32)
         const started: Started = {
           ...request,
+          next: link?.next ?? request.next,
+          linkUserId,
           protocol: PROTOCOL,
           platform,
           codeVerifier,
