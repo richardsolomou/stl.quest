@@ -17,6 +17,7 @@ import { publishWorkspaceEvent, RealtimeEventBus, type RealtimePublish } from '.
 import { OptionalPostHogTelemetry, refusal, setActiveTelemetry, withServerSpan, withTelemetryContext } from './optionalTelemetry'
 import { resolveAuthAdapterConfig } from '../adapters/auth'
 import { buildEmailDelivery, resolveSmtpConfig, type EmailDelivery } from '../adapters/email'
+import { postHogEmailConfig, postHogEmailDelivery } from '../adapters/postHogEmail'
 import { cloudStorageProviderName, isCloudStorageConfig, isCloudStorageProvider } from '../core/auth'
 import { apiTokenScopeFor, apiTokenUseDue } from '../core/apiTokens'
 import { errorMessage } from '../core/error'
@@ -392,8 +393,11 @@ async function createApp() {
     await adoptDeploymentCloudConnections(repository)
     const storedIntegrations = await getStoredIntegrationConfig(settings)
     const authConfig = resolveAuthAdapterConfig(storedIntegrations)
-    const smtpConfig = resolveSmtpConfig(storedIntegrations)
-    const email = measuredEmail(buildEmailDelivery(smtpConfig), 'deployment')
+    const postHogEmail = postHogEmailConfig()
+    const email = measuredEmail(
+      postHogEmail ? postHogEmailDelivery(postHogEmail) : buildEmailDelivery(resolveSmtpConfig(storedIntegrations)),
+      'deployment',
+    )
     const notificationDeliveries = deliveryTracker()
     const push = expoPushSenderFromEnvironment({
       onUnregistered: (tokens) => repository!.forgetPushTokens(tokens),

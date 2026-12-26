@@ -121,7 +121,7 @@ async function move(moves: { id: string; from: string; to: string; count: number
 /** Gives the workspace a working mail server. */
 function withMailServer() {
   mailer = {
-    delivery: { send: async (message) => void emails.push(message), verify: async () => undefined },
+    delivery: { send: async (message) => void emails.push(message) },
     relayed: false,
     ownServer: true,
   }

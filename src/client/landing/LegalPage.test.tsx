@@ -22,7 +22,7 @@ describe('LegalPage', () => {
   it('points the privacy policy to account deletion under its new date', () => {
     const page = text('privacy')
 
-    expect(page).toContain('Effective 25 December 2026')
+    expect(page).toContain('Effective 26 December 2026')
     expect(page).toContain('delete your account from Account settings (stl.quest/delete-account explains how)')
   })
 

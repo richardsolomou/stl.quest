@@ -11,7 +11,7 @@ import { deliveryTracker, emailNotifier, mailerTemplate, sendInviteEmail, worksp
 function notifier(send: () => Promise<void>, branding: EmailBranding = {}, relayed = false, ownServer = false, locale?: Locale) {
   const capture = vi.fn(async () => undefined)
   const exception = vi.fn(async () => undefined)
-  const email = { send: vi.fn(send), verify: async () => undefined }
+  const email = { send: vi.fn(send) }
   const deliveries = deliveryTracker()
   return {
     email,
@@ -94,7 +94,7 @@ describe('stage email notifier', () => {
   it('sends nothing without an app address to link to', async () => {
     const send = vi.fn(async () => undefined)
     const sender = emailNotifier({
-      mailer: async () => ({ delivery: { send, verify: async () => undefined }, relayed: false, ownServer: false }),
+      mailer: async () => ({ delivery: { send }, relayed: false, ownServer: false }),
       telemetry: { capture: async () => undefined, exception: async () => undefined },
       workspaceId: 'workspace',
       workspaceName: async () => 'Print lab',
@@ -247,7 +247,7 @@ describe('stage email availability', () => {
     recipientLocale: async () => undefined,
     unsubscribeToken: () => 'token',
   }
-  const mailer = { delivery: { send: async () => undefined, verify: async () => undefined }, relayed: false, ownServer: false }
+  const mailer = { delivery: { send: async () => undefined }, relayed: false, ownServer: false }
 
   it('can email with a mailer and an app address', async () => {
     await expect(emailNotifier({ ...options, mailer: async () => mailer }).canEmail()).resolves.toBe(true)
@@ -269,7 +269,7 @@ describe('stage email availability', () => {
 describe('workspace mailer', () => {
   beforeEach(() => vi.stubEnv('INTEGRATIONS_ENCRYPTION_KEY', crypto.randomBytes(32).toString('base64url')))
   afterEach(() => vi.unstubAllEnvs())
-  const deployment = { send: async () => undefined, verify: async () => undefined }
+  const deployment = { send: async () => undefined }
   const smtp = { from: 'shop@example.com', host: 'smtp.example.com', port: 587, secure: false }
   const settings = (stored: Record<string, unknown>) => ({ getSetting: async <T>(key: string) => stored[key] as T | undefined })
 
@@ -293,7 +293,9 @@ describe('workspace mailer', () => {
 
   it('keeps a hosted workspace mail server off the hosting network', async () => {
     const mailer = await workspaceMailer(settings({ emailSmtpEncrypted: encryptSetting({ ...smtp, host: 'localhost' }) }), deployment, true)
-    await expect(mailer!.delivery.verify()).rejects.toThrow('public internet address')
+    await expect(mailer!.delivery.send({ kind: 'invite', to: 'to@example.com', subject: 'Hello', text: 'Body' })).rejects.toThrow(
+      'public internet address',
+    )
   })
 
   it('has nothing to send with when neither is configured', async () => {
@@ -318,7 +320,7 @@ describe('workspace email availability', () => {
 })
 
 describe('mailer templates', () => {
-  const delivery = { send: async () => undefined, verify: async () => undefined }
+  const delivery = { send: async () => undefined }
   const invite = { subject: 'Join {{workspace}}', html: '<p>{{link}}</p>' }
 
   it('uses the custom invitation template through the workspace mail server', () => {
@@ -340,7 +342,7 @@ describe('invitation emails', () => {
   const logo = { contentType: 'image/png' as const, data: 'AAAA' }
   const sent = async (ownServer: boolean, branding: EmailBranding = { templates: { invite } }) => {
     const send = vi.fn(async (_message: EmailMessage) => undefined)
-    await sendInviteEmail({ delivery: { send, verify: async () => undefined }, relayed: false, ownServer }, branding, recipient)
+    await sendInviteEmail({ delivery: { send }, relayed: false, ownServer }, branding, recipient)
     return send.mock.calls[0][0]
   }
 

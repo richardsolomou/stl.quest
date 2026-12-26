@@ -6,7 +6,7 @@ const nodemailer = vi.hoisted(() => ({ createTransport: vi.fn(), sendMail: vi.fn
 vi.mock('nodemailer', () => ({ createTransport: nodemailer.createTransport }))
 
 const config = { from: 'from@example.com', host: 'smtp.example.com', port: 587, secure: false }
-const message = { to: 'to@example.com', subject: 'Hello', text: 'Body' }
+const message = { kind: 'invite' as const, to: 'to@example.com', subject: 'Hello', text: 'Body' }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -173,7 +173,7 @@ describe('workspace mail server', () => {
 
   it('refuses to send through a hosted workspace server on a private network', async () => {
     await expect(
-      workspaceEmailDelivery({ ...smtp, host: '10.0.0.5' }, true).send({ to: 'a@example.com', subject: 's', text: 't' }),
+      workspaceEmailDelivery({ ...smtp, host: '10.0.0.5' }, true).send({ kind: 'invite', to: 'a@example.com', subject: 's', text: 't' }),
     ).rejects.toThrow('public internet address')
   })
 })

@@ -9,7 +9,7 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))))
 })
 
-const message = { to: 'to@example.com', subject: 'Hello', text: 'Hi' }
+const message = { kind: 'invite' as const, to: 'to@example.com', subject: 'Hello', text: 'Hi' }
 
 /** Greets, then answers every command one byte at a time, so no single wait on the server ever times out. */
 async function tricklingServer() {

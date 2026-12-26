@@ -58,6 +58,7 @@ export async function sendInviteEmail(
   const { logoSrc, ...parts } = brandedEmailParts(branding, mailer.relayed)
   const template = mailerTemplate(mailer, branding, 'invite')
   await mailer.delivery.send({
+    kind: 'invite',
     to: invite.to,
     ...brandedMessage(
       inviteEmail({ t: serverMessages().email, workspaceName: invite.workspaceName, logoSrc, url: invite.url, template }),
@@ -74,6 +75,7 @@ export async function sendRequestConfirmationEmail(
 ) {
   const { logoSrc, ...parts } = brandedEmailParts(branding, mailer.relayed)
   await mailer.delivery.send({
+    kind: 'request-confirmation',
     to: confirmation.to,
     ...brandedMessage(
       requestConfirmationEmail({
@@ -113,7 +115,7 @@ export async function sendWebhookSwitchedOffEmails(input: {
       url: input.settingsUrl,
     })
     try {
-      await mailer.delivery.send({ to: admin.email, ...brandedMessage(email, parts) })
+      await mailer.delivery.send({ kind: 'webhook-switched-off', to: admin.email, ...brandedMessage(email, parts) })
       sent += 1
     } catch (error) {
       input.onError(error)
@@ -218,6 +220,7 @@ export function emailNotifier(options: {
         template: mailerTemplate(mailer, branding, stageEmailTemplate(stage)),
       })
       await mailer.delivery.send({
+        kind: `stage-${stage}`,
         to: recipient.email,
         ...brandedMessage(email, parts),
         // RFC 8058: a mail client's own unsubscribe button posts to the same link, without opening it.

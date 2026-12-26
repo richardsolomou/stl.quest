@@ -13,6 +13,7 @@ import type {
 } from '../core/auth'
 import { socialProviderSetByEnvironment } from '../adapters/auth'
 import { environmentFlag } from '../adapters/environment'
+import { postHogEmailConfig } from '../adapters/postHogEmail'
 import { CLOUD_STORAGE_APP_KEYS, CLOUD_STORAGE_PROVIDERS, oidcDiscoveryUrl, oidcIssuerMatches, SOCIAL_AUTH_PROVIDERS } from '../core/auth'
 import { serverMessages } from './locale'
 import { appPath } from '../basePath'
@@ -173,6 +174,7 @@ export function publicIntegrationConfig(
 ): PublicIntegrationConfig {
   const passwordForcedByRecovery = environmentFlag(environment.AUTH_PASSWORD_RECOVERY)
   const environmentSmtp = Boolean(environment.SMTP_HOST?.trim())
+  const postHogEmail = postHogEmailConfig(environment)
   return {
     origin,
     passwordEnabled: auth.password,
@@ -184,6 +186,8 @@ export function publicIntegrationConfig(
     cloudStorage: Object.fromEntries(
       CLOUD_STORAGE_PROVIDERS.map((provider) => [provider, publicCloudStorageApp(provider, stored, origin)]),
     ) as PublicIntegrationConfig['cloudStorage'],
-    smtp: publicSmtpConfig(smtp, environmentSmtp ? 'environment' : 'database'),
+    smtp: postHogEmail
+      ? { ...publicSmtpConfig(undefined), configured: true, from: postHogEmail.from, source: 'environment' }
+      : publicSmtpConfig(smtp, environmentSmtp ? 'environment' : 'database'),
   }
 }

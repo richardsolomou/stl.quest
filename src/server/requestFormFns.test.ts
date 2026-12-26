@@ -69,7 +69,7 @@ describe('the request form server functions', { timeout: 30_000 }, () => {
     await context.repository.setSetting(REQUEST_FORM_SETTING, { ...DEFAULT_REQUEST_FORM_SETTINGS, enabled: true, showPrices: true })
     await context.repository.setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS)
     const inbox: EmailMessage[] = []
-    instance.emailDelivery = { send: async (message) => void inbox.push(message), verify: async () => undefined }
+    instance.emailDelivery = { send: async (message) => void inbox.push(message) }
     current.request = new Request('http://print.test/_serverFn/request-form', {
       method: 'POST',
       headers: { cookie, origin: 'http://print.test', 'sec-fetch-site': 'same-origin', 'x-forwarded-for': '203.0.113.7' },
