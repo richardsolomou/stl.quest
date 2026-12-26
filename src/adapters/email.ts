@@ -2,6 +2,7 @@ import net from 'node:net'
 import { createTransport, type Transporter } from 'nodemailer'
 import type { IntegrationConfig, SmtpEmailConfig } from '../core/auth'
 import { EMAIL_LOGO_CID, senderDisplayName, type EmailBranding } from '../core/email'
+import type { StageEmailDelivery } from '../core/types'
 import { resolvePublicAddress } from './outbound'
 import { environmentFlag } from './environment'
 
@@ -10,7 +11,18 @@ const SMTP_TIMEOUT_MS = 20_000
 /** `cid` lets the HTML body show the attachment inline as `cid:<value>`. */
 export type EmailAttachment = { filename: string; content: Buffer; contentType: string; cid?: string }
 
+/** Names each email the application writes, so a provider can report on them apart. */
+export type EmailKind =
+  | 'reset-password'
+  | 'verify-email'
+  | 'invite'
+  | 'request-confirmation'
+  | 'webhook-switched-off'
+  | 'mail-server-test'
+  | `stage-${StageEmailDelivery['stage']}`
+
 export type EmailMessage = {
+  kind: EmailKind
   to: string
   subject: string
   text: string
@@ -25,6 +37,9 @@ export type EmailMessage = {
 
 export type EmailDelivery = {
   send(message: EmailMessage): Promise<void>
+}
+
+export type SmtpDelivery = EmailDelivery & {
   /** Connects and authenticates without sending, to check settings someone just entered. */
   verify(): Promise<void>
 }
@@ -65,7 +80,7 @@ export function smtpConfigFromEnvironment(environment: NodeJS.ProcessEnv = proce
 }
 
 /** Every send and verify fails and disconnects after `timeoutMs`, and each wait on the server is bounded by the same limit. */
-export function smtpDelivery(config: SmtpConfig): EmailDelivery {
+export function smtpDelivery(config: SmtpConfig): SmtpDelivery {
   const timeoutMs = config.timeoutMs ?? SMTP_TIMEOUT_MS
   const options = {
     host: config.host,
@@ -89,7 +104,7 @@ export function smtpDelivery(config: SmtpConfig): EmailDelivery {
     })
   }
   return {
-    send: ({ fromName, ...message }) =>
+    send: ({ kind: _kind, fromName, ...message }) =>
       exchange((transport) =>
         transport.sendMail({ from: fromName ? { name: fromName, address: senderAddress(config.from) } : config.from, ...message }),
       ),
@@ -113,7 +128,7 @@ async function withinDeadline(work: Promise<unknown>, timeoutMs: number, abort: 
   }
 }
 
-function senderAddress(from: string) {
+export function senderAddress(from: string) {
   return /<([^<>]+)>\s*$/.exec(from)?.[1] ?? from
 }
 
@@ -141,12 +156,12 @@ export function resolveSmtpConfig(stored?: IntegrationConfig, environment: NodeJ
   return smtpConfigFromEnvironment(environment)
 }
 
-export function buildEmailDelivery(config?: SmtpEmailConfig): EmailDelivery | undefined {
+export function buildEmailDelivery(config?: SmtpEmailConfig): SmtpDelivery | undefined {
   return config ? smtpDelivery(config) : undefined
 }
 
 /** A hosted workspace's own mail server is reached at an address checked to be public, with TLS still verified for its name. */
-export function workspaceEmailDelivery(config: SmtpEmailConfig, hosted: boolean): EmailDelivery {
+export function workspaceEmailDelivery(config: SmtpEmailConfig, hosted: boolean): SmtpDelivery {
   if (!hosted) return smtpDelivery(config)
   const connect = async () =>
     smtpDelivery({ ...config, host: await resolvePublicAddress(config.host), servername: net.isIP(config.host) ? undefined : config.host })

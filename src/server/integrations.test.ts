@@ -184,3 +184,22 @@ describe('integration settings', () => {
     expect(disabled.cloudStorage.dropbox.enabled).toBe(false)
   })
 })
+
+describe('publicIntegrationConfig', () => {
+  it('shows PostHog email as set by the environment, over a stored mail server', () => {
+    const smtp = { from: 'old@example.com', host: 'smtp.example.com', port: 587, secure: false }
+    const settings = publicIntegrationConfig(
+      { passwordEnabled: true, smtp },
+      { password: true, passwordReset: true, socialProviders: [] },
+      smtp,
+      'https://example.com',
+      {
+        POSTHOG_EMAIL_API_KEY: 'phs_test',
+        VITE_POSTHOG_PROJECT_TOKEN: 'phc_test',
+        EMAIL_FROM: 'new@example.com',
+      },
+    )
+
+    expect(settings.smtp).toMatchObject({ configured: true, from: 'new@example.com', source: 'environment', host: '' })
+  })
+})

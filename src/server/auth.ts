@@ -115,18 +115,19 @@ type AuthEmailInput = { user: { email: string; locale?: unknown }; url: string }
 /** Written in the account's chosen language, else the language of the request that asked for the link. */
 function authEmails(delivery: EmailDelivery) {
   const send =
-    (kind: 'resetPassword' | 'verifyEmail') =>
+    (copyKey: 'resetPassword' | 'verifyEmail', kind: 'reset-password' | 'verify-email') =>
     async ({ user, url }: AuthEmailInput) => {
       const t = messagesFor(isLocale(user.locale) ? user.locale : requestLocale()).email.auth
-      const copy = t[kind]
+      const copy = t[copyKey]
       await delivery.send({
+        kind,
         to: user.email,
         subject: copy.subject,
         text: `${copy.text(url)}\n\n${t.expiry}`,
         html: `<p>${escapeHtml(copy.html)}</p><p><a href="${escapeHtml(url)}">${escapeHtml(copy.action)}</a></p><p>${escapeHtml(t.expiry)}</p>`,
       })
     }
-  return { sendResetPassword: send('resetPassword'), sendVerificationEmail: send('verifyEmail') }
+  return { sendResetPassword: send('resetPassword', 'reset-password'), sendVerificationEmail: send('verifyEmail', 'verify-email') }
 }
 
 function escapeHtml(value: string) {

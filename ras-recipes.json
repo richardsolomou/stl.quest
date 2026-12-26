@@ -115,7 +115,8 @@
         "`workspaceEmailDelivery` sends through a workspace's own mail server; on the hosted service it resolves the host for every exchange, refuses private addresses, and passes the name as `servername`.",
         "`brandedEmailParts` attaches a workspace logo as a `cid` image and sets the workspace's display name and reply-to address.",
         "`src/adapters/workspaceEmailDelivery.test.ts` covers the hosted workspace path against a mocked transport.",
-        "`SMTP_SECURE` accepts `1`, `yes`, and `on` as well as `true`, through the application's `environmentFlag`, because existing self-hosted deployments set it that way."
+        "`SMTP_SECURE` accepts `1`, `yes`, and `on` as well as `true`, through the application's `environmentFlag`, because existing self-hosted deployments set it that way.",
+        "`src/adapters/postHogEmail.ts` takes the deployment's email over from SMTP when `POSTHOG_EMAIL_API_KEY` is set, as on the hosted service; it follows `email-posthog` but sends the copy written in code, because that copy is translated and carries workspace logos and unsubscribe headers."
       ]
     },
     "posthog-auth-identity": {

@@ -28,8 +28,8 @@ describe('hosted workspace mail server', () => {
 
   it('checks the address again for every message', async () => {
     const delivery = workspaceEmailDelivery(smtp, true)
-    await delivery.send({ to: 'a@example.com', subject: 's', text: 't' })
-    await delivery.send({ to: 'b@example.com', subject: 's', text: 't' })
+    await delivery.send({ kind: 'invite', to: 'a@example.com', subject: 's', text: 't' })
+    await delivery.send({ kind: 'invite', to: 'b@example.com', subject: 's', text: 't' })
     expect(mocks.resolvePublicAddress).toHaveBeenCalledTimes(2)
   })
 

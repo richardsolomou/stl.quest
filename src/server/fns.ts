@@ -14,9 +14,10 @@ import {
   buildEmailDelivery,
   resolveSmtpConfig,
   workspaceEmailDelivery,
-  type EmailDelivery,
+  type SmtpDelivery,
   type EmailMessage,
 } from '../adapters/email'
+import { postHogEmailConfig } from '../adapters/postHogEmailConfig'
 import {
   EMAIL_LOGO_SETTING,
   EMAIL_SENDER_SETTING,
@@ -296,7 +297,7 @@ function assertSocialProviderMutable(provider: (typeof SOCIAL_AUTH_PROVIDERS)[nu
 }
 
 function assertSmtpMutable() {
-  if (process.env.SMTP_HOST) throw new Response(errors().email.smtpControlledByEnvironment, { status: 409 })
+  if (process.env.SMTP_HOST || postHogEmailConfig()) throw new Response(errors().email.smtpControlledByEnvironment, { status: 409 })
 }
 
 async function inviteWorkspace(instance: Awaited<ReturnType<typeof app>>, token: string) {
@@ -872,6 +873,7 @@ export const saveSmtpSettings = createServerFn({ method: 'POST' })
       const current = resolveSmtpConfig(config, {})
       const smtp = nextSmtpConfig(current, data)
       await verifySmtp(buildEmailDelivery(smtp)!, {
+        kind: 'mail-server-test',
         to: identity.email,
         subject: 'STL Quest email is configured',
         text: 'Your STL Quest SMTP connection is configured and working.',
@@ -1672,6 +1674,7 @@ export const saveWorkspaceSmtp = createServerFn({ method: 'POST' })
       const smtp = nextSmtpConfig(current, input)
       const { logoSrc, ...headers } = brandedEmailParts(await readEmailBranding(context.repository), false)
       await verifySmtp(workspaceEmailDelivery(smtp, hosted), {
+        kind: 'mail-server-test',
         to: context.identity.email,
         ...mailServerTestEmail({ t: serverMessages().email, workspaceName: context.workspace.name, logoSrc }),
         ...headers,
@@ -1687,7 +1690,7 @@ export const saveWorkspaceSmtp = createServerFn({ method: 'POST' })
   )
 
 /** Signs in and sends a test message, so a broken configuration is reported before it is saved. */
-async function verifySmtp(delivery: EmailDelivery, test: EmailMessage) {
+async function verifySmtp(delivery: SmtpDelivery, test: EmailMessage) {
   try {
     await delivery.verify()
     await delivery.send(test)

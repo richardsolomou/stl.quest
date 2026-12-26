@@ -13,7 +13,7 @@ export type Policy = 'privacy' | 'terms' | 'deletion'
 const policies: Record<Policy, { title: string; effective: string; introduction: string; sections: Section[] }> = {
   privacy: {
     title: 'Privacy Policy',
-    effective: '25 December 2026',
+    effective: '26 December 2026',
     introduction:
       'This policy explains what information STL Quest collects when you use the hosted service or visit the website at stl.quest, why it is collected, and the choices available to you. Self-hosted installations are operated by their respective administrators and are not covered by this policy.',
     sections: [
@@ -40,7 +40,7 @@ const policies: Record<Policy, { title: string; effective: string; introduction:
       {
         heading: 'Service providers and disclosure',
         paragraphs: [
-          'We share information with providers only as needed to operate features you use. These may include infrastructure providers, PostHog for analytics and error monitoring, Stripe for paid subscriptions, Apple, Google, or Discord for social sign-in, email delivery providers, and a storage provider you connect such as Dropbox, Google Drive, Microsoft OneDrive, Box, WebDAV, or an S3-compatible service. Those providers process information under their own terms and privacy policies. We may also disclose information when required by law, to protect rights and safety, or as part of a business transfer.',
+          'We share information with providers only as needed to operate features you use. These may include infrastructure providers, PostHog for analytics, error monitoring, and sending email, Stripe for paid subscriptions, Apple, Google, or Discord for social sign-in, email delivery providers, and a storage provider you connect such as Dropbox, Google Drive, Microsoft OneDrive, Box, WebDAV, or an S3-compatible service. Those providers process information under their own terms and privacy policies. We may also disclose information when required by law, to protect rights and safety, or as part of a business transfer.',
         ],
       },
       {

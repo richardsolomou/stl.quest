@@ -53,7 +53,7 @@ describe('submitting the public form', { timeout: 30_000 }, () => {
     await context.repository.setSetting(REQUEST_FORM_SETTING, { ...DEFAULT_REQUEST_FORM_SETTINGS, enabled: true, showPrices: true })
     await context.repository.setSetting(PRICE_CALCULATOR_SETTING, DEFAULT_PRICE_CALCULATOR_SETTINGS)
     const inbox: EmailMessage[] = []
-    instance.emailDelivery = { send: async (message) => void inbox.push(message), verify: async () => undefined }
+    instance.emailDelivery = { send: async (message) => void inbox.push(message) }
     const { submitPublicFormRequest } = await import('./publicSubmissions')
     address++
     const visitor = `203.0.113.${address}`
@@ -144,7 +144,7 @@ describe('submitting the public form', { timeout: 30_000 }, () => {
 
     instance.emailDelivery = undefined
     expect(await submit()).toEqual({ status: 'submitted', confirmation: 'unavailable' })
-    instance.emailDelivery = { send: async () => Promise.reject(new Error('mail server down')), verify: async () => undefined }
+    instance.emailDelivery = { send: async () => Promise.reject(new Error('mail server down')) }
     expect(await submit()).toEqual({ status: 'submitted', confirmation: 'unavailable' })
     expect(await submit()).toMatchObject({ status: 'submitted' })
 
