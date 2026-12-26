@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.50.5
+
+### Patch Changes
+
+- 705f116: Send the hosted service's email through PostHog; self-hosted deployments keep sending through SMTP.
+
 ## 2.50.4
 
 ### Patch Changes
