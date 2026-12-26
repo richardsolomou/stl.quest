@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EmailMessage } from './email'
-import { postHogEmailConfig, postHogEmailDelivery } from './postHogEmail'
+import { postHogEmailDelivery } from './postHogEmail'
+import { postHogEmailConfig } from './postHogEmailConfig'
 
 const posthog = vi.hoisted(() => ({ create: vi.fn(), send: vi.fn() }))
 

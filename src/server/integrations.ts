@@ -13,7 +13,7 @@ import type {
 } from '../core/auth'
 import { socialProviderSetByEnvironment } from '../adapters/auth'
 import { environmentFlag } from '../adapters/environment'
-import { postHogEmailConfig } from '../adapters/postHogEmail'
+import { postHogEmailConfig } from '../adapters/postHogEmailConfig'
 import { CLOUD_STORAGE_APP_KEYS, CLOUD_STORAGE_PROVIDERS, oidcDiscoveryUrl, oidcIssuerMatches, SOCIAL_AUTH_PROVIDERS } from '../core/auth'
 import { serverMessages } from './locale'
 import { appPath } from '../basePath'

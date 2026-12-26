@@ -17,7 +17,7 @@ import {
   type SmtpDelivery,
   type EmailMessage,
 } from '../adapters/email'
-import { postHogEmailConfig } from '../adapters/postHogEmail'
+import { postHogEmailConfig } from '../adapters/postHogEmailConfig'
 import {
   EMAIL_LOGO_SETTING,
   EMAIL_SENDER_SETTING,
