@@ -29,6 +29,16 @@ describe('postHogEnvironment', () => {
     expect(postHogEnvironment({ projectToken: ' phc_test ' })?.host).toBe(defaultHost)
   })
 
+  it('starts in a browser without URL.parse', () => {
+    const parse = Object.getOwnPropertyDescriptor(URL, 'parse')
+    Reflect.deleteProperty(URL, 'parse')
+    try {
+      expect(postHogEnvironment({ projectToken: 'phc_test' })?.host).toBe(defaultHost)
+    } finally {
+      if (parse) Object.defineProperty(URL, 'parse', parse)
+    }
+  })
+
   it('derives the US Cloud hosts', () => {
     expect(postHogEnvironment({ projectToken: 'phc_test', host: 'https://us.i.posthog.com' })).toEqual({
       projectToken: 'phc_test',

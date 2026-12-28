@@ -40,8 +40,17 @@ export const bundledPostHog = postHogEnvironment({
   host: import.meta.env?.[hostVariable],
 })
 
+/** `URL.parse` would throw as the browser bundle loads in Chrome and Firefox before 126 and Safari before 18, and stop the page. */
+function parsedUrl(value: string) {
+  try {
+    return new URL(value)
+  } catch {
+    return undefined
+  }
+}
+
 function httpUrl(value: string) {
-  const url = URL.parse(value)
+  const url = parsedUrl(value)
   if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new Error(`${hostVariable} must be an HTTP URL without credentials, query, or fragment`)
   }

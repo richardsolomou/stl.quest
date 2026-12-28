@@ -166,6 +166,7 @@
         "src/server/posthogProxy.ts": "src/server/posthogProxy.ts"
       },
       "notes": [
+        "src/contracts/posthog.ts parses the host with `new URL`, as version 7 of the recipe does, because `URL.parse` stops the page in browsers without it.",
         "`serviceName` is `stlquest`, so browser logs and metrics report as `stlquest-web`, with the release as `serviceVersion`.",
         "PostHog starts while the first enabled `PostHogIntegration` renders instead of when `src/client/posthog.tsx` loads, and `PostHogIntegration` takes `enabled`, because each deployment can turn telemetry off in its settings and the published image carries the project token; it still starts before any child's effect runs.",
         "`PostHogIntegration` takes the translated `fallback` the root route renders.",
