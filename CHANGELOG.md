@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.50.6
+
+### Patch Changes
+
+- 64841a5: Start STL Quest again in browsers a couple of years old, where pages showed but nothing could be pressed.
+
 ## 2.50.5
 
 ### Patch Changes
